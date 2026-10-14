@@ -70,66 +70,77 @@ export function FertigationTransferTable({
   };
 
   return (
-    <div className={`space-y-4 ${className}`}>
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-emerald-300">
-            <CalendarClock className="h-4 w-4" />
+    <div className={`relative overflow-hidden rounded-[2rem] border border-slate-800/80 bg-gradient-to-b from-[#0e1d2e] via-[#091522] to-[#060e18] p-1.5 shadow-[0_20px_60px_rgba(0,0,0,0.45)] ring-1 ring-white/5 ${className}`}>
+      {/* Inner Core Container (Double-Bezel Architecture) */}
+      <div className="rounded-[calc(2rem-0.375rem)] bg-[#0a1827]/90 p-5 sm:p-6 backdrop-blur-xl border border-white/5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.08)] space-y-5">
+        {/* Header */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800/80 pb-4">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-emerald-500/30 bg-emerald-500/12 text-emerald-300 shadow-[0_0_15px_rgba(16,185,129,0.15)]">
+              <CalendarClock className="h-5 w-5" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[10px] font-semibold tracking-[0.18em] uppercase text-emerald-400 bg-emerald-500/10 border border-emerald-500/20">
+                  Master Jadwal Fertigasi
+                </span>
+                <span className="rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-300">
+                  {filteredSchedules.length} Jadwal
+                </span>
+              </div>
+              <h3 className="mt-1 text-sm sm:text-base font-bold tracking-tight text-slate-100">
+                {greenhouses.length === 1
+                  ? `Jadwal Fertigasi ${greenhouses[0].code || greenhouses[0].greenhouseTag || greenhouses[0].id}`
+                  : `Fertigation & Transfer Schedules — ${complexName || complexId}`}
+              </h3>
+            </div>
           </div>
-          <div>
-            <h3 className="text-sm font-bold tracking-tight text-slate-100">
-              Fertigation & Transfer Schedules — {complexName || complexId}
-            </h3>
-            <p className="text-xs text-slate-500">
-              {filteredSchedules.length} jadwal fertigasi
-              {filteredTransfers.length > 0 && ` • ${filteredTransfers.length} jadwal transfer`}
-            </p>
-          </div>
-        </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {greenhouses.length > 1 && (
-            <div className="flex rounded-lg border border-slate-800 bg-slate-900/80 p-0.5 text-xs">
-              <button
-                type="button"
-                onClick={() => setSelectedGhFilter("ALL")}
-                className={`rounded-md px-2.5 py-1 font-semibold transition ${
-                  selectedGhFilter === "ALL"
-                    ? "bg-slate-800 text-slate-100 shadow-sm"
-                    : "text-slate-400 hover:text-slate-200"
-                }`}
-              >
-                Semua GH
-              </button>
-              {greenhouses.map((g) => (
+          <div className="flex flex-wrap items-center gap-2">
+            {greenhouses.length > 1 && (
+              <div className="flex rounded-full border border-slate-800 bg-slate-900/80 p-0.5 text-xs">
                 <button
-                  key={g.id}
                   type="button"
-                  onClick={() => setSelectedGhFilter(g.id)}
-                  className={`rounded-md px-2.5 py-1 font-semibold transition ${
-                    selectedGhFilter === g.id
-                      ? "bg-emerald-600/80 text-white shadow-sm"
+                  onClick={() => setSelectedGhFilter("ALL")}
+                  className={`rounded-full px-3 py-1 font-semibold transition ${
+                    selectedGhFilter === "ALL"
+                      ? "bg-slate-800 text-slate-100 shadow-sm"
                       : "text-slate-400 hover:text-slate-200"
                   }`}
                 >
-                  {g.code || g.id}
+                  Semua GH
                 </button>
-              ))}
-            </div>
-          )}
+                {greenhouses.map((g) => (
+                  <button
+                    key={g.id}
+                    type="button"
+                    onClick={() => setSelectedGhFilter(g.id)}
+                    className={`rounded-full px-3 py-1 font-semibold transition ${
+                      selectedGhFilter === g.id
+                        ? "bg-emerald-600/80 text-white shadow-sm"
+                        : "text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    {g.code || g.id}
+                  </button>
+                ))}
+              </div>
+            )}
 
-          {onOpenCreate && (
-            <button
-              type="button"
-              onClick={onOpenCreate}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-600/90 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-500 active:scale-95"
-            >
-              <Plus className="h-3.5 w-3.5" /> Tambah Jadwal
-            </button>
-          )}
+            {onOpenCreate && (
+              <button
+                type="button"
+                onClick={onOpenCreate}
+                className="group inline-flex items-center gap-2 rounded-full border border-emerald-500/40 bg-emerald-950/40 pl-3.5 pr-2 py-1 text-xs font-semibold text-emerald-200 transition-all duration-300 hover:bg-emerald-900/50 hover:border-emerald-400/60 active:scale-[0.98] shadow-sm"
+              >
+                <span>Tambah Jadwal</span>
+                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-emerald-500/20 text-emerald-300 transition-transform duration-300 group-hover:scale-110">
+                  <Plus className="h-3 w-3" />
+                </span>
+              </button>
+            )}
+          </div>
         </div>
-      </div>
 
       {/* Fertigation Table */}
       <div className="overflow-x-auto rounded-xl border border-slate-800">
@@ -240,6 +251,9 @@ export function FertigationTransferTable({
           </table>
         </div>
       )}
+
+      {/* Close Inner Core and Outer Shell */}
+      </div>
     </div>
   );
 }

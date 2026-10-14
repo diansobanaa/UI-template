@@ -4,12 +4,12 @@ import React from "react";
 import {
   Activity,
   AlertTriangle,
+  ArrowRight,
   Beaker,
   CheckCircle2,
   Clock,
   Droplets,
   FlaskConical,
-  Play,
   Plus,
   RotateCcw,
   Sparkles,
@@ -18,8 +18,8 @@ import {
   Waves,
 } from "lucide-react";
 import type { Greenhouse, FertigationSchedule } from "@/lib/types";
-import type { DosingQueueJob, OperationalStep } from "./DosingQueueSection";
-import type { GreenhouseTankInfo, HumanMixingState } from "./GreenhouseMixingTanks";
+import type { DosingQueueJob } from "./DosingQueueSection";
+import type { GreenhouseTankInfo } from "./GreenhouseMixingTanks";
 import { formatGreenhouseName } from "@/lib/format";
 
 interface GreenhouseFertigationDetailProps {
@@ -43,8 +43,8 @@ interface GreenhouseFertigationDetailProps {
   cyclesCompletedToday: number;
   totalCyclesToday: number;
   mixingTank: GreenhouseTankInfo;
-  activeJob: DosingQueueJob | null;
-  queuedJobs: DosingQueueJob[];
+  activeJob?: DosingQueueJob | null;
+  queuedJobs?: DosingQueueJob[];
   onOpenCreate?: () => void;
   onPreMix?: () => void;
   onDeliver?: () => void;
@@ -68,7 +68,6 @@ export function GreenhouseFertigationDetail({
   totalCyclesToday,
   mixingTank,
   activeJob,
-  queuedJobs,
   onOpenCreate,
   onPreMix,
   onDeliver,
@@ -81,240 +80,205 @@ export function GreenhouseFertigationDetail({
   const ghCode = displayName;
 
   return (
-    <div className={`space-y-4 rounded-2xl border border-slate-800 bg-[#0e1a2a] p-5 shadow-sm ${className}`}>
-      {/* ---------------- 1. Top Status Banner (GH Summary) ---------------- */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <h3 className="text-base font-bold text-slate-100">
-              Operasi Fertigasi & Nutrisi {ghCode}
-            </h3>
-            <span
-              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-bold ${
-                statusTone === "emerald"
-                  ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
-                  : statusTone === "cyan"
-                  ? "border-cyan-500/40 bg-cyan-500/15 text-cyan-300"
-                  : statusTone === "purple"
-                  ? "border-purple-500/40 bg-purple-500/15 text-purple-300"
-                  : statusTone === "amber"
-                  ? "border-amber-500/40 bg-amber-500/15 text-amber-300"
-                  : statusTone === "rose"
-                  ? "border-rose-500/40 bg-rose-500/15 text-rose-300"
-                  : "border-slate-700 bg-slate-800 text-slate-300"
-              }`}
-            >
+    <div className={`relative overflow-hidden rounded-[2rem] border border-slate-800/80 bg-gradient-to-b from-[#0e1d2e] via-[#091522] to-[#060e18] p-1.5 shadow-[0_20px_60px_rgba(0,0,0,0.45)] ring-1 ring-white/5 ${className}`}>
+      {/* Inner Core Container (Double-Bezel Architecture) */}
+      <div className="rounded-[calc(2rem-0.375rem)] bg-[#0a1827]/90 p-5 sm:p-6 backdrop-blur-xl border border-white/5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.08)] space-y-6">
+        
+        {/* ---------------- 1. Top Status Banner (GH Summary) ---------------- */}
+        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-800/80 pb-5">
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="inline-flex items-center gap-1.5 rounded-full px-3 py-0.5 text-[10px] font-semibold tracking-[0.18em] uppercase text-emerald-400 bg-emerald-500/10 border border-emerald-500/20">
+                <Sparkles className="h-2.5 w-2.5 text-emerald-400" />
+                Unit Fertigasi Greenhouse
+              </span>
               <span
-                className={`h-1.5 w-1.5 rounded-full ${
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-0.5 text-xs font-semibold ${
                   statusTone === "emerald"
-                    ? "bg-emerald-400"
+                    ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
                     : statusTone === "cyan"
-                    ? "bg-cyan-400 animate-ping"
+                    ? "border-cyan-500/40 bg-cyan-500/15 text-cyan-300"
                     : statusTone === "purple"
-                    ? "bg-purple-400 animate-ping"
+                    ? "border-purple-500/40 bg-purple-500/15 text-purple-300"
                     : statusTone === "amber"
-                    ? "bg-amber-400"
+                    ? "border-amber-500/40 bg-amber-500/15 text-amber-300"
                     : statusTone === "rose"
-                    ? "bg-rose-400"
-                    : "bg-slate-500"
+                    ? "border-rose-500/40 bg-rose-500/15 text-rose-300"
+                    : "border-slate-700 bg-slate-800 text-slate-300"
                 }`}
-              />
-              {statusLabel}
-            </span>
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    statusTone === "emerald"
+                      ? "bg-emerald-400"
+                      : statusTone === "cyan"
+                      ? "bg-cyan-400 animate-ping"
+                      : statusTone === "purple"
+                      ? "bg-purple-400 animate-ping"
+                      : statusTone === "amber"
+                      ? "bg-amber-400"
+                      : statusTone === "rose"
+                      ? "bg-rose-400"
+                      : "bg-slate-500"
+                  }`}
+                />
+                {statusLabel}
+              </span>
+            </div>
+
+            <h3 className="text-lg sm:text-xl font-bold tracking-tight text-white">
+              Operasi Fertigasi &amp; Nutrisi {ghCode}
+            </h3>
+
+            <p className="text-xs text-slate-400">
+              Status Operasional:{" "}
+              <span className="font-semibold text-slate-200">{currentOperationText}</span>
+            </p>
           </div>
-          <p className="mt-1 text-xs text-slate-400">
-            Status Terkini: <span className="font-semibold text-slate-200">{currentOperationText}</span>
-          </p>
-        </div>
 
-        {/* Quick Actions */}
-        <div className="flex items-center gap-2">
-          {onOpenCreate && (
-            <button
-              type="button"
-              onClick={onOpenCreate}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white shadow-sm transition hover:bg-emerald-500 active:scale-95"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              Tambah Jadwal
-            </button>
-          )}
+          {/* Action Buttons (Button-in-Button Architecture) */}
+          <div className="flex flex-wrap items-center gap-2.5 pt-1">
+            {onOpenCreate && (
+              <button
+                type="button"
+                onClick={onOpenCreate}
+                className="group inline-flex items-center gap-2 rounded-full border border-slate-700 bg-slate-800/90 pl-3.5 pr-2 py-1.5 text-xs font-semibold text-slate-200 transition-all duration-300 hover:bg-slate-750 hover:text-white active:scale-[0.98] shadow-sm"
+              >
+                <span>Tambah Jadwal</span>
+                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-white/10 text-slate-300 transition-transform duration-300 group-hover:scale-110">
+                  <Plus className="h-3 w-3" />
+                </span>
+              </button>
+            )}
 
-          {mixingTank.canDeliverNow && onDeliver && (
-            <button
-              type="button"
-              onClick={onDeliver}
-              disabled={isActionLoading}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white shadow-sm transition hover:bg-emerald-500 active:scale-95 disabled:opacity-50"
-            >
-              <Droplets className="h-3.5 w-3.5" />
-              Siram ke Tanaman Sekarang
-            </button>
-          )}
+            {onOpenCycleAnalysis && (
+              <button
+                type="button"
+                onClick={onOpenCycleAnalysis}
+                className="group inline-flex items-center gap-2 rounded-full border border-cyan-500/40 bg-cyan-950/40 pl-3.5 pr-2 py-1.5 text-xs font-semibold text-cyan-200 transition-all duration-300 hover:bg-cyan-900/50 hover:border-cyan-400/60 active:scale-[0.98] shadow-sm"
+                title="Lihat Analisis Potensi & Estimasi Waktu Siklus (Hardware)"
+              >
+                <span>Analisis Siklus</span>
+                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-cyan-500/20 text-cyan-300 transition-transform duration-300 group-hover:scale-110">
+                  <Timer className="h-3 w-3" />
+                </span>
+              </button>
+            )}
 
+            {mixingTank.canDeliverNow && onDeliver && (
+              <button
+                type="button"
+                onClick={onDeliver}
+                disabled={isActionLoading}
+                className="group inline-flex items-center gap-2 rounded-full border border-emerald-500/50 bg-gradient-to-r from-emerald-600 to-teal-600 pl-4 pr-2 py-1.5 text-xs font-bold text-white shadow-lg shadow-emerald-950/50 transition-all duration-300 hover:brightness-110 active:scale-[0.98] disabled:opacity-50"
+              >
+                <span>Siram ke Tanaman Sekarang</span>
+                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-white/20 text-white transition-transform duration-300 group-hover:scale-110">
+                  <Droplets className="h-3 w-3" />
+                </span>
+              </button>
+            )}
 
-          {status === "WAITING_SCHEDULE" && (
-            <span className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/80 px-3 py-1.5 text-xs font-semibold text-slate-300">
-              <Clock className="h-3.5 w-3.5 text-amber-400/80" />
-              {nextScheduleTime ? `Terjadwal Pukul ${nextScheduleTime}` : "Otomasi Terjadwal"}
-            </span>
-          )}
+            {status === "WAITING_SCHEDULE" && (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-700/80 bg-slate-800/60 px-3 py-1 text-xs font-medium text-slate-300">
+                <Clock className="h-3.5 w-3.5 text-amber-400/90" />
+                {nextScheduleTime ? `Terjadwal Pukul ${nextScheduleTime}` : "Otomasi Terjadwal"}
+              </span>
+            )}
 
-          {onOpenCycleAnalysis && (
-            <button
-              type="button"
-              onClick={onOpenCycleAnalysis}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-3 py-1.5 text-xs font-semibold text-cyan-200 transition hover:bg-cyan-500/25 active:scale-95 shadow-sm"
-              title="Lihat Analisis Potensi & Estimasi Waktu Siklus (Hardware)"
-            >
-              <Timer className="h-3.5 w-3.5 text-cyan-300" />
-              Analisis Siklus
-            </button>
-          )}
-
-          {activeJob && onAbort && (
-            <button
-              type="button"
-              onClick={onAbort}
-              disabled={isActionLoading}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/20 px-3 py-1.5 text-xs font-semibold text-rose-300 transition hover:bg-rose-500/30 active:scale-95 disabled:opacity-50"
-            >
-              <StopCircle className="h-3.5 w-3.5" />
-              Batalkan Batch
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* ---------------- 2. KPI Cards (Section 10 Spec) ---------------- */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        {/* Next Schedule */}
-        <div className="rounded-xl border border-slate-800 bg-[#091522] p-3.5">
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-            <Clock className="h-3.5 w-3.5 text-amber-400" />
-            Jadwal Fertigasi Terdekat
-          </div>
-          <div className="mt-1.5 text-xl font-bold text-slate-100">
-            {nextScheduleTime ? (
-              <span className="text-amber-300">Pukul {nextScheduleTime}</span>
-            ) : (
-              <span className="text-slate-500 text-sm">Tidak Ada Jadwal Hari Ini</span>
+            {activeJob && onAbort && (
+              <button
+                type="button"
+                onClick={onAbort}
+                disabled={isActionLoading}
+                className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/40 bg-rose-500/15 px-3 py-1.5 text-xs font-semibold text-rose-300 transition hover:bg-rose-500/25 active:scale-[0.98] disabled:opacity-50"
+              >
+                <StopCircle className="h-3.5 w-3.5" />
+                Batalkan Batch
+              </button>
             )}
           </div>
-          <div className="mt-0.5 text-[11px] text-slate-400 truncate">
-            {nextRecipeName ? `Resep: ${nextRecipeName}` : "Siaga"}
-          </div>
         </div>
 
-        {/* Cycles completed */}
-        <div className="rounded-xl border border-slate-800 bg-[#091522] p-3.5">
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
-            Fertigasi Hari Ini
+        {/* ---------------- 2. KPI Cards (Double-Bezel Micro-Architecture) ---------------- */}
+        <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
+          {/* Card 1: Next Schedule */}
+          <div className="rounded-2xl border border-slate-800/80 bg-gradient-to-br from-[#0c1f30] to-[#071320] p-4 shadow-[inset_0_1px_1px_rgba(255,255,255,0.05)] space-y-2">
+            <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              <span className="flex items-center gap-1.5">
+                <Clock className="h-3.5 w-3.5 text-amber-400" />
+                Jadwal Fertigasi Terdekat
+              </span>
+            </div>
+            <div className="text-xl font-extrabold text-white">
+              {nextScheduleTime ? (
+                <span className="text-amber-300">Pukul {nextScheduleTime}</span>
+              ) : (
+                <span className="text-slate-500 text-sm font-semibold">Tidak Ada Jadwal Hari Ini</span>
+              )}
+            </div>
+            <div className="text-xs text-slate-400 truncate">
+              {nextRecipeName ? `Formula: ${nextRecipeName}` : "Unit Siaga"}
+            </div>
           </div>
-          <div className="mt-1.5 text-xl font-bold text-slate-100">
-            {cyclesCompletedToday} / {totalCyclesToday} <span className="text-xs font-normal text-slate-400">Siklus Selesai</span>
-          </div>
-          <div className="mt-0.5 text-[11px] text-slate-400">
-            {targetWaterL ? `Target: ${targetWaterL} L per batch` : "Sesuai resep aktif"}
-          </div>
-        </div>
 
-        {/* Mixing Tank Overview */}
-        <div className="rounded-xl border border-slate-800 bg-[#091522] p-3.5">
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-            <Beaker className="h-3.5 w-3.5 text-cyan-400" />
-            {mixingTank.tankName}
+          {/* Card 2: Cycles completed */}
+          <div className="rounded-2xl border border-slate-800/80 bg-gradient-to-br from-[#0c2420] to-[#07151a] p-4 shadow-[inset_0_1px_1px_rgba(255,255,255,0.05)] space-y-2">
+            <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              <span className="flex items-center gap-1.5">
+                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+                Fertigasi Hari Ini
+              </span>
+            </div>
+            <div className="text-xl font-extrabold text-white">
+              {cyclesCompletedToday} / {totalCyclesToday}{" "}
+              <span className="text-xs font-normal text-slate-400">Siklus Selesai</span>
+            </div>
+            <div className="text-xs text-slate-400">
+              {targetWaterL ? `Target: ${targetWaterL} L per batch` : "Sesuai resep aktif"}
+            </div>
           </div>
-          <div className="mt-1.5 text-xl font-bold text-slate-100 flex items-center justify-between">
-            <span className={mixingTank.status === "Ready for fertigation" ? "text-emerald-300" : "text-slate-200"}>
-              {mixingTank.status}
-            </span>
-            <span className="text-xs font-semibold text-slate-400 font-mono">
-              {mixingTank.volumeDisplayValue}
-            </span>
-          </div>
-          <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
-            <div
-              className={`h-full transition-all duration-300 ${
-                mixingTank.status === "Ready for fertigation"
-                  ? "bg-emerald-400"
-                  : mixingTank.status === "Mixing" || mixingTank.status === "Dosing nutrients"
-                  ? "bg-cyan-400 animate-pulse"
-                  : "bg-blue-500"
-              }`}
-              style={{ width: `${Math.min(100, Math.max(0, mixingTank.levelPct))}%` }}
-            />
+
+          {/* Card 3: Mixing Tank Physical State */}
+          <div className="rounded-2xl border border-slate-800/80 bg-gradient-to-br from-[#0a232f] to-[#06141c] p-4 shadow-[inset_0_1px_1px_rgba(255,255,255,0.05)] space-y-2">
+            <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              <span className="flex items-center gap-1.5">
+                <Beaker className="h-3.5 w-3.5 text-cyan-400" />
+                {mixingTank.tankName}
+              </span>
+              <span className="text-[10px] font-mono text-cyan-300">
+                {mixingTank.mixingTankState === "READY_TO_FERTIGATE"
+                  ? "READY"
+                  : mixingTank.mixingTankState === "FILLING"
+                  ? "FILLING"
+                  : "EMPTY"}
+              </span>
+            </div>
+
+            <div className="flex items-center justify-between text-xl font-extrabold text-white">
+              <span className={mixingTank.status === "Ready for fertigation" ? "text-emerald-300" : "text-slate-200"}>
+                {mixingTank.status}
+              </span>
+              <span className="text-xs font-semibold text-slate-400 font-mono">
+                {mixingTank.volumeDisplayValue}
+              </span>
+            </div>
+
+            <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800/90 border border-slate-700/50">
+              <div
+                className={`h-full transition-all duration-500 ${
+                  mixingTank.status === "Ready for fertigation"
+                    ? "bg-emerald-400 shadow-[0_0_12px_rgba(52,211,153,0.5)]"
+                    : mixingTank.status === "Mixing" || mixingTank.status === "Dosing nutrients"
+                    ? "bg-cyan-400 animate-pulse shadow-[0_0_12px_rgba(6,182,212,0.5)]"
+                    : "bg-blue-500/70"
+                }`}
+                style={{ width: `${Math.min(100, Math.max(0, mixingTank.levelPct))}%` }}
+              />
+            </div>
           </div>
         </div>
       </div>
-
-      {/* ---------------- 3. Operational Dosing Steps for This GH ---------------- */}
-      {activeJob && (
-        <div className="rounded-xl border border-cyan-500/30 bg-[#091a24] p-4 space-y-3">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <span className="h-2 w-2 rounded-full bg-cyan-400 animate-ping" />
-              <h4 className="text-xs font-bold uppercase tracking-wider text-cyan-300">
-                Tahap Peracikan Batch Berjalan (Dosing Queue)
-              </h4>
-            </div>
-            <span className="text-[11px] text-slate-400">
-              Formula: {activeJob.recipeName} ({activeJob.targetWaterL} L)
-            </span>
-          </div>
-
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-            {activeJob.steps.map((st) => (
-              <div
-                key={st.stepNumber}
-                className={`rounded-lg border p-2.5 text-xs ${
-                  st.status === "RUNNING"
-                    ? "border-cyan-400 bg-cyan-950/60 shadow-sm text-cyan-200 ring-1 ring-cyan-400/40"
-                    : st.status === "COMPLETED"
-                    ? "border-emerald-500/30 bg-emerald-950/20 text-emerald-300"
-                    : "border-slate-800 bg-slate-950/40 text-slate-400"
-                }`}
-              >
-                <div className="flex items-center justify-between font-semibold text-[10px]">
-                  <span>Tahap {st.stepNumber}</span>
-                  {st.status === "COMPLETED" && <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />}
-                  {st.status === "RUNNING" && <Activity className="h-3.5 w-3.5 text-cyan-400 animate-spin" />}
-                </div>
-                <div className="mt-1 font-bold text-slate-100">{st.name}</div>
-                <div className="mt-0.5 text-[10px] opacity-80">{st.description}</div>
-                <div className="mt-1.5 font-semibold text-[10px]">
-                  {st.status === "RUNNING" ? "Sedang Proses" : st.status === "COMPLETED" ? "Selesai" : "Menunggu"}
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* ---------------- 4. Upcoming Queue for this GH ---------------- */}
-      {queuedJobs.length > 0 && (
-        <div className="rounded-xl border border-slate-800/80 bg-slate-950/40 p-3.5">
-          <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-2">
-            Antrean Jadwal Berikutnya untuk {ghCode} ({queuedJobs.length} Batch)
-          </div>
-          <div className="space-y-1.5">
-            {queuedJobs.map((q, idx) => (
-              <div
-                key={q.id}
-                className="flex items-center justify-between text-xs rounded-lg border border-slate-800/60 bg-[#0e1a2a]/60 px-3 py-2"
-              >
-                <span className="font-semibold text-slate-300">
-                  #{idx + 1} {q.jobTitle} • Jadwal: {q.scheduledTimeStr}
-                </span>
-                <span className="text-slate-400">
-                  {q.targetWaterL} L ({q.recipeName})
-                </span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
     </div>
   );
 }

@@ -104,17 +104,26 @@ export function DosingQueueSection({
   const currentRunningStep = activeJob?.steps.find((s) => s.status === "RUNNING");
 
   return (
-    <div className={`overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/60 p-5 shadow-lg space-y-4 ${className}`}>
-      {/* ---------------- Unified Section Header ---------------- */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800/80 pb-3.5">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-violet-500/30 bg-violet-500/10 text-violet-300">
-            <ListOrdered className="h-4 w-4" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
+    <div className={`relative overflow-hidden rounded-[2rem] border border-slate-800/80 bg-gradient-to-b from-[#0e1d2e] via-[#091522] to-[#060e18] p-1.5 shadow-[0_20px_60px_rgba(0,0,0,0.45)] ring-1 ring-white/5 ${className}`}>
+      {/* Inner Core Container (Double-Bezel Architecture) */}
+      <div className="rounded-[calc(2rem-0.375rem)] bg-[#0a1827]/90 p-5 sm:p-6 backdrop-blur-xl border border-white/5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.08)] space-y-5">
+        {/* ---------------- Unified Section Header ---------------- */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800/80 pb-4">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-violet-500/30 bg-violet-500/12 text-violet-300 shadow-[0_0_15px_rgba(167,139,250,0.15)]">
+              <ListOrdered className="h-5 w-5" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[10px] font-semibold tracking-[0.18em] uppercase text-violet-300 bg-violet-500/10 border border-violet-500/20">
+                  Unit Dosing Sentral
+                </span>
+                <span className="rounded-full border border-violet-500/30 bg-violet-500/15 px-2.5 py-0.5 text-[10px] font-semibold text-violet-300">
+                  {activeJob ? "1 Aktif Berjalan" : "Standby"} • {queuedJobs.length} Antrean
+                </span>
+              </div>
               <h3
-                className="text-sm font-bold tracking-tight text-slate-100 cursor-default"
+                className="mt-1 text-sm sm:text-base font-bold tracking-tight text-slate-100 cursor-default"
                 title={
                   isMultiGh
                     ? "Multi-GH: Unit Dosing Sentral meracik tangki batch setiap greenhouse bergantian (FIFO) agar seluruh tangki siap sebelum jam penyiraman (Distribusi Paralel)."
@@ -123,12 +132,8 @@ export function DosingQueueSection({
               >
                 Antrean Dosing Central (FIFO Execution Order)
               </h3>
-              <span className="rounded-full border border-violet-500/30 bg-violet-500/15 px-2 py-0.5 text-[10px] font-semibold text-violet-300">
-                {activeJob ? "1 Aktif Berjalan" : "Standby"} • {queuedJobs.length} Antrean
-              </span>
             </div>
           </div>
-        </div>
 
         {/* Operating Status & Sync Action */}
         <div className="flex items-center gap-2">
@@ -163,10 +168,12 @@ export function DosingQueueSection({
               onClick={onSyncQueue}
               disabled={isSyncingQueue || isActionLoading}
               title="Sinkronkan antrean dengan controller ESP32"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-3 py-1 text-xs font-semibold text-cyan-300 transition hover:bg-cyan-500/25 active:scale-95 disabled:opacity-50"
+              className="group inline-flex items-center gap-2 rounded-full border border-cyan-500/40 bg-cyan-950/40 pl-3.5 pr-2 py-1 text-xs font-semibold text-cyan-200 transition-all duration-300 hover:bg-cyan-900/50 hover:border-cyan-400/60 active:scale-[0.98] disabled:opacity-50 shadow-sm"
             >
-              <RefreshCw className={`h-3 w-3 ${isSyncingQueue ? "animate-spin text-cyan-400" : "text-cyan-400"}`} />
-              {isSyncingQueue ? "Menyinkronkan..." : "Sinkronkan Antrean"}
+              <span>{isSyncingQueue ? "Menyinkronkan..." : "Sinkronkan Antrean"}</span>
+              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-cyan-500/20 text-cyan-300 transition-transform duration-300 group-hover:scale-110">
+                <RefreshCw className={`h-3 w-3 ${isSyncingQueue ? "animate-spin text-cyan-400" : "text-cyan-400"}`} />
+              </span>
             </button>
           )}
         </div>
@@ -310,16 +317,18 @@ export function DosingQueueSection({
               </p>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2.5">
               {onOpenCycleAnalysis && (
                 <button
                   type="button"
                   onClick={onOpenCycleAnalysis}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-3 py-1 text-xs font-semibold text-cyan-200 transition hover:bg-cyan-500/25 active:scale-95 shadow-sm"
+                  className="group inline-flex items-center gap-2 rounded-full border border-cyan-500/40 bg-cyan-950/40 pl-3.5 pr-2 py-1.5 text-xs font-semibold text-cyan-200 transition-all duration-300 hover:bg-cyan-900/50 hover:border-cyan-400/60 active:scale-[0.98] shadow-sm"
                   title="Lihat Analisis Potensi & Estimasi Waktu Siklus (Hardware)"
                 >
-                  <Timer className="h-3.5 w-3.5 text-cyan-300" />
-                  Analisis Siklus
+                  <span>Analisis Siklus</span>
+                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-cyan-500/20 text-cyan-300 transition-transform duration-300 group-hover:scale-110">
+                    <Timer className="h-3 w-3" />
+                  </span>
                 </button>
               )}
               {onAbortActive && (
@@ -327,7 +336,7 @@ export function DosingQueueSection({
                   type="button"
                   onClick={onAbortActive}
                   disabled={isActionLoading}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/20 px-2.5 py-1 text-xs font-semibold text-rose-300 transition hover:bg-rose-500/30 active:scale-95 disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/40 bg-rose-500/15 px-3 py-1.5 text-xs font-semibold text-rose-300 transition hover:bg-rose-500/25 active:scale-[0.98] disabled:opacity-50"
                 >
                   <StopCircle className="h-3.5 w-3.5" />
                   Hentikan Batch
@@ -536,6 +545,8 @@ export function DosingQueueSection({
             )}
           </div>
         )}
+        {/* Close Inner Core and Outer Shell */}
+        </div>
       </div>
     </div>
   );

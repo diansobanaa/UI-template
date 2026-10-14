@@ -1803,3 +1803,39 @@ Operator membutuhkan visibilitas yang sama persis antara halaman pengujian (Test
    - **Kartu DOSING AKTIF (`DosingQueueSection.tsx`):** Tersedia tombol `[Analisis Siklus]` di samping tombol Hentikan Batch saat proses peracikan aktif.
    - **Kartu Tangki Tiap Greenhouse (`GreenhouseMixingTanks.tsx` & `GreenhouseFertigationDetail.tsx`):** Tersedia tombol `[Analisis Siklus]` pada setiap tangki batch untuk meninjau estimasi parameter peracikan greenhouse tersebut.
 
+---
+
+## 43. Arsitektur Antarmuka Fertigasi Greenhouse Terpadu (Single Schedule & Single Queue)
+
+### 43.1 Eliminasi Redundansi Tampilan Greenhouse
+Pada rilis sebelumnya di tab Fertigasi Greenhouse (`/greenhouse/[ghId]`), terdapat duplikasi komponen antarmuka yang membingungkan operator:
+1. `FertigationDailySection` (menampilkan `DailyFertigationList` dan `MixingQueuePanel` non-standar).
+2. Duplikasi kartu antrean mini di dalam `GreenhouseFertigationDetail`.
+3. Duplikasi komponen jadwal sekunder (`<ScheduleContent embedded ... />`) di bagian bawah file page greenhouse.
+4. Komponen `DosingQueueSection` (Antrean Dosing Central FIFO) dan `FertigationTransferTable` (Tabel Jadwal Fertigasi).
+
+### 43.2 Model Tampilan Tunggal & Rapi (Single-View Hierarchy)
+Struktur tab Fertigasi Greenhouse disederhanakan dan diatur secara linear tanpa redundansi:
+- **Card 1: Detail Status Operasional & Monitoring Tangki Greenhouse (`GreenhouseFertigationDetail`):**
+  - Status operasional real-time, tombol aksi cepat (Siram Sekarang, Tambah Jadwal, Analisis Siklus).
+  - 3 kartu KPI mikro: Jadwal Fertigasi Terdekat, Fertigasi Hari Ini (Siklus Selesai), dan Status Fisik Tangki Mixing (`KOSONG`, `FILLING`, `READY TO FERTIGATE`) dengan indikator volume dan progress bar liquid bersinar.
+- **Card 2: Tepat 1 Antrean Dosing Sentral (`DosingQueueSection`):**
+  - Status unit sentral (Standby vs Sedang Meracik).
+  - Kartu DOSING AKTIF dengan tahapan 5-langkah hardware (Isi Air Baku, Dosing Nutrisi, Homogenisasi, dsb.) dan tombol `[Analisis Siklus]`.
+  - Daftar antrean peracikan berurutan (FIFO Execution Order).
+- **Card 3: Tepat 1 Tabel Master Jadwal Fertigasi (`FertigationTransferTable`):**
+  - Tabel jadwal khusus untuk greenhouse tersebut (atau filter complex), menampilkan waktu, target air, formula resep, status aktif/nonaktif, dan toggle switch cepat.
+
+### 43.3 Penerapan High-End Visual Design (Agency Standard)
+Seluruh kartu utama fertigasi diperbarui mengikuti prinsip `/high-end-visual-design`:
+1. **Double-Bezel Architecture (Doppelrand):**
+   - Outer shell `rounded-[2rem] border border-slate-800/80 bg-gradient-to-b from-[#0e1d2e] via-[#091522] to-[#060e18] p-1.5 shadow-[0_20px_60px_rgba(0,0,0,0.45)] ring-1 ring-white/5`.
+   - Inner core `rounded-[calc(2rem-0.375rem)] bg-[#0a1827]/90 p-5 sm:p-6 backdrop-blur-xl border border-white/5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.08)]`.
+2. **Button-in-Button Architecture:**
+   - Tombol aksi utama (Tambah Jadwal, Analisis Siklus, Siram Sekarang) menggunakan kontainer pill rounded-full dengan wrapper ikon sirkular terpisah beranimasi micro-hover (`group-hover:scale-110`).
+3. **Typography & Eyebrow Badges:**
+   - Label kategori mikro dengan tracking lebar (`tracking-[0.18em] uppercase text-[10px] font-semibold`) dan pill glowing.
+4. **Clean Borders:**
+   - Mengeliminasi border abu-abu 1px generik dan nesting border berlapis yang tidak perlu.
+
+

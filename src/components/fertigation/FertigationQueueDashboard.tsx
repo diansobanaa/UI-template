@@ -1440,15 +1440,13 @@ function FertigationQueueDashboardComponent({
           />
 
           {/* Tabel Jadwal Fertigasi & Tombol Tambah Jadwal untuk Greenhouse ini */}
-          <div className="overflow-hidden rounded-2xl border border-slate-800 bg-[#0e1a2a] p-5 shadow-sm">
-            <FertigationTransferTable
-              schedules={ghSchedules}
-              greenhouses={[gh]}
-              onOpenCreate={handleCreate}
-              onToggleSchedule={handleToggleSchedule}
-              isActionLoading={actionInProgress !== null}
-            />
-          </div>
+          <FertigationTransferTable
+            schedules={ghSchedules}
+            greenhouses={[gh]}
+            onOpenCreate={handleCreate}
+            onToggleSchedule={handleToggleSchedule}
+            isActionLoading={actionInProgress !== null}
+          />
 
           {/* Reusable Timing & Cycle Analysis Modal */}
           <MixingCycleAnalysisModal

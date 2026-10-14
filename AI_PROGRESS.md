@@ -1,3 +1,41 @@
+## SP-UNIFIED-GREENHOUSE-FERTIGATION-UI-030
+- **Date**: 2026-10-14
+- **Status**: `COMPLETE & BUILD-VERIFIED`
+- **Objective**: Eliminate redundancy on the Greenhouse detail page (`/greenhouse/[ghId]`) so that the Fertigasi tab strictly contains 1 Fertigation Schedule table and 1 Central Dosing Queue, elevated with agency-grade `/high-end-visual-design` (Double-Bezel architecture, button-in-button CTA pills with circular icon wrappers, micro-eyebrow tracking tags, deep OLED dark glass gradients).
+- **Completed Work**:
+  - `src/app/greenhouse/[ghId]/page.tsx`:
+    - Eliminated legacy/redundant `<FertigationDailySection />` (which previously rendered duplicate `DailyFertigationList` and `MixingQueuePanel`).
+    - Eliminated redundant duplicate schedule block `<ScheduleContent embedded ... />` from the bottom of the page.
+    - Removed unused `fertigationStage` variable and imports.
+    - Consolidated tab `fertigasi` to strictly render `<FertigationAlerts />` and `<FertigationQueueDashboard />`.
+  - `src/components/fertigation/GreenhouseFertigationDetail.tsx`:
+    - Redesigned with Double-Bezel architecture (`rounded-[2rem]` outer shell + `rounded-[calc(2rem-0.375rem)]` inner core with concentric highlights).
+    - Removed redundant Section 3 & 4 cards (which previously rendered duplicate mini-cards for `activeJob.steps` and `queuedJobs`).
+    - Elevated quick actions ("Tambah Jadwal", "Analisis Siklus", "Siram ke Tanaman Sekarang") to Button-in-Button architecture with rounded icon wrappers and micro-hover scaling.
+    - Elevated 3 KPI cards with inner shadows (`shadow-[inset_0_1px_1px_rgba(255,255,255,0.05)]`) and glowing liquid level meter.
+  - `src/components/fertigation/DosingQueueSection.tsx`:
+    - Elevated to Double-Bezel architecture with eyebrow tag (`Unit Dosing Sentral`), concentric active job card with ambient glow (`shadow-[0_12px_35px_rgba(6,182,212,0.12)]`), and Button-in-Button for `[Analisis Siklus]` and `[Hentikan Batch]`.
+    - Consolidated Standby state and FIFO execution list.
+  - `src/components/fertigation/FertigationTransferTable.tsx`:
+    - Elevated to Double-Bezel architecture with eyebrow badge (`Master Jadwal Fertigasi`), single-greenhouse personalized header (`Jadwal Fertigasi GH-01`), and button-in-button for `[Tambah Jadwal]`.
+  - `src/components/fertigation/FertigationQueueDashboard.tsx`:
+    - Removed nested redundant outer wrapper div with border around `FertigationTransferTable` in scoped greenhouse view.
+- **Verification Evidence**:
+  - Web UI build (`npm run build`): PASS (built in 10.39s, 0 errors).
+- **Canonical Documentation Updated**:
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md` (Section 43 added: Arsitektur Antarmuka Fertigasi Greenhouse Terpadu).
+- **Changed Files**:
+  - `src/app/greenhouse/[ghId]/page.tsx`
+  - `src/components/fertigation/GreenhouseFertigationDetail.tsx`
+  - `src/components/fertigation/DosingQueueSection.tsx`
+  - `src/components/fertigation/FertigationTransferTable.tsx`
+  - `src/components/fertigation/FertigationQueueDashboard.tsx`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Production ready.
+
 ## SP-MIXING-CYCLE-PROGRESS-TRACKING-029
 - **Date**: 2026-10-14
 - **Status**: `COMPLETE & BUILD-VERIFIED`

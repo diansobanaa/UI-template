@@ -41,13 +41,10 @@ import { Badge, Button, FieldError, Input, Label, Progress, StatusBadge, Textare
 import { AreaChart, DualLineChart, Donut } from "@/components/ui/charts";
 import { GreenhouseArt } from "@/components/ui/GreenhouseArt";
 import { ConfirmDialog, Modal } from "@/components/ui/overlay";
-import { ScheduleContent } from "@/app/schedule/page";
 import { FertigationQueueDashboard } from "@/components/fertigation/FertigationQueueDashboard";
 import { GreenhouseTabs, type GreenhouseTabId } from "@/components/greenhouse/GreenhouseTabs";
-import { FertigationPipeline, type PipelineStage } from "@/components/greenhouse/FertigationPipeline";
 import { FertigationAlerts, type FertigationAlert } from "@/components/greenhouse/FertigationAlerts";
 import { FertigationFab } from "@/components/greenhouse/FertigationFab";
-import { FertigationDailySection } from "@/components/greenhouse/FertigationDailySection";
 import { useToast } from "@/components/ui/toast";
 import { SensorRetryBadge } from "@/components/ui/SensorRetryBadge";
 import { complexService, cropCycleService, fertigationService, greenhouseService, telemetryService, sensorService } from "@/lib/services";
@@ -1393,11 +1390,6 @@ function GreenhouseContent() {
   }
 
   const nextSchedule = gh.fertigationSchedules.find((s) => s.status === "scheduled");
-  const fertigationStage: PipelineStage = gh.currentRun
-    ? (gh.currentRun.progressPct >= 100 ? "ready" : "mixing")
-    : nextSchedule
-      ? "scheduled"
-      : "idle";
 
   const fertigationAlerts: FertigationAlert[] = [];
   if (!gh.online) {
@@ -1750,31 +1742,16 @@ function GreenhouseContent() {
       </div>
       )}
 
-      {/* ---------------- Dosing Queue & Batch Execution Monitoring (Section 10.3 & 20) ---------------- */}
+      {/* ---------------- Unified Fertigation Monitoring & Schedules ---------------- */}
       {activeTab === "fertigasi" && (
-      <FertigationAlerts alerts={fertigationAlerts} />
-      )}
-
-      {activeTab === "fertigasi" && (
-      <div className="mb-4">
-        <FertigationPipeline
-          stage={fertigationStage}
-          recipeName={gh.currentRun?.recipeName ?? nextSchedule?.name}
-          progressPct={gh.currentRun?.progressPct}
-        />
-      </div>
-      )}
-
-      {activeTab === "fertigasi" && <FertigationDailySection />}
-
-      {activeTab === "fertigasi" && (
-      <div className="w-full mt-5">
-        <FertigationQueueDashboard
-          complexId={gh.complexId}
-          selectedGhId={gh.id}
-          onOpenCreate={() => router(`/schedule?complex=${gh.complexId}&gh=${gh.id}`)}
-        />
-      </div>
+        <div className="w-full space-y-6">
+          <FertigationAlerts alerts={fertigationAlerts} />
+          <FertigationQueueDashboard
+            complexId={gh.complexId}
+            selectedGhId={gh.id}
+            onOpenCreate={() => router(`/schedule?complex=${gh.complexId}&gh=${gh.id}`)}
+          />
+        </div>
       )}
 
       {/* ---------------- Charts + plant data ---------------- */}
@@ -2659,10 +2636,6 @@ function GreenhouseContent() {
       </div>
       )}
 
-      {/* ---------------- Complete greenhouse schedule ---------------- */}
-      {activeTab === "fertigasi" && (
-      <ScheduleContent embedded selectedComplexId={complex.id} selectedGreenhouseId={gh.id} />
-      )}
 
       {/* ---------------- Plant overview + fruit development ---------------- */}
       {activeTab === "tanaman" && (

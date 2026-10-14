@@ -1,4 +1,32 @@
-# AI HANDOVER - SP-MIXING-CYCLE-PROGRESS-TRACKING-029 (latest)
+# AI HANDOVER - SP-UNIFIED-GREENHOUSE-FERTIGATION-UI-030 (latest)
+
+## Status
+COMPLETE & BUILD-VERIFIED.
+1. Successfully eliminated all layout redundancies on the Greenhouse detail page (`/greenhouse/[ghId]`).
+2. Tab Fertigasi now strictly renders:
+   - **Greenhouse Overview & Physical Tank Card** (`GreenhouseFertigationDetail`): Status banner, Button-in-Button quick actions ("Tambah Jadwal", "Analisis Siklus", "Siram ke Tanaman Sekarang"), and 3 elevated KPI cards including physical mixing tank state (`KOSONG`, `FILLING`, `READY TO FERTIGATE`) with glowing liquid meter.
+   - **Central Dosing Queue (FIFO)** (`DosingQueueSection`): Exactly 1 authoritative Central Dosing Queue with active batch hardware breakdown and standby state.
+   - **Master Fertigation Schedule Table** (`FertigationTransferTable`): Exactly 1 clean, personalized fertigation schedule table.
+3. Applied `/high-end-visual-design`:
+   - Double-Bezel architecture (`rounded-[2rem]` outer shell, `rounded-[calc(2rem-0.375rem)]` inner core with concentric border highlights).
+   - Button-in-Button architecture with rounded icon wrappers and micro-hover scaling.
+   - Micro-eyebrow tracking tags (`tracking-[0.18em] uppercase text-[10px] font-semibold`).
+   - Deep OLED black & navy ethereal glass gradients.
+   - Removed all redundant duplicate tables (`<ScheduleContent />`, `<FertigationDailySection />`, and duplicate mini-cards).
+
+## Changes
+- `src/app/greenhouse/[ghId]/page.tsx`: Removed duplicate `FertigationDailySection`, duplicate `<ScheduleContent />`, and unused imports.
+- `src/components/fertigation/GreenhouseFertigationDetail.tsx`: Re-architected with Double-Bezel and removed redundant batch queue cards.
+- `src/components/fertigation/DosingQueueSection.tsx`: Elevated to Double-Bezel and Button-in-Button CTA pills.
+- `src/components/fertigation/FertigationTransferTable.tsx`: Elevated to Double-Bezel with single-GH personalized header.
+- `src/components/fertigation/FertigationQueueDashboard.tsx`: Removed redundant wrapping border box.
+- `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`: Added Section 43 documenting Unified Fertigation UI Architecture.
+- `AI_PROGRESS.md`: Recorded safe point `SP-UNIFIED-GREENHOUSE-FERTIGATION-UI-030`.
+- `AI_HANDOVER.md`: Updated handover.
+
+---
+
+# AI HANDOVER - SP-MIXING-CYCLE-PROGRESS-TRACKING-029
 
 ## Status
 COMPLETE & BUILD-VERIFIED.
