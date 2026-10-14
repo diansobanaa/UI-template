@@ -1852,4 +1852,21 @@ Untuk menjawab kebutuhan operasional lapangan mengenai *"racikan di tangki mixin
 4. **Pembersihan Tuntas Sisa Blok Warisan:**
    - Seluruh baris warisan lama (lines 2470–2638 pada `page.tsx`) yang sebelumnya merender duplikat SectionCard *Mixing Tank*, *Next Schedule*, *Today's Fertigation Schedule*, dan *History* telah dibersihkan secara permanen sehingga halaman greenhouse sepenuhnya konsisten dan tanpa redundansi.
 
+### 43.5 Integrasi Jadwal Otomasi Non-Fertigasi (Kipas, Lampu, Pompa Transfer & Hardware)
+1. **Dilema Redundansi vs Kelengkapan Jadwal:**
+   - Halaman greenhouse sebelumnya memiliki komponen `<ScheduleContent embedded ... />`. Namun secara default komponen tersebut memuat tab `fertigation`, sehingga merender antrean dosing sentral dan tabel fertigasi kedua.
+   - Penghapusan total komponen tersebut sebelumnya menyebabkan jadwal non-fertigasi (Kipas, Lampu, Pompa Air Baku, Hardware) ikut tersembunyi dari halaman greenhouse.
+2. **Solusi Elegan `hideFertigationTab`:**
+   - Properti `hideFertigationTab={true}` dan `defaultTab="fan"` ditambahkan ke `ScheduleContent` (`src/app/schedule/page.tsx`).
+   - Ketika disematkan di halaman greenhouse:
+     - Tab `fertigation` disembunyikan sehingga **DILARANG MERENDER ULANG** antrean dosing atau jadwal fertigasi ganda.
+     - Pengguna tetap memiliki akses 100% lengkap dan interaktif terhadap:
+       - **Kipas Sirkulasi (Fan Schedules)**
+       - **Pencahayaan (Lighting Schedules)**
+       - **Pompa Air Baku / Sumur & Water Transfer**
+       - **Hardware & ESP32 Capability**
+       - **Semua Jadwal (All Schedules Summary)**
+     - Bagian ini ditempatkan rapi di bawah unit fertigasi sentral dengan penanda section *"Jadwal Otomasi Terjadwal Lainnya"*.
+
+
 

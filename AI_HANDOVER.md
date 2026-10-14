@@ -1,4 +1,24 @@
-# AI HANDOVER - SP-MIXING-TANK-TARGET-SCHEDULE-TIME-031 (latest)
+# AI HANDOVER - SP-NON-FERTIGATION-SCHEDULES-INTEGRATION-032 (latest)
+
+## Status
+COMPLETE & BUILD-VERIFIED.
+1. Successfully re-integrated non-fertigation schedules (Kipas Sirkulasi, Pencahayaan, Pompa Air Baku / Sumur, Hardware & ESP32, dan Semua Jadwal) on the Greenhouse detail page (`/greenhouse/[ghId]`).
+2. Added `hideFertigationTab?: boolean` and `defaultTab?: string` to `ScheduleContent`. When embedded on the greenhouse page:
+   - `fertigation` tab is hidden, guaranteeing zero duplicate fertigation queue and zero duplicate fertigation table.
+   - Tabs provided: **Kipas Sirkulasi (Fan)**, **Pencahayaan (Lighting)**, **Pompa Air Baku (Sumur)**, **Hardware & ESP32**, and **Semua Jadwal**.
+   - Directly allows creating and toggling fan, lighting, and pump schedules for that greenhouse.
+3. Fully satisfies the user requirement: exactly 1 fertigation schedule & 1 dosing queue at the top, while all other automation schedules remain accessible and operational below.
+
+## Changes
+- `src/app/schedule/page.tsx`: Added `hideFertigationTab` and `defaultTab` props, filtered category tabs.
+- `src/app/greenhouse/[ghId]/page.tsx`: Re-embedded `ScheduleContent` with `hideFertigationTab={true}` and `defaultTab="fan"`.
+- `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`: Added Section 43.5.
+- `AI_PROGRESS.md`: Recorded safe point `SP-NON-FERTIGATION-SCHEDULES-INTEGRATION-032`.
+- `AI_HANDOVER.md`: Updated handover.
+
+---
+
+# AI HANDOVER - SP-MIXING-TANK-TARGET-SCHEDULE-TIME-031
 
 ## Status
 COMPLETE & BUILD-VERIFIED.

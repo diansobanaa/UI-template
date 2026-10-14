@@ -1,3 +1,31 @@
+## SP-NON-FERTIGATION-SCHEDULES-INTEGRATION-032
+- **Date**: 2026-10-14
+- **Status**: `COMPLETE & BUILD-VERIFIED`
+- **Objective**: Re-integrate non-fertigation schedules (Kipas Sirkulasi, Pencahayaan, Pompa Air Baku / Sumur, Hardware & ESP32, dan Semua Jadwal) on the Greenhouse detail page (`/greenhouse/[ghId]`) while strictly preserving zero redundancy for the fertigation queue and schedule.
+- **Completed Work**:
+  - `src/app/schedule/page.tsx`:
+    - Added `hideFertigationTab?: boolean` and `defaultTab?: string` props to `ScheduleContent`.
+    - When `hideFertigationTab={true}`:
+      - The `fertigation` tab is filtered out, ensuring no duplicate `FertigationQueueDashboard` or duplicate dosing queue is rendered.
+      - Category tabs display: **Kipas Sirkulasi (Fan)**, **Pencahayaan (Lighting)**, **Pompa Air Baku (Sumur)**, **Hardware & ESP32**, and **Semua Jadwal**.
+      - Defaults active tab to `fan` (or specified `defaultTab`).
+      - Suppressed duplicate blocked fertigation schedule alert when fertigation tab is hidden.
+  - `src/app/greenhouse/[ghId]/page.tsx`:
+    - Embedded `<ScheduleContent embedded selectedComplexId={complex.id} selectedGreenhouseId={gh.id} hideFertigationTab={true} defaultTab="fan" />` directly beneath the unified Fertigation dashboard.
+    - Added clean eyebrow header tag *"Jadwal Otomasi Terjadwal Lainnya"* (Jadwal Kipas, Lampu & Pompa).
+- **Verification Evidence**:
+  - Web UI build (`npm run build`): PASS (built in 11.73s, 0 errors).
+- **Canonical Documentation Updated**:
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md` (Section 43.5 added: Integrasi Jadwal Otomasi Non-Fertigasi).
+- **Changed Files**:
+  - `src/app/schedule/page.tsx`
+  - `src/app/greenhouse/[ghId]/page.tsx`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Production ready.
+
 ## SP-MIXING-TANK-TARGET-SCHEDULE-TIME-031
 - **Date**: 2026-10-14
 - **Status**: `COMPLETE & BUILD-VERIFIED`

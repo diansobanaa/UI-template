@@ -45,6 +45,7 @@ import { FertigationQueueDashboard } from "@/components/fertigation/FertigationQ
 import { GreenhouseTabs, type GreenhouseTabId } from "@/components/greenhouse/GreenhouseTabs";
 import { FertigationAlerts, type FertigationAlert } from "@/components/greenhouse/FertigationAlerts";
 import { FertigationFab } from "@/components/greenhouse/FertigationFab";
+import { ScheduleContent } from "@/app/schedule/page";
 import { useToast } from "@/components/ui/toast";
 import { SensorRetryBadge } from "@/components/ui/SensorRetryBadge";
 import { complexService, cropCycleService, fertigationService, greenhouseService, telemetryService, sensorService } from "@/lib/services";
@@ -1744,13 +1745,35 @@ function GreenhouseContent() {
 
       {/* ---------------- Unified Fertigation Monitoring & Schedules ---------------- */}
       {activeTab === "fertigasi" && (
-        <div className="w-full space-y-6">
+        <div className="w-full space-y-8">
           <FertigationAlerts alerts={fertigationAlerts} />
           <FertigationQueueDashboard
             complexId={gh.complexId}
             selectedGhId={gh.id}
             onOpenCreate={() => router(`/schedule?complex=${gh.complexId}&gh=${gh.id}`)}
           />
+
+          {/* ---------------- Other Schedules (Kipas, Lampu, Pompa Transfer, Hardware, Semua) ---------------- */}
+          <div className="space-y-3 pt-6 border-t border-slate-800/80">
+            <div className="flex items-center justify-between">
+              <div>
+                <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[10px] font-semibold tracking-[0.18em] uppercase text-cyan-400 bg-cyan-500/10 border border-cyan-500/20">
+                  Jadwal Otomasi Terjadwal Lainnya
+                </span>
+                <h3 className="mt-1 text-base font-bold text-white">
+                  Jadwal Kipas, Lampu &amp; Pompa — {gh.code}
+                </h3>
+              </div>
+            </div>
+
+            <ScheduleContent
+              embedded
+              selectedComplexId={complex.id}
+              selectedGreenhouseId={gh.id}
+              hideFertigationTab={true}
+              defaultTab="fan"
+            />
+          </div>
         </div>
       )}
 

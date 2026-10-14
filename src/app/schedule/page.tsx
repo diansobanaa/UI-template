@@ -56,10 +56,14 @@ export function ScheduleContent({
   embedded = false,
   selectedComplexId,
   selectedGreenhouseId,
+  hideFertigationTab = false,
+  defaultTab,
 }: {
   embedded?: boolean;
   selectedComplexId?: string;
   selectedGreenhouseId?: string;
+  hideFertigationTab?: boolean;
+  defaultTab?: "fertigation" | "pump" | "fan" | "lighting" | "hardware" | "all";
 }) {
   useDbVersion(); // re-render on authoritative operational-state changes
   const [params] = useSearchParams();
@@ -112,7 +116,9 @@ export function ScheduleContent({
     return () => clearInterval(interval);
   }, []);
 
-  const [activeTab, setActiveTab] = useState<"fertigation" | "pump" | "fan" | "lighting" | "hardware" | "all">("fertigation");
+  const [activeTab, setActiveTab] = useState<"fertigation" | "pump" | "fan" | "lighting" | "hardware" | "all">(
+    defaultTab || (hideFertigationTab ? "fan" : "fertigation")
+  );
   const [fertOpen, setFertOpen] = useState(false);
   const [pumpOpen, setPumpOpen] = useState(false);
   const [fanOpen, setFanOpen] = useState(false);
@@ -387,7 +393,7 @@ export function ScheduleContent({
         </div>
       )}
 
-      {blockedSchedules.length > 0 && (
+      {!hideFertigationTab && blockedSchedules.length > 0 && (
         <div className="mb-5 flex items-start gap-3 rounded-xl border border-amber-500/30 bg-amber-950/40 p-4 text-amber-200 shadow-lg">
           <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-400" />
           <div className="min-w-0">
@@ -410,12 +416,14 @@ export function ScheduleContent({
       <div className="mb-5 flex flex-wrap items-center gap-2 border-b border-slate-800/80 pb-3">
         {[
           { id: "fertigation" as const, label: "Fertigasi & Dosing", icon: Droplets, count: fertSchedules.filter((s) => s.enabled).length },
-          { id: "pump" as const, label: "Pompa Air Baku (Sumur)", icon: Waves, count: wellPumps.filter((s) => s.enabled).length },
           { id: "fan" as const, label: "Kipas Sirkulasi (Fan)", icon: Fan, count: fanSchedules.filter((s) => s.enabled).length },
           { id: "lighting" as const, label: "Pencahayaan (Lighting)", icon: Lightbulb, count: lightingSchedules.filter((s) => s.enabled).length },
+          { id: "pump" as const, label: "Pompa Air Baku (Sumur)", icon: Waves, count: wellPumps.filter((s) => s.enabled).length },
           { id: "hardware" as const, label: "Hardware & ESP32", icon: MonitorCog },
           { id: "all" as const, label: "Semua Jadwal", icon: ListOrdered },
-        ].map((tab) => {
+        ]
+          .filter((tab) => !hideFertigationTab || tab.id !== "fertigation")
+          .map((tab) => {
           const isActive = activeTab === tab.id;
           const Icon = tab.icon;
           return (
