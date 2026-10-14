@@ -1511,6 +1511,10 @@ paths:
                                 batchId: { type: string }
                                 errorCode: { type: string }
                                 affectedComponent: { type: string }
+                                mixingTankState:
+                                  type: string
+                                  enum: [EMPTY, FILLING, READY_TO_FERTIGATE]
+                                  description: Authoritative physical state of target GH mixing tank
                           activeDeliveries:
                             type: array
                             items:
@@ -1521,6 +1525,10 @@ paths:
                                 batchId: { type: string }
                                 status: { type: string }
                                 deliveryPumpId: { type: string }
+                                mixingTankState:
+                                  type: string
+                                  enum: [EMPTY, FILLING, READY_TO_FERTIGATE]
+                                  description: Authoritative physical state of target GH mixing tank
 
   /api/v1/fertigation/queue:
     get:

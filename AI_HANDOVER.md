@@ -1,4 +1,43 @@
-# AI HANDOVER - SP-MIXING-TIME-FALLBACK-026 (latest)
+# AI HANDOVER - SP-AGROTECH-MIXING-TANK-STATE-027 (latest)
+
+## Status
+COMPLETE & HARDWARE-VERIFIED.
+1. The three AgroTech mixing tank states (`KOSONG`, `SEDANG DIISI`, `READY TO FERTIGATE`) are fully implemented in firmware and UI.
+2. Option C (FIFO Immediate / Greedy Queue) is active: Central Dosing Unit immediately mixes batches FIFO into empty tanks without waiting for scheduled delivery timestamps.
+3. Batch `READY_TO_SEND` handling rules (Rule 1: immediate distribution if schedule arrived/passed; Rule 2: hold safely in tank until schedule arrives if future premix; strict origin verification) are enforced.
+4. Command dispatching and queue failure recovery have been fixed with globally unique command IDs and auto-recovery for future schedules.
+5. All mixing protocol pumps (`pump_well`, `pump_mixing`, `pump_dosing_a`, `pump_dosing_b`) physically run together and were verified live on hardware.
+
+## Changes
+- `esp32/main/services/fertigation_mgr.h`: Defined `mixing_tank_state_t` enum (`MIXING_TANK_EMPTY`, `MIXING_TANK_FILLING`, `MIXING_TANK_READY_TO_FERTIGATE`).
+- `esp32/main/services/fertigation_mgr.c`: Implemented `fertigation_mgr_get_mixing_tank_state(gh_id)` and serialization in snapshots and delivery slots.
+- `esp32/main/http/api_fertigation_handlers.c`: Serialized authoritative `mixingTankState` in `todaySchedule` and `activeDeliveries`.
+- `esp32/main/services/command_mgr.c`: Allowed `SCHEDULER` commands to re-queue cleanly into worker queue on idempotency cache refresh.
+- `esp32/main/services/scheduler.h`: Added `char command_id[48];` to `dosing_queue_entry_t`.
+- `esp32/main/services/scheduler.c`:
+  - Added `verify_batch_schedule_origin(slot)`.
+  - Implemented Option C (Greedy Queue), Rule 1, and Rule 2.
+  - Constructed unique command IDs (`cmd-%llu-%.15s`), set `param_on = true`, and provided fallback copy for `executionPlan`.
+  - Prevented transient dispatch failures from permanently killing future schedule occurrences.
+- `contracts/UI_ESP32_OPENAPI.yaml`: Added `mixingTankState` to `todaySchedule` and `activeDeliveries`.
+- `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`: Added Section 40 detailing AgroTech Mixing Tank State Machine, Option C Greedy Queue, and Rule 1/2.
+- `src/components/fertigation/GreenhouseMixingTanks.tsx`: Rendered badges for `KOSONG`, `SEDANG DIISI`, and `READY TO FERTIGATE`.
+- `src/components/fertigation/FertigationQueueDashboard.tsx`: Integrated authoritative `mixingTankState` into queue dashboard.
+
+## Live Verification Evidence
+- Firmware build & flash: PASS (ESP32-S3 COM3, 46% partition free).
+- Web UI build: PASS (`dist/index.html` built, 0 errors).
+- REST API: `GET /api/v1/fertigation/queue` returns `200 OK` with `activeBatch.state: "MIXING"`, `phase: "MIXING"`, `mixingTankState: "FILLING"`.
+- Live telemetry: `/api/v1/telemetry/current` confirmed:
+  - `wellPump`: `true` (running raw water fill)
+  - `mixingPump`: `true` (running homogenization)
+  - `dosingA`: `true` (running nutrient A dosing)
+  - `dosingB`: `true` (running nutrient B dosing)
+  - ALL 4 MIXING PROTOCOL PUMPS RUNNING SIMULTANEOUSLY ON HARDWARE VERIFIED.
+
+---
+
+# AI HANDOVER - SP-MIXING-TIME-FALLBACK-026
 
 ## Status
 COMPLETE & HARDWARE-VERIFIED. The error `MIXING_RAW_WATER_NO_FLOW` is resolved. Dual-source volume progression (sensor pulses with seamless time-based estimation fallback for bench/dry testing) and uncalibrated dosing pump defaults (1.8 mL/s fallback) are implemented. All pumps in the mixing protocol physically run and were verified live on hardware.

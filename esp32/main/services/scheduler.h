@@ -133,6 +133,7 @@ typedef enum {
 
 typedef struct {
     char queue_id[48];
+    char command_id[48];
     char occurrence_id[64];
     char schedule_id[40];
     char gh_id[40];

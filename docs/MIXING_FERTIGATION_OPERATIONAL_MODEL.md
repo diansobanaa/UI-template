@@ -1727,5 +1727,41 @@ LOWER FLOAT DRY / TERMINAL FAULT: ALL ACTUATORS STOP SAFELY (Both pumps stopped 
 4. **Scheduler Task Headroom:**
    - Stack size increased to 10240 B (`scheduler_task`) to guarantee ample headroom for cJSON serialization/deserialization and deep dispatch routines.
 
+---
+
+## 40. AgroTech Mixing Tank State Machine & Greedy Queue Dispatch (SP-AGROTECH-MIXING-TANK-STATE-022)
+
+### 40.1 Tiga State Resmi Tong Mixing AgroTech
+Setiap Greenhouse mixing tank memiliki state machine fisik yang terisolasi dan deterministik:
+1. **1. KOSONG (EMPTY)**
+   - Tong belum berisi racikan yang siap digunakan. Belum ada batch valid yang menempati tong.
+   - Enum firmware: `MIXING_TANK_EMPTY`. Representasi UI: Badge abu-abu `KOSONG`.
+   - Entry conditions: Inisialisasi awal, atau setelah penyaluran selesai dan sensor pelampung bawah (`float_lower`) mendeteksi kering (`FLOAT_LEVEL_DRY`).
+2. **2. SEDANG DIISI (FILLING)**
+   - Proses pengisian air baku dan/atau pencampuran nutrisi sedang berlangsung (`protocol_mixing` aktif, `FERT_STATE_PRECHECK` atau `FERT_STATE_MIXING`).
+   - Tong belum boleh dianggap siap untuk fertigasi.
+   - Enum firmware: `MIXING_TANK_FILLING`. Representasi UI: Badge biru berkedip `SEDANG DIISI`.
+3. **3. READY TO FERTIGATE (READY_TO_FERTIGATE)**
+   - Racikan telah selesai diproses (`protocol_mixing` selesai sukses) dan valid untuk didistribusikan.
+   - Berkorespondensi dengan slot delivery `DELIVERY_SLOT_READY_TO_SEND`.
+   - Enum firmware: `MIXING_TANK_READY_TO_FERTIGATE`. Representasi UI: Badge hijau terang `READY TO FERTIGATE`.
+   - Waktu distribusi tetap ditentukan secara ketat oleh jadwal asal batch.
+
+### 40.2 Option C (FIFO Immediate / Greedy Queue)
+Central Dosing Unit segera memproses mixing batch berikutnya secara FIFO begitu tangki mixing target GH berstatus `KOSONG` dan Central Dosing Unit `IDLE`, tanpa menunggu waktu jadwal distribusi tiba. Hal ini memaksimalkan throughput dan kesiapan larutan sebelum jadwal fertigasi tiba.
+
+### 40.3 Aturan Penanganan Batch READY_TO_SEND / READY_TO_FERTIGATE
+1. **Rule 1 (Mixing berasal dari jadwal sebelumnya yang sudah terlewat):**
+   - Jika batch yang terdaftar di mixing tank merupakan hasil mixing untuk jadwal sebelumnya dan waktu jadwal tersebut sudah tiba atau terlewat (`now >= scheduled_timestamp`), segera lanjutkan distribusi ke GH target.
+   - Sistem **DILARANG KERAS** membuang atau mengosongkan batch hanya karena jadwal asalnya sudah lewat.
+2. **Rule 2 (Mixing berasal dari jadwal berikutnya yang sudah di-premix):**
+   - Jika batch merupakan hasil mixing untuk jadwal berikutnya dan proses premix sudah selesai lebih awal (`now < scheduled_timestamp`), pertahankan batch dalam status `READY_TO_FERTIGATE` sampai jadwal distribusinya tiba.
+   - Sistem **DILARANG** mendistribusikannya lebih awal hanya karena statusnya `READY_TO_FERTIGATE`.
+   - Agitasi kontinu pra-distribusi dimulai otomatis pada $T - 3\text{ menit}$ (180 detik) sebelum waktu distribusi.
+3. **Verifikasi Asal Batch (Mandate):**
+   - Setiap batch wajib memiliki referensi jadwal asal yang dapat diverifikasi (`verify_batch_schedule_origin`) berdasarkan `occurrence_id`, `batch_id`, suffix timestamp, atau `schedule_id`.
+   - Jika waktu jadwal, identitas batch, atau status mixing tidak dapat diverifikasi secara pasti, sistem **WAJIB** mempertahankan batch dengan aman di dalam tangki dan **DILARANG** melakukan pembuangan otomatis atau distribusi prematur.
+
+
 
 

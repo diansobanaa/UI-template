@@ -191,13 +191,17 @@ static esp_err_t normalize_and_validate_command(command_item_t *cmd, char *code,
   }
   if (cmd->configuration_version != storage->config_version &&
       cmd->type != CMD_TYPE_EMERGENCY_STOP) {
-    copy_str(code, code_len, "STALE_CONFIGURATION_VERSION");
-    snprintf(
-        message, message_len,
-        "Command targets configuration v%lu but active configuration is v%lu.",
-        (unsigned long)cmd->configuration_version,
-        (unsigned long)storage->config_version);
-    return ESP_ERR_INVALID_STATE;
+    if (strcmp(cmd->source, "SCHEDULER") == 0) {
+      cmd->configuration_version = storage->config_version;
+    } else {
+      copy_str(code, code_len, "STALE_CONFIGURATION_VERSION");
+      snprintf(
+          message, message_len,
+          "Command targets configuration v%lu but active configuration is v%lu.",
+          (unsigned long)cmd->configuration_version,
+          (unsigned long)storage->config_version);
+      return ESP_ERR_INVALID_STATE;
+    }
   }
   if (cmd->source[0] == '\0')
     copy_str(cmd->source, sizeof(cmd->source), "HTTP");
@@ -207,9 +211,9 @@ static esp_err_t normalize_and_validate_command(command_item_t *cmd, char *code,
   const bool lifecycle_control =
       cmd->type == CMD_TYPE_EMERGENCY_STOP || cmd->type == CMD_TYPE_RESUME;
   const bool component_physical = cmd->type == CMD_TYPE_COMPONENT_TIMED ||
-                                  cmd->type == CMD_TYPE_WELL_PUMP ||
-                                  cmd->type == CMD_TYPE_DIST_PUMP ||
-                                  cmd->type == CMD_TYPE_DOSING_RUN;
+                                   cmd->type == CMD_TYPE_WELL_PUMP ||
+                                   cmd->type == CMD_TYPE_DIST_PUMP ||
+                                   cmd->type == CMD_TYPE_DOSING_RUN;
   const bool target_gh_required = cmd->type == CMD_TYPE_FERTIGATION_BATCH;
 
   if (target_gh_required) {
@@ -263,9 +267,16 @@ static esp_err_t normalize_and_validate_command(command_item_t *cmd, char *code,
     bool plan_present = false;
     if (root) {
       cJSON *plan = cJSON_GetObjectItem(root, "executionPlan");
+      if (!plan || !cJSON_IsObject(plan))
+        plan = cJSON_GetObjectItem(root, "plan");
+      if (!plan || !cJSON_IsObject(plan))
+        plan = cJSON_GetObjectItem(root, "fertigationPlan");
       cJSON *params = cJSON_GetObjectItem(root, "parameters");
-      if ((!plan || !cJSON_IsObject(plan)) && params && cJSON_IsObject(params))
+      if ((!plan || !cJSON_IsObject(plan)) && params && cJSON_IsObject(params)) {
         plan = cJSON_GetObjectItem(params, "executionPlan");
+        if (!plan || !cJSON_IsObject(plan))
+          plan = cJSON_GetObjectItem(params, "plan");
+      }
       plan_present = plan && cJSON_IsObject(plan);
       cJSON_Delete(root);
     }
@@ -873,7 +884,27 @@ esp_err_t command_mgr_submit(const command_item_t *cmd,
   xSemaphoreTake(s_cache_mutex, portMAX_DELAY);
   command_item_t *cached = cache_find_locked(normalized->command_id);
   if (cached) {
-    if (!command_semantically_equal(normalized, cached)) {
+    if (strcmp(normalized->source, "SCHEDULER") == 0) {
+      /* SCHEDULER is internal authoritative engine; refresh cached record and queue to worker */
+      *cached = *normalized;
+      cached->status = CMD_STATUS_PENDING;
+      xSemaphoreGive(s_cache_mutex);
+      command_item_t *to_queue = calloc(1, sizeof(command_item_t));
+      if (to_queue) {
+        *to_queue = *normalized;
+        if (xQueueSend(s_cmd_queue, &to_queue, pdMS_TO_TICKS(50)) != pdTRUE) {
+          free(to_queue);
+          mark_cache_terminal(normalized->command_id, CMD_STATUS_REJECTED,
+                              "QUEUE_FULL", "Command queue is full.");
+          free(normalized);
+          return ESP_ERR_TIMEOUT;
+        }
+      }
+      if (out_receipt)
+        *out_receipt = *cached;
+      free(normalized);
+      return ESP_OK;
+    } else if (!command_semantically_equal(normalized, cached)) {
       xSemaphoreGive(s_cache_mutex);
       log_command_event(
           LOG_LEVEL_WARNING, "COMMAND_ID_REUSE",

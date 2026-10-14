@@ -2948,9 +2948,16 @@ esp_err_t fertigation_mgr_get_active_snapshot(cJSON **out) {
       cJSON_AddStringToObject(d, "status", dst);
       cJSON_AddStringToObject(d, "deliveryPumpId",
                               s_delivery_slots[s].delivery_pump_id);
+      mixing_tank_state_t slot_tank_st = (s_delivery_slots[s].state == DELIVERY_SLOT_READY_TO_SEND ||
+                                          s_delivery_slots[s].state == DELIVERY_SLOT_DISTRIBUTING)
+                                             ? MIXING_TANK_READY_TO_FERTIGATE
+                                             : MIXING_TANK_EMPTY;
+      cJSON_AddStringToObject(d, "mixingTankState", fertigation_mgr_mixing_tank_state_to_str(slot_tank_st));
       cJSON_AddItemToArray(deliveries, d);
     }
   }
+
+  cJSON_AddStringToObject(o, "mixingTankState", fertigation_mgr_mixing_tank_state_to_str(fertigation_mgr_get_mixing_tank_state(s_batch.gh_id)));
 
   *out = o;
   return ESP_OK;
@@ -3561,3 +3568,64 @@ esp_err_t fertigation_mgr_stop_agitation(const char *gh_id,
   xSemaphoreGive(s_mutex);
   return ESP_ERR_NOT_FOUND;
 }
+
+mixing_tank_state_t fertigation_mgr_get_mixing_tank_state(const char *gh_id) {
+  if (!s_mutex)
+    return MIXING_TANK_EMPTY;
+  if (xSemaphoreTake(s_mutex, pdMS_TO_TICKS(100)) != pdTRUE)
+    return MIXING_TANK_EMPTY;
+
+  /* 1. Check if active preparation (FILLING / MIXING) is running for this GH */
+  bool is_filling = false;
+  if (s_state == FERT_STATE_PRECHECK || s_state == FERT_STATE_MIXING) {
+    if (!gh_id || !gh_id[0] || strcasecmp(gh_id, s_batch.gh_id) == 0) {
+      is_filling = true;
+    }
+  }
+  if (!is_filling) {
+    for (size_t s = 0; s < FERT_MAX_PREPARATION_SLOTS; s++) {
+      if (s_prep_slots[s].occupied &&
+          (s_prep_slots[s].state == FERT_STATE_PRECHECK || s_prep_slots[s].state == FERT_STATE_MIXING)) {
+        if (!gh_id || !gh_id[0] || strcasecmp(gh_id, s_prep_slots[s].batch.gh_id) == 0) {
+          is_filling = true;
+          break;
+        }
+      }
+    }
+  }
+
+  if (is_filling) {
+    xSemaphoreGive(s_mutex);
+    return MIXING_TANK_FILLING;
+  }
+
+  /* 2. Check if valid mix is ready to fertigate in a delivery slot */
+  for (size_t s = 0; s < FERT_MAX_DELIVERY_SLOTS; s++) {
+    if (s_delivery_slots[s].occupied) {
+      if (!gh_id || !gh_id[0] || strcasecmp(gh_id, s_delivery_slots[s].gh_id) == 0) {
+        if (s_delivery_slots[s].state == DELIVERY_SLOT_READY_TO_SEND ||
+            s_delivery_slots[s].state == DELIVERY_SLOT_DISTRIBUTING) {
+          xSemaphoreGive(s_mutex);
+          return MIXING_TANK_READY_TO_FERTIGATE;
+        }
+      }
+    }
+  }
+
+  xSemaphoreGive(s_mutex);
+  return MIXING_TANK_EMPTY;
+}
+
+const char *fertigation_mgr_mixing_tank_state_to_str(mixing_tank_state_t st) {
+  switch (st) {
+  case MIXING_TANK_EMPTY:
+    return "EMPTY";
+  case MIXING_TANK_FILLING:
+    return "FILLING";
+  case MIXING_TANK_READY_TO_FERTIGATE:
+    return "READY_TO_FERTIGATE";
+  default:
+    return "EMPTY";
+  }
+}
+

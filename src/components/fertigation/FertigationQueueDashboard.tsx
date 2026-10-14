@@ -891,6 +891,26 @@ function FertigationQueueDashboardComponent({
         volumeDisplayValue = `0 / ${capacityL} L (0%) · Target: ${targetWaterL} L`;
       }
 
+      // Authoritative AgroTech Mixing Tank State Machine (Tong Mixing):
+      // 1. KOSONG (EMPTY): Tong belum berisi racikan yang siap digunakan. Belum ada batch valid yang menempati tong.
+      // 2. SEDANG DIISI (FILLING): Proses pengisian air dan/atau pencampuran sedang berlangsung. Tong belum boleh dianggap siap untuk fertigasi.
+      // 3. READY TO FERTIGATE (READY_TO_FERTIGATE): Racikan telah selesai diproses dan valid untuk didistribusikan. Waktu distribusi tetap ditentukan oleh jadwal asal batch.
+      let mixingTankState: "EMPTY" | "FILLING" | "READY_TO_FERTIGATE" = "EMPTY";
+      const matchedDelivery = ghDeliveries.find(
+        (d) => (d.ghId || d.gh_id || "").toLowerCase() === gh.id.toLowerCase()
+      );
+      if (matchedDelivery?.mixingTankState) {
+        mixingTankState = matchedDelivery.mixingTankState;
+      } else if (ghOccReady?.mixingTankState) {
+        mixingTankState = ghOccReady.mixingTankState;
+      } else if (hasDelivery || ghOccReady || ghDeliveryReady || (isTargetActive && (fwState === "MIX_READY" || fwState === "READY_TO_SEND"))) {
+        mixingTankState = "READY_TO_FERTIGATE";
+      } else if (isTargetActive && (fwState === "FILLING" || fwState === "PRECHECK" || fwState === "DOSING" || fwState === "FINAL_MIXING" || fwState === "MIXING")) {
+        mixingTankState = "FILLING";
+      } else {
+        mixingTankState = "EMPTY";
+      }
+
       return {
         ghId: gh.id,
         ghCode,
@@ -899,6 +919,7 @@ function FertigationQueueDashboardComponent({
         crop: gh.crop,
         tankName,
         status,
+        mixingTankState,
         statusTone,
         statusDescription: statusDesc,
         measuredVolumeL,

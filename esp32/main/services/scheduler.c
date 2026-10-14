@@ -2249,6 +2249,63 @@ static bool is_gh_in_queue(const char *gh_id) {
   return false;
 }
 
+static today_occurrence_t *verify_batch_schedule_origin(const delivery_slot_t *slot) {
+  if (!slot || !slot->occupied) return NULL;
+
+  /* 1. Direct match by occurrence_id */
+  if (slot->occurrence_id[0]) {
+    for (size_t i = 0; i < s_today_occurrence_count; i++) {
+      if (strcmp(s_today_occurrences[i].occurrence_id, slot->occurrence_id) == 0 &&
+          strcasecmp(s_today_occurrences[i].gh_id, slot->gh_id) == 0) {
+        return &s_today_occurrences[i];
+      }
+    }
+  }
+
+  /* 2. Direct match by batch_id */
+  if (slot->batch_id[0]) {
+    for (size_t i = 0; i < s_today_occurrence_count; i++) {
+      if (strcmp(s_today_occurrences[i].batch_id, slot->batch_id) == 0 &&
+          strcasecmp(s_today_occurrences[i].gh_id, slot->gh_id) == 0) {
+        return &s_today_occurrences[i];
+      }
+    }
+  }
+
+  /* 3. Match by timestamp suffix in batch_id (e.g. batch-gh-muii7dtg-1791961500) */
+  int64_t batch_ts = 0;
+  const char *dash = strrchr(slot->batch_id, '-');
+  if (dash) {
+    batch_ts = atoll(dash + 1);
+  }
+  if (batch_ts > 0) {
+    for (size_t i = 0; i < s_today_occurrence_count; i++) {
+      if (strcasecmp(s_today_occurrences[i].gh_id, slot->gh_id) == 0 &&
+          s_today_occurrences[i].scheduled_timestamp == batch_ts) {
+        return &s_today_occurrences[i];
+      }
+    }
+  }
+
+  /* 4. Match by schedule_id if unique for this GH today */
+  if (slot->schedule_id[0]) {
+    today_occurrence_t *candidate = NULL;
+    int matches = 0;
+    for (size_t i = 0; i < s_today_occurrence_count; i++) {
+      if (strcasecmp(s_today_occurrences[i].gh_id, slot->gh_id) == 0 &&
+          strcmp(s_today_occurrences[i].schedule_id, slot->schedule_id) == 0) {
+        candidate = &s_today_occurrences[i];
+        matches++;
+      }
+    }
+    if (matches == 1) {
+      return candidate;
+    }
+  }
+
+  return NULL;
+}
+
 static bool is_gh_occupied(const char *gh_id) {
   if (!gh_id || !gh_id[0]) return false;
 
@@ -2268,7 +2325,13 @@ static bool is_gh_occupied(const char *gh_id) {
     }
   }
 
-  /* 3. Physical fertigation manager runtime check */
+  /* 3. AgroTech Mixing Tank State (EMPTY, FILLING, READY_TO_FERTIGATE) */
+  mixing_tank_state_t tank_st = fertigation_mgr_get_mixing_tank_state(gh_id);
+  if (tank_st != MIXING_TANK_EMPTY) {
+    return true;
+  }
+
+  /* 4. Physical fertigation manager runtime check */
   if (fertigation_mgr_is_gh_busy(gh_id) || fertigation_mgr_is_batch_ready(gh_id, NULL)) {
     return true;
   }
@@ -2283,7 +2346,7 @@ static bool is_gh_occupied(const char *gh_id) {
     }
   }
 
-  /* 4. Active runtime schedule or recovery hold check */
+  /* 5. Active runtime schedule or recovery hold check */
   for (size_t i = 0; i < s_runtime_count; i++) {
     if (strcasecmp(s_runtime[i].gh_id, gh_id) == 0) {
       if (s_runtime[i].running || s_runtime[i].marker_state == MARKER_RECOVERY_HOLD) {
@@ -2668,108 +2731,78 @@ static void try_enqueue_pending_preparations(time_t now) {
     }
   }
 
-  /* 0. Purge completely unowned, stale delivery slots that have no active owner in s_today_occurrences */
-  delivery_slot_t *dslots_orphan = calloc(FERT_MAX_DELIVERY_SLOTS, sizeof(delivery_slot_t));
-  if (dslots_orphan) {
+  /* FIX 2026-10-14: Reconcile future occurrences that were erroneously marked FAILED due to transient dispatch rejection */
+  for (size_t i = 0; i < s_today_occurrence_count; i++) {
+    today_occurrence_t *occ = &s_today_occurrences[i];
+    if (occ->state == OCC_STATE_FAILED && (int64_t)now < occ->scheduled_timestamp) {
+      ESP_LOGI(TAG, "Reconciling future occurrence %s (sched %lld > %lld) from FAILED to PENDING",
+               occ->occurrence_id, (long long)occ->scheduled_timestamp, (long long)now);
+      occ->state = OCC_STATE_PENDING;
+      occ->queue_id[0] = '\0';
+      occ->batch_id[0] = '\0';
+      occ->error_code[0] = '\0';
+      occ->affected_component_id[0] = '\0';
+    }
+  }
+
+  /* 0. Reconcile existing delivery slots per strict origin verification (Rule 1 & Rule 2) */
+  delivery_slot_t *dslots = calloc(FERT_MAX_DELIVERY_SLOTS, sizeof(delivery_slot_t));
+  if (dslots) {
     size_t dslot_count = 0;
-    if (fertigation_mgr_get_delivery_slots(dslots_orphan, FERT_MAX_DELIVERY_SLOTS, &dslot_count) == ESP_OK) {
+    if (fertigation_mgr_get_delivery_slots(dslots, FERT_MAX_DELIVERY_SLOTS, &dslot_count) == ESP_OK) {
       for (size_t s = 0; s < dslot_count; s++) {
-        if (dslots_orphan[s].occupied && dslots_orphan[s].state == DELIVERY_SLOT_READY_TO_SEND) {
-          bool has_owner = false;
-          for (size_t j = 0; j < s_today_occurrence_count; j++) {
-            if (strcasecmp(s_today_occurrences[j].gh_id, dslots_orphan[s].gh_id) == 0) {
-              if (s_today_occurrences[j].state == OCC_STATE_READY_TO_SEND ||
-                  s_today_occurrences[j].state == OCC_STATE_DISTRIBUTING) {
-                has_owner = true;
-                break;
+        if (!dslots[s].occupied || dslots[s].state != DELIVERY_SLOT_READY_TO_SEND)
+          continue;
+
+        today_occurrence_t *occ = verify_batch_schedule_origin(&dslots[s]);
+        if (occ) {
+          /* Link slot and occurrence if missing */
+          if (!dslots[s].occurrence_id[0] || strcmp(dslots[s].occurrence_id, occ->occurrence_id) != 0) {
+            fertigation_mgr_link_delivery_slot(occ->gh_id, occ->occurrence_id, occ->schedule_id);
+          }
+          if (!occ->batch_id[0] || strcmp(occ->batch_id, dslots[s].batch_id) != 0) {
+            copy_string(occ->batch_id, sizeof(occ->batch_id), dslots[s].batch_id);
+          }
+
+          if ((int64_t)now >= occ->scheduled_timestamp) {
+            /* Rule 1: Batch originates from past/due schedule -> immediately distribute */
+            if (occ->state != OCC_STATE_DISTRIBUTING) {
+              ESP_LOGI(TAG, "Rule 1: Slot %s for GH %s is from past/due schedule (%lld <= %lld) -> distributing immediately",
+                       dslots[s].batch_id, dslots[s].gh_id, (long long)occ->scheduled_timestamp, (long long)now);
+              esp_err_t err = fertigation_mgr_trigger_distribution(dslots[s].gh_id, occ->occurrence_id);
+              if (err == ESP_OK) {
+                occ->state = OCC_STATE_DISTRIBUTING;
               }
             }
+          } else {
+            /* Rule 2: Batch originates from future premix schedule -> hold in tank until scheduled timestamp */
+            occ->state = OCC_STATE_READY_TO_SEND;
+            ESP_LOGD(TAG, "Rule 2: Slot %s for GH %s premixed for future schedule (%lld > %lld) -> holding in tank",
+                     dslots[s].batch_id, dslots[s].gh_id, (long long)occ->scheduled_timestamp, (long long)now);
           }
-          if (!has_owner) {
-            int64_t batch_ts = 0;
-            const char *dash = strrchr(dslots_orphan[s].batch_id, '-');
-            if (dash) batch_ts = atoll(dash + 1);
-            if (batch_ts > 0 && batch_ts < (int64_t)now - 900) {
-              ESP_LOGW(TAG, "Purging unowned stale delivery slot for GH %s (batch %s, ts %lld)",
-                       dslots_orphan[s].gh_id, dslots_orphan[s].batch_id, (long long)batch_ts);
-              fertigation_mgr_acknowledge_delivery(dslots_orphan[s].gh_id, NULL);
-            }
-          }
+        } else {
+          /* Unverified origin: DO NOT discard, DO NOT purge, DO NOT distribute! Hold safe in tank per Mandate. */
+          ESP_LOGW(TAG, "Delivery slot %s for GH %s origin UNVERIFIED; holding safely in mixing tank pending operator verification",
+                   dslots[s].batch_id, dslots[s].gh_id);
         }
       }
     }
-    free(dslots_orphan);
+    free(dslots);
   }
 
+  /* Option C (FIFO Immediate / Greedy Queue):
+   * When Central Dosing Unit is idle and has capacity, immediately prepare upcoming pending batches into GH mixing tank.
+   */
   if (s_dosing_queue_count >= MAX_DOSING_QUEUE) {
     return;
   }
   for (size_t i = 0; i < s_today_occurrence_count; i++) {
     today_occurrence_t *occ = &s_today_occurrences[i];
     if (occ->state == OCC_STATE_PENDING) {
-      /* Reconcile orphaned / unowned delivery slots in READY_TO_SEND for this GH */
-      if (fertigation_mgr_is_batch_ready(occ->gh_id, NULL)) {
-        bool has_active_owner = false;
-        for (size_t j = 0; j < s_today_occurrence_count; j++) {
-          if (strcasecmp(s_today_occurrences[j].gh_id, occ->gh_id) == 0) {
-            if (s_today_occurrences[j].state == OCC_STATE_READY_TO_SEND ||
-                s_today_occurrences[j].state == OCC_STATE_DISTRIBUTING) {
-              has_active_owner = true;
-              break;
-            }
-          }
-        }
-        if (!has_active_owner) {
-          delivery_slot_t *dslots = calloc(FERT_MAX_DELIVERY_SLOTS, sizeof(delivery_slot_t));
-          if (dslots) {
-            size_t dslot_count = 0;
-            delivery_slot_t match_slot = {0};
-            bool found_slot = false;
-            if (fertigation_mgr_get_delivery_slots(dslots, FERT_MAX_DELIVERY_SLOTS, &dslot_count) == ESP_OK) {
-              for (size_t s = 0; s < dslot_count; s++) {
-                if (dslots[s].occupied && dslots[s].state == DELIVERY_SLOT_READY_TO_SEND &&
-                    strcasecmp(dslots[s].gh_id, occ->gh_id) == 0) {
-                  match_slot = dslots[s];
-                  found_slot = true;
-                  break;
-                }
-              }
-            }
-            free(dslots);
-
-            if (found_slot) {
-              int64_t batch_ts = 0;
-              const char *dash = strrchr(match_slot.batch_id, '-');
-              if (dash) {
-                batch_ts = atoll(dash + 1);
-              }
-              bool is_stale = false;
-              if (batch_ts > 0 && batch_ts < (int64_t)now - 900 && batch_ts != occ->scheduled_timestamp) {
-                is_stale = true;
-              }
-              if (is_stale) {
-                ESP_LOGW(TAG, "Purging stale unlinked delivery slot for GH %s (batch %s, ts %lld) to unblock pending occurrence %s",
-                         occ->gh_id, match_slot.batch_id, (long long)batch_ts, occ->occurrence_id);
-                fertigation_mgr_acknowledge_delivery(occ->gh_id, NULL);
-                (void)event_mgr_log(LOG_LEVEL_WARNING, "SCHEDULER", "STALE_DELIVERY_PURGED",
-                                    "Stale unlinked delivery slot purged to unblock fresh preparation", occ->gh_id);
-              } else {
-                ESP_LOGI(TAG, "Pending occurrence %s adopting unlinked READY_TO_SEND batch %s for GH %s",
-                         occ->occurrence_id, match_slot.batch_id, occ->gh_id);
-                copy_string(occ->batch_id, sizeof(occ->batch_id), match_slot.batch_id);
-                occ->state = OCC_STATE_READY_TO_SEND;
-                fertigation_mgr_link_delivery_slot(occ->gh_id, occ->occurrence_id, occ->schedule_id);
-                continue;
-              }
-            }
-          }
-        }
-      }
-
       if (!is_gh_occupied(occ->gh_id)) {
         esp_err_t err = enqueue_preparation(occ);
         if (err == ESP_OK) {
-          ESP_LOGI(TAG, "Eager preparation enqueued for GH %s: occurrence %s (sched timestamp %lld)",
+          ESP_LOGI(TAG, "Option C (Greedy Queue): Preparation enqueued for GH %s: occurrence %s (sched timestamp %lld)",
                    occ->gh_id, occ->occurrence_id, (long long)occ->scheduled_timestamp);
         }
         if (s_dosing_queue_count >= MAX_DOSING_QUEUE) {
@@ -2819,11 +2852,18 @@ static void force_due_fertigation_trigger(time_t now) {
     }
     if (has_active)
       continue;
-    if (fertigation_mgr_is_batch_ready(occ->gh_id, NULL)) {
-      ESP_LOGW(TAG, "Due trigger: clearing stale READY batch for GH %s (occ %s)",
+
+    /* If batch is already ready in slot, distribute it instead of re-enqueueing or purging! */
+    if (fertigation_mgr_is_batch_ready(occ->gh_id, occ->occurrence_id)) {
+      ESP_LOGI(TAG, "Due trigger: Batch already ready for GH %s (occ %s) -> triggering distribution",
                occ->gh_id, occ->occurrence_id);
-      fertigation_mgr_acknowledge_delivery(occ->gh_id, NULL);
+      esp_err_t err = fertigation_mgr_trigger_distribution(occ->gh_id, occ->occurrence_id);
+      if (err == ESP_OK) {
+        occ->state = OCC_STATE_DISTRIBUTING;
+      }
+      continue;
     }
+
     esp_err_t err = enqueue_preparation(occ);
     if (err == ESP_OK) {
       ESP_LOGI(TAG, "Due trigger: jadwal tiba -> mixing enqueued for GH %s (occ %s)",
@@ -2853,9 +2893,20 @@ static void process_dosing_queue(time_t now) {
                         NULL);
     for (size_t i = 0; i < s_today_occurrence_count; i++) {
       if (strcmp(s_today_occurrences[i].occurrence_id, head->occurrence_id) == 0) {
-        s_today_occurrences[i].state = OCC_STATE_FAILED;
-        copy_string(s_today_occurrences[i].error_code, sizeof(s_today_occurrences[i].error_code), head->error_code);
-        copy_string(s_today_occurrences[i].affected_component_id, sizeof(s_today_occurrences[i].affected_component_id), head->affected_component_id);
+        if ((int64_t)now < s_today_occurrences[i].scheduled_timestamp) {
+          /* Future schedule! Do not fail permanently; reset to PENDING so it can be retried */
+          s_today_occurrences[i].state = OCC_STATE_PENDING;
+          s_today_occurrences[i].queue_id[0] = '\0';
+          s_today_occurrences[i].batch_id[0] = '\0';
+          s_today_occurrences[i].error_code[0] = '\0';
+          s_today_occurrences[i].affected_component_id[0] = '\0';
+          ESP_LOGW(TAG, "Queue head failed early for future occurrence %s; resetting to PENDING",
+                   s_today_occurrences[i].occurrence_id);
+        } else {
+          s_today_occurrences[i].state = OCC_STATE_FAILED;
+          copy_string(s_today_occurrences[i].error_code, sizeof(s_today_occurrences[i].error_code), head->error_code);
+          copy_string(s_today_occurrences[i].affected_component_id, sizeof(s_today_occurrences[i].affected_component_id), head->affected_component_id);
+        }
         break;
       }
     }
@@ -2873,13 +2924,17 @@ static void process_dosing_queue(time_t now) {
       if (sched && sched->fertigation_payload_json[0]) {
         command_item_t *cmd = calloc(1, sizeof(command_item_t));
         if (cmd) {
-          snprintf(cmd->command_id, sizeof(cmd->command_id), "cmd-%.30s", head->queue_id);
+          snprintf(cmd->command_id, sizeof(cmd->command_id), "cmd-%llu-%.15s",
+                   (unsigned long long)(esp_timer_get_time() / 1000ULL), head->queue_id);
+          copy_string(head->command_id, sizeof(head->command_id), cmd->command_id);
           cmd->type = CMD_TYPE_FERTIGATION_BATCH;
           cmd->status = CMD_STATUS_PENDING;
+          cmd->param_on = true;
           const system_storage_state_t *st = storage_mgr_get_state();
           cmd->configuration_version = st ? st->config_version : 0;
           copy_string(cmd->source, sizeof(cmd->source), "SCHEDULER");
-          copy_string(cmd->target_complex_id, sizeof(cmd->target_complex_id), sched->complex_id);
+          copy_string(cmd->target_complex_id, sizeof(cmd->target_complex_id),
+                      (st && st->complex_id[0]) ? st->complex_id : sched->complex_id);
           copy_string(cmd->target_gh_id, sizeof(cmd->target_gh_id), head->gh_id);
           cmd->submitted_at = (int64_t)now;
 
@@ -2901,6 +2956,10 @@ static void process_dosing_queue(time_t now) {
               if (!pl) pl = cJSON_GetObjectItem(root, "plan");
               if (!pl) pl = cJSON_GetObjectItem(root, "fertigationPlan");
               if (pl) {
+                if (!cJSON_GetObjectItem(root, "executionPlan")) {
+                  cJSON_AddItemToObject(root, "executionPlan", cJSON_Duplicate(pl, true));
+                  pl = cJSON_GetObjectItem(root, "executionPlan");
+                }
                 cJSON_ReplaceItemInObject(pl, "configurationVersion", cJSON_CreateNumber(st->config_version));
                 if (cur_hash[0]) cJSON_ReplaceItemInObject(pl, "configurationHash", cJSON_CreateString(cur_hash));
                 cJSON *md = cJSON_GetObjectItem(pl, "mixingDurationSec");
@@ -2924,7 +2983,7 @@ static void process_dosing_queue(time_t now) {
           if (err == ESP_OK) {
             head->state = QUEUE_STATE_DISPATCHED;
             head->dispatched_at_ms = (int64_t)(esp_timer_get_time() / 1000ULL);
-            ESP_LOGI(TAG, "Global Dosing Queue HEAD %s dispatched (latch set)", head->queue_id);
+            ESP_LOGI(TAG, "Global Dosing Queue HEAD %s dispatched (cmd: %s)", head->queue_id, head->command_id);
           } else {
             ESP_LOGE(TAG, "Global Dosing Queue HEAD %s dispatch rejected: %d", head->queue_id, err);
             char rej_code[32] = {0}, rej_comp[32] = {0};
@@ -2960,8 +3019,7 @@ static void process_dosing_queue(time_t now) {
     }
 
     if (head->state == QUEUE_STATE_DISPATCHED) {
-      char cmd_id[40];
-      snprintf(cmd_id, sizeof(cmd_id), "cmd-%.30s", head->queue_id);
+      const char *cmd_id = head->command_id[0] ? head->command_id : head->queue_id;
       cmd_status_enum_t c_status;
       char c_res_code[48] = {0};
       if (command_mgr_get_status(cmd_id, &c_status, c_res_code, sizeof(c_res_code)) == ESP_OK) {
@@ -2973,9 +3031,17 @@ static void process_dosing_queue(time_t now) {
                       c_res_code[0] ? c_res_code : "COMMAND_FAILED");
           for (size_t i = 0; i < s_today_occurrence_count; i++) {
             if (strcmp(s_today_occurrences[i].occurrence_id, head->occurrence_id) == 0) {
-              s_today_occurrences[i].state = OCC_STATE_FAILED;
-              copy_string(s_today_occurrences[i].error_code, sizeof(s_today_occurrences[i].error_code),
-                          head->error_code);
+              if ((int64_t)now < s_today_occurrences[i].scheduled_timestamp) {
+                s_today_occurrences[i].state = OCC_STATE_PENDING;
+                s_today_occurrences[i].queue_id[0] = '\0';
+                s_today_occurrences[i].batch_id[0] = '\0';
+                s_today_occurrences[i].error_code[0] = '\0';
+                s_today_occurrences[i].affected_component_id[0] = '\0';
+              } else {
+                s_today_occurrences[i].state = OCC_STATE_FAILED;
+                copy_string(s_today_occurrences[i].error_code, sizeof(s_today_occurrences[i].error_code),
+                            head->error_code);
+              }
               break;
             }
           }
@@ -2994,8 +3060,16 @@ static void process_dosing_queue(time_t now) {
       copy_string(head->error_code, sizeof(head->error_code), "WATCHDOG_TIMEOUT");
       for (size_t i = 0; i < s_today_occurrence_count; i++) {
         if (strcmp(s_today_occurrences[i].occurrence_id, head->occurrence_id) == 0) {
-          s_today_occurrences[i].state = OCC_STATE_FAILED;
-          copy_string(s_today_occurrences[i].error_code, sizeof(s_today_occurrences[i].error_code), "WATCHDOG_TIMEOUT");
+          if ((int64_t)now < s_today_occurrences[i].scheduled_timestamp) {
+            s_today_occurrences[i].state = OCC_STATE_PENDING;
+            s_today_occurrences[i].queue_id[0] = '\0';
+            s_today_occurrences[i].batch_id[0] = '\0';
+            s_today_occurrences[i].error_code[0] = '\0';
+            s_today_occurrences[i].affected_component_id[0] = '\0';
+          } else {
+            s_today_occurrences[i].state = OCC_STATE_FAILED;
+            copy_string(s_today_occurrences[i].error_code, sizeof(s_today_occurrences[i].error_code), "WATCHDOG_TIMEOUT");
+          }
           break;
         }
       }
@@ -3008,33 +3082,59 @@ static void process_dosing_queue(time_t now) {
     char q_id[48] = {0}, occ_id[48] = {0}, b_id[48] = {0}, gh[48] = {0};
     fertigation_mgr_get_correlation(q_id, sizeof(q_id), occ_id, sizeof(occ_id),
                                     b_id, sizeof(b_id), gh, sizeof(gh));
-    bool correlation_matches = (strcmp(q_id, head->queue_id) == 0 &&
-                                strcmp(occ_id, head->occurrence_id) == 0 &&
-                                strcasecmp(gh, head->gh_id) == 0);
-    (void)correlation_matches;
-    if (fertigation_mgr_is_batch_ready(head->gh_id, head->occurrence_id)) {
-      head->state = QUEUE_STATE_COMPLETED;
-      ESP_LOGI(TAG, "Batch %s completed preparation, reached READY_TO_SEND", head->batch_id);
-
-      for (size_t i = 0; i < s_today_occurrence_count; i++) {
-        if (strcmp(s_today_occurrences[i].occurrence_id, head->occurrence_id) == 0) {
-          if (s_today_occurrences[i].state == OCC_STATE_WAITING_BATCH) {
-            s_today_occurrences[i].state = OCC_STATE_DISTRIBUTING;
-            fertigation_mgr_trigger_distribution(head->gh_id, head->occurrence_id);
-            ESP_LOGI(TAG, "WAITING_BATCH occurrence %s immediately distributing!", s_today_occurrences[i].occurrence_id);
-          } else {
-            s_today_occurrences[i].state = OCC_STATE_READY_TO_SEND;
-            ESP_LOGI(TAG, "Occurrence %s holding in READY_TO_SEND until due time", s_today_occurrences[i].occurrence_id);
-            int64_t t_agitate = s_today_occurrences[i].scheduled_timestamp - 300;
-            if ((int64_t)now >= t_agitate && (int64_t)now < s_today_occurrences[i].scheduled_timestamp) {
-              if (!fertigation_mgr_is_agitation_active(s_today_occurrences[i].gh_id, s_today_occurrences[i].occurrence_id)) {
-                fertigation_mgr_start_agitation(s_today_occurrences[i].gh_id, s_today_occurrences[i].occurrence_id);
-                ESP_LOGI(TAG, "Occurrence %s finished mixing inside T-5m window; starting agitation immediately!",
-                         s_today_occurrences[i].occurrence_id);
-              }
+    bool batch_is_ready = fertigation_mgr_is_batch_ready(head->gh_id, head->occurrence_id);
+    if (!batch_is_ready) {
+      /* Also check if any delivery slot for this GH has this batch ready */
+      delivery_slot_t dslots[FERT_MAX_DELIVERY_SLOTS];
+      size_t dslot_count = 0;
+      if (fertigation_mgr_get_delivery_slots(dslots, FERT_MAX_DELIVERY_SLOTS, &dslot_count) == ESP_OK) {
+        for (size_t s = 0; s < dslot_count; s++) {
+          if (dslots[s].occupied && strcasecmp(dslots[s].gh_id, head->gh_id) == 0 &&
+              (dslots[s].state == DELIVERY_SLOT_READY_TO_SEND || dslots[s].state == DELIVERY_SLOT_DISTRIBUTING)) {
+            if (strcmp(dslots[s].batch_id, head->batch_id) == 0 ||
+                (dslots[s].occurrence_id[0] && strcmp(dslots[s].occurrence_id, head->occurrence_id) == 0)) {
+              batch_is_ready = true;
+              break;
             }
           }
+        }
+      }
+    }
+
+    if (batch_is_ready) {
+      head->state = QUEUE_STATE_COMPLETED;
+      ESP_LOGI(TAG, "Batch %s completed preparation, reached READY_TO_SEND (mixing tank READY_TO_FERTIGATE)", head->batch_id);
+
+      /* Ensure delivery slot is linked */
+      fertigation_mgr_link_delivery_slot(head->gh_id, head->occurrence_id, head->schedule_id);
+
+      today_occurrence_t *occ = NULL;
+      for (size_t i = 0; i < s_today_occurrence_count; i++) {
+        if (strcmp(s_today_occurrences[i].occurrence_id, head->occurrence_id) == 0) {
+          occ = &s_today_occurrences[i];
           break;
+        }
+      }
+
+      if (occ) {
+        if (occ->state == OCC_STATE_WAITING_BATCH || (int64_t)now >= occ->scheduled_timestamp) {
+          /* Rule 1: Scheduled time arrived or passed -> distribute immediately */
+          occ->state = OCC_STATE_DISTRIBUTING;
+          fertigation_mgr_trigger_distribution(head->gh_id, head->occurrence_id);
+          ESP_LOGI(TAG, "Rule 1: Due occurrence %s immediately distributing!", occ->occurrence_id);
+        } else {
+          /* Rule 2: Scheduled time in future -> hold in READY_TO_SEND until due time */
+          occ->state = OCC_STATE_READY_TO_SEND;
+          ESP_LOGI(TAG, "Rule 2: Occurrence %s holding in READY_TO_SEND until due time (%lld)",
+                   occ->occurrence_id, (long long)occ->scheduled_timestamp);
+          int64_t t_agitate = occ->scheduled_timestamp - 180;
+          if ((int64_t)now >= t_agitate && (int64_t)now < occ->scheduled_timestamp) {
+            if (!fertigation_mgr_is_agitation_active(occ->gh_id, occ->occurrence_id)) {
+              fertigation_mgr_start_agitation(occ->gh_id, occ->occurrence_id);
+              ESP_LOGI(TAG, "Occurrence %s finished mixing inside T-3m window; starting agitation immediately!",
+                       occ->occurrence_id);
+            }
+          }
         }
       }
 
@@ -3043,6 +3143,7 @@ static void process_dosing_queue(time_t now) {
       }
       s_dosing_queue_count--;
       try_enqueue_pending_preparations(now);
+      return;
     } else if (fert_st == FERT_STATE_FAULTED || fert_st == FERT_STATE_ABORTED || fert_st == FERT_STATE_INTERRUPTED) {
       head->state = QUEUE_STATE_FAILED;
       fertigation_last_terminal_t term = {0};
@@ -3064,6 +3165,45 @@ static void process_dosing_queue(time_t now) {
       }
       s_dosing_queue_count--;
       try_enqueue_pending_preparations(now);
+      return;
+    } else if (fert_st == FERT_STATE_IDLE) {
+      /* Zombie active queue head resolution:
+       * Physical fertigation manager is IDLE and batch is not ready in delivery slot.
+       * Clear zombie head so Central Dosing Unit can proceed.
+       */
+      fertigation_last_terminal_t term = {0};
+      bool term_found = (fertigation_mgr_get_last_terminal_for_run(head->batch_id, &term) == ESP_OK);
+      ESP_LOGW(TAG, "Zombie active queue head detected: queue_id=%s batch=%s gh=%s (term_state=%d)",
+               head->queue_id, head->batch_id, head->gh_id, term_found ? term.state : -1);
+
+      head->state = QUEUE_STATE_FAILED;
+      if (term_found && term.fault[0]) {
+        copy_string(head->error_code, sizeof(head->error_code), term.fault);
+      } else {
+        copy_string(head->error_code, sizeof(head->error_code), "PHYSICAL_RUN_INTERRUPTED");
+      }
+
+      for (size_t i = 0; i < s_today_occurrence_count; i++) {
+        if (strcmp(s_today_occurrences[i].occurrence_id, head->occurrence_id) == 0) {
+          if ((int64_t)now < s_today_occurrences[i].scheduled_timestamp) {
+            /* Future occurrence: reset to PENDING so greedy queue can re-attempt it cleanly */
+            s_today_occurrences[i].state = OCC_STATE_PENDING;
+            s_today_occurrences[i].queue_id[0] = '\0';
+            ESP_LOGI(TAG, "Interrupted future occurrence %s reset to PENDING for retry",
+                     s_today_occurrences[i].occurrence_id);
+          } else {
+            s_today_occurrences[i].state = OCC_STATE_FAILED;
+            copy_string(s_today_occurrences[i].error_code, sizeof(s_today_occurrences[i].error_code), head->error_code);
+          }
+          break;
+        }
+      }
+      for (size_t i = 1; i < s_dosing_queue_count; i++) {
+        s_dosing_queue[i - 1] = s_dosing_queue[i];
+      }
+      s_dosing_queue_count--;
+      try_enqueue_pending_preparations(now);
+      return;
     }
   }
 }

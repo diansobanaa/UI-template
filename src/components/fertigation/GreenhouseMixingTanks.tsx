@@ -31,6 +31,8 @@ export type HumanMixingState =
   | "Failed"
   | "Interrupted";
 
+export type AgroTechMixingTankState = "EMPTY" | "FILLING" | "READY_TO_FERTIGATE";
+
 export interface GreenhouseTankInfo {
   ghId: string;
   ghCode: string;
@@ -39,6 +41,7 @@ export interface GreenhouseTankInfo {
   crop?: string;
   tankName: string;
   status: HumanMixingState;
+  mixingTankState?: AgroTechMixingTankState;
   statusTone: "slate" | "blue" | "cyan" | "emerald" | "purple" | "green" | "rose" | "amber";
   statusDescription: string;
   // Volume details per Spec Section 7
@@ -152,11 +155,36 @@ export function GreenhouseMixingTanks({
                         {tank.tankName}
                       </h4>
                     </div>
-                    <div className="mt-1 flex items-center gap-2">
+                    <div className="mt-1 flex flex-wrap items-center gap-2">
                       <span className="text-xs font-semibold text-slate-200">{tank.displayName}</span>
                       {tank.crop && (
                         <span className="rounded bg-slate-800/90 border border-slate-700/60 px-1.5 py-0.5 text-[10px] font-medium text-slate-300">
                           {tank.crop}
+                        </span>
+                      )}
+                      {tank.mixingTankState === "READY_TO_FERTIGATE" ? (
+                        <span
+                          title="READY TO FERTIGATE: Racikan telah selesai diproses dan valid untuk didistribusikan. Waktu distribusi tetap ditentukan oleh jadwal asal batch."
+                          className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-300 flex items-center gap-1 cursor-default shadow-[0_0_8px_rgba(52,211,153,0.2)]"
+                        >
+                          <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                          READY TO FERTIGATE
+                        </span>
+                      ) : tank.mixingTankState === "FILLING" ? (
+                        <span
+                          title="SEDANG DIISI (FILLING): Proses pengisian air dan/atau pencampuran sedang berlangsung. Tong belum boleh dianggap siap untuk fertigasi."
+                          className="rounded-full border border-cyan-500/40 bg-cyan-500/15 px-2 py-0.5 text-[10px] font-bold text-cyan-300 flex items-center gap-1 cursor-default animate-pulse"
+                        >
+                          <span className="h-1.5 w-1.5 rounded-full bg-cyan-400 animate-ping" />
+                          SEDANG DIISI
+                        </span>
+                      ) : (
+                        <span
+                          title="KOSONG (EMPTY): Tong belum berisi racikan yang siap digunakan. Belum ada batch valid yang menempati tong."
+                          className="rounded-full border border-slate-700 bg-slate-800/80 px-2 py-0.5 text-[10px] font-semibold text-slate-400 flex items-center gap-1 cursor-default"
+                        >
+                          <span className="h-1.5 w-1.5 rounded-full bg-slate-500" />
+                          KOSONG
                         </span>
                       )}
                     </div>

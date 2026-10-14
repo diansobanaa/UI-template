@@ -96,6 +96,8 @@ static void attach_queue_and_today_schedule(cJSON *out) {
             if (occs[i].affected_component_id[0]) {
                 cJSON_AddStringToObject(item, "affectedComponent", occs[i].affected_component_id);
             }
+            mixing_tank_state_t t_st = fertigation_mgr_get_mixing_tank_state(occs[i].gh_id);
+            cJSON_AddStringToObject(item, "mixingTankState", fertigation_mgr_mixing_tank_state_to_str(t_st));
             cJSON_AddItemToArray(ts, item);
         }
     }
@@ -121,6 +123,8 @@ static void attach_queue_and_today_schedule(cJSON *out) {
             else if (dslots[i].state == DELIVERY_SLOT_FAULTED) st = "FAILED";
             cJSON_AddStringToObject(ds_item, "status", st);
             cJSON_AddStringToObject(ds_item, "deliveryPumpId", dslots[i].delivery_pump_id);
+            mixing_tank_state_t dt_st = fertigation_mgr_get_mixing_tank_state(dslots[i].gh_id);
+            cJSON_AddStringToObject(ds_item, "mixingTankState", fertigation_mgr_mixing_tank_state_to_str(dt_st));
             cJSON_AddItemToArray(ds_arr, ds_item);
         }
     }
