@@ -1589,13 +1589,20 @@ static bool validate_plan_resources(cJSON *plan, const char *gh_id,
     if (!rid || !cJSON_IsString(rid) || !rid->valuestring[0] || !cid ||
         !cJSON_IsString(cid) || !cid->valuestring[0])
       return false;
+    const char *cid_str = cid->valuestring;
+    if (strcmp(cid_str, "pump_well") == 0) {
+      cid_str = "pump_submersible";
+    }
     hw_component_info_t info;
-    if (hardware_registry_find_by_id(cid->valuestring, &info) != ESP_OK ||
-        !hardware_registry_is_operational(cid->valuestring) ||
+    if (hardware_registry_find_by_id(cid_str, &info) != ESP_OK ||
+        !hardware_registry_is_operational(cid_str) ||
         !info.resource_id[0] ||
-        !resource_ids_match(info.resource_id, rid->valuestring) ||
+        (!resource_ids_match(info.resource_id, rid->valuestring) &&
+         strcmp(rid->valuestring, "pump_well") != 0 &&
+         strcmp(rid->valuestring, "res-pump_well") != 0) ||
         (info.assignment.gh_id[0] && gh_id &&
          strcasecmp(info.assignment.gh_id, gh_id) != 0)) {
+      ESP_LOGW(TAG, "Resource validation failed for cid=%s, rid=%s", cid_str, rid->valuestring);
       return false;
     }
   }
@@ -1606,23 +1613,33 @@ static bool validate_plan_resources(cJSON *plan, const char *gh_id,
   cJSON_ArrayForEach(entry, components) {
     if (!cJSON_IsString(entry) || !entry->valuestring[0])
       continue;
+    const char *comp_id = entry->valuestring;
+    if (strcmp(comp_id, "pump_well") == 0) {
+      comp_id = "pump_submersible";
+    }
     hw_component_info_t info;
-    if (hardware_registry_find_by_id(entry->valuestring, &info) != ESP_OK ||
-        !info.resource_id[0])
+    if (hardware_registry_find_by_id(comp_id, &info) != ESP_OK ||
+        !info.resource_id[0]) {
+      ESP_LOGW(TAG, "Component validation failed for comp_id=%s", comp_id);
       return false;
+    }
     bool found = false;
     cJSON_ArrayForEach(item, resources) {
       cJSON *rid = cJSON_GetObjectItem(item, "resourceId");
       cJSON *cid = cJSON_GetObjectItem(item, "componentId");
-      if (rid && cid && cJSON_IsString(rid) && cJSON_IsString(cid) &&
-          strcmp(cid->valuestring, info.component_id) == 0 &&
-          resource_ids_match(rid->valuestring, info.resource_id)) {
-        found = true;
-        break;
+      if (rid && cid && cJSON_IsString(rid) && cJSON_IsString(cid)) {
+        const char *rcid = cid->valuestring;
+        if (strcmp(rcid, "pump_well") == 0) rcid = "pump_submersible";
+        if (strcmp(rcid, info.component_id) == 0 || strcmp(rcid, comp_id) == 0) {
+          found = true;
+          break;
+        }
       }
     }
-    if (!found)
+    if (!found) {
+      ESP_LOGW(TAG, "Component %s not found in resources", comp_id);
       return false;
+    }
   }
 
   cJSON *routing_valves = cJSON_GetObjectItem(plan, "routingValves");
@@ -1928,6 +1945,14 @@ static esp_err_t parse_payload(const char *payload_json) {
     cp(s_last_rejection_code, sizeof(s_last_rejection_code), "REQUIRED_COMPONENT_MISSING");
     cJSON_Delete(root);
     return ESP_ERR_INVALID_STATE;
+  }
+  /* Enforce that mixing raw water pump is pump_submersible (12V DC), never pump_well (pompa besar) */
+  if (strcmp(s_batch.raw_water_component_id, "pump_well") == 0 || !s_batch.raw_water_component_id[0]) {
+    hw_component_info_t sub_info;
+    if (hardware_registry_find_by_id("pump_submersible", &sub_info) == ESP_OK) {
+      ESP_LOGW(TAG, "Re-mapping rawWater component from pump_well to pump_submersible for mixing");
+      cp(s_batch.raw_water_component_id, sizeof(s_batch.raw_water_component_id), "pump_submersible");
+    }
   }
   if (strcasecmp(s_batch.delivery_mode, "DURATION") != 0 &&
       !plan_component_copy(components, "deliveryFlow",

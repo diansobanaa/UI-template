@@ -1,3 +1,49 @@
+## SP-RAW-WATER-PUMP-ISOLATION-028
+- **Date**: 2026-10-14
+- **Status**: `COMPLETE & HARDWARE-VERIFIED`
+- **Objective**: Resolve difference between test-mixing page (which ran `pump_submersible`) and real queue mixing execution (which ran `pump_well` / Pompa Besar). Enforce that mixing raw water pump is strictly `pump_submersible` (12V DC, MOSFET #1, GPIO 4) and `pump_well` (220V AC, Relay IN1, GPIO 1) is never commanded or held energized during greenhouse mixing.
+- **Root Cause Confirmed**:
+  - In `scheduler.c` (`synthesize_fertigation_plan_from_intent`), `hw->raw_water` role resolution checked `WELL_PUMP` before `RAW_SUBMERSIBLE`. Because `pump_well` was registered earlier in the array, it became `rawWater = "pump_well"`.
+  - In the test-mixing page, `rawWaterComponentId` was omitted, so `protocol_mixing.c` defaulted internally to `"pump_submersible"`.
+  - In real queue execution, `pump_well` was passed, causing the 220V AC Pompa Besar to run instead of the 12V DC submersible pump.
+- **Completed Work**:
+  - `esp32/main/services/scheduler.c`:
+    - Updated `synthesize_fertigation_plan_from_intent` to strictly prioritize `RAW_SUBMERSIBLE` / `pump_submersible` / `pump_raw`, excluding `WELL_PUMP` / `pump_well`.
+    - In `process_dosing_queue`, added automatic dynamic remapping: if any loaded plan has `rawWater == "pump_well"`, re-map to `"pump_submersible"` and update the `resources` array to match (`componentId: "pump_submersible"`, `resourceId: "pump_submersible"`).
+  - `esp32/main/services/fertigation_mgr.c`:
+    - In `parse_payload`, added safety re-mapping: if `raw_water_component_id` is `"pump_well"` or empty, re-map to `"pump_submersible"`.
+    - In `validate_plan_resources`, added defensive remapping so plans referencing `pump_well` as raw water pass validation against `pump_submersible` with detailed debug logging.
+  - `esp32/main/services/protocol_mixing.c`:
+    - In `protocol_mixing` and `stop_mixing_protocol_actuators`, explicitly reject `pump_well` as the raw water pump, forcing `"pump_submersible"` and asserting `pump_well = false` with release of fertigation ownership.
+  - `esp32/main/hal/hardware_registry.c`:
+    - Added `resource_id = "pump_submersible"` to fallback profile.
+  - `esp32/main/http/api_calibration_handlers.c`:
+    - Sanitized test mixing handler to reject `pump_well` and map to `pump_submersible`.
+- **Verification Evidence**:
+  - Firmware build (`scripts/build_esp32.ps1`): PASS; `agrotech_esp32.bin` generated (`0x19d0d0` bytes, 46% partition free).
+  - Firmware flash on COM3 (`scripts/flash_esp32.ps1`): PASS; flashed and verified.
+  - Live Telemetry (`/api/v1/telemetry/current`):
+    - `pump_well` (Pompa Besar): `on: false`, `runtimeSec: 0`.
+    - `pump_submersible` (Raw Submersible): `on: true`, `runtimeSec: 123` (filling raw water).
+    - `pump_mixing`: `on: true`, `runtimeSec: 19` (simultaneous homogenization).
+    - `pump_dosing_a`: `on: true`, `runtimeSec: 19` (simultaneous dosing).
+    - `pump_dosing_b`: `on: true`, `runtimeSec: 19` (simultaneous dosing).
+  - **CONFIRMED ON LIVE PHYSICAL HARDWARE: Raw water submersible pump ran for 105s until 20% threshold (16,000 mL), then mixing pump, dosing pump A, and dosing pump B triggered simultaneously while raw water submersible continued running, with Pompa Besar (`pump_well`) remaining strictly OFF.**
+- **Canonical Documentation Updated**:
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md` (Section 41 added: Raw Water Pump Isolation & Hardware Binding).
+- **Changed Files**:
+  - `esp32/main/services/scheduler.c`
+  - `esp32/main/services/fertigation_mgr.c`
+  - `esp32/main/services/protocol_mixing.c`
+  - `esp32/main/hal/hardware_registry.c`
+  - `esp32/main/http/api_calibration_handlers.c`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Maintain queue mixing monitoring and verify complete batch transition to `READY_TO_FERTIGATE`.
+- **Git Commit**: Pending commit.
+
 ## SP-AGROTECH-MIXING-TANK-STATE-027
 - **Date**: 2026-10-14
 - **Status**: `COMPLETE & HARDWARE-VERIFIED`

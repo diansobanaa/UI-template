@@ -511,7 +511,11 @@ static esp_err_t api_calibration_test_mixing_start_handler(httpd_req_t *req)
     cJSON *rw_comp = cJSON_GetObjectItem(target, "rawWaterComponentId");
     if (!rw_comp) rw_comp = cJSON_GetObjectItem(target, "raw_water_component_id");
     if (rw_comp && cJSON_IsString(rw_comp) && rw_comp->valuestring[0]) {
-        strncpy(cfg.raw_water_component_id, rw_comp->valuestring, sizeof(cfg.raw_water_component_id) - 1);
+        if (strcmp(rw_comp->valuestring, "pump_well") == 0 || strcmp(rw_comp->valuestring, "WELL_PUMP") == 0) {
+            strncpy(cfg.raw_water_component_id, "pump_submersible", sizeof(cfg.raw_water_component_id) - 1);
+        } else {
+            strncpy(cfg.raw_water_component_id, rw_comp->valuestring, sizeof(cfg.raw_water_component_id) - 1);
+        }
     }
 
     cJSON *flow_sensor = cJSON_GetObjectItem(target, "rawFlowSensorId");

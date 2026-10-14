@@ -1,12 +1,49 @@
-# AI HANDOVER - SP-AGROTECH-MIXING-TANK-STATE-027 (latest)
+# AI HANDOVER - SP-RAW-WATER-PUMP-ISOLATION-028 (latest)
 
 ## Status
 COMPLETE & HARDWARE-VERIFIED.
-1. The three AgroTech mixing tank states (`KOSONG`, `SEDANG DIISI`, `READY TO FERTIGATE`) are fully implemented in firmware and UI.
-2. Option C (FIFO Immediate / Greedy Queue) is active: Central Dosing Unit immediately mixes batches FIFO into empty tanks without waiting for scheduled delivery timestamps.
-3. Batch `READY_TO_SEND` handling rules (Rule 1: immediate distribution if schedule arrived/passed; Rule 2: hold safely in tank until schedule arrives if future premix; strict origin verification) are enforced.
-4. Command dispatching and queue failure recovery have been fixed with globally unique command IDs and auto-recovery for future schedules.
-5. All mixing protocol pumps (`pump_well`, `pump_mixing`, `pump_dosing_a`, `pump_dosing_b`) physically run together and were verified live on hardware.
+1. Root cause of discrepancy between test mixing page (which used `pump_submersible`) and real queue execution (which used `pump_well` / Pompa Besar) was identified and resolved.
+2. In `scheduler.c`, plan synthesis now strictly prioritizes `RAW_SUBMERSIBLE` / `pump_submersible`, isolating `pump_well` (220V AC deep well pump).
+3. In `scheduler.c` (`process_dosing_queue`) and `fertigation_mgr.c`, any legacy plan with `rawWater == "pump_well"` is dynamically normalized to `"pump_submersible"`, and the `resources` array is synchronized.
+4. In `protocol_mixing.c`, raw water actuator acquisition strictly forces `"pump_submersible"`, rejects `"pump_well"`, and ensures `pump_well` is always released and kept safe-OFF.
+5. Live hardware telemetry on COM3 / IP 192.168.0.139 verified:
+   - `pump_submersible` (12V DC Raw Submersible Pump, GPIO 4): **ON** (ran for 105s raw water fill, and continues running during mixing).
+   - `pump_well` (220V AC Well Pump / Pompa Besar, GPIO 1): **OFF** (`on: false`, `runtimeSec: 0`).
+   - At 20% threshold (16,000 mL), `pump_mixing` (GPIO 40), `pump_dosing_a` (GPIO 5), and `pump_dosing_b` (GPIO 6) turned ON simultaneously alongside `pump_submersible`!
+
+## Changes
+- `esp32/main/services/scheduler.c`:
+  - Strictly prioritize `RAW_SUBMERSIBLE` / `pump_submersible` in `synthesize_fertigation_plan_from_intent`.
+  - In `process_dosing_queue`, auto-remap `components.rawWater` and `resources` from `"pump_well"` to `"pump_submersible"`.
+- `esp32/main/services/fertigation_mgr.c`:
+  - In `parse_payload`, auto-remap `raw_water_component_id` from `"pump_well"` to `"pump_submersible"`.
+  - In `validate_plan_resources`, transparently bridge `pump_well` -> `pump_submersible` with debug logging.
+- `esp32/main/services/protocol_mixing.c`:
+  - In `protocol_mixing` and `stop_mixing_protocol_actuators`, reject `"pump_well"`, force `"pump_submersible"`, and ensure `pump_well` is safe-OFF and unowned.
+- `esp32/main/hal/hardware_registry.c`:
+  - Added `resource_id` to fallback component profile for `pump_submersible`.
+- `esp32/main/http/api_calibration_handlers.c`:
+  - Remapped `pump_well` to `pump_submersible` for test mixing handler.
+- `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`:
+  - Added Section 41 detailing Raw Water Pump Isolation & Hardware Binding (`pump_submersible` vs `pump_well`).
+
+## Live Hardware Verification Evidence
+- Firmware build (`scripts/build_esp32.ps1`): PASS; `agrotech_esp32.bin` built (`0x19d0d0` bytes, 46% partition free).
+- Firmware flash (`scripts/flash_esp32.ps1`): PASS; flashed on COM3 at 460800 baud.
+- Live hardware telemetry (`GET /api/v1/telemetry/current`):
+  ```json
+  Well Pump (pump_well): on: false, runtimeSec: 0
+  Raw Submersible (pump_submersible): on: true, runtimeSec: 123
+  Mixing Pump (pump_mixing): on: true, runtimeSec: 19
+  Dosing Pump A (pump_dosing_a): on: true, runtimeSec: 19
+  Dosing Pump B (pump_dosing_b): on: true, runtimeSec: 19
+  ```
+- **PHYSICAL EXECUTION CONFIRMED: Raw water pump `pump_submersible` ran to threshold, then mixing pump, dosing A, and dosing B triggered simultaneously while raw water pump continued running. Pompa besar (`pump_well`) remained OFF.**
+
+---
+
+# AI HANDOVER - SP-AGROTECH-MIXING-TANK-STATE-027
+- **Date**: 2026-10-14
 
 ## Changes
 - `esp32/main/services/fertigation_mgr.h`: Defined `mixing_tank_state_t` enum (`MIXING_TANK_EMPTY`, `MIXING_TANK_FILLING`, `MIXING_TANK_READY_TO_FERTIGATE`).

@@ -749,6 +749,7 @@ static esp_err_t find_by_id_internal(const char *component_id, hw_component_info
         strcasecmp(component_id, "raw_water_pump") == 0) {
         memset(out_info, 0, sizeof(*out_info));
         strncpy(out_info->component_id, "pump_submersible", sizeof(out_info->component_id) - 1);
+        strncpy(out_info->resource_id, "pump_submersible", sizeof(out_info->resource_id) - 1);
         strncpy(out_info->name, "Pompa Air Baku 12V", sizeof(out_info->name) - 1);
         strncpy(out_info->role, "RAW_SUBMERSIBLE", sizeof(out_info->role) - 1);
         strncpy(out_info->supported_type_id, "submersible-pump-12v", sizeof(out_info->supported_type_id) - 1);

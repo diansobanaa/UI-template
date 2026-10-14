@@ -233,12 +233,19 @@ esp_err_t stop_mixing_protocol_actuators(const mixing_protocol_config_t *config)
 
     const char *raw_pump = config->raw_water_component_id[0]
                            ? config->raw_water_component_id : "pump_submersible";
+    if (strcmp(raw_pump, "pump_well") == 0 || strcmp(raw_pump, "WELL_PUMP") == 0) {
+        raw_pump = "pump_submersible";
+    }
     const char *mixing_pump = config->mixing_pump_id[0]
                              ? config->mixing_pump_id : "mixing_pump";
 
     // Stop and release raw water pump configured for this job
     (void)set_actuator_state(raw_pump, false);
     (void)release_actuator(raw_pump, ACTUATOR_OWNER_FERTIGATION);
+
+    // Defensively ensure deep well pump is never held or left energized by mixing protocol
+    (void)set_actuator_state("pump_well", false);
+    (void)release_actuator("pump_well", ACTUATOR_OWNER_FERTIGATION);
 
     // Stop and release mixing pump configured for this job
     (void)set_actuator_state(mixing_pump, false);
@@ -487,6 +494,10 @@ mixing_result_t protocol_mixing(const mixing_protocol_config_t *config)
      * ------------------------------------------------------------- */
     const char *raw_pump_id = config->raw_water_component_id[0]
                              ? config->raw_water_component_id : "pump_submersible";
+    if (strcmp(raw_pump_id, "pump_well") == 0 || strcmp(raw_pump_id, "WELL_PUMP") == 0) {
+        ESP_LOGW(TAG, "Refusing deep well pump '%s' for greenhouse mixing tank fill. Forcing 'pump_submersible'", raw_pump_id);
+        raw_pump_id = "pump_submersible";
+    }
     const char *raw_sensor_id = config->raw_flow_sensor_id[0]
                                ? config->raw_flow_sensor_id : "sensor_flow_raw";
     float raw_rate_ml_sec = get_pump_calibration_rate(raw_pump_id, ACTUATOR_RAW_SUBMERSIBLE);

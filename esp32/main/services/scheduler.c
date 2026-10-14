@@ -1104,10 +1104,16 @@ static bool synthesize_fertigation_plan_from_intent(runtime_schedule_t *rs, cJSO
       }
     }
 
-    // Raw Water
-    if (!hw->raw_water.component_id[0] &&
-        (strstr(hw->temp_info.role, "WELL_PUMP") != NULL || strstr(hw->temp_info.role, "RAW_WATER") != NULL ||
-         strstr(hw->temp_info.role, "RAW_SUBMERSIBLE") != NULL || strstr(hw->temp_info.component_id, "well") != NULL)) {
+    // Raw Water: MUST prioritize pump_submersible / RAW_SUBMERSIBLE for mixing tank filling.
+    // The well pump (pump_well / WELL_PUMP) is a transfer pump to raw storage, NOT mixing raw water!
+    if (strstr(hw->temp_info.role, "RAW_SUBMERSIBLE") != NULL ||
+        strstr(hw->temp_info.component_id, "submersible") != NULL ||
+        strcmp(hw->temp_info.component_id, "pump_submersible") == 0) {
+      hw->raw_water = hw->temp_info;
+    } else if (!hw->raw_water.component_id[0] &&
+               (strstr(hw->temp_info.role, "RAW_WATER") != NULL ||
+                strstr(hw->temp_info.role, "PUMP_RAW") != NULL ||
+                strcmp(hw->temp_info.component_id, "pump_raw") == 0)) {
       hw->raw_water = hw->temp_info;
     }
 
@@ -1191,7 +1197,13 @@ static bool synthesize_fertigation_plan_from_intent(runtime_schedule_t *rs, cJSO
     (void)hardware_registry_find_by_id("float_lower", &hw->level_sensor);
   }
   if (!hw->raw_water.component_id[0]) {
+    (void)hardware_registry_find_by_id("pump_submersible", &hw->raw_water);
+  }
+  if (!hw->raw_water.component_id[0]) {
     (void)hardware_registry_find_by_id("pump_raw", &hw->raw_water);
+  }
+  if (!hw->raw_water.component_id[0]) {
+    (void)hardware_registry_find_by_id("RAW_SUBMERSIBLE", &hw->raw_water);
   }
   if (!hw->raw_flow.component_id[0]) {
     (void)hardware_registry_find_by_id("flow_raw", &hw->raw_flow);
@@ -2965,6 +2977,25 @@ static void process_dosing_queue(time_t now) {
                 cJSON *md = cJSON_GetObjectItem(pl, "mixingDurationSec");
                 if (!md || !cJSON_IsNumber(md) || md->valuedouble <= 0) {
                   cJSON_AddNumberToObject(pl, "mixingDurationSec", 180);
+                }
+                /* Enforce raw water pump for mixing: must be pump_submersible, never pump_well (pompa besar) */
+                cJSON *comps = cJSON_GetObjectItem(pl, "components");
+                if (comps) {
+                  cJSON *rw = cJSON_GetObjectItem(comps, "rawWater");
+                  if (!rw || !cJSON_IsString(rw) || strcmp(rw->valuestring, "pump_well") == 0) {
+                    cJSON_ReplaceItemInObject(comps, "rawWater", cJSON_CreateString("pump_submersible"));
+                  }
+                }
+                cJSON *res_arr = cJSON_GetObjectItem(pl, "resources");
+                if (res_arr && cJSON_IsArray(res_arr)) {
+                  cJSON *ritem = NULL;
+                  cJSON_ArrayForEach(ritem, res_arr) {
+                    cJSON *cid = cJSON_GetObjectItem(ritem, "componentId");
+                    if (cid && cJSON_IsString(cid) && strcmp(cid->valuestring, "pump_well") == 0) {
+                      cJSON_ReplaceItemInObject(ritem, "componentId", cJSON_CreateString("pump_submersible"));
+                      cJSON_ReplaceItemInObject(ritem, "resourceId", cJSON_CreateString("pump_submersible"));
+                    }
+                  }
                 }
               }
             }

@@ -1762,6 +1762,24 @@ Central Dosing Unit segera memproses mixing batch berikutnya secara FIFO begitu 
    - Setiap batch wajib memiliki referensi jadwal asal yang dapat diverifikasi (`verify_batch_schedule_origin`) berdasarkan `occurrence_id`, `batch_id`, suffix timestamp, atau `schedule_id`.
    - Jika waktu jadwal, identitas batch, atau status mixing tidak dapat diverifikasi secara pasti, sistem **WAJIB** mempertahankan batch dengan aman di dalam tangki dan **DILARANG** melakukan pembuangan otomatis atau distribusi prematur.
 
+---
 
+## 41. Raw Water Pump Isolation & Hardware Binding (`pump_submersible` vs `pump_well`)
 
+### 41.1 Root Cause Analisis: Perbedaan Test Mixing vs Eksekusi Queue Riil
+1. **Pada Halaman Test Mixing (Kalibrasi / Direct Test API):**
+   - Payload uji mixing tidak menyertakan `rawWaterComponentId` spesifik atau mengirim null, sehingga `protocol_mixing.c` secara internal mengambil fallback default string literal `"pump_submersible"` (12V DC, MOSFET #1, GPIO 4). Akibatnya, pada halaman test mixing pompa yang menyala selalu benar (`pump_submersible`).
+2. **Pada Eksekusi Queue Riil (Scheduler Intent Synthesis):**
+   - Fungsi `synthesize_fertigation_plan_from_intent` di `scheduler.c` sebelumnya memindai registry dengan urutan pencarian role yang mendahulukan `WELL_PUMP` sebelum `RAW_SUBMERSIBLE`. Karena `pump_well` (Relay #1, GPIO 1) muncul lebih dulu di array komponen terdaftar, `pump_well` (Pompa Besar) terpilih sebagai komponen `rawWater` dan diserialisasikan ke dalam plan JSON.
+   - Akibatnya, eksekusi queue riil menyalakan `pump_well` (Pompa Besar 220V AC) bukannya `pump_submersible` (Pompa Air Baku 12V DC).
 
+### 41.2 Kebijakan Isolasi & Resolusi Hardware Pumping
+1. **Isolasi Mutlak Deep Well Pump (`pump_well` / GPIO 1):**
+   - `pump_well` adalah pompa sumur dalam (220V AC deep well pump) yang **HANYA** bertugas memindahkan air tanah ke tandon penampungan air baku.
+   - `pump_well` **TIDAK BOLEH** digunakan untuk pengisian tangki mixing greenhouse.
+2. **Enforcement Raw Water Submersible Pump (`pump_submersible` / GPIO 4):**
+   - Pengisian air baku ke tangki mixing greenhouse **WAJIB** menggunakan `pump_submersible` (12V DC Submersible Pump, GPIO 4 via MOSFET Output 1).
+   - Di `scheduler.c`: Sintesis plan otomatis memprioritaskan role `RAW_SUBMERSIBLE` dan component ID `pump_submersible` / `pump_raw`, secara tegas mengecualikan `WELL_PUMP` / `pump_well`.
+   - Di `scheduler.c` (`process_dosing_queue`): Jika ada plan tersimpan lama yang masih memiliki `rawWater == "pump_well"`, scheduler otomatis melakukan normalisasi dinamis ke `"pump_submersible"`, termasuk sinkronisasi array `resources`.
+   - Di `fertigation_mgr.c` (`parse_payload` & `validate_plan_resources`): Memvalidasi dan menormalisasi komponen `rawWater` ke `"pump_submersible"`.
+   - Di `protocol_mixing.c` (`protocol_mixing` & `stop_mixing_protocol_actuators`): Mengunci aktuator raw water ke `"pump_submersible"`, menolak `"pump_well"` secara tegas (`Refusing deep well pump 'pump_well' for mixing tank fill`), dan memastikan `pump_well` selalu di-release dan safe-OFF selama siklus mixing.
