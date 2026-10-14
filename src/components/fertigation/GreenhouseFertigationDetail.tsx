@@ -246,13 +246,24 @@ export function GreenhouseFertigationDetail({
                 <Beaker className="h-3.5 w-3.5 text-cyan-400" />
                 {mixingTank.tankName}
               </span>
-              <span className="text-[10px] font-mono text-cyan-300">
-                {mixingTank.mixingTankState === "READY_TO_FERTIGATE"
-                  ? "READY"
-                  : mixingTank.mixingTankState === "FILLING"
-                  ? "FILLING"
-                  : "EMPTY"}
-              </span>
+              <div className="flex items-center gap-1.5">
+                <span className="text-[10px] font-mono text-cyan-300">
+                  {mixingTank.mixingTankState === "READY_TO_FERTIGATE"
+                    ? "READY"
+                    : mixingTank.mixingTankState === "FILLING"
+                    ? "FILLING"
+                    : "EMPTY"}
+                </span>
+                {(mixingTank.targetScheduleTime || nextScheduleTime) && (
+                  <span
+                    title={`Batch tangki mixing ini disiapkan untuk jadwal fertigasi pukul ${mixingTank.targetScheduleTime || nextScheduleTime}`}
+                    className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-bold text-amber-300 flex items-center gap-1 shadow-sm"
+                  >
+                    <Clock className="h-2.5 w-2.5 text-amber-400" />
+                    Pukul {mixingTank.targetScheduleTime || nextScheduleTime}
+                  </span>
+                )}
+              </div>
             </div>
 
             <div className="flex items-center justify-between text-xl font-extrabold text-white">
@@ -275,6 +286,25 @@ export function GreenhouseFertigationDetail({
                 }`}
                 style={{ width: `${Math.min(100, Math.max(0, mixingTank.levelPct))}%` }}
               />
+            </div>
+
+            {/* Target Schedule Time Information */}
+            <div className="flex items-center justify-between pt-1 border-t border-slate-800/70 text-xs">
+              <span className="text-slate-400 flex items-center gap-1.5 text-[11px]">
+                <Clock className="h-3 w-3 text-amber-400" />
+                {mixingTank.mixingTankState === "READY_TO_FERTIGATE"
+                  ? "Larutan Siap untuk:"
+                  : mixingTank.mixingTankState === "FILLING"
+                  ? "Sedang Diracik untuk:"
+                  : "Target Jadwal Batch:"}
+              </span>
+              <span className="font-extrabold text-amber-300 text-xs">
+                {mixingTank.targetScheduleTime
+                  ? `Pukul ${mixingTank.targetScheduleTime}`
+                  : nextScheduleTime
+                  ? `Pukul ${nextScheduleTime}`
+                  : "Menunggu Jadwal"}
+              </span>
             </div>
           </div>
         </div>

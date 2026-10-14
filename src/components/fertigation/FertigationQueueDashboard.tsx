@@ -963,6 +963,64 @@ function FertigationQueueDashboardComponent({
         mixingTankState = "EMPTY";
       }
 
+      // Target schedule time for this mixing tank batch (Spec / User Request)
+      let targetScheduleTime: string | null = null;
+      let targetScheduleLabel: string | null = null;
+
+      // 1. Check matchedDelivery (active delivery slot)
+      if (matchedDelivery) {
+        const occ = occurrences.find((o) =>
+          (o.occurrence_id || o.occurrenceId) === (matchedDelivery.occurrence_id || matchedDelivery.occurrenceId) ||
+          (o.batch_id || o.batchId) === (matchedDelivery.batch_id || matchedDelivery.batchId)
+        );
+        const sched = allSchedules.find((s) => s.id === (occ?.schedule_id || occ?.scheduleId));
+        if (sched?.time) {
+          targetScheduleTime = sched.time;
+        } else if (occ?.scheduled_timestamp || occ?.scheduledTimestamp) {
+          const ts = occ.scheduled_timestamp || occ.scheduledTimestamp;
+          targetScheduleTime = new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+        }
+      }
+
+      // 2. Check ready occurrence in today's schedule
+      if (!targetScheduleTime && ghOccReady) {
+        const sched = allSchedules.find((s) => s.id === (ghOccReady.schedule_id || ghOccReady.scheduleId));
+        if (sched?.time) {
+          targetScheduleTime = sched.time;
+        } else if (ghOccReady.scheduled_timestamp || ghOccReady.scheduledTimestamp) {
+          const ts = ghOccReady.scheduled_timestamp || ghOccReady.scheduledTimestamp;
+          targetScheduleTime = new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+        }
+      }
+
+      // 3. Check active job running on hardware
+      if (!targetScheduleTime && isTargetActive && activeJob?.scheduledTimeStr) {
+        targetScheduleTime = activeJob.scheduledTimeStr;
+      }
+
+      // 4. Check queued item in FIFO queue
+      if (!targetScheduleTime && queueItem) {
+        const qSched = allSchedules.find((s) => s.id === (queueItem.schedule_id || queueItem.scheduleId));
+        if (qSched?.time) targetScheduleTime = qSched.time;
+      }
+
+      // 5. Fallback to upcoming schedule or first schedule of the day
+      if (!targetScheduleTime && upcomingSched?.time) {
+        targetScheduleTime = upcomingSched.time;
+      } else if (!targetScheduleTime && scheds.length > 0 && scheds[0]?.time) {
+        targetScheduleTime = scheds[0].time;
+      }
+
+      if (targetScheduleTime) {
+        if (mixingTankState === "READY_TO_FERTIGATE") {
+          targetScheduleLabel = `Larutan Siap untuk Pukul ${targetScheduleTime}`;
+        } else if (mixingTankState === "FILLING") {
+          targetScheduleLabel = `Sedang Diracik untuk Pukul ${targetScheduleTime}`;
+        } else {
+          targetScheduleLabel = `Untuk Jadwal Pukul ${targetScheduleTime}`;
+        }
+      }
+
       return {
         ghId: gh.id,
         ghCode,
@@ -983,6 +1041,8 @@ function FertigationQueueDashboardComponent({
         volumeDisplayValue,
         timingLabel,
         timingValue,
+        targetScheduleTime,
+        targetScheduleLabel,
         queuePosition,
         recipeName: gh.recipes?.[0]?.name,
         canDeliverNow,

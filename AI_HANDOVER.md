@@ -1,4 +1,34 @@
-# AI HANDOVER - SP-UNIFIED-GREENHOUSE-FERTIGATION-UI-030 (latest)
+# AI HANDOVER - SP-MIXING-TANK-TARGET-SCHEDULE-TIME-031 (latest)
+
+## Status
+COMPLETE & BUILD-VERIFIED.
+1. Explicitly added scheduled time indicators ("ini untuk mixing tank jam berapa") inside all Mixing Tank containers (`GreenhouseFertigationDetail` Card 3 and `GreenhouseMixingTanks` cards).
+2. The mixing tank batch target time is dynamically resolved from:
+   - `activeDeliveries`: slot distribusi aktif.
+   - `ghOccReady`: occurrence hari ini berstatus `READY_TO_SEND`.
+   - `activeJob`: batch yang sedang aktif diproses pada unit central.
+   - `liveQueue`: item antrean FIFO.
+   - `upcomingSched`: jadwal enabled terdekat hari ini.
+3. Card 3 (`GreenhouseFertigationDetail`) now displays:
+   - Header badge: Pill bersinar `Pukul {targetScheduleTime}` di samping status tank (`READY` / `FILLING` / `EMPTY`).
+   - Dedicated sub-row: *"Larutan Siap untuk: Pukul XX:XX"* (saat `READY_TO_FERTIGATE`) / *"Sedang Diracik untuk: Pukul XX:XX"* (saat `FILLING`) / *"Target Jadwal Batch: Pukul XX:XX"*.
+4. Multi-GH cards (`GreenhouseMixingTanks`) now display:
+   - Header pill `Pukul {tank.targetScheduleTime}` next to AgroTech three-state badge.
+   - Timing info box with amber highlighted time.
+5. Removed remaining legacy duplicate fertigation sections (lines 2470–2638 in `page.tsx`) to guarantee absolute zero redundancy.
+
+## Changes
+- `src/components/fertigation/GreenhouseMixingTanks.tsx`: Added `targetScheduleTime` to interface and rendered badges.
+- `src/components/fertigation/GreenhouseFertigationDetail.tsx`: Rendered target schedule time badge and sub-row in Card 3.
+- `src/components/fertigation/FertigationQueueDashboard.tsx`: Added target schedule time computation for each greenhouse mixing tank.
+- `src/app/greenhouse/[ghId]/page.tsx`: Purged obsolete legacy duplicate fertigation blocks (lines 2470-2638).
+- `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`: Added Section 43.4.
+- `AI_PROGRESS.md`: Recorded safe point `SP-MIXING-TANK-TARGET-SCHEDULE-TIME-031`.
+- `AI_HANDOVER.md`: Updated handover.
+
+---
+
+# AI HANDOVER - SP-UNIFIED-GREENHOUSE-FERTIGATION-UI-030
 
 ## Status
 COMPLETE & BUILD-VERIFIED.

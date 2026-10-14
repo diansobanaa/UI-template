@@ -56,6 +56,8 @@ export interface GreenhouseTankInfo {
   // Timing details per Spec Section 8
   timingLabel: string;
   timingValue: string;
+  targetScheduleTime?: string | null; // e.g. "09:00" - jam berapa batch ini disiapkan
+  targetScheduleLabel?: string | null;
   queuePosition?: number | null;
   recipeName?: string;
   // Action details per Spec Section 9
@@ -190,6 +192,19 @@ export function GreenhouseMixingTanks({
                           KOSONG
                         </span>
                       )}
+                      {tank.targetScheduleTime && (
+                        <span
+                          title={`Batch tangki mixing ini disiapkan untuk jadwal fertigasi pukul ${tank.targetScheduleTime}`}
+                          className="rounded-full border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-300 flex items-center gap-1 cursor-default shadow-sm"
+                        >
+                          <Clock className="h-2.5 w-2.5 text-amber-400" />
+                          {tank.mixingTankState === "READY_TO_FERTIGATE"
+                            ? `Untuk Pukul ${tank.targetScheduleTime}`
+                            : tank.mixingTankState === "FILLING"
+                            ? `Target Pukul ${tank.targetScheduleTime}`
+                            : `Jadwal Pukul ${tank.targetScheduleTime}`}
+                        </span>
+                      )}
                     </div>
                   </div>
 
@@ -268,7 +283,15 @@ export function GreenhouseMixingTanks({
                 {/* Human Timing & Formula Information (Section 8 Spec) */}
                 <div className="mt-3 grid grid-cols-2 gap-2 text-[11px]">
                   <div className="rounded-lg border border-slate-800/50 bg-[#08131e] p-2">
-                    <div className="text-[10px] text-slate-500 font-medium">{tank.timingLabel}</div>
+                    <div className="text-[10px] text-slate-500 font-medium flex items-center justify-between">
+                      <span>{tank.timingLabel}</span>
+                      {tank.targetScheduleTime && (
+                        <span className="text-amber-400 font-extrabold text-[10px] flex items-center gap-0.5">
+                          <Clock className="h-2.5 w-2.5" />
+                          {tank.targetScheduleTime}
+                        </span>
+                      )}
+                    </div>
                     <div className="mt-0.5 font-bold text-slate-200">
                       <span className={
                         isReady

@@ -1836,6 +1836,20 @@ Seluruh kartu utama fertigasi diperbarui mengikuti prinsip `/high-end-visual-des
 3. **Typography & Eyebrow Badges:**
    - Label kategori mikro dengan tracking lebar (`tracking-[0.18em] uppercase text-[10px] font-semibold`) dan pill glowing.
 4. **Clean Borders:**
-   - Mengeliminasi border abu-abu 1px generik dan nesting border berlapis yang tidak perlu.
+### 43.4 Indikator Waktu Jadwal Batch Tangki Mixing (Target Schedule Time)
+Untuk menjawab kebutuhan operasional lapangan mengenai *"racikan di tangki mixing ini disiapkan untuk jadwal fertigasi jam berapa"*, antarmuka kini secara eksplisit menampilkan waktu target pada setiap kontainer Tangki Mixing:
+1. **Pada Kartu Tangki Mixing Greenhouse (`GreenhouseFertigationDetail.tsx`):**
+   - Header badge di sebelah status tank (`READY` / `FILLING` / `EMPTY`): Pill bersinar `Pukul {targetScheduleTime}` (misal `Pukul 09:00`).
+   - Baris informasi khusus di bawah progress bar cairan: Menampilkan label status dinamis:
+     - Saat `READY_TO_FERTIGATE`: *"Larutan Siap untuk: Pukul {targetScheduleTime}"*.
+     - Saat `FILLING`: *"Sedang Diracik untuk: Pukul {targetScheduleTime}"*.
+     - Saat `EMPTY` / Siaga: *"Target Jadwal Batch: Pukul {targetScheduleTime}"*.
+2. **Pada Grid Multi-Greenhouse Mixing Tanks (`GreenhouseMixingTanks.tsx`):**
+   - Header badge pill: Menampilkan `Pukul {targetScheduleTime}` dengan ikon jam di samping badge AgroTech Three-State (`READY TO FERTIGATE`, `SEDANG DIISI`, `KOSONG`).
+   - Kotak informasi timing: Menampilkan waktu target jadwal secara tebal berwarna amber.
+3. **Penyelarasan Data Otomatis (`FertigationQueueDashboard.tsx`):**
+   - Waktu target dihitung secara komprehensif dari `activeDeliveries` (slot distribusi aktif), `ghOccReady` (occurrence jadwal hari ini berstatus `READY_TO_SEND`), `activeJob` (batch yang sedang diproses di central unit), antrean FIFO, hingga fallback ke jadwal aktif terdekat berikutnya (`upcomingSched`).
+4. **Pembersihan Tuntas Sisa Blok Warisan:**
+   - Seluruh baris warisan lama (lines 2470–2638 pada `page.tsx`) yang sebelumnya merender duplikat SectionCard *Mixing Tank*, *Next Schedule*, *Today's Fertigation Schedule*, dan *History* telah dibersihkan secara permanen sehingga halaman greenhouse sepenuhnya konsisten dan tanpa redundansi.
 
 

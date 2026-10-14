@@ -1,3 +1,34 @@
+## SP-MIXING-TANK-TARGET-SCHEDULE-TIME-031
+- **Date**: 2026-10-14
+- **Status**: `COMPLETE & BUILD-VERIFIED`
+- **Objective**: Add explicit scheduled time ("ini untuk mixing tank jam berapa") indicator inside all Mixing Tank containers (`GreenhouseFertigationDetail` Card 3 and `GreenhouseMixingTanks` cards), linking batches to their intended fertigation schedules, and eliminate all remaining legacy duplicate fertigation sections (lines 2470-2638 in `page.tsx`).
+- **Completed Work**:
+  - `src/components/fertigation/GreenhouseMixingTanks.tsx`:
+    - Added `targetScheduleTime?: string | null` and `targetScheduleLabel?: string | null` to `GreenhouseTankInfo` interface.
+    - Added glowing pill badge `Pukul {tank.targetScheduleTime}` in the card header next to the AgroTech Three-State badge.
+    - Updated the timing info box to display target schedule time prominently in amber font.
+  - `src/components/fertigation/GreenhouseFertigationDetail.tsx`:
+    - In Card 3 (Mixing Tank Physical State), added illuminated badge `Pukul {mixingTank.targetScheduleTime}` in the card header.
+    - Added explicit sub-row beneath fluid level meter showing dynamic label (*"Larutan Siap untuk: Pukul XX:XX"* / *"Sedang Diracik untuk: Pukul XX:XX"* / *"Target Jadwal Batch: Pukul XX:XX"*).
+  - `src/components/fertigation/FertigationQueueDashboard.tsx`:
+    - Resolved `targetScheduleTime` comprehensively from `activeDeliveries`, `ghOccReady` occurrences in `todaySchedule`, `activeJob`, FIFO queue items, and upcoming enabled schedules.
+  - `src/app/greenhouse/[ghId]/page.tsx`:
+    - Removed leftover legacy block (lines 2470–2638) that previously rendered duplicate SectionCards (*Current Fertigation / Mixing Tank*, *Next Schedule*, *Today's Fertigation Schedule*, and *Fertigation History*).
+- **Verification Evidence**:
+  - Web UI build (`npm run build`): PASS (built in 10.37s, 0 errors).
+- **Canonical Documentation Updated**:
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md` (Section 43.4 added: Indikator Waktu Jadwal Batch Tangki Mixing).
+- **Changed Files**:
+  - `src/app/greenhouse/[ghId]/page.tsx`
+  - `src/components/fertigation/GreenhouseFertigationDetail.tsx`
+  - `src/components/fertigation/GreenhouseMixingTanks.tsx`
+  - `src/components/fertigation/FertigationQueueDashboard.tsx`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Production ready.
+
 ## SP-UNIFIED-GREENHOUSE-FERTIGATION-UI-030
 - **Date**: 2026-10-14
 - **Status**: `COMPLETE & BUILD-VERIFIED`
