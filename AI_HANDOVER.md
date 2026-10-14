@@ -1,4 +1,34 @@
-# AI HANDOVER - SP-RAW-WATER-PUMP-ISOLATION-028 (latest)
+# AI HANDOVER - SP-MIXING-CYCLE-PROGRESS-TRACKING-029 (latest)
+
+## Status
+COMPLETE & BUILD-VERIFIED.
+1. Progress tracking modal identical to "Analisis Potensi & Estimasi Waktu Siklus (Hardware)" in `TestMixingModal.tsx` has been built and integrated into both the Central Dosing Active Card and Greenhouse Mixing Tank Cards.
+2. The modal incorporates:
+   - 3 Hero Metric Cards: Potensi Teoretis, Rentang Nyata (Real min-max), and Target Pulsa Sensor (ZJ-B1 flow meter).
+   - Multi-actuator Gantt Chart with Live Progress Marker: Displays real-time needle tracking the active elapsed seconds across the timeline bars while the ESP32 is running.
+   - Actuator breakdown table with targets, calibration flow rates, start times, durations, finish times, and control types.
+   - Collapsible technical breakdown detailing flow meter pulse control, microsecond timers, post-mix state logic, and safety timeout watchdogs.
+3. Toggle Buttons added in:
+   - `DosingQueueSection.tsx`: `[Analisis Siklus]` on the active batch header.
+   - `GreenhouseMixingTanks.tsx`: `[Analisis Siklus]` on each greenhouse mixing tank card.
+   - `GreenhouseFertigationDetail.tsx`: `[Analisis Siklus]` in the detail header.
+4. User questions answered:
+   - `rawWaterComponentId`: We do not need user input for this. There is only one physical raw water pump on AgroTech: `pump_submersible` (12V DC, MOSFET #1, GPIO 4). The parameter is hard-locked in firmware to prevent selecting `pump_well`.
+   - `thresholdPercent`: Active and essential in real mixing! Triggers simultaneous start of `pump_mixing` and dosing channels A & B once water volume reaches threshold, while raw water continues filling to 100%.
+
+## Changes
+- `src/components/fertigation/MixingCycleAnalysisModal.tsx`: Created reusable timing analysis and live progress modal.
+- `src/components/fertigation/DosingQueueSection.tsx`: Added `onOpenCycleAnalysis` prop and toggle button.
+- `src/components/fertigation/GreenhouseMixingTanks.tsx`: Added `onOpenCycleAnalysis` prop and toggle button.
+- `src/components/fertigation/GreenhouseFertigationDetail.tsx`: Added `onOpenCycleAnalysis` prop and toggle button.
+- `src/components/fertigation/FertigationQueueDashboard.tsx`: Coordinated modal state and handlers across scoped and complex views.
+- `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`: Added Section 42 documenting the Progress Tracking & Hardware Timing Analysis Engine.
+- `AI_PROGRESS.md`: Recorded safe point `SP-MIXING-CYCLE-PROGRESS-TRACKING-029`.
+- `AI_HANDOVER.md`: Updated handover to latest safe point.
+
+---
+
+# AI HANDOVER - SP-RAW-WATER-PUMP-ISOLATION-028
 
 ## Status
 COMPLETE & HARDWARE-VERIFIED.

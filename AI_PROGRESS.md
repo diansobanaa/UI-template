@@ -1,3 +1,42 @@
+## SP-MIXING-CYCLE-PROGRESS-TRACKING-029
+- **Date**: 2026-10-14
+- **Status**: `COMPLETE & BUILD-VERIFIED`
+- **Objective**: Implement reusable "Analisis Potensi & Estimasi Waktu Siklus (Hardware)" modal with multi-actuator Gantt chart, metrics, actuator breakdown, and live progress needle tracking identical to test mixing page, accessible via toggle buttons from both the Central Dosing active card and Greenhouse mixing tank cards. Clarify architectural role of `rawWaterComponentId` and operational requirement of `thresholdPercent`.
+- **Completed Work**:
+  - `src/components/fertigation/MixingCycleAnalysisModal.tsx`:
+    - Created high-fidelity modal component rendering the exact "Analisis Potensi & Estimasi Waktu Siklus (Hardware)" UI from `TestMixingModal.tsx`.
+    - Integrated with `calculateMixingTimingAnalysis` from `src/lib/calibration-math.ts` and dynamic ESP32 calibration rates from `calibrationService.getRates()`.
+    - Rendered 3 metric hero cards: Potensi Teoretis, Rentang Nyata (Real min-max), and Target Pulsa Sensor (ZJ-B1 flow meter).
+    - Rendered Visual Execution Timeline (Gantt Chart): Pompa Air Baku 12V (`pump_submersible`), Dosing Channel A/B with bottleneck indicator, Pompa Pengaduk (`mixing_pump`), and Post-Mix Agitasi Akhir.
+    - Implemented **Live Progress Marker**: A luminous vertical cyan indicator with live elapsed pill sliding across the Gantt chart in real-time when batch is actively running on the ESP32.
+    - Rendered detailed actuator breakdown table and collapsible technical explanation.
+  - `src/components/fertigation/DosingQueueSection.tsx`:
+    - Added `onOpenCycleAnalysis` prop and rendered `[Analisis Siklus]` toggle button on the active job card header.
+  - `src/components/fertigation/GreenhouseMixingTanks.tsx`:
+    - Added `onOpenCycleAnalysis` prop and rendered `[Analisis Siklus]` toggle button on each greenhouse mixing tank card.
+  - `src/components/fertigation/GreenhouseFertigationDetail.tsx`:
+    - Added `onOpenCycleAnalysis` prop and rendered `[Analisis Siklus]` toggle button in the header action row.
+  - `src/components/fertigation/FertigationQueueDashboard.tsx`:
+    - Connected `MixingCycleAnalysisModal` state to active batch and individual greenhouse mixing tank targets across both scoped and complex views.
+  - Clarified questions:
+    - `rawWaterComponentId`: Hard-locked to physical `pump_submersible` (12V DC, MOSFET #1, GPIO 4); user input is not needed.
+    - `thresholdPercent`: Active and mandatory in real mixing; dictates water volume before simultaneous dosing (A & B) and mixing pump start while raw water completes.
+- **Verification Evidence**:
+  - Web UI build (`npm run build`): PASS (built in 10.57s, 0 errors).
+- **Canonical Documentation Updated**:
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md` (Section 42 added: Progress Tracking & Hardware Timing Analysis Engine).
+- **Changed Files**:
+  - `src/components/fertigation/MixingCycleAnalysisModal.tsx`
+  - `src/components/fertigation/DosingQueueSection.tsx`
+  - `src/components/fertigation/GreenhouseMixingTanks.tsx`
+  - `src/components/fertigation/GreenhouseFertigationDetail.tsx`
+  - `src/components/fertigation/FertigationQueueDashboard.tsx`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Ready for operator testing and monitoring in production.
+
 ## SP-RAW-WATER-PUMP-ISOLATION-028
 - **Date**: 2026-10-14
 - **Status**: `COMPLETE & HARDWARE-VERIFIED`

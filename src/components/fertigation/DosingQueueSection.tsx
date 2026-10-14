@@ -16,6 +16,7 @@ import {
   RefreshCw,
   Sparkles,
   StopCircle,
+  Timer,
   Wrench,
   X,
 } from "lucide-react";
@@ -72,6 +73,7 @@ interface DosingQueueSectionProps {
   nextScheduledOp?: NextScheduledOperation | null;
   errorInfo?: DosingErrorInfo | null;
   onAbortActive?: () => void;
+  onOpenCycleAnalysis?: () => void;
   onSyncQueue?: () => void;
   onNavigateCalibration?: (componentId?: string) => void;
   onDismissError?: (jobId: string) => void;
@@ -89,6 +91,7 @@ export function DosingQueueSection({
   nextScheduledOp,
   errorInfo,
   onAbortActive,
+  onOpenCycleAnalysis,
   onSyncQueue,
   onNavigateCalibration,
   onDismissError,
@@ -307,17 +310,30 @@ export function DosingQueueSection({
               </p>
             </div>
 
-            {onAbortActive && (
-              <button
-                type="button"
-                onClick={onAbortActive}
-                disabled={isActionLoading}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/20 px-2.5 py-1 text-xs font-semibold text-rose-300 transition hover:bg-rose-500/30 active:scale-95 disabled:opacity-50"
-              >
-                <StopCircle className="h-3.5 w-3.5" />
-                Hentikan Batch
-              </button>
-            )}
+            <div className="flex items-center gap-2">
+              {onOpenCycleAnalysis && (
+                <button
+                  type="button"
+                  onClick={onOpenCycleAnalysis}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-3 py-1 text-xs font-semibold text-cyan-200 transition hover:bg-cyan-500/25 active:scale-95 shadow-sm"
+                  title="Lihat Analisis Potensi & Estimasi Waktu Siklus (Hardware)"
+                >
+                  <Timer className="h-3.5 w-3.5 text-cyan-300" />
+                  Analisis Siklus
+                </button>
+              )}
+              {onAbortActive && (
+                <button
+                  type="button"
+                  onClick={onAbortActive}
+                  disabled={isActionLoading}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/20 px-2.5 py-1 text-xs font-semibold text-rose-300 transition hover:bg-rose-500/30 active:scale-95 disabled:opacity-50"
+                >
+                  <StopCircle className="h-3.5 w-3.5" />
+                  Hentikan Batch
+                </button>
+              )}
+            </div>
           </div>
 
           {/* Operational Progress Breakdown (5 Steps) */}

@@ -49,6 +49,7 @@ import {
 import { GreenhouseFertigationDetail } from "./GreenhouseFertigationDetail";
 import { FertigationScheduleManager } from "./FertigationScheduleManager";
 import { FertigationTransferTable } from "./FertigationTransferTable";
+import { MixingCycleAnalysisModal } from "./MixingCycleAnalysisModal";
 
 interface FertigationQueueDashboardProps {
   queue?: FertigationSchedule[];
@@ -121,6 +122,57 @@ function FertigationQueueDashboardComponent({
   const [syncCountdown, setSyncCountdown] = useState(15);
   const countdownIntervalRef = useRef<NodeJS.Timeout | null>(null);
   const hasTriggeredRemoteRef = useRef(false);
+
+  // Cycle Timing Analysis Modal State (mirrors Test Mixing Modal calculations)
+  const [cycleAnalysisModalOpen, setCycleAnalysisModalOpen] = useState(false);
+  const [selectedAnalysisTarget, setSelectedAnalysisTarget] = useState<{
+    ghId?: string;
+    ghName?: string;
+    recipeName?: string;
+    targetWaterL: number;
+    dosingAml: number;
+    dosingBml: number;
+    thresholdPercent?: number;
+    postMixDurationSec?: number;
+    isActive?: boolean;
+  } | null>(null);
+
+  const handleOpenActiveJobAnalysis = () => {
+    if (activeJob) {
+      setSelectedAnalysisTarget({
+        ghId: activeJob.ghId,
+        ghName: `${activeJob.ghCode} (${activeJob.ghName})`,
+        recipeName: activeJob.recipeName,
+        targetWaterL: activeJob.targetWaterL,
+        dosingAml: activeJob.dosingAml,
+        dosingBml: activeJob.dosingBml,
+        thresholdPercent: liveStatus?.thresholdPercent || 20,
+        postMixDurationSec: liveStatus?.postMixDurationSec || activeJob.mixingDurationSec || 30,
+        isActive: true,
+      });
+      setCycleAnalysisModalOpen(true);
+    }
+  };
+
+  const handleOpenTankAnalysis = (tank: GreenhouseTankInfo) => {
+    const isThisTankActive = Boolean(activeJob && activeJob.ghId === tank.ghId);
+    const sched = allSchedules.find((s) => s.ghId === tank.ghId);
+    const gh = greenhouseService.get(tank.ghId);
+    const dosingInfo = resolveDosingTargets(sched, gh, tank.targetWaterL, liveStatus);
+
+    setSelectedAnalysisTarget({
+      ghId: tank.ghId,
+      ghName: `${tank.ghCode} (${tank.displayName})`,
+      recipeName: tank.recipeName || dosingInfo.recipeName,
+      targetWaterL: tank.targetWaterL || 80,
+      dosingAml: isThisTankActive && activeJob ? activeJob.dosingAml : dosingInfo.dosingAml,
+      dosingBml: isThisTankActive && activeJob ? activeJob.dosingBml : dosingInfo.dosingBml,
+      thresholdPercent: liveStatus?.thresholdPercent || 20,
+      postMixDurationSec: liveStatus?.postMixDurationSec || 30,
+      isActive: isThisTankActive,
+    });
+    setCycleAnalysisModalOpen(true);
+  };
 
   useEffect(() => {
     return () => {
@@ -1365,6 +1417,7 @@ function FertigationQueueDashboardComponent({
             onPreMix={() => handlePreMixGh(gh.id)}
             onDeliver={() => handleDeliverGh(gh.id)}
             onAbort={handleAbort}
+            onOpenCycleAnalysis={handleOpenActiveJobAnalysis}
             isActionLoading={actionInProgress !== null}
           />
 
@@ -1376,6 +1429,7 @@ function FertigationQueueDashboardComponent({
             nextScheduledOp={nextScheduledOp}
             errorInfo={errorInfo}
             onAbortActive={handleAbort}
+            onOpenCycleAnalysis={handleOpenActiveJobAnalysis}
             onSyncQueue={handleTriggerQueueSync}
             onNavigateCalibration={handleNavigateCalibration}
             onDismissError={handleDismissError}
@@ -1395,6 +1449,24 @@ function FertigationQueueDashboardComponent({
               isActionLoading={actionInProgress !== null}
             />
           </div>
+
+          {/* Reusable Timing & Cycle Analysis Modal */}
+          <MixingCycleAnalysisModal
+            open={cycleAnalysisModalOpen}
+            onClose={() => setCycleAnalysisModalOpen(false)}
+            batchTitle={selectedAnalysisTarget?.ghName ? `Peracikan ${selectedAnalysisTarget.ghName}` : "Siklus Peracikan Nutrisi"}
+            greenhouseName={selectedAnalysisTarget?.ghName}
+            recipeName={selectedAnalysisTarget?.recipeName}
+            rawWaterTargetMl={(selectedAnalysisTarget?.targetWaterL || 80) * 1000}
+            dosingAml={selectedAnalysisTarget?.dosingAml || 150}
+            dosingBml={selectedAnalysisTarget?.dosingBml || 150}
+            thresholdPercent={selectedAnalysisTarget?.thresholdPercent || liveStatus?.thresholdPercent || 20}
+            postMixDurationSec={selectedAnalysisTarget?.postMixDurationSec || liveStatus?.postMixDurationSec || 30}
+            isActive={selectedAnalysisTarget?.isActive}
+            currentPhase={liveStatus?.currentPhase || liveStatus?.mixingPhase}
+            actualWaterMl={liveStatus?.actualWaterMl || 0}
+            elapsedSec={liveStatus?.runtimeSec || liveStatus?.elapsedSec}
+          />
         </div>
       );
     }
@@ -1482,6 +1554,7 @@ function FertigationQueueDashboardComponent({
           nextScheduledOp={nextScheduledOp}
           errorInfo={errorInfo}
           onAbortActive={handleAbort}
+          onOpenCycleAnalysis={handleOpenActiveJobAnalysis}
           onSyncQueue={handleTriggerQueueSync}
           onNavigateCalibration={handleNavigateCalibration}
           onDismissError={handleDismissError}
@@ -1549,6 +1622,7 @@ function FertigationQueueDashboardComponent({
           tanks={mixingTanks}
           onPreMix={handlePreMixGh}
           onDeliver={handleDeliverGh}
+          onOpenCycleAnalysis={handleOpenTankAnalysis}
           isActionLoading={actionInProgress !== null}
         />
 
@@ -1559,6 +1633,24 @@ function FertigationQueueDashboardComponent({
           onOpenCreate={handleCreate}
           onToggleSchedule={handleToggleSchedule}
           isActionLoading={actionInProgress !== null}
+        />
+
+        {/* Reusable Timing & Cycle Analysis Modal */}
+        <MixingCycleAnalysisModal
+          open={cycleAnalysisModalOpen}
+          onClose={() => setCycleAnalysisModalOpen(false)}
+          batchTitle={selectedAnalysisTarget?.ghName ? `Peracikan ${selectedAnalysisTarget.ghName}` : "Siklus Peracikan Nutrisi"}
+          greenhouseName={selectedAnalysisTarget?.ghName}
+          recipeName={selectedAnalysisTarget?.recipeName}
+          rawWaterTargetMl={(selectedAnalysisTarget?.targetWaterL || 80) * 1000}
+          dosingAml={selectedAnalysisTarget?.dosingAml || 150}
+          dosingBml={selectedAnalysisTarget?.dosingBml || 150}
+          thresholdPercent={selectedAnalysisTarget?.thresholdPercent || liveStatus?.thresholdPercent || 20}
+          postMixDurationSec={selectedAnalysisTarget?.postMixDurationSec || liveStatus?.postMixDurationSec || 30}
+          isActive={selectedAnalysisTarget?.isActive}
+          currentPhase={liveStatus?.currentPhase || liveStatus?.mixingPhase}
+          actualWaterMl={liveStatus?.actualWaterMl || 0}
+          elapsedSec={liveStatus?.runtimeSec || liveStatus?.elapsedSec}
         />
       </div>
     </section>

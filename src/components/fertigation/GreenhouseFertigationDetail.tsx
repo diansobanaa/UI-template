@@ -14,6 +14,7 @@ import {
   RotateCcw,
   Sparkles,
   StopCircle,
+  Timer,
   Waves,
 } from "lucide-react";
 import type { Greenhouse, FertigationSchedule } from "@/lib/types";
@@ -48,6 +49,7 @@ interface GreenhouseFertigationDetailProps {
   onPreMix?: () => void;
   onDeliver?: () => void;
   onAbort?: () => void;
+  onOpenCycleAnalysis?: () => void;
   isActionLoading?: boolean;
   className?: string;
 }
@@ -71,6 +73,7 @@ export function GreenhouseFertigationDetail({
   onPreMix,
   onDeliver,
   onAbort,
+  onOpenCycleAnalysis,
   isActionLoading = false,
   className = "",
 }: GreenhouseFertigationDetailProps) {
@@ -155,6 +158,18 @@ export function GreenhouseFertigationDetail({
               <Clock className="h-3.5 w-3.5 text-amber-400/80" />
               {nextScheduleTime ? `Terjadwal Pukul ${nextScheduleTime}` : "Otomasi Terjadwal"}
             </span>
+          )}
+
+          {onOpenCycleAnalysis && (
+            <button
+              type="button"
+              onClick={onOpenCycleAnalysis}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-3 py-1.5 text-xs font-semibold text-cyan-200 transition hover:bg-cyan-500/25 active:scale-95 shadow-sm"
+              title="Lihat Analisis Potensi & Estimasi Waktu Siklus (Hardware)"
+            >
+              <Timer className="h-3.5 w-3.5 text-cyan-300" />
+              Analisis Siklus
+            </button>
           )}
 
           {activeJob && onAbort && (

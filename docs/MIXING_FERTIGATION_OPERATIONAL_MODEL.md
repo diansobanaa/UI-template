@@ -1783,3 +1783,23 @@ Central Dosing Unit segera memproses mixing batch berikutnya secara FIFO begitu 
    - Di `scheduler.c` (`process_dosing_queue`): Jika ada plan tersimpan lama yang masih memiliki `rawWater == "pump_well"`, scheduler otomatis melakukan normalisasi dinamis ke `"pump_submersible"`, termasuk sinkronisasi array `resources`.
    - Di `fertigation_mgr.c` (`parse_payload` & `validate_plan_resources`): Memvalidasi dan menormalisasi komponen `rawWater` ke `"pump_submersible"`.
    - Di `protocol_mixing.c` (`protocol_mixing` & `stop_mixing_protocol_actuators`): Mengunci aktuator raw water ke `"pump_submersible"`, menolak `"pump_well"` secara tegas (`Refusing deep well pump 'pump_well' for mixing tank fill`), dan memastikan `pump_well` selalu di-release dan safe-OFF selama siklus mixing.
+
+---
+
+## 42. Progress Tracking & Hardware Timing Analysis Engine (Gantt & Live Needle)
+
+### 42.1 Latar Belakang & Kebutuhan Transparansi Operasional
+Operator membutuhkan visibilitas yang sama persis antara halaman pengujian (Test Mixing) dengan eksekusi queue produksi di lapangan. Melalui penambahan modal `MixingCycleAnalysisModal`, operator dapat melihat estimasi matematis multi-aktuator dan memantau pergerakan progres hardware secara real-time.
+
+### 42.2 Arsitektur Komponen & Titik Akses UI
+1. **Modal Analisis (`MixingCycleAnalysisModal.tsx`):**
+   - Menggunakan engine kalkulasi yang sama persis dengan Test Mixing (`calculateMixingTimingAnalysis` di `src/lib/calibration-math.ts`).
+   - Menyajikan 3 Kartu Metrik Utama: Potensi Teoretis, Rentang Waktu Nyata (±2–5% hidrolik), dan Target Pulsa Sensor (ZJ-B1 flow meter).
+   - Visual Execution Timeline (Gantt Chart multi-aktuator): Pompa Air Baku 12V (`pump_submersible`), Dosing Channel A/B (dengan bottleneck highlight), Pompa Pengaduk (`mixing_pump`), dan Post-Mix Duration.
+   - **Live Progress Marker (Garis Penanda Detik Berjalan):** Ketika batch sedang aktif di ESP32, modal menampilkan garis jarum vertikal bersinar yang bergerak melintasi timeline Gantt sesuai durasi berjalan (`elapsedSec`) beserta penanda fase aktif.
+   - Tabel Rincian Aktuator: Target, debit kalibrasi, waktu mulai, durasi eksekusi, waktu selesai, dan metode kontrol.
+   - Penjelasan teknis real-world hydraulic envelope.
+2. **Titik Akses Tombol (Toggle Buttons):**
+   - **Kartu DOSING AKTIF (`DosingQueueSection.tsx`):** Tersedia tombol `[Analisis Siklus]` di samping tombol Hentikan Batch saat proses peracikan aktif.
+   - **Kartu Tangki Tiap Greenhouse (`GreenhouseMixingTanks.tsx` & `GreenhouseFertigationDetail.tsx`):** Tersedia tombol `[Analisis Siklus]` pada setiap tangki batch untuk meninjau estimasi parameter peracikan greenhouse tersebut.
+

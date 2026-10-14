@@ -15,6 +15,7 @@ import {
   Play,
   RotateCcw,
   Sparkles,
+  Timer,
   Waves,
 } from "lucide-react";
 
@@ -74,6 +75,7 @@ interface GreenhouseMixingTanksProps {
   onDeliver?: (ghId: string) => void;
   /** Dipanggil setelah clear manual sukses — parent memakai ini untuk fetch ulang / reconcile. Opsional. */
   onClearReady?: (ghId: string) => void | Promise<void>;
+  onOpenCycleAnalysis?: (tank: GreenhouseTankInfo) => void;
   isActionLoading?: boolean;
   className?: string;
 }
@@ -83,6 +85,7 @@ export function GreenhouseMixingTanks({
   onPreMix,
   onDeliver,
   onClearReady,
+  onOpenCycleAnalysis,
   isActionLoading = false,
   className = "",
 }: GreenhouseMixingTanksProps) {
@@ -299,6 +302,18 @@ export function GreenhouseMixingTanks({
                   </Link>
 
                   <div className="flex items-center gap-2">
+                    {onOpenCycleAnalysis && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenCycleAnalysis(tank)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1 text-xs font-semibold text-cyan-300 transition hover:bg-cyan-500/20 active:scale-95 shadow-sm"
+                        title="Lihat Analisis Potensi & Estimasi Waktu Siklus (Hardware)"
+                      >
+                        <Timer className="h-3 w-3 text-cyan-400" />
+                        Analisis Siklus
+                      </button>
+                    )}
+
                     {tank.canDeliverNow && onDeliver && (
                       <button
                         type="button"
