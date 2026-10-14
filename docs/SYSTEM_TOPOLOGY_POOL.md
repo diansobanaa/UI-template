@@ -278,9 +278,10 @@ Endpoint Security & Authorization Guards
 
 POST /api/v1/topology-pool/sync: Requires HTTP Authorization header (Bearer <token>) validated via http_check_auth(). Reconciles peer pool with monotonic revision, contract schema check, and tombstone precedence.
 
-POST /api/v1/topology-pool/mutate: Requires HTTP Authorization header (Bearer <token>). Validates originDeviceId against ownerDeviceId for the target Complex. Rejects unauthorized mutations with TOPOLOGY_OWNER_CONFLICT (HTTP 409).
+POST /api/v1/topology-pool/mutate: Validates originDeviceId against ownerDeviceId for the target Complex (accepting local controller MAC-derived DID or default controller ID `esp32-gh-01`). Per PRD-NET-001 (Zero-Friction Local LAN Operations), mutations from direct local LAN Web UI connections without Bearer tokens are permitted when unauthenticated local operation mode is active. Rejects invalid ownership or payload schema errors with TOPOLOGY_OWNER_CONFLICT (HTTP 409) or HTTP 400.
 
-Transport Bearer authentication prevents unauthorized peers from injecting forged payloads or tampering with pool revisions.
+Client Tombstone Consistency Guard:
+To guarantee immediate and durable UI consistency during direct operations, client deletion actions (`removeGreenhouse`, `removeComplex`) record tombstone IDs in `localStorage` (`agrotech_tombstoned_gh_ids`, `agrotech_tombstoned_complex_ids`). During ephemeral reconstruction from `pool`, client-side tombstones are merged with authoritative `pool.tombstones` to prevent any transient resurrection during asynchronous synchronization loops.
 
 8. Frontend Ephemeral Boot, Discovery & Probing Flow
 

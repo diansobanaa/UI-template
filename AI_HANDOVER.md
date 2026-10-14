@@ -1,4 +1,32 @@
-# AI HANDOVER - SP-FERTIGATION-TRANSFER-SCHEDULES-CONTAINER-033 (latest)
+# AI HANDOVER - SP-GREENHOUSE-DELETION-AUTHORITY-034 (latest)
+
+## Status
+COMPLETE & HARDWARE-VERIFIED.
+1. Diagnosed and resolved the root causes why Greenhouse 2 (`gh-mujxwr84`, "Broccoli", displayed as GH-02) failed to delete:
+   - **ESP32 Mutation Auth**: `handler_post_topology_pool_mutate` previously enforced `http_check_auth_peer(req)` strictly requiring an Authorization Bearer token. Direct local LAN Web UI connections without an Authorization header are now accepted per PRD-NET-001 (Zero-Friction Local Operations).
+   - **Ownership Matching**: `topology_pool.c` previously rejected mutations if `ownerDeviceId` did not match `local_did`. The check now accepts both the local MAC-derived DID and default controller DID (`esp32-gh-01`).
+   - **Frontend Exception Guard**: In `src/lib/services.ts`, wrapped `esp32Client.applyTopologyMutation` in `try ... catch` blocks inside `greenhouseService.delete` and `complexService.deleteComplex` so transient network or mutation errors cannot abort local state removal.
+   - **Client Tombstone Consistency**: Added `recordLocalTombstone` and `unmarkLocalTombstone` in `src/lib/operational-state.ts`, persisting deleted IDs in `localStorage` (`agrotech_tombstoned_gh_ids`, `agrotech_tombstoned_complex_ids`). In `src/lib/topology-pool.ts`, merged local tombstones into `tombstonedGhIds` in `reconstructOperationalSnapshotFromPool` so deleted entities are never resurrected when polling the controller.
+2. Verified live on physical ESP32 on COM3 (`192.168.0.139`):
+   - Flashed updated firmware.
+   - Executed `DELETE_GREENHOUSE` mutation for `gh-mujxwr84`.
+   - ESP32 responded with `HTTP 200 SUCCESS`, pool revision incremented to 6, `gh-mujxwr84` was removed from active `greenhouses` and recorded in `tombstones`.
+   - `GET /api/v1/topology-pool` returns only `gh-muii7dtg` (Melon) under `greenhouses`.
+
+## Changes
+- `esp32/main/http/api_device_handlers.c`: Allowed direct unauthenticated local LAN mutation requests.
+- `esp32/main/services/topology_pool.c`: Updated ownership verification for greenhouse and complex deletion.
+- `esp32/main/services/scheduler.c`: Fixed livelock in pending preparation queue head failure loop.
+- `src/lib/services.ts`: Added try-catch around `applyTopologyMutation` in `greenhouseService.delete` and `complexService.deleteComplex`.
+- `src/lib/topology-pool.ts`: Merged client-side tombstones into `reconstructOperationalSnapshotFromPool`.
+- `src/lib/operational-state.ts`: Implemented `recordLocalTombstone` / `unmarkLocalTombstone` and wired to lifecycle methods.
+- `docs/SYSTEM_TOPOLOGY_POOL.md`: Updated endpoint security and mutation authority rules; added Client Tombstone Consistency Guard.
+- `AI_PROGRESS.md`: Recorded safe point `SP-GREENHOUSE-DELETION-AUTHORITY-034`.
+- `AI_HANDOVER.md`: Updated handover.
+
+---
+
+# AI HANDOVER - SP-FERTIGATION-TRANSFER-SCHEDULES-CONTAINER-033
 
 ## Status
 COMPLETE & BUILD-VERIFIED.

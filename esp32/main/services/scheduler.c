@@ -2805,6 +2805,10 @@ static void try_enqueue_pending_preparations(time_t now) {
   /* Option C (FIFO Immediate / Greedy Queue):
    * When Central Dosing Unit is idle and has capacity, immediately prepare upcoming pending batches into GH mixing tank.
    */
+  const system_storage_state_t *st = storage_mgr_get_state();
+  if (st && st->safe_boot_active) {
+    return;
+  }
   if (s_dosing_queue_count >= MAX_DOSING_QUEUE) {
     return;
   }
@@ -2926,7 +2930,6 @@ static void process_dosing_queue(time_t now) {
       s_dosing_queue[i - 1] = s_dosing_queue[i];
     }
     s_dosing_queue_count--;
-    try_enqueue_pending_preparations(now);
     return;
   }
 

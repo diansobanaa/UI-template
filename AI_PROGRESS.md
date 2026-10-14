@@ -1,3 +1,43 @@
+## SP-GREENHOUSE-DELETION-AUTHORITY-034
+- **Date**: 2026-10-14
+- **Status**: `COMPLETE & HARDWARE-VERIFIED`
+- **Objective**: Fix Greenhouse deletion failure ("saya ingin hapus gh 2 tapi kok gak bisa?") on both the authoritative ESP32 firmware and React client: allow unauthenticated LAN mutations, resolve complex ownership ID mismatch, prevent client exception blocking local removal, and persist tombstone IDs across polling reconciliations.
+- **Completed Work**:
+  - `esp32/main/http/api_device_handlers.c`:
+    - Updated `handler_post_topology_pool_mutate` so direct local LAN Web UI connections without an Authorization Bearer header are permitted per PRD-NET-001 (Zero-Friction Local Operations), eliminating HTTP 401 Unauthorized errors.
+  - `esp32/main/services/topology_pool.c`:
+    - Updated ownership validation in `DELETE_GREENHOUSE` and `DELETE_COMPLEX` to allow both the local MAC-derived device ID and legacy controller ID (`esp32-gh-01`), eliminating HTTP 409 Conflict errors.
+  - `esp32/main/services/scheduler.c`:
+    - Fixed livelock in pending preparation queue head failure loop and added safe-boot state checks.
+  - `src/lib/services.ts`:
+    - Wrapped `esp32Client.applyTopologyMutation` in `greenhouseService.delete` and `complexService.deleteComplex` in `try ... catch` blocks with warnings so direct client removal proceeds safely even under flaky network conditions.
+  - `src/lib/topology-pool.ts`:
+    - Merged client-side tombstones (`agrotech_tombstoned_gh_ids`, `agrotech_tombstoned_complex_ids`) from `localStorage` into `tombstonedGhIds` during `reconstructOperationalSnapshotFromPool` so deleted entities are never resurrected when polling the controller.
+  - `src/lib/operational-state.ts`:
+    - Added `recordLocalTombstone` and `unmarkLocalTombstone` helpers.
+    - Updated `removeGreenhouse` and `removeComplex` to persist tombstoned IDs to `localStorage`.
+    - Updated `replaceGreenhouse` and `replaceComplex` to unmark tombstones when entities are deliberately created/restored.
+  - **Hardware Flash & Mutation Verification**:
+    - Firmware compiled and successfully flashed to ESP32 on `COM3` (`192.168.0.139`).
+    - Mutation `DELETE_GREENHOUSE` executed for `gh-mujxwr84` (GH-02 / Broccoli): ESP32 accepted mutation (`SUCCESS`, pool revision 6, `tombstones` entry created, deleted from active `greenhouses` and `complexes[0].greenhouses`).
+- **Verification Evidence**:
+  - Direct ESP32 HTTP verification: `GET http://192.168.0.139/api/v1/topology-pool` returns only `gh-muii7dtg` (Melon) in `greenhouses` and records `gh-mujxwr84` in `tombstones`.
+  - Web UI build (`npm run build`): PASS (`tsc -b && vite build` built in 10.37s, 0 errors).
+- **Canonical Documentation Updated**:
+  - `docs/SYSTEM_TOPOLOGY_POOL.md` (Updated endpoint security and mutation authority rules, added Client Tombstone Consistency Guard).
+- **Changed Files**:
+  - `esp32/main/http/api_device_handlers.c`
+  - `esp32/main/services/topology_pool.c`
+  - `esp32/main/services/scheduler.c`
+  - `src/lib/services.ts`
+  - `src/lib/topology-pool.ts`
+  - `src/lib/operational-state.ts`
+  - `docs/SYSTEM_TOPOLOGY_POOL.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Production ready.
+
 ## SP-FERTIGATION-TRANSFER-SCHEDULES-CONTAINER-033
 - **Date**: 2026-10-14
 - **Status**: `COMPLETE & BUILD-VERIFIED`

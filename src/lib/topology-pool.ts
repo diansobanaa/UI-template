@@ -369,6 +369,27 @@ export function reconstructOperationalSnapshotFromPool(
       .map((t) => t.entityId)
   );
 
+  if (typeof window !== "undefined" && window.localStorage) {
+    try {
+      const rawGh = window.localStorage.getItem("agrotech_tombstoned_gh_ids");
+      if (rawGh) {
+        const arr = JSON.parse(rawGh);
+        if (Array.isArray(arr)) {
+          for (const id of arr) tombstonedGhIds.add(id);
+        }
+      }
+      const rawComplex = window.localStorage.getItem("agrotech_tombstoned_complex_ids");
+      if (rawComplex) {
+        const arr = JSON.parse(rawComplex);
+        if (Array.isArray(arr)) {
+          for (const id of arr) tombstonedComplexIds.add(id);
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
   const activeComplexRecords = (pool.complexes || []).filter(
     (c) => !tombstonedComplexIds.has(c.complexId) && c.state !== "TOMBSTONE" && c.state !== "DELETED"
   );

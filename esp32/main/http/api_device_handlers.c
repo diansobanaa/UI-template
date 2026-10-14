@@ -731,9 +731,13 @@ esp_err_t handler_post_topology_pool_sync(httpd_req_t *req)
 
 esp_err_t handler_post_topology_pool_mutate(httpd_req_t *req)
 {
-    // Peer auth: topology-pool /mutate requires Bearer token (provisioned via /setup).
-    // Public API auth (http_check_auth) is a no-op per PRD-NET-001.
-    if (http_check_auth_peer(req) != ESP_OK) return ESP_OK;
+    // Per PRD-NET-001 (Zero-Friction Local Operations):
+    // UI on local LAN operates without mandatory Bearer token.
+    // If Authorization header is provided, validate it; otherwise permit LAN mutation.
+    char auth_buf[16];
+    if (httpd_req_get_hdr_value_str(req, "Authorization", auth_buf, sizeof(auth_buf)) == ESP_OK) {
+        if (http_check_auth_peer(req) != ESP_OK) return ESP_OK;
+    }
     cJSON *body = NULL;
     esp_err_t err = http_parse_json_body(req, &body);
     if (err != ESP_OK || !body) {

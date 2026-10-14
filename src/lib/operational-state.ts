@@ -1008,7 +1008,35 @@ async function doHydrateOperationalState(providedIp?: string): Promise<void> {
   }
 }
 
+export function recordLocalTombstone(entityType: "COMPLEX" | "GREENHOUSE", entityId: string): void {
+  if (typeof window === "undefined" || !window.localStorage) return;
+  try {
+    const key = entityType === "COMPLEX" ? "agrotech_tombstoned_complex_ids" : "agrotech_tombstoned_gh_ids";
+    const raw = window.localStorage.getItem(key);
+    const set = new Set<string>(raw ? JSON.parse(raw) : []);
+    set.add(entityId);
+    window.localStorage.setItem(key, JSON.stringify(Array.from(set)));
+  } catch {
+    // ignore
+  }
+}
+
+export function unmarkLocalTombstone(entityType: "COMPLEX" | "GREENHOUSE", entityId: string): void {
+  if (typeof window === "undefined" || !window.localStorage) return;
+  try {
+    const key = entityType === "COMPLEX" ? "agrotech_tombstoned_complex_ids" : "agrotech_tombstoned_gh_ids";
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return;
+    const set = new Set<string>(JSON.parse(raw));
+    set.delete(entityId);
+    window.localStorage.setItem(key, JSON.stringify(Array.from(set)));
+  } catch {
+    // ignore
+  }
+}
+
 export function replaceComplex(complex: Complex): void {
+  unmarkLocalTombstone("COMPLEX", complex.id);
   const index = snapshot.complexes.findIndex((item) => item.id === complex.id);
   if (index === -1) snapshot = { ...snapshot, complexes: [...snapshot.complexes, complex] };
   else {
@@ -1021,6 +1049,7 @@ export function replaceComplex(complex: Complex): void {
 }
 
 export function removeComplex(complexId: string): void {
+  recordLocalTombstone("COMPLEX", complexId);
   snapshot = {
     complexes: snapshot.complexes.filter((item) => item.id !== complexId),
     greenhouses: snapshot.greenhouses.filter((item) => item.complexId !== complexId),
@@ -1030,6 +1059,7 @@ export function removeComplex(complexId: string): void {
 }
 
 export function replaceGreenhouse(greenhouse: Greenhouse): void {
+  unmarkLocalTombstone("GREENHOUSE", greenhouse.id);
   const index = snapshot.greenhouses.findIndex((item) => item.id === greenhouse.id);
   if (index === -1) snapshot = { ...snapshot, greenhouses: [...snapshot.greenhouses, greenhouse] };
   else {
@@ -1042,6 +1072,7 @@ export function replaceGreenhouse(greenhouse: Greenhouse): void {
 }
 
 export function removeGreenhouse(ghId: string): void {
+  recordLocalTombstone("GREENHOUSE", ghId);
   const gh = snapshot.greenhouses.find((item) => item.id === ghId);
   const nextComplexes = snapshot.complexes.map((c) => {
     if (gh && c.id === gh.complexId) {

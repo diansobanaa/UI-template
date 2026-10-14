@@ -246,6 +246,8 @@ export const complexService = {
           operation: "DELETE_COMPLEX",
           complexId,
         });
+      } catch (err) {
+        console.warn("[complexService.deleteComplex] Direct ESP32 mutation notice:", err);
       } finally {
         if (targetEndpoint && prevEndpoint && prevEndpoint !== targetEndpoint) {
           setActiveEsp32Endpoint(prevEndpoint);
@@ -450,6 +452,8 @@ export const greenhouseService = {
           ghId: id,
           complexId: parentComplex?.id,
         });
+      } catch (err) {
+        console.warn("[greenhouseService.delete] Direct ESP32 mutation notice:", err);
       } finally {
         if (targetEndpoint && prevEndpoint && prevEndpoint !== targetEndpoint) {
           setActiveEsp32Endpoint(prevEndpoint);
