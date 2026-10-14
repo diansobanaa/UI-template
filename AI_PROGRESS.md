@@ -42,7 +42,7 @@
   - `AI_HANDOVER.md`
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Maintain queue mixing monitoring and verify complete batch transition to `READY_TO_FERTIGATE`.
-- **Git Commit**: Pending commit.
+- **Git Commit**: `c3bbc9c`
 
 ## SP-AGROTECH-MIXING-TANK-STATE-027
 - **Date**: 2026-10-14
