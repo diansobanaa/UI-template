@@ -3051,6 +3051,13 @@ export const fertigationService = {
     return null;
   },
 
+  async pauseFertigation(): Promise<any> {
+    if (isDirectEsp32Enabled()) {
+      return await esp32Client.pauseFertigation();
+    }
+    return { status: "PAUSED" };
+  },
+
   async resumeFertigation(): Promise<any> {
     if (isDirectEsp32Enabled()) {
       return await esp32Client.resumeFertigation();

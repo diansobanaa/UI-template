@@ -1,4 +1,36 @@
-# AI HANDOVER - SP-UI-FALSE-PROBLEM-BADGE-ELIMINATION-037 (latest)
+# AI HANDOVER - SP-MIXING-PAUSE-RESUME-038 (latest)
+
+## Status
+COMPLETE & BUILD-VERIFIED.
+1. **Feature Implementation**:
+   - Implemented mid-mixing pause capability with safe actuator cutoff and 100% persistent checkpoint preservation (`mixing_pool.bin`).
+   - Added endpoint `POST /api/v1/fertigation/pause` in ESP32 HTTP handlers and OpenAPI contract (`contracts/UI_ESP32_OPENAPI.yaml`).
+   - Integrated `pause_check` hook in `protocol_mixing.c` and `fertigation_mgr.c`: when paused, firmware saves live measurements, turns off all actuators, and enters `FERT_STATE_RECOVERY_HOLD`.
+   - Connected seamlessly to existing `POST /api/v1/fertigation/resume` (`fertigation_mgr_resume()`) and `POST /api/v1/fertigation/discard` endpoints.
+2. **UI & UX Design (Aligned with User Preference)**:
+   - **Inline Toggle**: Added `[Jeda]` button (amber, `PauseCircle` icon) beside `[Hentikan Batch]` on the active Central Dosing Unit card.
+   - **Quick Confirmation Modal**: Clicking `[Jeda]` opens a confirmation dialog to prevent accidental triggers while clearly explaining that all pumps will be safely cut off (Safe OFF) without losing dosing progress.
+   - **Paused State & Resume**: When paused, the badge displays `DOSING TERJEDA (SAFE HOLD)` with a gentle amber pulse, and the button transforms into `[Lanjutkan]` (emerald green, `Play` icon).
+   - **Verification**: `npm run build` and `idf.py build` passed with 0 errors.
+
+## Changes
+- `esp32/main/services/protocol_mixing.h`
+- `esp32/main/services/protocol_mixing.c`
+- `esp32/main/services/fertigation_mgr.h`
+- `esp32/main/services/fertigation_mgr.c`
+- `esp32/main/http/api_fertigation_handlers.c`
+- `contracts/UI_ESP32_OPENAPI.yaml`
+- `src/lib/api/esp32-client.ts`
+- `src/lib/services.ts`
+- `src/components/fertigation/DosingQueueSection.tsx`
+- `src/components/fertigation/FertigationQueueDashboard.tsx`
+- `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+- `AI_PROGRESS.md`
+- `AI_HANDOVER.md`
+
+---
+
+# AI HANDOVER - SP-UI-FALSE-PROBLEM-BADGE-ELIMINATION-037
 
 ## Status
 COMPLETE & HARDWARE-VERIFIED.

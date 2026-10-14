@@ -1254,6 +1254,19 @@ function FertigationQueueDashboardComponent({
     }
   };
 
+  const handlePauseFertigation = async () => {
+    setActionInProgress("pause-fertigation");
+    try {
+      await fertigationService.pauseFertigation();
+      toast("Peracikan dijeda sementara. Seluruh pompa aman (OFF).", "info");
+      await fetchStatus(true);
+    } catch (err: any) {
+      toast(`Gagal menjeda peracikan: ${err?.message || "Kesalahan kontroler"}`, "error");
+    } finally {
+      setActionInProgress(null);
+    }
+  };
+
   const handleResumeFertigation = async () => {
     setActionInProgress("resume-fertigation");
     try {
@@ -1489,6 +1502,9 @@ function FertigationQueueDashboardComponent({
             nextScheduledOp={nextScheduledOp}
             errorInfo={errorInfo}
             onAbortActive={handleAbort}
+            onPauseActive={handlePauseFertigation}
+            onResumeActive={handleResumeFertigation}
+            isPaused={isRecoveryRequired}
             onOpenCycleAnalysis={handleOpenActiveJobAnalysis}
             onSyncQueue={handleTriggerQueueSync}
             onNavigateCalibration={handleNavigateCalibration}
@@ -1613,6 +1629,9 @@ function FertigationQueueDashboardComponent({
           nextScheduledOp={nextScheduledOp}
           errorInfo={errorInfo}
           onAbortActive={handleAbort}
+          onPauseActive={handlePauseFertigation}
+          onResumeActive={handleResumeFertigation}
+          isPaused={isRecoveryRequired}
           onOpenCycleAnalysis={handleOpenActiveJobAnalysis}
           onSyncQueue={handleTriggerQueueSync}
           onNavigateCalibration={handleNavigateCalibration}

@@ -675,6 +675,10 @@ export class Esp32Client {
     return this.postEnveloped<any>("/api/v1/fertigation/stop", {});
   }
 
+  async pauseFertigation(): Promise<any> {
+    return this.postEnveloped<any>("/api/v1/fertigation/pause", {});
+  }
+
   async resumeFertigation(): Promise<any> {
     return this.postEnveloped<any>("/api/v1/fertigation/resume", {});
   }

@@ -23,7 +23,8 @@ typedef enum {
     MIXING_RESULT_DOSING_TIMEOUT,
     MIXING_RESULT_ACTUATOR_ERROR,
     MIXING_RESULT_EMERGENCY_STOP,
-    MIXING_RESULT_POST_MIX_DURATION_SEMANTICS_UNDEFINED
+    MIXING_RESULT_POST_MIX_DURATION_SEMANTICS_UNDEFINED,
+    MIXING_RESULT_PAUSED
 } mixing_status_code_t;
 
 /** Canonical internal phases of the core mixing protocol. */
@@ -38,7 +39,8 @@ typedef enum {
     MIXING_PHASE_POST_MIX,
     MIXING_PHASE_STOP,
     MIXING_PHASE_SUCCESS,
-    MIXING_PHASE_ERROR
+    MIXING_PHASE_ERROR,
+    MIXING_PHASE_PAUSED
 } mixing_phase_t;
 
 /** Dynamic dosing channel specification. */
@@ -124,6 +126,9 @@ typedef struct {
 
     /* Optional external abort hook (returns true to request immediate abort) */
     bool (*abort_check)(void *user_ctx);
+
+    /* Optional external pause hook (returns true to request operator pause with checkpoint save) */
+    bool (*pause_check)(void *user_ctx);
     void *user_ctx;
 
     /* Optional live progress structure updated on each iteration of the loop */

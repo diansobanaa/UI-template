@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -73,6 +73,9 @@ interface DosingQueueSectionProps {
   nextScheduledOp?: NextScheduledOperation | null;
   errorInfo?: DosingErrorInfo | null;
   onAbortActive?: () => void;
+  onPauseActive?: () => void;
+  onResumeActive?: () => void;
+  isPaused?: boolean;
   onOpenCycleAnalysis?: () => void;
   onSyncQueue?: () => void;
   onNavigateCalibration?: (componentId?: string) => void;
@@ -91,6 +94,9 @@ export function DosingQueueSection({
   nextScheduledOp,
   errorInfo,
   onAbortActive,
+  onPauseActive,
+  onResumeActive,
+  isPaused = false,
   onOpenCycleAnalysis,
   onSyncQueue,
   onNavigateCalibration,
@@ -101,6 +107,7 @@ export function DosingQueueSection({
   isMultiGh = false,
   className = "",
 }: DosingQueueSectionProps) {
+  const [showPauseConfirm, setShowPauseConfirm] = useState(false);
   const currentRunningStep = activeJob?.steps.find((s) => s.status === "RUNNING");
 
   return (
@@ -298,9 +305,16 @@ export function DosingQueueSection({
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-cyan-500/20 pb-3">
             <div>
               <div className="flex items-center gap-2">
-                <span className="rounded-md bg-cyan-500/20 px-2 py-0.5 text-xs font-bold text-cyan-300 border border-cyan-500/30">
-                  DOSING AKTIF
-                </span>
+                {isPaused ? (
+                  <span className="flex items-center gap-1 rounded-md bg-amber-500/20 px-2 py-0.5 text-xs font-bold text-amber-300 border border-amber-500/40 animate-pulse">
+                    <PauseCircle className="h-3 w-3" />
+                    DOSING TERJEDA (SAFE HOLD)
+                  </span>
+                ) : (
+                  <span className="rounded-md bg-cyan-500/20 px-2 py-0.5 text-xs font-bold text-cyan-300 border border-cyan-500/30">
+                    DOSING AKTIF
+                  </span>
+                )}
                 <h4 className="text-sm font-bold text-slate-100">
                   Melayani: {activeJob.ghCode} ({activeJob.ghName})
                 </h4>
@@ -331,12 +345,43 @@ export function DosingQueueSection({
                   </span>
                 </button>
               )}
+
+              {/* Pause / Resume Button Toggle */}
+              {isPaused ? (
+                onResumeActive && (
+                  <button
+                    type="button"
+                    onClick={onResumeActive}
+                    disabled={isActionLoading}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/50 bg-emerald-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-md shadow-emerald-950/50 transition hover:bg-emerald-500 active:scale-[0.98] disabled:opacity-50"
+                    title="Lanjutkan peracikan sisa takaran batch ini secara presisi"
+                  >
+                    <Play className="h-3.5 w-3.5 fill-current" />
+                    Lanjutkan
+                  </button>
+                )
+              ) : (
+                onPauseActive && (
+                  <button
+                    type="button"
+                    onClick={() => setShowPauseConfirm(true)}
+                    disabled={isActionLoading}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-300 transition hover:bg-amber-500/25 active:scale-[0.98] disabled:opacity-50"
+                    title="Jeda peracikan sementara (Safe OFF pompa)"
+                  >
+                    <PauseCircle className="h-3.5 w-3.5" />
+                    Jeda
+                  </button>
+                )
+              )}
+
               {onAbortActive && (
                 <button
                   type="button"
                   onClick={onAbortActive}
                   disabled={isActionLoading}
                   className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/40 bg-rose-500/15 px-3 py-1.5 text-xs font-semibold text-rose-300 transition hover:bg-rose-500/25 active:scale-[0.98] disabled:opacity-50"
+                  title="Batalkan batch peracikan ini sepenuhnya"
                 >
                   <StopCircle className="h-3.5 w-3.5" />
                   Hentikan Batch
@@ -548,6 +593,51 @@ export function DosingQueueSection({
         {/* Close Inner Core and Outer Shell */}
         </div>
       </div>
+
+      {/* Quick Pause Confirmation Modal Dialog */}
+      {showPauseConfirm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 animate-in fade-in duration-150">
+          <div className="w-full max-w-md rounded-2xl border border-amber-500/40 bg-[#0e1a2a] p-6 shadow-2xl shadow-black/90 space-y-4">
+            <div className="flex items-start gap-3.5">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-amber-500/20 border border-amber-500/40 text-amber-400">
+                <PauseCircle className="h-6 w-6" />
+              </div>
+              <div className="flex-1">
+                <h3 className="text-base font-bold text-slate-100">
+                  Jeda Proses Peracikan?
+                </h3>
+                <p className="mt-1 text-xs text-slate-300 leading-relaxed">
+                  Seluruh pompa (air baku, dosing nutrisi, dan mixing pump) akan segera dimatikan ke status aman (<span className="text-amber-300 font-semibold">Safe OFF</span>).
+                </p>
+                <p className="mt-1.5 text-[11px] text-slate-400 leading-relaxed">
+                  Sisa takaran air dan nutrisi tersimpan presisi di checkpoint pool ESP32. Anda dapat melanjutkannya kapan saja tanpa risiko overdosis atau meluap.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-800">
+              <button
+                type="button"
+                onClick={() => setShowPauseConfirm(false)}
+                className="rounded-xl border border-slate-700 bg-slate-800/80 px-4 py-2 text-xs font-semibold text-slate-300 transition hover:bg-slate-700 hover:text-white active:scale-95"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowPauseConfirm(false);
+                  onPauseActive?.();
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/50 bg-amber-600 px-4 py-2 text-xs font-bold text-white shadow-md shadow-amber-950/50 transition hover:bg-amber-500 active:scale-95"
+              >
+                <PauseCircle className="h-4 w-4" />
+                Ya, Jeda Sekarang
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

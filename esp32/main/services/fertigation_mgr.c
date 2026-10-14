@@ -54,6 +54,7 @@ static volatile bool s_mixing_worker_done = false;
 static mixing_result_t s_mixing_worker_result;
 static mixing_protocol_config_t s_mixing_worker_cfg;
 static volatile bool s_mixing_abort_requested = false;
+static volatile bool s_mixing_pause_requested = false;
 
 /* BUILD-FIX: Multi-GH preparation slot infrastructure (Task 7 design).
  * FERT_MAX_PREPARATION_SLOTS, preparation_slot_t, and s_prep_slots were
@@ -1003,6 +1004,11 @@ static void fertigation_mgr_save_checkpoint(void) {
 static bool mixing_abort_check_hook(void *user_ctx) {
   (void)user_ctx;
   return s_mixing_abort_requested || safety_monitor_has_fault() || actuator_hal_is_emergency_stopped();
+}
+
+static bool mixing_pause_check_hook(void *user_ctx) {
+  (void)user_ctx;
+  return s_mixing_pause_requested;
 }
 
 static void mixing_worker_task(void *pvParameters) {
@@ -2285,9 +2291,11 @@ static void task(void *arg) {
         cp(s_mixing_worker_cfg.gh_id, sizeof(s_mixing_worker_cfg.gh_id), s_batch.gh_id);
         cp(s_mixing_worker_cfg.recipe_id, sizeof(s_mixing_worker_cfg.recipe_id), s_batch.recipe_id);
         s_mixing_worker_cfg.abort_check = mixing_abort_check_hook;
+        s_mixing_worker_cfg.pause_check = mixing_pause_check_hook;
         s_mixing_worker_cfg.tick_cb = mixing_tick_checkpoint_hook;
 
         s_mixing_abort_requested = false;
+        s_mixing_pause_requested = false;
         s_mixing_worker_done = false;
         s_mixing_worker_running = true;
 
@@ -2399,6 +2407,14 @@ static void task(void *arg) {
           s_run_end_ms = wallclock_ms();
           persist_run(NULL);
           transition(FERT_STATE_IDLE);
+        } else if (mres.status == MIXING_RESULT_PAUSED) {
+          stop_all();
+          s_state = FERT_STATE_RECOVERY_HOLD;
+          (void)event_mgr_log_command(
+              LOG_LEVEL_INFO, "FERTIGATION_PAUSED",
+              "Fertigation mixing paused by operator; holding in safe state.",
+              s_batch.run_id, s_batch.complex_id, s_batch.gh_id, NULL, NULL,
+              s_batch.configuration_version);
         } else {
           stop_all();
           s_state = (mres.status == MIXING_RESULT_EMERGENCY_STOP)
@@ -2754,6 +2770,20 @@ esp_err_t fertigation_mgr_cancel_batch(void) {
     }
     s_state = FERT_STATE_IDLE;
   }
+  xSemaphoreGive(s_mutex);
+  return ESP_OK;
+}
+
+esp_err_t fertigation_mgr_pause(void) {
+  if (!s_mutex)
+    return ESP_ERR_INVALID_STATE;
+  if (xSemaphoreTake(s_mutex, portMAX_DELAY) != pdTRUE)
+    return ESP_FAIL;
+  if (s_state != FERT_STATE_MIXING) {
+    xSemaphoreGive(s_mutex);
+    return ESP_ERR_INVALID_STATE;
+  }
+  s_mixing_pause_requested = true;
   xSemaphoreGive(s_mutex);
   return ESP_OK;
 }

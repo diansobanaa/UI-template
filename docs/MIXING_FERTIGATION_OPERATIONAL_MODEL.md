@@ -941,6 +941,21 @@ Ketika ESP32 menyala kembali setelah listrik mati atau restart di tengah proses 
 - `hardware_outputs_mask` dalam checkpoint **hanya merupakan catatan status perintah sebelumnya** untuk keperluan telemetri dan audit diagnostik.
 - Firmware **DILARANG KERAS** menyalakan kembali pompa atau relay saat boot berdasarkan catatan mask tersebut.
 
+## 20.5 Fitur Operator Pause (Jeda Sementara & Resume Inline)
+
+- **Deskripsi Operasional:** Operator dapat menjeda siklus peracikan yang sedang aktif kapan saja (misal untuk inspeksi visual tangki, penggantian jerigen pupuk, atau pengecekan sensor).
+- **Endpoint:** `POST /api/v1/fertigation/pause`.
+- **Mekanisme Firmware:**
+  1. Kontroler segera mengeksekusi `fertigation_mgr_pause()`.
+  2. `protocol_mixing()` mendeteksi permintaan jeda pada iterasi berikutnya (<100ms), memperbarui data checkpoint terakhir ke `mixing_pool.bin`, mematikan seketika seluruh output aktuator (`stop_job_scoped_actuators()`), dan mengembalikan status `MIXING_RESULT_PAUSED`.
+  3. `fertigation_mgr` berpindah ke status `FERT_STATE_RECOVERY_HOLD`.
+  4. Seluruh pompa aman dalam kondisi `OFF`.
+- **Mekanisme UI (UX Interaction):**
+  1. Tombol `[Jeda]` (amber) tampil berdampingan dengan `[Hentikan Batch]` pada Kartu Unit Dosing Sentral.
+  2. Dialog konfirmasi cepat (*Quick Pause Confirmation Dialog*) memastikan operator tidak menekan tombol secara tidak sengaja.
+  3. Saat terjeda, tombol berganti menjadi `[Lanjutkan]` (hijau emerald) dan status badge berkedip amber `DOSING TERJEDA (SAFE HOLD)`.
+  4. Menekan `[Lanjutkan]` memanggil `POST /api/v1/fertigation/resume`, melanjutkan sisa volume air dan sisa milidetik nutrisi secara presisi tanpa mendobel takaran.
+
 
 # 21. API / Frontend Boundary
 

@@ -70,6 +70,8 @@ const char *mixing_status_to_string(mixing_status_code_t status)
             return "MIXING_EMERGENCY_STOP";
         case MIXING_RESULT_POST_MIX_DURATION_SEMANTICS_UNDEFINED:
             return "POST_MIX_DURATION_SEMANTICS_UNDEFINED";
+        case MIXING_RESULT_PAUSED:
+            return "MIXING_PAUSED";
         default:
             return "MIXING_UNKNOWN_ERROR";
     }
@@ -100,6 +102,8 @@ const char *mixing_phase_to_string(mixing_phase_t phase)
             return "SUCCESS";
         case MIXING_PHASE_ERROR:
             return "ERROR";
+        case MIXING_PHASE_PAUSED:
+            return "PAUSED";
         default:
             return "UNKNOWN";
     }
@@ -1037,6 +1041,33 @@ mixing_result_t protocol_mixing(const mixing_protocol_config_t *config)
             result.channels[c].completed = exec_channels[c].completed;
         }
         sync_live_result(config, &result);
+
+        // J0. Operator Pause Supervision (Safe cutoff with persistent checkpoint)
+        if (config->pause_check && config->pause_check(config->user_ctx)) {
+            pool.sequence++;
+            pool.timestamp_ms = now_us / 1000LL;
+            pool.actual_raw_water_ml = result.actual_raw_water_ml;
+            pool.threshold_reached = threshold_reached;
+            pool.raw_water_completed = !raw_water_running;
+            pool.current_phase = (uint8_t)MIXING_PHASE_PAUSED;
+            for (uint32_t c = 0; c < config->channel_count; ++c) {
+                pool.channels[c].observed_runtime_ms = exec_channels[c].observed_runtime_ms;
+                pool.channels[c].completed = exec_channels[c].completed;
+            }
+            pool.post_mix_elapsed_ms = result.post_mix_actual_runtime_ms;
+            pool.post_mix_completed = post_mix_done;
+            mixing_pool_save(&pool);
+            stop_job_scoped_actuators(&job_actuators);
+
+            result.status = MIXING_RESULT_PAUSED;
+            result.error_code = mixing_status_to_string(result.status);
+            result.current_phase = MIXING_PHASE_PAUSED;
+            result.final_phase = MIXING_PHASE_PAUSED;
+            snprintf(result.message, sizeof(result.message), "Mixing paused by operator. Checkpoint saved.");
+            ESP_LOGI(TAG, "%s", result.message);
+            sync_live_result(config, &result);
+            break;
+        }
 
         // J. 1-Second Persistent Checkpoint Pool Save (Updated every second until completed)
         if (now_us - last_pool_sync_us >= 1000000LL) {

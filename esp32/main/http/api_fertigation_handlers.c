@@ -217,6 +217,27 @@ static esp_err_t stop_handler(httpd_req_t *req){
     return http_send_enveloped_response(req, 200, NULL, o);
 }
 
+static esp_err_t pause_handler(httpd_req_t *req){
+    if (http_check_auth(req) != ESP_OK) return ESP_OK;
+    if (req && req->content_len > 0) {
+        cJSON *drain = NULL;
+        (void)http_parse_json_body(req, &drain);
+        if (drain) cJSON_Delete(drain);
+    }
+    esp_err_t err = fertigation_mgr_pause();
+    if (err == ESP_ERR_INVALID_STATE) {
+        http_send_error(req, 409, "NOT_IN_MIXING_STATE", "Fertigation is not in MIXING state to pause.", NULL);
+        return ESP_FAIL;
+    }
+    if (err != ESP_OK) {
+        http_send_error(req, 422, "FERTIGATION_PAUSE_FAILED", "Unable to pause fertigation batch.", NULL);
+        return ESP_FAIL;
+    }
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "status", "PAUSED");
+    return http_send_enveloped_response(req, 200, NULL, o);
+}
+
 static esp_err_t resume_handler(httpd_req_t *req){
     if (http_check_auth(req) != ESP_OK) return ESP_OK;
     if (req && req->content_len > 0) {
@@ -699,6 +720,7 @@ void register_api_fertigation_handlers(httpd_handle_t server){
     httpd_uri_t q={.uri="/api/v1/fertigation/queue",.method=HTTP_GET,.handler=queue_handler,.user_ctx=NULL};httpd_register_uri_handler(server,&q);
     httpd_uri_t d={.uri="/api/v1/fertigation/deliver",.method=HTTP_POST,.handler=deliver_handler,.user_ctx=NULL};httpd_register_uri_handler(server,&d);
     httpd_uri_t c={.uri="/api/v1/fertigation/stop",.method=HTTP_POST,.handler=stop_handler,.user_ctx=NULL};httpd_register_uri_handler(server,&c);
+    httpd_uri_t pse={.uri="/api/v1/fertigation/pause",.method=HTTP_POST,.handler=pause_handler,.user_ctx=NULL};httpd_register_uri_handler(server,&pse);
     httpd_uri_t res={.uri="/api/v1/fertigation/resume",.method=HTTP_POST,.handler=resume_handler,.user_ctx=NULL};httpd_register_uri_handler(server,&res);
     httpd_uri_t disc={.uri="/api/v1/fertigation/discard",.method=HTTP_POST,.handler=discard_handler,.user_ctx=NULL};httpd_register_uri_handler(server,&disc);
     httpd_uri_t dack={.uri="/api/v1/fertigation/delivery/ack",.method=HTTP_POST,.handler=delivery_ack_handler,.user_ctx=NULL};httpd_register_uri_handler(server,&dack);

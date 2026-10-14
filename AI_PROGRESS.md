@@ -1,3 +1,59 @@
+## SP-MIXING-PAUSE-RESUME-038
+- **Date**: 2026-10-14
+- **Status**: `COMPLETE & BUILD-VERIFIED`
+- **Objective**: Implement mid-mixing pause and resume capability across firmware (`protocol_mixing.c`, `fertigation_mgr.c`, `api_fertigation_handlers.c`), OpenAPI contract (`contracts/UI_ESP32_OPENAPI.yaml`), frontend services, and UI (`DosingQueueSection.tsx`, `FertigationQueueDashboard.tsx`). Provide inline toggle button (`[Jeda]` / `[Lanjutkan]`) with soft pulsing amber badge and quick confirmation dialog before pausing.
+- **Completed Work**:
+  - `esp32/main/services/protocol_mixing.h`:
+    - Added `MIXING_RESULT_PAUSED` to `mixing_status_code_t`.
+    - Added `MIXING_PHASE_PAUSED` to `mixing_phase_t`.
+    - Added `bool (*pause_check)(void *user_ctx);` to `mixing_protocol_config_t`.
+  - `esp32/main/services/protocol_mixing.c`:
+    - Added string conversions for `MIXING_RESULT_PAUSED` ("MIXING_PAUSED") and `MIXING_PHASE_PAUSED` ("PAUSED").
+    - Implemented operator pause supervision (`J0. Operator Pause Supervision`): on pause request, updates `pool` checkpoint with live actual water, dosing observed runtimes, completion flags, and post-mix elapsed, flushes to `mixing_pool.bin`, turns all actuators safely OFF via `stop_job_scoped_actuators()`, and returns `MIXING_RESULT_PAUSED`.
+  - `esp32/main/services/fertigation_mgr.h`:
+    - Exported `fertigation_mgr_pause()`.
+  - `esp32/main/services/fertigation_mgr.c`:
+    - Added `s_mixing_pause_requested` flag and `mixing_pause_check_hook()`.
+    - Assigned `pause_check` hook to `s_mixing_worker_cfg`.
+    - Transitioned state machine to `FERT_STATE_RECOVERY_HOLD` on `MIXING_RESULT_PAUSED` and logged `FERTIGATION_PAUSED` event.
+    - Implemented `fertigation_mgr_pause()` mutex-guarded command function.
+  - `esp32/main/http/api_fertigation_handlers.c`:
+    - Added `pause_handler` and registered `POST /api/v1/fertigation/pause`.
+  - `contracts/UI_ESP32_OPENAPI.yaml`:
+    - Documented `POST /api/v1/fertigation/pause` endpoint.
+  - `src/lib/api/esp32-client.ts`:
+    - Added `pauseFertigation()` method.
+  - `src/lib/services.ts`:
+    - Added `pauseFertigation()` to `fertigationService`.
+  - `src/components/fertigation/DosingQueueSection.tsx`:
+    - Added `onPauseActive`, `onResumeActive`, and `isPaused` props.
+    - Added inline toggle: `[Jeda]` button (amber) when active, `[Lanjutkan]` button (emerald) when paused.
+    - Added soft pulsing amber badge `DOSING TERJEDA (SAFE HOLD)` when paused.
+    - Added quick modal confirmation dialog before pausing.
+  - `src/components/fertigation/FertigationQueueDashboard.tsx`:
+    - Added `handlePauseFertigation()` handler and bound pause/resume props to both `<DosingQueueSection>` instances.
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`:
+    - Added Section 20.5 canonical documentation detailing pause operation, firmware checkpoint guarantee, and UI interaction.
+- **Verification Evidence**:
+  - Frontend production build (`tsc -b && vite build`): PASS (1780 modules transformed, built in 9.34s, 0 errors).
+  - ESP-IDF firmware compilation (`idf.py build`): PASS (`agrotech_esp32.bin` built successfully, 0 errors).
+- **Changed Files**:
+  - `esp32/main/services/protocol_mixing.h`
+  - `esp32/main/services/protocol_mixing.c`
+  - `esp32/main/services/fertigation_mgr.h`
+  - `esp32/main/services/fertigation_mgr.c`
+  - `esp32/main/http/api_fertigation_handlers.c`
+  - `contracts/UI_ESP32_OPENAPI.yaml`
+  - `src/lib/api/esp32-client.ts`
+  - `src/lib/services.ts`
+  - `src/components/fertigation/DosingQueueSection.tsx`
+  - `src/components/fertigation/FertigationQueueDashboard.tsx`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Production ready.
+
 ## SP-UI-FALSE-PROBLEM-BADGE-ELIMINATION-037
 - **Date**: 2026-10-14
 - **Status**: `COMPLETE & HARDWARE-VERIFIED`
