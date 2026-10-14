@@ -1944,3 +1944,29 @@ Pada evaluasi peracikan nutrisi aktif (batch 80 L, threshold 20% = 16.000 mL), t
 3. **Hasil:**
    - Posisi awal batang dosing visual pada diagram Gantt chart berimpit 1:1 tepat di jarum penunjuk live ketika pompa dosing menyala di kontroler ESP32 (72,0s).
    - Parameter ambang batas 20% yang disetel pengguna di jadwal dipertahankan secara utuh tanpa modifikasi sepihak.
+
+---
+
+## 45. Perombakan Total Container Operasi Fertigasi & Nutrisi Greenhouse (SP-GREENHOUSE-FERTIGATION-DETAIL-OVERHAUL-039)
+
+### 45.1 Latar Belakang & Identifikasi Masalah
+Sebelum perombakan ini, container `GreenhouseFertigationDetail` (`src/components/fertigation/GreenhouseFertigationDetail.tsx`) memiliki sejumlah keterbatasan fungsional dan estetika:
+1. **Fitur Tak Beroperasi (Missing Trigger):** Prop `onPreMix` diteruskan dari dashboard induk namun tidak pernah dirender ke JSX tombol, sehingga operator tidak dapat memicu peracikan manual mandiri per-greenhouse dari container ini.
+2. **Ketiadaan Kontrol Mid-Cycle:** Tombol `[Jeda]` dan `[Lanjutkan]` (mid-cycle pause/resume) belum tersedia pada container detail greenhouse saat batch sedang berlangsung, memaksa operator mencari tombol di kartu antrean sentral.
+3. **Ketiadaan Tombol Clear-Ready:** Tangki yang telah berstatus `READY_TO_FERTIGATE` tidak memiliki tombol pembersih manual (`ClearReadyButton`) jika operator ingin membatalkan/mengosongkan status siap tanpa distribusi fisik.
+4. **Desain Visual Belum Memenuhi Standar Agency:** Tampilan masih menggunakan flat cards generik dan border sederhana tanpa hierarki bento modern dan double-bezel concentric curves.
+
+### 45.2 Implementasi High-End Visual Design (/high-end-visual-design)
+1. **Arsitektur Double-Bezel (Doppelrand):**
+   - Outer shell menggunakan `rounded-[2.25rem] border border-white/10 bg-gradient-to-b from-slate-900/90 via-[#071322] to-[#040810] p-1.5 sm:p-2 shadow-[0_30px_90px_rgba(0,0,0,0.65)] ring-1 ring-white/5` dengan ambient radial glowing orbs (cyan & emerald blur meshes).
+   - Inner core konsentris menggunakan `rounded-[calc(2.25rem-0.5rem)] bg-[#071424]/90 p-5 sm:p-7 backdrop-blur-2xl border border-white/[0.08] shadow-[inset_0_1px_1px_rgba(255,255,255,0.12)]`.
+2. **Button-in-Button Architecture:**
+   - Seluruh tombol aksi utama (Racik Nutrisi, Siram ke Tanaman, Jeda/Lanjutkan, Analisis Siklus, Tambah Jadwal) menggunakan kontainer pill `rounded-full` dengan sirkular icon badge terpisah (`group-hover:scale-110`).
+3. **Asymmetrical Bento Dashboard (3 Pilar Utama):**
+   - **Pilar 1 (Fluid Reactor):** Tangki Pencampur GH dengan kapasitas fisik, status volume terukur, persentase cairan, progress bar fluid bersinar dengan dynamic glow effect (`emerald` saat siap, `cyan animate-pulse` saat peracikan), dan target jadwal batch.
+   - **Pilar 2 (Cadence & Fulfillment):** Pelacak pencapaian harian (`cyclesCompletedToday / totalCyclesToday`), progress bar ketaatan siklus, serta estimasi kumulatif larutan tersalur (`~X Liter`).
+   - **Pilar 3 (Radar Jadwal & Formula):** Jadwal fertigasi terdekat (RTC synchronized), formula aktif, indikator dosing ganda simultan, dan status mesin otomasi ESP32.
+4. **Strip Pipeline Eksekusi Hardware Live:**
+   - Saat ada batch aktif untuk greenhouse ini, container menampilkan 3 tahapan nyata yang sedang diproses controller ESP32 lengkap dengan animasi micro-activity.
+5. **Modal Konfirmasi Jeda Cepat (Quick Pause Confirm):**
+   - Dialog konfirmasi aman menjelaskan status `Safe OFF` seluruh pompa sebelum operator mengeksekusi penjedaan.

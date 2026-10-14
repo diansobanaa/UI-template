@@ -1490,6 +1490,10 @@ function FertigationQueueDashboardComponent({
             onPreMix={() => handlePreMixGh(gh.id)}
             onDeliver={() => handleDeliverGh(gh.id)}
             onAbort={handleAbort}
+            onPauseActive={handlePauseFertigation}
+            onResumeActive={handleResumeFertigation}
+            isPaused={isRecoveryRequired}
+            onClearReady={() => fetchStatus(true)}
             onOpenCycleAnalysis={handleOpenActiveJobAnalysis}
             isActionLoading={actionInProgress !== null}
           />
