@@ -23,6 +23,11 @@ def newest_child(root, relative_path):
     return str(candidates[0]) if candidates else ""
 
 
+def find_exe_dir(root, pattern):
+    found = sorted(Path(root).glob(pattern), reverse=True)
+    return str(found[0].parent) if found else ""
+
+
 def main():
     repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     local_env_file = os.path.join(repo_root, "scripts", "esp32_env.local.ps1")
@@ -73,11 +78,11 @@ def main():
         os.path.join(newest_child(tools_path, r"tools\esp-clang"), "esp-clang", "bin"),
         os.path.join(newest_child(tools_path, r"tools\riscv32-esp-elf"), "riscv32-esp-elf", "bin"),
         os.path.join(newest_child(tools_path, r"tools\esp32ulp-elf"), "esp32ulp-elf", "bin"),
-        os.path.join(newest_child(tools_path, r"tools\cmake"), "bin"),
+        find_exe_dir(tools_path, r"tools\cmake\**\cmake.exe"),
         os.path.join(openocd_dir, "openocd-esp32", "bin"),
-        newest_child(tools_path, r"tools\ninja"),
+        find_exe_dir(tools_path, r"tools\ninja\**\ninja.exe"),
         newest_child(tools_path, r"tools\idf-exe"),
-        newest_child(tools_path, r"tools\ccache"),
+        find_exe_dir(tools_path, r"tools\ccache\**\ccache.exe"),
         newest_child(tools_path, r"tools\dfu-util"),
         os.path.join(python_env, "Scripts"),
         os.path.join(idf_path, "tools"),

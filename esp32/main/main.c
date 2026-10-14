@@ -310,6 +310,7 @@ void app_main(void) {
            (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
            (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
 
+  ESP_ERROR_CHECK(topology_pool_init());
   ESP_ERROR_CHECK(command_mgr_init());
   ESP_ERROR_CHECK(well_pump_mgr_init());
   ESP_ERROR_CHECK(transfer_mgr_init());
@@ -361,7 +362,6 @@ void app_main(void) {
            (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
            (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
 
-  ESP_ERROR_CHECK(topology_pool_init());
 
   /* TFT init AFTER HTTP server — TFT is lowest priority for internal RAM. */
   if (tft_hal_init() == ESP_OK && tft_hal_is_available()) {

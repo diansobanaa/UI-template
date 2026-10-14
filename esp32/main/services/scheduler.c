@@ -22,6 +22,7 @@
 #include "services/calibration_mgr.h"
 #include "services/well_pump_mgr.h"
 #include "storage/storage_mgr.h"
+#include "utils/psram_task.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -3774,8 +3775,11 @@ esp_err_t scheduler_init(void) {
     }
   }
 
-  /* STACK-HEADROOM: 10240 B stack provides ample margin for deep schedule dispatch, command validation and stdio logging. */
-  if (xTaskCreatePinnedToCore(scheduler_task, "scheduler", 10240, NULL, 4, NULL,
+  /* STACK-HEADROOM: 18432 B (18 KB) stack in internal DRAM gives ample headroom
+   * for deep fertigation dispatch, cJSON manipulation, and command validation,
+   * while keeping the stack strictly in DRAM because SPI flash/SPIFFS operations
+   * assert esp_task_stack_is_sane_cache_disabled() if run from PSRAM. */
+  if (xTaskCreatePinnedToCore(scheduler_task, "scheduler", 18432, NULL, 4, NULL,
                               1) != pdPASS) {
     s_initialized = false;
     vSemaphoreDelete(s_mutex);

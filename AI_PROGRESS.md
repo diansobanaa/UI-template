@@ -1,3 +1,35 @@
+## SP-SCHEDULER-STACK-AND-RETRY-036
+- **Date**: 2026-10-14
+- **Status**: `COMPLETE & HARDWARE-VERIFIED`
+- **Objective**: Fix recursive boot crash in `scheduler_task` during dosing queue command validation and resolve UI "Retry failed: Request failed: http://192.168.0.139/api/v1/commands" error. Diagnose DHT22 Phase C timeout (`cur_lvl=0`).
+- **Completed Work**:
+  - `esp32/main/services/scheduler.c`:
+    - Discovered that allocating `scheduler_task` stack in PSRAM triggered `assert failed: spi_flash_disable_interrupts_caches_and_other_cpu cache_utils.c:127 (esp_task_stack_is_sane_cache_disabled())` whenever SPIFFS or NVS storage operations were executed while cache was disabled.
+    - Moved `scheduler_task` stack back to internal DRAM with 18432 bytes (18 KB) stack size, providing ample headroom against previous 10240 B stack overflow while keeping memory strictly in DRAM.
+  - `esp32/main/main.c`:
+    - Initialized `topology_pool_init()` before `command_mgr_init()` and `scheduler_init()` so that topology data is in RAM prior to runtime evaluation ticks.
+  - `scripts/run_idf.py`:
+    - Fixed path resolution for `ninja.exe` and `ccache.exe` to run within user environment.
+  - **Hardware Flash & Verification**:
+    - Firmware compiled and flashed via COM3 at 460800 baud (`agrotech_esp32.bin`).
+    - Verified boot stability: Uptime reached 82+ seconds continuously without panics.
+    - Identified new DHCP IP assignment (`192.168.0.147`) on user Wi-Fi network.
+    - Tested `GET http://192.168.0.147/api/v1/health` -> HTTP 200 OK (`HEALTHY`, `STA_CONNECTED`).
+    - Tested `POST http://192.168.0.147/api/v1/sensors/sensor_dht22/retry` -> HTTP 200 OK (`ACCEPTED`, new acquisition episode started).
+    - Isolated DHT22 hardware root cause: Log shows `DHT22 timeout Phase C (wait high). cur_lvl=0` (GPIO 41 line held at 0V/grounded due to PCB pinout mismatch, undervoltage at 3.3V, or header misalignment).
+- **Verification Evidence**:
+    - HTTP GET `/api/v1/telemetry/current` on `192.168.0.147`: HTTP 200 OK.
+    - HTTP POST `/api/v1/sensors/sensor_dht22/retry` on `192.168.0.147`: HTTP 200 OK.
+    - Serial logs confirm retry count active and scheduler evaluating with 0 panics.
+- **Changed Files**:
+  - `esp32/main/services/scheduler.c`
+  - `esp32/main/main.c`
+  - `scripts/run_idf.py`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: Physical DHT22 module wiring/pinout needs physical check (pinout or 5V power).
+- **Next Safe Point / Action**: User to adjust physical PCB wiring/power and update browser UI target to `192.168.0.147`.
+
 ## SP-MIXING-TIMING-MATHEMATICS-SYNCHRONIZATION-035
 - **Date**: 2026-10-14
 - **Status**: `COMPLETE & HARDWARE-CALIBRATION-SYNCHRONIZED`

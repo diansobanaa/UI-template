@@ -1,4 +1,30 @@
-# AI HANDOVER - SP-MIXING-TIMING-MATHEMATICS-SYNCHRONIZATION-035 (latest)
+# AI HANDOVER - SP-SCHEDULER-STACK-AND-RETRY-036 (latest)
+
+## Status
+COMPLETE & HARDWARE-VERIFIED.
+1. **Root Cause Analysis & Firmware Fix**:
+   - Diagnosed recursive boot panic in `scheduler_task`. When `scheduler_task` stack was in PSRAM, deep call sequence into `command_mgr_submit` -> `normalize_and_validate_command` -> `active_config_has_gh` -> `topology_pool_init` triggered SPI flash/SPIFFS reads. ESP-IDF strictly asserts `esp_task_stack_is_sane_cache_disabled()` if the active task stack is located in external PSRAM during flash cache invalidation.
+   - Migrated `scheduler_task` stack back to internal DRAM with an increased size of 18432 B (18 KB), preventing both the original 10 KB stack overflow and the PSRAM cache disable assert.
+   - Initialized `topology_pool_init()` before `command_mgr_init()` and `scheduler_init()` in `main.c`.
+2. **UI "Retry failed: Request failed: http://192.168.0.139/api/v1/commands" Error**:
+   - The user's router DHCP reassigned the ESP32 IP address to **`192.168.0.147`** upon reboot.
+   - The browser UI cached the previous target IP `192.168.0.139`, causing `POST /api/v1/sensors/sensor_dht22/retry` to fail and fall back to `POST /api/v1/commands`, displaying the connection failure toast.
+   - Verified that `http://192.168.0.147/api/v1/health` and `POST http://192.168.0.147/api/v1/sensors/sensor_dht22/retry` return HTTP 200 OK.
+3. **DHT22 Hardware Failure Diagnosis**:
+   - Live hardware log confirmed: `DHT22 timeout Phase C (wait high). cur_lvl=0`.
+   - The line remains clamped to 0V (GND) when released by MCU.
+   - User informed to check module pinout (S vs - vs +), test 5V VCC if 3.3V produces undervoltage on PCB diode, and verify GPIO 41 header position (Right Header Pin 7).
+
+## Changes
+- `esp32/main/services/scheduler.c`: 18KB stack in internal DRAM for `scheduler_task`.
+- `esp32/main/main.c`: Early `topology_pool_init()` execution.
+- `scripts/run_idf.py`: Executable path resolution fix.
+- `AI_PROGRESS.md`: Recorded safe point `SP-SCHEDULER-STACK-AND-RETRY-036`.
+- `AI_HANDOVER.md`: Updated handover summary.
+
+---
+
+# AI HANDOVER - SP-MIXING-TIMING-MATHEMATICS-SYNCHRONIZATION-035
 
 ## Status
 COMPLETE & HARDWARE-CALIBRATION-SYNCHRONIZED.
