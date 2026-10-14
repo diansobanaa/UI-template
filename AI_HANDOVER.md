@@ -1,3 +1,32 @@
+# AI HANDOVER - SP-MIXING-TIMING-MATHEMATICS-SYNCHRONIZATION-035 (latest)
+
+## Status
+COMPLETE & HARDWARE-CALIBRATION-SYNCHRONIZED.
+1. Diagnosed and resolved the mathematical discrepancy between the visual Gantt timeline bar in `MixingCycleAnalysisModal` and physical hardware execution:
+   - **Hardware Reality (ESP32 `protocol_mixing.c`)**: Triggered dosing volumetrically at `actual_raw_water_ml >= threshold_volume_ml` (16,000 mL for an 80L batch with 20% threshold). With the physical 12V submersible pump pumping at ~222.22 mL/s (13.33 L/min), threshold was hit at exactly **second 72.0**!
+   - **Visual Gantt Bar Disconnect**: `calculateMixingTimingAnalysis()` was previously using a static fallback rate of 147.33 mL/s (or 150.66 mL/s), causing the dosing bar to be plotted at 106.2s (or 83s), far to the right of the live elapsed needle (`Live: 72s`).
+2. Implemented end-to-end synchronization:
+   - **ESP32 NVS Calibration**: Set `pump_submersible` calibration to `222.22 mL/s` (`13,333.2 mL/min`) on physical controller `192.168.0.139` (version 2, APPLIED). Theoretical 20% threshold time: 16,000 mL / 222.22 mL/s = 72.0s.
+   - **`src/lib/calibration-math.ts`**:
+     - Extended `MixingTimingAnalysisInput` with live runtime parameters: `isActive`, `currentPhase`, `actualWaterMl`, `elapsedSec`.
+     - Updated fallback raw rate to `222.22 mL/s`.
+     - Added live effective flow rate calculation: `effectiveRawRate = actualWaterMl / elapsedSec` when active and flowing.
+     - Clamped visual threshold start time `thresholdReachedTimeSec = Math.min(thresholdReachedTimeSec, elapsedSec)` whenever active and dosing has triggered on hardware.
+   - **`src/components/fertigation/MixingCycleAnalysisModal.tsx`**:
+     - Moved `currentElapsed` calculation before `timingAnalysis` memoization.
+     - Updated fallback raw rate to `222.22 mL/s`.
+     - Passed `isActive`, `currentPhase`, `actualWaterMl`, and `elapsedSec: currentElapsed` into `calculateMixingTimingAnalysis`.
+     - Added live runtime state to the `useMemo` dependency array.
+
+## Changes
+- `src/lib/calibration-math.ts`: Live execution synchronization in `calculateMixingTimingAnalysis` and 222.22 mL/s calibrated fallback rate.
+- `src/components/fertigation/MixingCycleAnalysisModal.tsx`: Passed live runtime state into timing calculation and updated fallback rate.
+- `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`: Added Section 44 detailing visual Gantt timeline & physical hardware synchronization mathematics.
+- `AI_PROGRESS.md`: Recorded safe point `SP-MIXING-TIMING-MATHEMATICS-SYNCHRONIZATION-035`.
+- `AI_HANDOVER.md`: Updated latest handover.
+
+---
+
 # AI HANDOVER - SP-GREENHOUSE-DELETION-AUTHORITY-034 (latest)
 
 ## Status

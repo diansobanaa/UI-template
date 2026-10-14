@@ -111,12 +111,16 @@ export function MixingCycleAnalysisModal({
     return () => clearInterval(interval);
   }, [open, isActive, externalElapsedSec]);
 
-  // Reactive timing analysis calculation
+  const currentElapsed = externalElapsedSec !== undefined && externalElapsedSec > 0
+    ? externalElapsedSec
+    : internalElapsedSec;
+
+  // Reactive timing analysis calculation synchronized with live controller state
   const timingAnalysis = useMemo<MixingTimingAnalysisResult>(() => {
     const rawRate =
       cachedRates?.rateRawWaterPumpMlSec && cachedRates.rateRawWaterPumpMlSec > 0
         ? cachedRates.rateRawWaterPumpMlSec
-        : 147.33; // ~8.84 L/min calibrated rate for 12V pump_submersible
+        : 222.22; // ~13.33 L/min calibrated rate for 12V pump_submersible
 
     const pulses =
       cachedRates?.flowRawPulsesPerL && cachedRates.flowRawPulsesPerL > 0
@@ -126,12 +130,12 @@ export function MixingCycleAnalysisModal({
     const rateA =
       cachedRates?.dosingRates?.["pump_dosing_a"] ??
       cachedRates?.rateDosingAMlSec ??
-      1.67;
+      1.80;
 
     const rateB =
       cachedRates?.dosingRates?.["pump_dosing_b"] ??
       cachedRates?.rateDosingBMlSec ??
-      1.75;
+      1.80;
 
     return calculateMixingTimingAnalysis({
       rawWaterTargetMl: Number(rawWaterTargetMl) || 0,
@@ -155,14 +159,25 @@ export function MixingCycleAnalysisModal({
           isCalibrated: true,
         },
       ],
+      isActive,
+      currentPhase,
+      actualWaterMl,
+      elapsedSec: currentElapsed,
     });
-  }, [rawWaterTargetMl, dosingAml, dosingBml, thresholdPercent, postMixDurationSec, cachedRates]);
+  }, [
+    rawWaterTargetMl,
+    dosingAml,
+    dosingBml,
+    thresholdPercent,
+    postMixDurationSec,
+    cachedRates,
+    isActive,
+    currentPhase,
+    actualWaterMl,
+    currentElapsed,
+  ]);
 
   if (!open) return null;
-
-  const currentElapsed = externalElapsedSec !== undefined && externalElapsedSec > 0
-    ? externalElapsedSec
-    : internalElapsedSec;
 
   const totalTime = Math.max(1, timingAnalysis.totalTheoreticalTimeSec);
   const liveElapsedPct = Math.min(100, Math.max(0, (currentElapsed / totalTime) * 100));

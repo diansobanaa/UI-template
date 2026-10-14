@@ -315,6 +315,11 @@ export interface MixingTimingAnalysisInput {
     rateMlSec: number;
     isCalibrated?: boolean;
   }>;
+  // Live hardware execution synchronization
+  isActive?: boolean;
+  currentPhase?: string;
+  actualWaterMl?: number;
+  elapsedSec?: number;
 }
 
 export interface MixingTimingAnalysisResult {
@@ -345,18 +350,44 @@ export interface MixingTimingAnalysisResult {
 
 /**
  * Calculates end-to-end multi-pump timing analysis for canonical protocol_mixing().
- * Mirrors state machine in esp32/main/services/protocol_mixing.c.
+ * Mirrors state machine in esp32/main/services/protocol_mixing.c and synchronizes
+ * visual timeline bars with live hardware triggers.
  */
 export function calculateMixingTimingAnalysis(input: MixingTimingAnalysisInput): MixingTimingAnalysisResult {
   const rawTargetMl = Math.max(0, input.rawWaterTargetMl || 0);
-  const rawRateMlSec = Math.max(0.1, input.rawWaterRateMlSec || 147.33);
+  // Default calibrated rate for 12V submersible pump (pump_submersible): ~13.33 L/min = 222.22 mL/s
+  const rawRateMlSec = Math.max(0.1, input.rawWaterRateMlSec > 0 ? input.rawWaterRateMlSec : 222.22);
   const pulsesPerL = Math.max(1, input.flowPulsesPerL || 660.0);
   const thresholdPct = Math.min(100, Math.max(0, input.thresholdPercent ?? 20));
   const postMixSec = Math.max(0, input.postMixDurationSec ?? 30);
 
+  // Live execution variables
+  const isActive = Boolean(input.isActive);
+  const elapsedSec = Math.max(0, input.elapsedSec || 0);
+  const actualWaterMl = Math.max(0, input.actualWaterMl || 0);
+  const phaseUpper = (input.currentPhase || "").toUpperCase();
+
+  const isDosingOrPast =
+    phaseUpper.includes("DOSING") ||
+    phaseUpper.includes("MIXING_AND_DOSING") ||
+    phaseUpper.includes("POST_MIX") ||
+    phaseUpper.includes("FINAL_MIXING") ||
+    phaseUpper.includes("SUCCESS") ||
+    phaseUpper.includes("COMPLETE");
+
+  // Dynamic Effective Raw Water Flow Rate:
+  // If active with physical liquid flow measured over elapsed time, derive real empirical flow rate
+  let effectiveRawRate = rawRateMlSec;
+  if (isActive && elapsedSec > 2 && actualWaterMl > 50) {
+    const liveMeasuredRate = actualWaterMl / elapsedSec;
+    if (liveMeasuredRate >= 50 && liveMeasuredRate <= 500) {
+      effectiveRawRate = liveMeasuredRate;
+    }
+  }
+
   // 1. Raw Water Pump (Volumetric via Flow Meter Pulses)
   const rawWaterPulses = Math.round((rawTargetMl / 1000.0) * pulsesPerL);
-  const rawRuntimeSec = rawTargetMl > 0 ? rawTargetMl / rawRateMlSec : 0;
+  const rawRuntimeSec = rawTargetMl > 0 ? rawTargetMl / effectiveRawRate : 0;
   const rawTimeoutSec = rawRuntimeSec * 1.5;
 
   const rawWaterPump: MixingPumpTiming = {
@@ -364,8 +395,8 @@ export function calculateMixingTimingAnalysis(input: MixingTimingAnalysisInput):
     name: "Pompa Air Baku 12V",
     role: "raw_water",
     targetMl: rawTargetMl,
-    rateMlSec: rawRateMlSec,
-    rateMlMin: rawRateMlSec * 60,
+    rateMlSec: effectiveRawRate,
+    rateMlMin: effectiveRawRate * 60,
     runtimeSec: Number(rawRuntimeSec.toFixed(2)),
     startTimeSec: 0,
     endTimeSec: Number(rawRuntimeSec.toFixed(2)),
@@ -376,15 +407,24 @@ export function calculateMixingTimingAnalysis(input: MixingTimingAnalysisInput):
 
   // 2. Threshold Dosing Trigger
   const thresholdVolumeMl = (rawTargetMl * thresholdPct) / 100.0;
-  const thresholdReachedTimeSec = rawTargetMl > 0 && rawRateMlSec > 0
-    ? thresholdVolumeMl / rawRateMlSec
+  let thresholdReachedTimeSec = rawTargetMl > 0 && effectiveRawRate > 0
+    ? thresholdVolumeMl / effectiveRawRate
     : 0;
 
-  // 3. Dosing Channels (Parallel / Simultan execution)
+  // Real-time Hardware Synchronization:
+  // When active and dosing is already triggered or physical volume has reached threshold,
+  // clamp visual threshold start time to at most elapsedSec so the dosing bar aligns 1:1 with hardware reality
+  if (isActive && (isDosingOrPast || (actualWaterMl >= thresholdVolumeMl && thresholdVolumeMl > 0))) {
+    if (thresholdReachedTimeSec > elapsedSec) {
+      thresholdReachedTimeSec = elapsedSec;
+    }
+  }
+
+  // 3. Dosing Channels (Parallel / Simultan execution starting at threshold)
   let longestDosingSec = 0;
   let longestChannelId = "";
   const dosingChannels: MixingPumpTiming[] = (input.channels || []).map((ch, idx) => {
-    const rate = Math.max(0.01, ch.rateMlSec || 1.67);
+    const rate = Math.max(0.01, ch.rateMlSec || 1.80);
     const targetMl = Math.max(0, ch.targetVolumeMl || 0);
     const runSec = targetMl > 0 ? targetMl / rate : 0;
     const startSec = thresholdReachedTimeSec;

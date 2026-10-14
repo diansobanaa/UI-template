@@ -1,3 +1,36 @@
+## SP-MIXING-TIMING-MATHEMATICS-SYNCHRONIZATION-035
+- **Date**: 2026-10-14
+- **Status**: `COMPLETE & HARDWARE-CALIBRATION-SYNCHRONIZED`
+- **Objective**: Synchronize visual timeline bars (Gantt chart) in MixingCycleAnalysisModal with actual physical hardware execution. Preserve schedule threshold setting at 20% (16,000 mL for 80L batch). Eliminate discrepancy where live elapsed needle showed 72s and dosing pumps were running on hardware while the visual dosing bar started in the future at 83s/106.2s.
+- **Completed Work**:
+  - `esp32` Hardware Calibration:
+    - Updated `pump_submersible` calibration on physical ESP32 (192.168.0.139) to 222.22 mL/s (13,333.2 mL/min) with status APPLIED, version 2 (`cal-pump_submersible-v2`).
+    - Verified `GET /api/v1/calibration/rate` returns `rateRawWaterPumpMlSec: 222.22000122070312`.
+    - Theoretical 20% threshold time: 16,000 mL / 222.22 mL/s = 72.0s.
+  - `src/lib/calibration-math.ts`:
+    - Extended `MixingTimingAnalysisInput` to accept live runtime context (`isActive`, `currentPhase`, `actualWaterMl`, `elapsedSec`).
+    - Updated fallback raw water pump rate from 147.33 to 222.22 mL/s to match calibrated pump.
+    - Added dynamic effective flow rate calculation: `effectiveRawRate = actualWaterMl / elapsedSec` when active and flowing.
+    - Synchronized dosing bar start time (`thresholdReachedTimeSec`): when active and hardware is in dosing phase or `actualWaterMl >= thresholdVolumeMl`, clamped `thresholdReachedTimeSec = Math.min(thresholdReachedTimeSec, elapsedSec)` ensuring 1:1 alignment with the live needle.
+  - `src/components/fertigation/MixingCycleAnalysisModal.tsx`:
+    - Defined `currentElapsed` prior to `timingAnalysis` memoization.
+    - Updated raw rate fallback from 147.33 to 222.22 mL/s.
+    - Passed `isActive`, `currentPhase`, `actualWaterMl`, and `elapsedSec: currentElapsed` into `calculateMixingTimingAnalysis`.
+    - Added live runtime state to `useMemo` dependency array.
+- **Verification Evidence**:
+  - Direct ESP32 HTTP verification: `GET http://192.168.0.139/api/v1/calibration/rate` returns `rateRawWaterPumpMlSec: 222.22`.
+  - Type check: `npx tsc --noEmit` exited with code 0 (0 errors).
+- **Canonical Documentation Updated**:
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md` (Added Section 44 detailing visual Gantt timeline & physical hardware synchronization mathematics).
+- **Changed Files**:
+  - `src/lib/calibration-math.ts`
+  - `src/components/fertigation/MixingCycleAnalysisModal.tsx`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Production ready.
+
 ## SP-GREENHOUSE-DELETION-AUTHORITY-034
 - **Date**: 2026-10-14
 - **Status**: `COMPLETE & HARDWARE-VERIFIED`

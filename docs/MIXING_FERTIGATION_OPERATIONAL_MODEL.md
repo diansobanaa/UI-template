@@ -1897,3 +1897,35 @@ Untuk menjawab kebutuhan operasional lapangan mengenai *"racikan di tangki mixin
    - **Visual Design Standard:**
      - Menerapkan arsitektur *Double-Bezel* (`rounded-[2rem]` shell luar dengan `rounded-[calc(2rem-0.375rem)]` core dalam berlatar OLED gelap dan backdrop blur).
 
+
+---
+
+## 44. Sinkronisasi Matematika Visual Timeline Gantt & Eksekusi Hardware Nyata (SP-MIXING-TIMING-MATHEMATICS-SYNCHRONIZATION-035)
+
+### 44.1 Masalah Disparitas Visual vs Hardware Nyata
+Pada evaluasi peracikan nutrisi aktif (batch 80 L, threshold 20% = 16.000 mL), terjadi diskoneksi matematika antara jarum live dan batang visual pompa dosing pada modal MixingCycleAnalysisModal:
+1. **Pemicu Fisik ESP32 (Volumetrik):**
+   - Di protocol_mixing.c baris 871, ESP32 memicu pompa dosing saat ctual_raw_water_ml >= threshold_raw_water_ml (16.000 mL).
+   - Pompa air baku fisik 12V (pump_submersible) mengalir pada debit terkalibrasi ~222,22 mL/s (13,33 L/menit), sehingga mencapai 16.000 mL tepat di **detik ke-72** (72,0s).
+2. **Kalkulasi Statis Awal UI:**
+   - Sebelum perbaikan, fungsi calculateMixingTimingAnalysis() mengandalkan fallback statis sebesar 147,33 mL/s atau 150,66 mL/s, sehingga batang dosing baru diproyeksikan mulai di detik ke-106,2 (atau detik ke-83).
+   - Akibatnya, pada detik live 72 pompa dosing sudah menyala di kontroler, namun batang visual dosing masih berada jauh di sebelah kanan jarum waktu live.
+
+### 44.2 Sinkronisasi Matematika Kalibrasi & Dynamic Real-Time Clamping
+1. **Kalibrasi Hardware Otoritatif:**
+   - Nilai kalibrasi pump_submersible disimpan pada NVS ESP32 sebesar **222,22 mL/s** (13.333,2 mL/menit, versi 2).
+   - Nilai default fallback di src/lib/calibration-math.ts dan MixingCycleAnalysisModal.tsx diselaraskan ke **222,22 mL/s**.
+   - Waktu teoritis ambang batas 20%:
+     \\text{Waktu Threshold (s)} = \\frac{16.000\\text{ mL}}{222,22\\text{ mL/s}} = \\mathbf{72,0\\text{ detik}}
+2. **Integrasi State Live ke Fungsi Matematika:**
+   - Antarmuka MixingTimingAnalysisInput diperluas dengan parameter live:
+     - isActive?: boolean
+     - currentPhase?: string
+     - ctualWaterMl?: number
+     - lapsedSec?: number
+   - Jika batch aktif (isActive === true) dan aliran air terukur (ctualWaterMl > 50 dan lapsedSec > 2), debit air aktual dihitung dinamis:
+     \\text{effectiveRawRate} = \\frac{\\text{actualWaterMl}}{\\text{elapsedSec}}
+   - Jika hardware telah memicu fase dosing (MIXING_AND_DOSING, DOSING, dsb.) atau ctualWaterMl >= thresholdVolumeMl, waktu mulai batang dosing visual (	hresholdReachedTimeSec) secara matematis disinkronkan dan di-clamp ke <= elapsedSec.
+3. **Hasil:**
+   - Posisi awal batang dosing visual pada diagram Gantt chart berimpit 1:1 tepat di jarum penunjuk live ketika pompa dosing menyala di kontroler ESP32 (72,0s).
+   - Parameter ambang batas 20% yang disetel pengguna di jadwal dipertahankan secara utuh tanpa modifikasi sepihak.
