@@ -1499,11 +1499,12 @@ function FertigationQueueDashboardComponent({
             isMultiGh={false}
           />
 
-          {/* Tabel Jadwal Fertigasi & Tombol Tambah Jadwal untuk Greenhouse ini */}
+          {/* Fertigation & Transfer Schedules Container */}
           <FertigationTransferTable
             schedules={ghSchedules}
             greenhouses={[gh]}
-            onOpenCreate={handleCreate}
+            complexId={effectiveComplexId}
+            complexName={complex?.code || effectiveComplexId || "complex-01"}
             onToggleSchedule={handleToggleSchedule}
             isActionLoading={actionInProgress !== null}
           />
@@ -1684,11 +1685,12 @@ function FertigationQueueDashboardComponent({
           isActionLoading={actionInProgress !== null}
         />
 
-        {/* 4. Fertigation Schedule Manager */}
+        {/* Fertigation & Transfer Schedules Container */}
         <FertigationTransferTable
           schedules={allSchedules}
           greenhouses={ghs}
-          onOpenCreate={handleCreate}
+          complexId={effectiveComplexId}
+          complexName={complex?.code || effectiveComplexId || "complex-01"}
           onToggleSchedule={handleToggleSchedule}
           isActionLoading={actionInProgress !== null}
         />

@@ -1,3 +1,33 @@
+## SP-FERTIGATION-TRANSFER-SCHEDULES-CONTAINER-033
+- **Date**: 2026-10-14
+- **Status**: `COMPLETE & BUILD-VERIFIED`
+- **Objective**: Replace the minimal "Master Jadwal Fertigasi" container with the full-featured, interactive "Fertigation & Transfer Schedules — complex-01" container featuring live search, status filtering, 9 table columns (Task, Greenhouse, Time, Repeat, Last Run, Next Run, Status pill, Switch toggle, Actions edit/delete), inline AddFertigationDrawer, and ConfirmDialog.
+- **Completed Work**:
+  - `src/components/fertigation/FertigationTransferTable.tsx`:
+    - Completely replaced the old 7-column minimal table and "Master Jadwal Fertigasi" badge with the rich `Fertigation & Transfer Schedules — {complexName || complexId}` container.
+    - Integrated Droplets neon blue badge header with subtitle *"Greenhouse & Complex-level schedules"* and schedule count badge.
+    - Added Action Buttons: `[+ Add Water Transfer]` (violet) and `[+ Add Fertigation Schedule]` (blue).
+    - Integrated live search input (`Search schedules…`) and status filter dropdown (`All statuses`, `Enabled`, `Disabled`).
+    - Unified 9 columns: **Task** (with recipe ml breakdown and blocked reason warnings), **Greenhouse**, **Time** (with Clock pill), **Repeat**, **Last Run**, **Next Run** (dynamic minute-aligned calculation), **Status** (`StatusPill` with glowing dot), **Enabled** (`ScheduleToggle` switch), and **Actions** (Pencil edit and Trash delete).
+    - Fully wired `AddFertigationDrawer` for inline schedule creation & editing with physical dosing components from ESP32 inventory / commissioned fallback.
+    - Fully wired `ConfirmDialog` for safe schedule deletion without page navigation.
+    - Maintained agency-standard Double-Bezel (`rounded-[2rem]` shell with `rounded-[calc(2rem-0.375rem)]` core) OLED dark styling.
+  - `src/components/fertigation/FertigationQueueDashboard.tsx`:
+    - Passed resolved `complexId` and `complexName` to `FertigationTransferTable` in both single-GH and multi-GH views.
+- **Verification Evidence**:
+  - Web UI build (`npm run build`): PASS (`tsc -b && vite build` built in 11.21s, 0 errors).
+  - Browser inspection verified via subagent.
+- **Canonical Documentation Updated**:
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md` (Section 43.6 added: Elevasi Total 'Fertigation & Transfer Schedules — complex-01').
+- **Changed Files**:
+  - `src/components/fertigation/FertigationTransferTable.tsx`
+  - `src/components/fertigation/FertigationQueueDashboard.tsx`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Production ready.
+
 ## SP-NON-FERTIGATION-SCHEDULES-INTEGRATION-032
 - **Date**: 2026-10-14
 - **Status**: `COMPLETE & BUILD-VERIFIED`

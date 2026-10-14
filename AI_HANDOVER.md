@@ -1,4 +1,37 @@
-# AI HANDOVER - SP-NON-FERTIGATION-SCHEDULES-INTEGRATION-032 (latest)
+# AI HANDOVER - SP-FERTIGATION-TRANSFER-SCHEDULES-CONTAINER-033 (latest)
+
+## Status
+COMPLETE & BUILD-VERIFIED.
+1. The old minimal container `"Master Jadwal Fertigasi"` has been completely removed and replaced entirely by `"Fertigation & Transfer Schedules — complex-01"` (`FertigationTransferTable`).
+2. Elevated `FertigationTransferTable` to include the full feature suite that the user requested:
+   - **Header Title**: `Fertigation & Transfer Schedules — complex-01` (dynamic complex code), Droplets neon blue badge, *"Greenhouse & Complex-level schedules"* subtitle, and Schedule Count badge.
+   - **Action Buttons**: `[+ Add Water Transfer]` (violet) and `[+ Add Fertigation Schedule]` (blue).
+   - **Live Search & Filter**: Search input (`Search schedules…`) with live text filter + status dropdown (`All statuses`, `Enabled`, `Disabled`).
+   - **Unified 9-Column Table**:
+     - `Task`: Schedule name, detailed recipe math breakdown (`80 L • A 150ml / B 150ml` or `Transfer: X min`), `RefreshCw` icon for transfers, and amber blocked warning badges (`⚠ [reason]`).
+     - `Greenhouse`: Greenhouse code badge or `Complex`.
+     - `Time`: Clock pill badge (`07:00`).
+     - `Repeat`: Repeat frequency (`Everyday`, dsb.).
+     - `Last Run`: Last execution time (`Today 07:00` or `–`).
+     - `Next Run`: Dynamic minute-aligned calculation (`Today 14:00`, `Tomorrow 07:00`, `Disabled`).
+     - `Status`: `StatusPill` with colored glowing dot (`Completed`, `Scheduled`, `Running`, `Missed`, `Failed`, `Disabled`, `Blocked`).
+     - `Enabled`: `ScheduleToggle` iOS-style switch for instant toggling with ESP32 synchronization.
+     - `Actions`: Pencil icon (Edit) and Trash icon (Delete).
+   - **Inline Modals & Drawers**:
+     - `AddFertigationDrawer` opens directly in-place for both creating new schedules and editing existing schedules without leaving the greenhouse page.
+     - `ConfirmDialog` opens directly in-place for safe deletion of schedules.
+   - **Luxury Visual Design**: Maintained agency-standard Double-Bezel (`rounded-[2rem]` shell with `rounded-[calc(2rem-0.375rem)]` core) and OLED dark palette.
+
+## Changes
+- `src/components/fertigation/FertigationTransferTable.tsx`: Full redesign with search, status filters, 9 table columns, drawer and dialog integration.
+- `src/components/fertigation/FertigationQueueDashboard.tsx`: Passed resolved `complexId` and `complexName` to `FertigationTransferTable`.
+- `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`: Updated Section 43.2 and added Section 43.6.
+- `AI_PROGRESS.md`: Recorded safe point `SP-FERTIGATION-TRANSFER-SCHEDULES-CONTAINER-033`.
+- `AI_HANDOVER.md`: Updated handover.
+
+---
+
+# AI HANDOVER - SP-NON-FERTIGATION-SCHEDULES-INTEGRATION-032
 
 ## Status
 COMPLETE & BUILD-VERIFIED.

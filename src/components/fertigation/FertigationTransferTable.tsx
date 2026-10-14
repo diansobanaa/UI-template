@@ -1,25 +1,78 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useMemo, useEffect, type ReactNode } from "react";
 import {
-  CalendarClock,
   Clock,
   Droplets,
+  Pencil,
   Plus,
-  Power,
+  RefreshCw,
+  Search,
+  Trash2,
 } from "lucide-react";
-import type { FertigationSchedule, Greenhouse, WaterTransferSchedule } from "@/lib/types";
+import type {
+  FertigationSchedule,
+  Greenhouse,
+  ScheduleActivationState,
+  ScheduleBlockedReason,
+  WaterTransferSchedule,
+} from "@/lib/types";
+import { formatGreenhouseName } from "@/lib/format";
+import { useDeviceClock } from "@/lib/device-clock";
+import { useToast } from "@/components/ui/toast";
+import { IconButton } from "@/components/ui/primitives";
+import { ConfirmDialog } from "@/components/ui/overlay";
+import { AddFertigationDrawer } from "@/components/schedule/AddFertigationDrawer";
+import {
+  complexService,
+  greenhouseService,
+  scheduleService,
+} from "@/lib/services";
+import { errorMessage } from "@/lib/errors";
+import { esp32Client } from "@/lib/api/esp32-client";
+import { isDirectEsp32Enabled } from "@/lib/api/backend-client";
 
-interface FertigationTransferTableProps {
+interface DosingComponentInfo {
+  componentId: string;
+  name: string;
+  channel?: string;
+  calibrationId?: string;
+  calibrationVersion?: number;
+}
+
+const DEFAULT_DOSING_COMPONENTS: DosingComponentInfo[] = [
+  { componentId: "dp_a", name: "Dosing Pump A", channel: "A" },
+  { componentId: "dp_b", name: "Dosing Pump B", channel: "B" },
+];
+
+export interface FertigationTransferTableProps {
   schedules: FertigationSchedule[];
   greenhouses: Greenhouse[];
   transferSchedules?: WaterTransferSchedule[];
   complexId?: string;
   complexName?: string;
   onOpenCreate?: () => void;
-  onToggleSchedule?: (id: string, enabled: boolean) => void;
+  onToggleSchedule?: (id: string, enabled: boolean) => Promise<void> | void;
   isActionLoading?: boolean;
   className?: string;
+}
+
+interface ScheduleRow {
+  id: string;
+  name: string;
+  greenhouse: string;
+  ghId?: string;
+  time: string | undefined;
+  repeat: string;
+  detail: string;
+  lastRun: string | null;
+  nextRun: string | null;
+  enabled: boolean;
+  status: FertigationSchedule["status"];
+  activationState?: ScheduleActivationState;
+  blockedReasons?: ScheduleBlockedReason[];
+  type: "fertigation" | "water-transfer";
+  rawSchedule?: FertigationSchedule;
 }
 
 export function FertigationTransferTable({
@@ -33,70 +86,318 @@ export function FertigationTransferTable({
   isActionLoading = false,
   className = "",
 }: FertigationTransferTableProps) {
+  const clock = useDeviceClock();
+  const currentMinutes = Math.floor(clock.secondsSinceMidnight / 60);
+  const toast = useToast();
+
+  const [query, setQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"all" | "enabled" | "disabled">("all");
   const [selectedGhFilter, setSelectedGhFilter] = useState<string>("ALL");
 
-  const filteredSchedules = selectedGhFilter === "ALL"
-    ? schedules
-    : schedules.filter((s) => s.ghId === selectedGhFilter);
+  const [fertOpen, setFertOpen] = useState(false);
+  const [editFert, setEditFert] = useState<FertigationSchedule | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string; type: "fertigation" | "water-transfer" } | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [dosingComponents, setDosingComponents] = useState<DosingComponentInfo[]>(DEFAULT_DOSING_COMPONENTS);
 
-  const filteredTransfers = selectedGhFilter === "ALL"
-    ? transferSchedules
-    : transferSchedules.filter((t) => true); // Transfer is complex-level
+  const effectiveComplexId =
+    complexId ||
+    (greenhouses[0]?.complexId) ||
+    complexService.list()[0]?.id ||
+    "complex-01";
 
-  const formatTiming = (s: FertigationSchedule) => {
-    switch (s.trigger) {
-      case "specific-time":
-        return `Setiap hari ${s.time}`;
-      case "days-of-week":
-        return `${s.repeat || "Hari tertentu"} ${s.time}`;
-      case "interval":
-        return `Tiap ${s.intervalHours || 3} jam`;
-      case "specific-date":
-        return `${s.date || "Hari ini"} ${s.time}`;
-      default:
-        return s.time;
+  const resolvedComplexCode = useMemo(() => {
+    if (complexName) return complexName;
+    const c = complexService.get(effectiveComplexId);
+    return c?.code || effectiveComplexId || "complex-01";
+  }, [complexName, effectiveComplexId]);
+
+  // Load physical dosing components from ESP32 inventory if available
+  useEffect(() => {
+    let cancelled = false;
+    async function loadDosingComponents() {
+      if (!isDirectEsp32Enabled()) {
+        setDosingComponents(DEFAULT_DOSING_COMPONENTS);
+        return;
+      }
+      try {
+        const inventory = await esp32Client.getInventory();
+        if (!inventory?.components) {
+          setDosingComponents(DEFAULT_DOSING_COMPONENTS);
+          return;
+        }
+        const components = inventory.components
+          .filter((c) => ["COMMISSIONED", "ENABLED"].includes(c.lifecycleState))
+          .filter((c) => /DOSING/i.test(`${c.role ?? ""} ${c.supportedTypeId ?? ""} ${c.name ?? ""}`))
+          .slice(0, 7)
+          .map((c) => ({
+            componentId: c.componentId,
+            name: c.name,
+            channel: c.parameters?.channel != null ? String(c.parameters.channel) : undefined,
+            calibrationId: typeof c.parameters?.calibrationReference === "string" ? c.parameters.calibrationReference : undefined,
+            calibrationVersion: typeof c.parameters?.calibrationVersion === "number" ? c.parameters.calibrationVersion : undefined,
+          }));
+        if (!cancelled) {
+          setDosingComponents(components.length > 0 ? components : DEFAULT_DOSING_COMPONENTS);
+        }
+      } catch {
+        if (!cancelled) setDosingComponents(DEFAULT_DOSING_COMPONENTS);
+      }
+    }
+    loadDosingComponents();
+    return () => {
+      cancelled = true;
+    };
+  }, [effectiveComplexId]);
+
+  // Filter raw fertigation schedules based on greenhouse selector
+  const filteredSchedules = useMemo(() => {
+    if (selectedGhFilter === "ALL") return schedules;
+    return schedules.filter((s) => s.ghId === selectedGhFilter);
+  }, [schedules, selectedGhFilter]);
+
+  // Build combined schedule rows (Fertigation + Water Transfer)
+  const rows: ScheduleRow[] = useMemo(() => {
+    const fertRows: ScheduleRow[] = filteredSchedules.map((s) => {
+      const [h, m] = (s.time || "00:00").split(":").map(Number);
+      const schedMinutes = (h || 0) * 60 + (m || 0);
+      const isPast = schedMinutes < currentMinutes;
+      const isMissed = isPast && (!s.lastRun || !s.lastRun.includes("Today"));
+      const rowStatus: FertigationSchedule["status"] = !s.enabled
+        ? "disabled"
+        : isMissed
+        ? "missed"
+        : s.status;
+      const rowNextRun = !s.enabled
+        ? "Disabled"
+        : isPast
+        ? `Tomorrow ${s.time}`
+        : `Today ${s.time}`;
+
+      const ghObj = greenhouses.find((g) => g.id === s.ghId) || greenhouseService.get(s.ghId);
+      const ghIndex = greenhouses.findIndex((g) => g.id === s.ghId);
+      const ghName = formatGreenhouseName(ghObj, ghIndex >= 0 ? ghIndex : 0);
+
+      const formulaDetail = `${s.targetWaterL} L • A ${s.dosingAml || 0}ml / B ${s.dosingBml || 0}ml`;
+
+      return {
+        id: s.id,
+        name: s.name,
+        greenhouse: ghName,
+        ghId: s.ghId,
+        time: s.time,
+        repeat: s.repeat || "Everyday",
+        detail: formulaDetail,
+        lastRun: s.lastRun || null,
+        nextRun: rowNextRun,
+        enabled: s.enabled,
+        status: rowStatus,
+        activationState: s.activationState,
+        blockedReasons: s.blockedReasons,
+        type: "fertigation" as const,
+        rawSchedule: s,
+      };
+    });
+
+    const activeTransfers =
+      transferSchedules.length > 0
+        ? transferSchedules
+        : scheduleService.waterTransferForComplex(effectiveComplexId);
+
+    const transferRows: ScheduleRow[] = activeTransfers.map((t) => ({
+      id: t.id,
+      name: t.name,
+      greenhouse: "Complex",
+      time: t.time,
+      repeat: t.repeat || "Daily",
+      detail: `Transfer: ${t.durationMin} min`,
+      lastRun: t.lastRun || null,
+      nextRun: t.nextRun || null,
+      enabled: t.enabled,
+      status: t.status,
+      activationState: t.activationState,
+      blockedReasons: t.blockedReasons,
+      type: "water-transfer" as const,
+    }));
+
+    return [...fertRows, ...transferRows];
+  }, [filteredSchedules, transferSchedules, greenhouses, currentMinutes, effectiveComplexId]);
+
+  // Apply Search Query and Status Filter
+  const filteredRows = useMemo(() => {
+    return rows
+      .filter((r) => r.name.toLowerCase().includes(query.trim().toLowerCase()))
+      .filter((r) => (statusFilter === "all" ? true : statusFilter === "enabled" ? r.enabled : !r.enabled))
+      .sort((a, b) => (a.time ?? "").localeCompare(b.time ?? ""));
+  }, [rows, query, statusFilter]);
+
+  // Handlers
+  const handleOpenAdd = () => {
+    setEditFert(null);
+    setFertOpen(true);
+  };
+
+  const handleEdit = (scheduleId: string) => {
+    const s = schedules.find((item) => item.id === scheduleId);
+    if (s) {
+      setEditFert(s);
+      setFertOpen(true);
     }
   };
 
-  const getGhCode = (ghId: string) => {
-    const gh = greenhouses.find((g) => g.id === ghId);
-    return gh?.code || ghId;
+  const handleDeleteClick = (id: string, name: string, type: "fertigation" | "water-transfer") => {
+    setDeleteTarget({ id, name, type });
   };
 
-  const getRecipeName = (s: FertigationSchedule) => {
-    const gh = greenhouses.find((g) => g.id === s.ghId);
-    const recipe = gh?.recipes?.find((r) => r.id === s.recipeId);
-    return recipe?.name || "–";
+  const handleDeleteConfirm = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      if (deleteTarget.type === "fertigation") {
+        await scheduleService.deleteFertigation(deleteTarget.id);
+        toast(`Jadwal "${deleteTarget.name}" berhasil dihapus`, "info");
+      } else {
+        toast("Penghapusan Water Transfer belum didukung", "warning");
+      }
+      setDeleteTarget(null);
+    } catch (err: any) {
+      toast(errorMessage(err), "error");
+    } finally {
+      setDeleting(false);
+    }
   };
+
+  const handleToggle = async (id: string, enabled: boolean, type: "fertigation" | "water-transfer") => {
+    setTogglingId(id);
+    try {
+      if (type === "fertigation") {
+        if (onToggleSchedule) {
+          await onToggleSchedule(id, enabled);
+        } else {
+          await scheduleService.updateFertigation(id, {
+            enabled,
+            status: enabled ? "scheduled" : "disabled",
+          });
+          toast(
+            enabled ? "Jadwal fertigasi diaktifkan" : "Jadwal fertigasi dinonaktifkan",
+            enabled ? "success" : "info"
+          );
+        }
+      }
+    } catch (err: any) {
+      toast(errorMessage(err), "error");
+    } finally {
+      setTogglingId(null);
+    }
+  };
+
+  const handleFertSubmit = async (
+    input: Omit<FertigationSchedule, "id">,
+    initial: FertigationSchedule | null
+  ) => {
+    try {
+      if (initial) {
+        await scheduleService.updateFertigation(initial.id, input);
+        toast(`Jadwal Fertigasi "${input.name}" berhasil diperbarui`, "success");
+      } else {
+        await scheduleService.createFertigation(input);
+        toast(`Jadwal Fertigasi "${input.name}" berhasil dibuat`, "success");
+      }
+      setFertOpen(false);
+      setEditFert(null);
+    } catch (err: any) {
+      toast(errorMessage(err), "error");
+    }
+  };
+
+  const handleAddWaterTransfer = () => {
+    toast("Form Water Transfer belum diimplementasikan di controller ini", "info");
+  };
+
+  // Determine active target greenhouse for drawer
+  const targetGhForFert = useMemo(() => {
+    if (editFert) {
+      return (
+        greenhouses.find((g) => g.id === editFert.ghId) ||
+        greenhouseService.get(editFert.ghId) ||
+        greenhouses[0]
+      );
+    }
+    if (selectedGhFilter !== "ALL") {
+      const match = greenhouses.find((g) => g.id === selectedGhFilter);
+      if (match) return match;
+    }
+    return (
+      greenhouses[0] ||
+      (effectiveComplexId ? greenhouseService.byComplex(effectiveComplexId)[0] : undefined)
+    );
+  }, [editFert, selectedGhFilter, greenhouses]);
 
   return (
-    <div className={`relative overflow-hidden rounded-[2rem] border border-slate-800/80 bg-gradient-to-b from-[#0e1d2e] via-[#091522] to-[#060e18] p-1.5 shadow-[0_20px_60px_rgba(0,0,0,0.45)] ring-1 ring-white/5 ${className}`}>
-      {/* Inner Core Container (Double-Bezel Architecture) */}
-      <div className="rounded-[calc(2rem-0.375rem)] bg-[#0a1827]/90 p-5 sm:p-6 backdrop-blur-xl border border-white/5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.08)] space-y-5">
-        {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800/80 pb-4">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-emerald-500/30 bg-emerald-500/12 text-emerald-300 shadow-[0_0_15px_rgba(16,185,129,0.15)]">
-              <CalendarClock className="h-5 w-5" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[10px] font-semibold tracking-[0.18em] uppercase text-emerald-400 bg-emerald-500/10 border border-emerald-500/20">
-                  Master Jadwal Fertigasi
-                </span>
-                <span className="rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-300">
-                  {filteredSchedules.length} Jadwal
-                </span>
+    <>
+      {/* Outer Shell (Double-Bezel Architecture) */}
+      <div
+        className={`relative overflow-hidden rounded-[2rem] border border-slate-800/80 bg-gradient-to-b from-[#0e1d2e] via-[#091522] to-[#060e18] p-1.5 shadow-[0_20px_60px_rgba(0,0,0,0.45)] ring-1 ring-white/5 ${className}`}
+      >
+        {/* Inner Core Container */}
+        <div className="rounded-[calc(2rem-0.375rem)] bg-[#0a1827]/90 p-5 sm:p-6 backdrop-blur-xl border border-white/5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.08)] space-y-5">
+          {/* Header */}
+          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800/80 pb-4">
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-blue-400/20 bg-blue-500/10 text-blue-300 shadow-[0_0_15px_rgba(59,130,246,0.15)]">
+                <Droplets className="h-5 w-5" />
               </div>
-              <h3 className="mt-1 text-sm sm:text-base font-bold tracking-tight text-slate-100">
-                {greenhouses.length === 1
-                  ? `Jadwal Fertigasi ${greenhouses[0].code || greenhouses[0].greenhouseTag || greenhouses[0].id}`
-                  : `Fertigation & Transfer Schedules — ${complexName || complexId}`}
-              </h3>
+              <div>
+                <h3 className="text-sm sm:text-base font-bold tracking-tight text-slate-100 flex items-center gap-2 flex-wrap">
+                  <span>Fertigation &amp; Transfer Schedules — {resolvedComplexCode}</span>
+                  <span className="rounded-full border border-blue-500/30 bg-blue-500/15 px-2.5 py-0.5 text-[10px] font-semibold text-blue-300">
+                    {rows.length} Schedules
+                  </span>
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-400 font-medium">
+                  Greenhouse &amp; Complex-level schedules
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <ActionButton tone="violet" onClick={handleAddWaterTransfer}>
+                <Plus className="h-3.5 w-3.5" /> Add Water Transfer
+              </ActionButton>
+              <ActionButton tone="blue" onClick={handleOpenAdd}>
+                <Plus className="h-3.5 w-3.5" /> Add Fertigation Schedule
+              </ActionButton>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          {/* Search, Status Filter & Multi-GH selector */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="relative w-56 sm:w-64">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+                <input
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Search schedules…"
+                  className="h-10 w-full rounded-xl border border-slate-700/80 bg-[#091524] px-3 pl-8.5 text-[12px] font-medium text-slate-200 outline-none transition placeholder:text-slate-600 hover:border-slate-600 focus:border-blue-500/50 focus:ring-2 focus:ring-blue-500/10"
+                />
+              </div>
+
+              <div className="relative">
+                <select
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}
+                  className="h-10 w-36 appearance-none rounded-xl border border-slate-700/80 bg-[#091524] px-3.5 pr-8 text-[12px] font-medium text-slate-200 outline-none transition hover:border-slate-600 focus:border-blue-500/50 focus:ring-2 focus:ring-blue-500/10 cursor-pointer"
+                >
+                  <option value="all">All statuses</option>
+                  <option value="enabled">Enabled</option>
+                  <option value="disabled">Disabled</option>
+                </select>
+                <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs text-slate-400">⌄</span>
+              </div>
+            </div>
+
             {greenhouses.length > 1 && (
               <div className="flex rounded-full border border-slate-800 bg-slate-900/80 p-0.5 text-xs">
                 <button
@@ -117,7 +418,7 @@ export function FertigationTransferTable({
                     onClick={() => setSelectedGhFilter(g.id)}
                     className={`rounded-full px-3 py-1 font-semibold transition ${
                       selectedGhFilter === g.id
-                        ? "bg-emerald-600/80 text-white shadow-sm"
+                        ? "bg-blue-600/80 text-white shadow-sm"
                         : "text-slate-400 hover:text-slate-200"
                     }`}
                   >
@@ -126,135 +427,277 @@ export function FertigationTransferTable({
                 ))}
               </div>
             )}
-
-            {onOpenCreate && (
-              <button
-                type="button"
-                onClick={onOpenCreate}
-                className="group inline-flex items-center gap-2 rounded-full border border-emerald-500/40 bg-emerald-950/40 pl-3.5 pr-2 py-1 text-xs font-semibold text-emerald-200 transition-all duration-300 hover:bg-emerald-900/50 hover:border-emerald-400/60 active:scale-[0.98] shadow-sm"
-              >
-                <span>Tambah Jadwal</span>
-                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-emerald-500/20 text-emerald-300 transition-transform duration-300 group-hover:scale-110">
-                  <Plus className="h-3 w-3" />
-                </span>
-              </button>
-            )}
           </div>
-        </div>
 
-      {/* Fertigation Table */}
-      <div className="overflow-x-auto rounded-xl border border-slate-800">
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="border-b border-slate-800 bg-slate-900/60 text-left text-xs uppercase tracking-wide text-slate-400">
-              <th className="px-4 py-3 font-semibold">Jadwal</th>
-              <th className="px-4 py-3 font-semibold">Greenhouse</th>
-              <th className="px-4 py-3 font-semibold">Waktu</th>
-              <th className="px-4 py-3 font-semibold">Target Air</th>
-              <th className="px-4 py-3 font-semibold">Resep</th>
-              <th className="px-4 py-3 font-semibold">Status</th>
-              <th className="px-4 py-3 text-right font-semibold">Aksi</th>
-            </tr>
-          </thead>
-          <tbody>
-            {filteredSchedules.length === 0 ? (
-              <tr>
-                <td colSpan={7} className="px-4 py-8 text-center text-slate-500">
-                  <Clock className="mx-auto mb-2 h-8 w-8 text-slate-600" />
-                  <p className="font-semibold text-slate-300">Belum ada jadwal fertigasi</p>
-                  <p className="mt-1 text-xs">Buat jadwal untuk menyiram dan meracik nutrisi otomatis.</p>
-                </td>
-              </tr>
-            ) : (
-              filteredSchedules.map((s) => (
-                <tr key={s.id} className="border-b border-slate-800/60 transition hover:bg-slate-800/30">
-                  <td className="px-4 py-3">
-                    <div className="font-semibold text-slate-100">{s.name}</div>
-                    <div className="mt-0.5 flex items-center gap-1 text-xs text-slate-500">
-                      <Droplets className="h-3 w-3" />
-                      Fertigasi
-                    </div>
-                  </td>
-                  <td className="px-4 py-3">
-                    <span className="rounded-md bg-slate-800 px-2 py-1 text-xs font-semibold text-slate-200">
-                      {getGhCode(s.ghId)}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3 text-slate-300">{formatTiming(s)}</td>
-                  <td className="px-4 py-3 text-slate-300">{s.targetWaterL} L</td>
-                  <td className="px-4 py-3 text-slate-300">{getRecipeName(s)}</td>
-                  <td className="px-4 py-3">
-                    <span
-                      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold ${
-                        s.enabled
-                          ? "border-emerald-500/30 bg-emerald-500/15 text-emerald-300"
-                          : "border-slate-700 bg-slate-800/60 text-slate-400"
-                      }`}
+          {/* Unified Schedule Table */}
+          {filteredRows.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-slate-800 bg-[#081320]/60 px-4 py-8 text-center">
+              <Clock className="mx-auto mb-2 h-8 w-8 text-slate-600" />
+              <p className="text-[13px] font-medium text-slate-400">
+                {rows.length === 0
+                  ? "No fertigation & transfer schedules configured."
+                  : "No schedules match your search or filter."}
+              </p>
+              {rows.length === 0 ? (
+                <button
+                  type="button"
+                  className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-blue-500/30 bg-blue-500/10 px-3.5 py-1.5 text-xs font-semibold text-blue-300 transition hover:bg-blue-500/20"
+                  onClick={handleOpenAdd}
+                >
+                  <Plus className="h-3.5 w-3.5" /> Add Fertigation Schedule
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="mt-3 rounded-lg border border-slate-800 bg-[#0d1929] px-3 py-1.5 text-[11px] font-semibold text-slate-400 transition hover:border-slate-700 hover:bg-slate-800/70 hover:text-slate-200"
+                  onClick={() => {
+                    setQuery("");
+                    setStatusFilter("all");
+                  }}
+                >
+                  Clear filters
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="scroll-thin overflow-x-auto rounded-xl border border-slate-800/80 bg-[#08121e]/50">
+              <table className="w-full min-w-[900px] text-[12px]">
+                <thead>
+                  <tr className="border-b border-slate-800/90 text-left text-[9px] uppercase tracking-[0.14em] text-slate-500 bg-slate-900/50">
+                    <th className="px-4 py-3 font-semibold">Task</th>
+                    <th className="px-4 py-3 font-semibold">Greenhouse</th>
+                    <th className="px-4 py-3 font-semibold">Time</th>
+                    <th className="px-4 py-3 font-semibold">Repeat</th>
+                    <th className="px-4 py-3 font-semibold">Last Run</th>
+                    <th className="px-4 py-3 font-semibold">Next Run</th>
+                    <th className="px-4 py-3 font-semibold">Status</th>
+                    <th className="px-4 py-3 font-semibold">Enabled</th>
+                    <th className="px-4 py-3 text-right font-semibold">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/60">
+                  {filteredRows.map((r) => (
+                    <tr
+                      key={r.id}
+                      className={`transition-colors hover:bg-slate-800/25 ${
+                        r.enabled ? "" : "opacity-50"
+                      } ${r.type === "water-transfer" ? "bg-indigo-950/15" : ""}`}
                     >
-                      <span className={`h-1.5 w-1.5 rounded-full ${s.enabled ? "bg-emerald-400" : "bg-slate-500"}`} />
-                      {s.enabled ? "Aktif" : "Nonaktif"}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3 text-right">
-                    {onToggleSchedule && (
-                      <button
-                        type="button"
-                        onClick={() => onToggleSchedule(s.id, !s.enabled)}
-                        disabled={isActionLoading}
-                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/60 px-3 py-1.5 text-xs font-semibold text-slate-300 transition hover:bg-slate-700 disabled:opacity-50"
-                        title={s.enabled ? "Nonaktifkan" : "Aktifkan"}
-                      >
-                        <Power className="h-3.5 w-3.5" />
-                        {s.enabled ? "Matikan" : "Nyalakan"}
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
+                      <td className="px-4 py-3.5">
+                        <div className="font-semibold text-slate-100 flex items-center gap-1.5">
+                          {r.type === "water-transfer" && (
+                            <RefreshCw className="h-3 w-3 text-indigo-400 shrink-0" />
+                          )}
+                          <span>{r.name}</span>
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-slate-400">{r.detail}</div>
+                        {(r.status === "blocked" || r.activationState === "BLOCKED") &&
+                          r.blockedReasons &&
+                          r.blockedReasons.length > 0 && (
+                            <div className="mt-1.5 inline-flex items-center gap-1.5 rounded-md border border-amber-500/25 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-300">
+                              <span>⚠</span>
+                              <span>{r.blockedReasons[0].message}</span>
+                            </div>
+                          )}
+                      </td>
+                      <td className="px-4 py-3.5 font-medium text-slate-300">{r.greenhouse}</td>
+                      <td className="px-4 py-3.5">
+                        <span
+                          className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-bold ${
+                            r.type === "water-transfer"
+                              ? "border-indigo-400/20 bg-indigo-500/10 text-indigo-300"
+                              : "border-blue-400/20 bg-blue-500/10 text-blue-300"
+                          }`}
+                        >
+                          <Clock className="h-3 w-3" /> {r.time}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3.5 text-slate-300">{r.repeat}</td>
+                      <td className="px-4 py-3.5 text-slate-500">{r.lastRun ?? "–"}</td>
+                      <td className="px-4 py-3.5 font-medium text-slate-300">{r.nextRun ?? "–"}</td>
+                      <td className="px-4 py-3.5">
+                        <StatusPill status={r.status} />
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <ScheduleToggle
+                          checked={r.enabled}
+                          onChange={(v) => handleToggle(r.id, v, r.type)}
+                          disabled={togglingId === r.id || isActionLoading}
+                        />
+                      </td>
+                      <td className="px-4 py-3.5 text-right">
+                        <div className="flex justify-end gap-1">
+                          {r.type === "fertigation" && (
+                            <IconButton
+                              aria-label="Edit"
+                              title="Edit"
+                              onClick={() => handleEdit(r.id)}
+                              className="text-slate-400 hover:bg-blue-500/10 hover:text-blue-300"
+                            >
+                              <Pencil className="h-4 w-4" />
+                            </IconButton>
+                          )}
+                          <IconButton
+                            aria-label="Delete"
+                            title="Delete"
+                            onClick={() => handleDeleteClick(r.id, r.name, r.type)}
+                            className="text-slate-400 hover:bg-red-500/10 hover:text-red-300"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </IconButton>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
       </div>
 
-      {/* Transfer Table (if any) */}
-      {filteredTransfers.length > 0 && (
-        <div className="overflow-x-auto rounded-xl border border-slate-800">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-slate-800 bg-slate-900/60 text-left text-xs uppercase tracking-wide text-slate-400">
-                <th className="px-4 py-3 font-semibold">Jadwal Transfer</th>
-                <th className="px-4 py-3 font-semibold">Waktu</th>
-                <th className="px-4 py-3 font-semibold">Durasi</th>
-                <th className="px-4 py-3 font-semibold">Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filteredTransfers.map((t) => (
-                <tr key={t.id} className="border-b border-slate-800/60 transition hover:bg-slate-800/30">
-                  <td className="px-4 py-3 font-semibold text-slate-100">{t.name}</td>
-                  <td className="px-4 py-3 text-slate-300">{t.time}</td>
-                  <td className="px-4 py-3 text-slate-300">{t.durationMin} menit</td>
-                  <td className="px-4 py-3">
-                    <span
-                      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold ${
-                        t.enabled
-                          ? "border-emerald-500/30 bg-emerald-500/15 text-emerald-300"
-                          : "border-slate-700 bg-slate-800/60 text-slate-400"
-                      }`}
-                    >
-                      {t.enabled ? "Aktif" : "Nonaktif"}
-                    </span>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+      {/* Drawer for Adding / Editing Fertigation Schedule */}
+      {targetGhForFert && (
+        <AddFertigationDrawer
+          open={fertOpen}
+          onClose={() => {
+            setFertOpen(false);
+            setEditFert(null);
+          }}
+          ghId={targetGhForFert.id}
+          ghCode={targetGhForFert.code}
+          recipes={targetGhForFert.recipes || []}
+          dosingComponents={dosingComponents}
+          initial={editFert}
+          tankCapacityL={targetGhForFert.telemetry?.tankCapacityL || 80}
+          onSubmit={handleFertSubmit}
+        />
       )}
 
-      {/* Close Inner Core and Outer Shell */}
-      </div>
-    </div>
+      {/* Confirmation Dialog for Deleting Schedule */}
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        onClose={() => {
+          if (!deleting) setDeleteTarget(null);
+        }}
+        onConfirm={handleDeleteConfirm}
+        loading={deleting}
+        title="Delete Schedule"
+        message={`Apakah Anda yakin ingin menghapus jadwal "${deleteTarget?.name}"? Tindakan ini tidak dapat dibatalkan.`}
+        confirmLabel="Hapus"
+        danger
+      />
+    </>
   );
 }
 
+function ActionButton({
+  children,
+  tone = "blue",
+  size = "md",
+  className = "",
+  onClick,
+  disabled = false,
+}: {
+  children: ReactNode;
+  tone?: "blue" | "cyan" | "green" | "violet" | "slate";
+  size?: "sm" | "md";
+  className?: string;
+  onClick?: () => void;
+  disabled?: boolean;
+}) {
+  const tones = {
+    blue: "border-blue-400/20 bg-blue-600/90 text-blue-50 shadow-[0_8px_22px_rgba(37,99,235,0.20)] hover:bg-blue-500/95 hover:border-blue-300/30",
+    cyan: "border-cyan-400/20 bg-cyan-500/12 text-cyan-200 hover:bg-cyan-500/18 hover:border-cyan-300/30",
+    green: "border-emerald-400/20 bg-emerald-500/12 text-emerald-200 hover:bg-emerald-500/18 hover:border-emerald-300/30",
+    violet: "border-violet-400/20 bg-violet-500/12 text-violet-200 hover:bg-violet-500/18 hover:border-violet-300/30",
+    slate: "border-slate-700 bg-slate-800/45 text-slate-300 hover:bg-slate-700/55 hover:text-slate-100",
+  }[tone];
+  const sizing = size === "sm" ? "h-9 px-3 text-[11px]" : "h-10 px-3.5 text-[12px]";
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      className={`inline-flex items-center justify-center gap-1.5 rounded-xl border font-semibold tracking-[-0.005em] transition duration-150 disabled:cursor-not-allowed disabled:opacity-45 ${sizing} ${tones} ${className}`}
+    >
+      {children}
+    </button>
+  );
+}
+
+function StatusPill({ status }: { status: FertigationSchedule["status"] }) {
+  const config: Record<FertigationSchedule["status"], string> = {
+    completed: "border-emerald-400/20 bg-emerald-500/10 text-emerald-300",
+    scheduled: "border-blue-400/20 bg-blue-500/10 text-blue-300",
+    running: "border-cyan-400/25 bg-cyan-500/10 text-cyan-300",
+    missed: "border-red-400/20 bg-red-500/10 text-red-300",
+    failed: "border-rose-400/20 bg-rose-500/10 text-rose-300",
+    disabled: "border-slate-700 bg-slate-800/50 text-slate-500",
+    blocked: "border-amber-400/30 bg-amber-500/15 text-amber-300",
+    draft: "border-slate-600/30 bg-slate-700/20 text-slate-400",
+    invalid: "border-rose-400/30 bg-rose-500/15 text-rose-300",
+  };
+  const labels: Record<FertigationSchedule["status"], string> = {
+    completed: "Completed",
+    scheduled: "Scheduled",
+    running: "Running",
+    missed: "Missed",
+    failed: "Failed",
+    disabled: "Disabled",
+    blocked: "Blocked (No Hardware)",
+    draft: "Draft",
+    invalid: "Invalid",
+  };
+  const dot: Record<FertigationSchedule["status"], string> = {
+    completed: "bg-emerald-400",
+    scheduled: "bg-blue-400",
+    running: "bg-cyan-300",
+    missed: "bg-red-400",
+    failed: "bg-rose-400",
+    disabled: "bg-slate-500",
+    blocked: "bg-amber-400 animate-pulse",
+    draft: "bg-slate-400",
+    invalid: "bg-rose-400",
+  };
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-semibold ${
+        config[status] ?? config.scheduled
+      }`}
+    >
+      <span className={`h-1.5 w-1.5 rounded-full ${dot[status] ?? dot.scheduled}`} />
+      {labels[status] ?? status}
+    </span>
+  );
+}
+
+function ScheduleToggle({
+  checked,
+  onChange,
+  disabled = false,
+}: {
+  checked: boolean;
+  onChange: (value: boolean) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={checked ? "Disable schedule" : "Enable schedule"}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+      className={`relative h-5 w-9 rounded-full border transition cursor-pointer ${
+        checked ? "border-blue-400/30 bg-blue-500" : "border-slate-700 bg-slate-800"
+      } disabled:opacity-40 disabled:cursor-not-allowed`}
+    >
+      <span
+        className={`absolute top-0.5 h-4 w-4 rounded-full shadow-sm transition ${
+          checked ? "left-[18px] bg-white" : "left-0.5 bg-slate-500"
+        }`}
+      />
+    </button>
+  );
+}

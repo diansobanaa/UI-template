@@ -1812,7 +1812,7 @@ Pada rilis sebelumnya di tab Fertigasi Greenhouse (`/greenhouse/[ghId]`), terdap
 1. `FertigationDailySection` (menampilkan `DailyFertigationList` dan `MixingQueuePanel` non-standar).
 2. Duplikasi kartu antrean mini di dalam `GreenhouseFertigationDetail`.
 3. Duplikasi komponen jadwal sekunder (`<ScheduleContent embedded ... />`) di bagian bawah file page greenhouse.
-4. Komponen `DosingQueueSection` (Antrean Dosing Central FIFO) dan `FertigationTransferTable` (Tabel Jadwal Fertigasi).
+4. Komponen `DosingQueueSection` (Antrean Dosing Central FIFO) dan `FertigationTransferTable` (Fertigation & Transfer Schedules — complex-01).
 
 ### 43.2 Model Tampilan Tunggal & Rapi (Single-View Hierarchy)
 Struktur tab Fertigasi Greenhouse disederhanakan dan diatur secara linear tanpa redundansi:
@@ -1823,8 +1823,8 @@ Struktur tab Fertigasi Greenhouse disederhanakan dan diatur secara linear tanpa 
   - Status unit sentral (Standby vs Sedang Meracik).
   - Kartu DOSING AKTIF dengan tahapan 5-langkah hardware (Isi Air Baku, Dosing Nutrisi, Homogenisasi, dsb.) dan tombol `[Analisis Siklus]`.
   - Daftar antrean peracikan berurutan (FIFO Execution Order).
-- **Card 3: Tepat 1 Tabel Master Jadwal Fertigasi (`FertigationTransferTable`):**
-  - Tabel jadwal khusus untuk greenhouse tersebut (atau filter complex), menampilkan waktu, target air, formula resep, status aktif/nonaktif, dan toggle switch cepat.
+- **Card 3: Tepat 1 Kontainer Fertigation & Transfer Schedules — complex-01 (`FertigationTransferTable`):**
+  - Menggantikan kontainer sederhana "Master Jadwal Fertigasi" secara total. Dilengkapi fitur lengkap: search bar live, status filter dropdown (`All statuses`, `Enabled`, `Disabled`), 9 kolom komprehensif (Task dengan detail ml dan warning badge blocked, Greenhouse, Waktu, Repeat, Last Run, Next Run, Status pill, Toggle switch, Aksi Edit & Delete), drawer `AddFertigationDrawer` terintegrasi, dan dialog konfirmasi `ConfirmDialog`.
 
 ### 43.3 Penerapan High-End Visual Design (Agency Standard)
 Seluruh kartu utama fertigasi diperbarui mengikuti prinsip `/high-end-visual-design`:
@@ -1868,5 +1868,32 @@ Untuk menjawab kebutuhan operasional lapangan mengenai *"racikan di tangki mixin
        - **Semua Jadwal (All Schedules Summary)**
      - Bagian ini ditempatkan rapi di bawah unit fertigasi sentral dengan penanda section *"Jadwal Otomasi Terjadwal Lainnya"*.
 
-
+### 43.6 Elevasi Total: 'Fertigation & Transfer Schedules — complex-01' Menggantikan 'Master Jadwal Fertigasi'
+1. **Latar Belakang & Motivasi:**
+   - Kontainer awal "Master Jadwal Fertigasi" hanya menyajikan tabel sederhana tanpa alat filter dinamis, pencarian, kolom kalkulasi eksekusi berikutnya (*Next Run*), status operasional komprehensif, maupun integrasi drawer sunting/tambah langsung.
+   - Pengguna menyukai pengalaman pengguna yang kaya dan responsif pada kontainer *"Fertigation & Transfer Schedules — complex-01"*, sehingga kontainer lama dihapus dan diganti seutuhnya.
+2. **Fitur-Fitur Utama yang Diintegrasikan ke `FertigationTransferTable`:**
+   - **Header Card & Brand Title:**
+     - Ikon `Droplets` dengan aksen frame bersinar biru neon.
+     - Judul: `Fertigation & Transfer Schedules — {complexCode}` dengan subjudul *"Greenhouse & Complex-level schedules"*.
+     - Action Buttons: `[+ Add Water Transfer]` (violet) dan `[+ Add Fertigation Schedule]` (blue).
+   - **Filter & Search Interaktif:**
+     - Kotak pencarian live (*Search schedules…*) dengan ikon kaca pembesar.
+     - Dropdown status: `All statuses`, `Enabled`, `Disabled`.
+     - Selector pil Greenhouse (`Semua GH`, `GH-01`, dsb.) ketika dalam tampilan multi-greenhouse.
+   - **Tabel Jadwal Terpadu 9-Kolom:**
+     - `Task`: Nama tugas, sub-detail formula air dan dosing (`80 L • A 150ml / B 150ml` atau `Transfer: X min`), ikon `RefreshCw` untuk water transfer, serta badge peringatan `⚠ [alasan blocked]` jika ada interlock hardware.
+     - `Greenhouse`: Badge greenhouse atau `Complex`.
+     - `Time`: Pil waktu dengan ikon `Clock`.
+     - `Repeat`: Pola perulangan (`Everyday`, dsb.).
+     - `Last Run`: Waktu eksekusi terakhir (`Today 07:00` atau `–`).
+     - `Next Run`: Waktu eksekusi terdekat terhitung dinamis berbasis menit hari ini (`Today 14:00`, `Tomorrow 07:00`, atau `Disabled`).
+     - `Status`: `StatusPill` dengan indikator dot bersinar (`Completed`, `Scheduled`, `Running`, `Missed`, `Failed`, `Disabled`, `Blocked`).
+     - `Enabled`: Switch toggle interaktif (`ScheduleToggle`) yang langsung menyinkronkan state ke ESP32 dan database reaktif.
+     - `Actions`: Tombol pensil (*Edit*) untuk membuka drawer sunting, dan tombol tempat sampah (*Delete*) untuk memicu modal konfirmasi penghapusan.
+   - **CRUD Terintegrasi (Tanpa Redirect Halaman):**
+     - Membuka `AddFertigationDrawer` secara inline untuk penambahan maupun pengeditan resep & parameter fertigasi.
+     - Membuka `ConfirmDialog` secara inline untuk konfirmasi penghapusan jadwal secara aman.
+   - **Visual Design Standard:**
+     - Menerapkan arsitektur *Double-Bezel* (`rounded-[2rem]` shell luar dengan `rounded-[calc(2rem-0.375rem)]` core dalam berlatar OLED gelap dan backdrop blur).
 
