@@ -587,7 +587,6 @@ function ComplexDashboardContent() {
           title="Fertigation Status"
           icon={Droplets}
           iconTone="blue"
-          realtime={complexState}
           action={<ViewAllButton onClick={() => router(`/fertigation?complex=${complex.id}`)}>View All</ViewAllButton>}
         >
           <div className="space-y-3.5">
@@ -624,7 +623,6 @@ function ComplexDashboardContent() {
           title="Upcoming Schedule"
           icon={CalendarClock}
           iconTone="violet"
-          realtime={complexState}
           action={<ViewAllButton onClick={() => router(`/schedule?complex=${complex.id}`)}>View All</ViewAllButton>}
         >
           {upcoming.length === 0 ? (
@@ -659,7 +657,6 @@ function ComplexDashboardContent() {
           title="Recent Events"
           icon={ScrollText}
           iconTone="slate"
-          realtime={complexState}
           action={<ViewAllButton onClick={() => router("/events")}>View All</ViewAllButton>}
         >
           <div className="space-y-3">

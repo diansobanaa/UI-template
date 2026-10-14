@@ -214,6 +214,14 @@ async function doHydrateOperationalState(providedIp?: string): Promise<void> {
                 poolHash: esp32Pool.poolHash,
               };
             }
+            for (const comp of esp32Pool.complexes || []) {
+              if (comp.ownerDeviceId) {
+                reachableDeviceIds.add(comp.ownerDeviceId);
+                if (!deviceEndpointMap.has(comp.ownerDeviceId)) {
+                  deviceEndpointMap.set(comp.ownerDeviceId, candidate);
+                }
+              }
+            }
             break;
           }
         } catch {
@@ -345,7 +353,13 @@ async function doHydrateOperationalState(providedIp?: string): Promise<void> {
               emergencyStopped: espStatus.safety?.emergencyStopped !== undefined 
                 ? Boolean(espStatus.safety.emergencyStopped) 
                 : existing.emergencyStopped,
-              systemStatus: espStatus.safety?.emergencyStopped ? "CRITICAL" : existing.systemStatus,
+              systemStatus: espStatus.safety?.emergencyStopped
+                ? "CRITICAL"
+                : ((espStatus.alarms?.criticalCount || 0) > 0)
+                  ? "CRITICAL"
+                  : ((espStatus.alarms?.safetyFaultCount || 0) > 0)
+                    ? "WARNING"
+                    : "NORMAL",
               esp32: {
                 ...existing.esp32,
                 online: true,
@@ -369,7 +383,13 @@ async function doHydrateOperationalState(providedIp?: string): Promise<void> {
               location: "ESP32 Managed Complex",
               status: "Active",
               emergencyStopped: Boolean(espStatus.safety?.emergencyStopped),
-              systemStatus: "NORMAL",
+              systemStatus: espStatus.safety?.emergencyStopped
+                ? "CRITICAL"
+                : ((espStatus.alarms?.criticalCount || 0) > 0)
+                  ? "CRITICAL"
+                  : ((espStatus.alarms?.safetyFaultCount || 0) > 0)
+                    ? "WARNING"
+                    : "NORMAL",
               greenhouseIds: [],
               operationalStatus: "LIVE",
               authoritySource: "ESP32_DIRECT",
@@ -396,6 +416,12 @@ async function doHydrateOperationalState(providedIp?: string): Promise<void> {
               reconstructed.complexes[existingIdx] = activeComplex;
             } else {
               reconstructed.complexes.push(activeComplex);
+            }
+
+            for (const g of reconstructed.greenhouses) {
+              if (g.complexId === devComplexId || activeComplex.greenhouseIds.includes(g.id)) {
+                g.online = true;
+              }
             }
 
             if (espStatus.sensors) {

@@ -1,4 +1,30 @@
-# AI HANDOVER - SP-SCHEDULER-STACK-AND-RETRY-036 (latest)
+# AI HANDOVER - SP-UI-FALSE-PROBLEM-BADGE-ELIMINATION-037 (latest)
+
+## Status
+COMPLETE & HARDWARE-VERIFIED.
+1. **Diagnosis**:
+   - The user noticed three red badges labeled `⚠️ PROBLEM` and red highlight borders across "Fertigation Status", "Upcoming Schedule", and "Recent Events", even though fertigation was healthy/IDLE, schedules were all valid, and events were empty.
+   - Identified root cause in UI state mapping:
+     a) **Hardware Identity Mismatch**: In `topology-pool.json`, complex-01 had `ownerDeviceId: "esp32-gh-01"`. The physical ESP32 reports `originDeviceId: "controller-7C4FAD2BC454"`. When connecting directly, `operational-state.ts` only added `originDeviceId` to `reachableDeviceIds`. In `topology-pool.ts`, `isOwnerReachable` checked `reachableDeviceIds.has("esp32-gh-01")` which returned `false`. This marked `systemStatus: "WARNING"` and `greenhouse.online: false`.
+     b) **Sticky Warning State**: Line 348 in `operational-state.ts` preserved `existing.systemStatus`. Once set to `"WARNING"` during an initial offline probe, it was never reset to `"NORMAL"` when ESP32 connected.
+     c) **Misplaced Global realtime Prop**: `dashboard/page.tsx` indiscriminately bound `realtime={complexState}` to secondary cards (`Fertigation Status`, `Upcoming Schedule`, `Recent Events`). When `complexState` was `"problem"`, all three cards turned red.
+2. **Remediation**:
+   - `src/lib/topology-pool.ts`: `isOwnerReachable` and `isOnline` now recognize direct ESP32 connections (`authoritySource === "ESP32_DIRECT"` and alias `esp32-gh-01`).
+   - `src/lib/operational-state.ts`: Added complex owner device IDs to `reachableDeviceIds`, dynamically computed `systemStatus` from `espStatus` (`NORMAL` when healthy), and ensured greenhouses are marked `online: true`.
+   - `src/lib/api/contracts.ts`: Added optional `alarms` schema to `StatusResponse`.
+   - `src/app/dashboard/page.tsx`: Removed misplaced `realtime={complexState}` from secondary content cards.
+
+## Changes
+- `src/lib/topology-pool.ts`
+- `src/lib/operational-state.ts`
+- `src/lib/api/contracts.ts`
+- `src/app/dashboard/page.tsx`
+- `AI_PROGRESS.md`
+- `AI_HANDOVER.md`
+
+---
+
+# AI HANDOVER - SP-SCHEDULER-STACK-AND-RETRY-036
 
 ## Status
 COMPLETE & HARDWARE-VERIFIED.

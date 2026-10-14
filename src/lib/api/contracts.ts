@@ -731,6 +731,12 @@ export interface StatusResponse {
     tamperState?: "TAMPER OK" | "TAMPER OPEN";
     [key: string]: unknown;
   };
+  alarms?: {
+    activeCount?: number;
+    criticalCount?: number;
+    safetyFaultCount?: number;
+    [key: string]: unknown;
+  };
   cropCycle?: Record<string, unknown> | null;
   queue: Record<string, unknown>;
   sync: Record<string, unknown>;

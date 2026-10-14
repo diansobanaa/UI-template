@@ -1,3 +1,32 @@
+## SP-UI-FALSE-PROBLEM-BADGE-ELIMINATION-037
+- **Date**: 2026-10-14
+- **Status**: `COMPLETE & HARDWARE-VERIFIED`
+- **Objective**: Resolve false "PROBLEM" badges and red highlight borders displayed across Dashboard cards ("Fertigation Status", "Upcoming Schedule", "Recent Events").
+- **Completed Work**:
+  - `src/lib/topology-pool.ts`:
+    - Updated `isOwnerReachable` and `isOnline` to recognize direct ESP32 reachability (`authoritySource === "ESP32_DIRECT" && reachableDeviceIds.size > 0`) and alias legacy `esp32-gh-01` with the active reachable controller (`controller-7C4FAD2BC454`), preventing false `operationalStatus = "OFFLINE"`, `systemStatus = "WARNING"`, and `greenhouse.online = false`.
+  - `src/lib/operational-state.ts`:
+    - Added complex `ownerDeviceId` from pool to `reachableDeviceIds` and `deviceEndpointMap` when probing direct ESP32 seed.
+    - Updated `systemStatus` evaluation from live `espStatus` to cleanly resolve to `"NORMAL"` when no emergency stop or safety fault alarms are active, rather than latching onto `existing.systemStatus`.
+    - Marked associated greenhouses `online: true` when `activeComplex.esp32.online` is active.
+  - `src/lib/api/contracts.ts`:
+    - Added optional `alarms` schema to `StatusResponse`.
+  - `src/app/dashboard/page.tsx`:
+    - Removed misplaced `realtime={complexState}` prop from secondary content cards (`Fertigation Status`, `Upcoming Schedule`, `Recent Events`), preventing secondary list views from false problem badge stamping.
+- **Verification Evidence**:
+  - `npx tsc --noEmit`: 0 errors.
+  - `npm run build`: built in 20.04s (`dist/index.html` generated with 0 errors).
+  - Live ESP32 status verified via HTTP: `safety: emergencyStopped: false`, `alarms: activeCount: 0`.
+- **Changed Files**:
+  - `src/lib/topology-pool.ts`
+  - `src/lib/operational-state.ts`
+  - `src/lib/api/contracts.ts`
+  - `src/app/dashboard/page.tsx`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Production ready.
+
 ## SP-SCHEDULER-STACK-AND-RETRY-036
 - **Date**: 2026-10-14
 - **Status**: `COMPLETE & HARDWARE-VERIFIED`

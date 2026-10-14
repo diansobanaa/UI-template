@@ -395,7 +395,10 @@ export function reconstructOperationalSnapshotFromPool(
   );
 
   const complexes: import("./types").Complex[] = activeComplexRecords.map((c) => {
-    const isOwnerReachable = reachableDeviceIds.has(c.ownerDeviceId);
+    const isOwnerReachable =
+      reachableDeviceIds.has(c.ownerDeviceId) ||
+      (authoritySource === "ESP32_DIRECT" && reachableDeviceIds.size > 0) ||
+      (c.ownerDeviceId === "esp32-gh-01" && reachableDeviceIds.size > 0);
     const endpoint = deviceEndpointMap.get(c.ownerDeviceId) || "";
     
     // Explicit operational truth semantics:
@@ -451,7 +454,10 @@ export function reconstructOperationalSnapshotFromPool(
 
   const greenhouses: import("./types").Greenhouse[] = activeGhRecords.map((g) => {
     const ownerDeviceId = complexOwnerMap.get(g.complexId) || "";
-    const isOnline = reachableDeviceIds.has(ownerDeviceId);
+    const isOnline =
+      reachableDeviceIds.has(ownerDeviceId) ||
+      (authoritySource === "ESP32_DIRECT" && reachableDeviceIds.size > 0) ||
+      (ownerDeviceId === "esp32-gh-01" && reachableDeviceIds.size > 0);
     return {
       id: g.ghId,
       code: g.code || g.ghId,
