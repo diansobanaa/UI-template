@@ -891,12 +891,17 @@ export const sensorService = {
 
 /* -------------------------- schedules ---------------------------- */
 
-function repeatToTrigger(item: { repeat: string; trigger?: string; time: string; endTime?: string; date?: string; intervalHours?: number; intervalMin?: number; days?: string[] }): Record<string, unknown> {
+function repeatToTrigger(item: { repeat: string; trigger?: string | Record<string, unknown>; time: string; endTime?: string; date?: string; intervalHours?: number; intervalMin?: number; days?: string[] }): Record<string, unknown> {
   const [rawHour, rawMinute] = (item.time || "08:00").split(":").map(Number);
   const hour = Number.isInteger(rawHour) ? rawHour : 8;
   const minute = Number.isInteger(rawMinute) ? rawMinute : 0;
-  const trigger = (item.trigger || "").toLowerCase();
-  const repeat = (item.repeat || "Every Day").toLowerCase();
+  // Trigger bisa berupa OBJECT hasil round-trip firmware ({type, ...}) — normalisasi dulu.
+  const triggerRaw = (item as any).trigger;
+  const trigger = typeof triggerRaw === "string" ? triggerRaw.toLowerCase()
+    : (triggerRaw && typeof triggerRaw === "object" && typeof triggerRaw.type === "string" ? triggerRaw.type.toLowerCase() : "");
+  const repeatRaw = (item as any).repeat;
+  const repeat = typeof repeatRaw === "string" ? repeatRaw.toLowerCase()
+    : (repeatRaw && typeof repeatRaw === "object" && typeof repeatRaw.type === "string" ? repeatRaw.type.toLowerCase() : "every day");
   let daysOfWeek = repeat === "every weekday" ? 31 : repeat === "every weekend" ? 96 : repeat === "mon, wed, fri" ? 21 : repeat === "tue, thu" ? 10 : 127;
   if (Array.isArray(item.days) && item.days.length > 0) {
     const dayMap: Record<string, number> = { mon: 1, tue: 2, wed: 4, thu: 8, fri: 16, sat: 32, sun: 64 };
@@ -922,6 +927,24 @@ function repeatToTrigger(item: { repeat: string; trigger?: string; time: string;
     return { type: "ONCE", timestamp: item.date ? new Date(`${item.date}T${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}:00`).toISOString() : "" };
   }
   return { type: "DAILY", hour, minute, daysOfWeek };
+}
+
+/**
+ * Trigger kompatibel firmware untuk intentPayload schedule.
+ * Firmware validasi semantik (patch 17) hanya menerima trigger.type
+ * "daily"/"interval"/"once" (case-insensitive) dan, untuk "once",
+ * timestamp HARUS angka epoch detik (bukan string ISO).
+ * repeatToTrigger() mengembalikan ISO string untuk ONCE — konversi di sini.
+ */
+function firmwareTriggerFor(s: Parameters<typeof repeatToTrigger>[0]): Record<string, unknown> {
+  const trig = repeatToTrigger(s);
+  if (trig.type === "ONCE") {
+    const ts = typeof trig.timestamp === "string" && trig.timestamp
+      ? Math.floor(new Date(trig.timestamp).getTime() / 1000)
+      : 0;
+    return { ...trig, timestamp: ts > 0 ? ts : 0 };
+  }
+  return trig;
 }
 
 function fertigationIntent(
@@ -1749,6 +1772,8 @@ export const scheduleService = {
     const intentPayload = {
       ...created,
       kind: "fertigation",
+      action: "FERTIGATION",
+      trigger: firmwareTriggerFor(created),
       complexId: gh.complexId,
       ghId: gh.id,
       executionPlan: await buildIntentExecutionPlan(created, gh.complexId),
@@ -1823,6 +1848,8 @@ export const scheduleService = {
     const intentPayload = {
       ...proposed,
       kind: "fertigation",
+      action: "FERTIGATION",
+      trigger: firmwareTriggerFor(proposed),
       complexId: gh.complexId,
       ghId: gh.id,
       executionPlan: await buildIntentExecutionPlan(proposed, gh.complexId),
@@ -1893,6 +1920,8 @@ export const scheduleService = {
     const intentPayload = {
       ...created,
       kind: "wellPump",
+      action: "WATER_PUMP",
+      trigger: firmwareTriggerFor(created),
       type: "well_pump",
       name: created.task,
       complexId: input.complexId,
@@ -1936,6 +1965,8 @@ export const scheduleService = {
     const intentPayload = {
       ...proposed,
       kind: "wellPump",
+      action: "WATER_PUMP",
+      trigger: firmwareTriggerFor(proposed),
       type: "well_pump",
       name: proposed.task,
       complexId: existing.complexId,
@@ -2010,6 +2041,7 @@ export const scheduleService = {
     const intentPayload = {
       ...created,
       kind: "fan",
+      action: "FAN_TOGGLE",
       complexId: gh.complexId,
       ghId: gh.id,
     };
@@ -2049,6 +2081,7 @@ export const scheduleService = {
     const intentPayload = {
       ...merged,
       kind: "fan",
+      action: "FAN_TOGGLE",
       complexId: gh.complexId,
       ghId: gh.id,
     };

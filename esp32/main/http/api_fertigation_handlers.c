@@ -414,12 +414,18 @@ static void fertigation_auto_task(void *arg) {
       ESP_LOGW("fertigation_auto", "scheduler_get_today_occurrences failed");
       continue;
     }
+    time_t now = time(NULL);
     for (size_t i = 0; i < n; i++) {
       today_occurrence_t *o = &s_auto_occs[i];
       if (o->state != OCC_STATE_READY_TO_SEND) {
         continue;
       }
       if (o->gh_id[0] == '\0' || o->occurrence_id[0] == '\0') {
+        continue;
+      }
+      /* Spec user: tong ready menunggu HINGGA JAM FERTIGASI TIBA.
+       * Jangan distribusi sebelum scheduled_timestamp tercapai. */
+      if (o->scheduled_timestamp > 0 && (int64_t)now < o->scheduled_timestamp) {
         continue;
       }
       /* Dilewati bila operator sudah clear manual. */
@@ -471,13 +477,26 @@ static const char *fert_ui_occ_status(const today_occurrence_t *o) {
       return "selesai";
     case OCC_STATE_FAILED:
       return "gagal";
+    case OCC_STATE_PREPARING:
+    case OCC_STATE_WAITING_BATCH:
+      /* FIX 2026-10-14: Bedakan "mixing aktif" (pompa jalan) vs "menunggu giliran".
+       * Jangan tampilkan "mixing" bila hardware idle. */
+      if (o->gh_id[0] != '\0') {
+        /* Cek apakah pompa benar-benar jalan untuk GH ini */
+        fertigation_state_t fst = fertigation_mgr_get_state();
+        if (fst == FERT_STATE_MIXING || fst == FERT_STATE_PRECHECK) {
+          char q_id[48] = {0}, occ_id[48] = {0}, b_id[48] = {0}, gh[48] = {0};
+          fertigation_mgr_get_correlation(q_id, sizeof(q_id), occ_id, sizeof(occ_id),
+                                          b_id, sizeof(b_id), gh, sizeof(gh));
+          if (gh[0] != '\0' && strcasecmp(gh, o->gh_id) == 0) {
+            return "mixing";
+          }
+        }
+      }
+      return "menunggu-mixing";
     case OCC_STATE_PENDING:
     case OCC_STATE_AWAITING_DECISION:
     default:
-      /* GH sedang meracik (batch aktif) vs menunggu giliran. */
-      if (o->gh_id[0] != '\0' && fertigation_mgr_is_gh_busy(o->gh_id)) {
-        return "mixing";
-      }
       return "menunggu-mixing";
   }
 }
@@ -582,20 +601,22 @@ static esp_err_t fertigation_tanks_handler(httpd_req_t *req) {
   for (size_t k = 0; k < seen_n; k++) {
     const char *gh = seen_gh[k];
     const char *state = "kosong";
-    int pct = 0;
+    /* FIX 2026-10-14: Jangan fabrikasi levelPct. -1 = tidak diukur.
+     * UI harus tampilkan "tidak diketahui" bukan angka palsu. */
+    int pct = -1;
     for (size_t i = 0; i < n; i++) {
       if (strcmp(occs[i].gh_id, gh) != 0) {
         continue;
       }
       if (occs[i].state == OCC_STATE_READY_TO_SEND) {
         state = "ready";
-        pct = 100;
+        /* pct tetap -1: ready = batch selesai, bukan berarti sensor baca 100% */
         break;
       }
     }
-    if (pct == 0 && fertigation_mgr_is_gh_busy(gh)) {
-      state = "mixing";
-      pct = 50;
+    if (state[0] == 'k' && fertigation_mgr_is_gh_busy(gh)) {
+      /* FIX: gunakan status jujur dari fert_ui_occ_status, bukan "mixing" palsu */
+      state = "menunggu-mixing";
     }
     cJSON *t = cJSON_CreateObject();
     if (!t) {

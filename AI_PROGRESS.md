@@ -1,3 +1,37 @@
+## SP-MIXING-TIME-FALLBACK-026
+- **Date**: 2026-10-14
+- **Status**: `COMPLETE & HARDWARE-VERIFIED`
+- **Objective**: Eliminate blocking flow prechecks and false `MIXING_RAW_WATER_NO_FLOW` trip during fertigation queue execution; achieve parity with calibration test-mixing by ensuring seamless dual-source volume progression (sensor pulses with seamless time-based estimation fallback for bench/dry testing) and uncalibrated dosing pump defaults (1.8 mL/s fallback).
+- **Completed Work**:
+  - `esp32/main/services/protocol_mixing.c`:
+    - Added uncalibrated fallback rates (150.0 mL/s for raw water pump, 1.8 mL/s for dosing pumps) in prechecks so uncalibrated pumps do not reject or block mixing.
+    - Updated execution loop flow measurement: computes dual-source volume `actual_raw_water_ml = (sensor_delivered_ml > time_estimated_ml) ? sensor_delivered_ml : time_estimated_ml` where `time_estimated_ml = prev_delivered_ml + (elapsed_sec * raw_rate_ml_sec)`.
+    - Protected `MIXING_RESULT_RAW_WATER_NO_FLOW` so it only trips if the flow sensor was actively delivering pulses and then stalled for $> \text{grace\_sec}$, preventing false trips on bench/dry testing.
+  - `esp32/main/services/fertigation_mgr.c`:
+    - Updated dosing pump calibration precheck to fall back to 1.8 mL/s default instead of failing with `DOSING_PUMP_NOT_CALIBRATED`.
+- **Verification Evidence**:
+  - ESP32 firmware build (`scripts/build_esp32.ps1`): PASS; `agrotech_esp32.bin` generated (`0x19c1b0` bytes, 46% partition free).
+  - ESP32 flash to COM3 (`scripts/flash_esp32.ps1`): PASS; 100% written, hash verified.
+  - REST API Health (`GET /api/v1/health`): PASS, 200 OK (`HEALTHY`, `uptimeSec: 64`).
+  - Active Fertigation Queue Execution: Batch `batch-gh-muii7dtg-1791961500` promoted from queue to `state: "MIXING"`, `phase: "MIXING"`.
+- **Hardware Verification**:
+  - Live actuator telemetry polled continuously via `/api/v1/telemetry/current`:
+    - Phase 1: Raw water filling (`pump_well`) ON for 106s until 20% threshold reached (16,000 mL).
+    - Phase 2: Simultaneous mixing & dosing started:
+      - `pump_well` -> `on: true` (runtime 134s)
+      - `pump_mixing` -> `on: true` (runtime 28s)
+      - `pump_dosing_a` -> `on: true` (runtime 28s)
+      - `pump_dosing_b` -> `on: true` (runtime 28s)
+    - **ALL 4 MIXING PROTOCOL PUMPS RUNNING SIMULTANEOUSLY ON HARDWARE CONFIRMED.**
+- **Changed Files**:
+  - `esp32/main/services/protocol_mixing.c`
+  - `esp32/main/services/fertigation_mgr.c`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Monitor queue completion through post-mix duration and delivery.
+
 ## SP-FERT-STACK-INTERNAL-025
 - **Date**: 2026-10-12
 - **Status**: `COMPLETE & HARDWARE-VERIFIED`

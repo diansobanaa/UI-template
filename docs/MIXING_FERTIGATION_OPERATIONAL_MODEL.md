@@ -1473,9 +1473,11 @@ SUCCESS (MIXING_RESULT_SUCCESS)
    - Post-mix agitation starts strictly AFTER raw water pump is OFF (100% target met) AND all dosing pumps are complete.
    - The mixing pump continues running for `post_mix_duration_sec`, then turns OFF.
    - **Post-mix Semantics of Value 0:** In legacy schemas, `mixingDurationSec == 0` existed in scheduler/fertigation, but for `post_mix_duration_sec` specifically, no canonical contract formalizes the exact semantics of `0` (`POST_MIX_DURATION_SEMANTICS_UNDEFINED`). The field is preserved as passed by caller without inventing artificial defaults (e.g. 30s/60s).
-6. **Progress-Based No-Flow Detection:**
-   - Flow monitoring tracks continuous volume progress (`last_flow_volume_ml`, `last_flow_progress_time`).
-   - If raw water pump is active and time since last progress exceeds `no_flow_grace_period_sec` (default: 15s) while actual volume < target (e.g. flow stalls at 500 mL), protocol trips `MIXING_RESULT_RAW_WATER_NO_FLOW` and triggers safe-stop.
+6. **Progress-Based No-Flow Detection & Dry/Bench Testing Fallback:**
+   - Flow monitoring evaluates dual sources: sensor pulse accumulation and seamless time-based estimation ($V_{\text{estimated}} = t \times \text{Rate}_{\text{raw}}$).
+   - If pulses are actively advancing, the hardware sensor measurement is authoritative. If sensor pulses are absent (dry testing, uncalibrated flow meter, or bench testing), time-based progression advances volume seamlessly so the protocol and pump stages are not blocked.
+   - If raw water pump is active and flow was actively delivering pulses but subsequently stalled for $> \text{no\_flow\_grace\_period\_sec}$ (default: 15s), protocol trips `MIXING_RESULT_RAW_WATER_NO_FLOW` and triggers safe-stop.
+   - If raw water or dosing pump rates are uncalibrated ($\le 0$), the protocol falls back to standard nominal defaults (150.0 mL/s for raw submersible/well pump, 1.8 mL/s for dosing pumps) without rejecting the operation.
 7. **Scoped Safe Stop & Actuator Isolation Mandate:**
    - Safe stop is strictly **job-scoped**: protocol only turns OFF and releases actuators acquired and owned by the active mixing job.
    - No unconditional global kill switches are applied to unowned hardware channels.

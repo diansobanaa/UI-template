@@ -47,6 +47,7 @@ import { GreenhouseTabs, type GreenhouseTabId } from "@/components/greenhouse/Gr
 import { FertigationPipeline, type PipelineStage } from "@/components/greenhouse/FertigationPipeline";
 import { FertigationAlerts, type FertigationAlert } from "@/components/greenhouse/FertigationAlerts";
 import { FertigationFab } from "@/components/greenhouse/FertigationFab";
+import { FertigationDailySection } from "@/components/greenhouse/FertigationDailySection";
 import { useToast } from "@/components/ui/toast";
 import { SensorRetryBadge } from "@/components/ui/SensorRetryBadge";
 import { complexService, cropCycleService, fertigationService, greenhouseService, telemetryService, sensorService } from "@/lib/services";
@@ -1763,6 +1764,8 @@ function GreenhouseContent() {
         />
       </div>
       )}
+
+      {activeTab === "fertigasi" && <FertigationDailySection />}
 
       {activeTab === "fertigasi" && (
       <div className="w-full mt-5">

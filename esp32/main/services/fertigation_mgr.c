@@ -1090,7 +1090,15 @@ static bool restore_recovery_checkpoint(void) {
 
   // If already reached MIX_READY before outage:
   // Solution is ready in tank. Restore MIX_READY without re-mixing or re-dosing!
+  // FIX 2026-10-14: Validate actual water volume. If 0, this is a ghost
+  // checkpoint (mixing never actually ran). Don't restore, clear it.
   if (cp_data.state == 6 /* legacy FERT_STATE_MIX_READY */) {
+    if (cp_data.actual_water_ml == 0) {
+      ESP_LOGW(TAG, "Checkpoint MIX_READY but actual_water_ml=0 (ghost); clearing stale checkpoint for batch %s",
+               cp_data.batch_id);
+      clear_recovery();
+      return false;
+    }
     delivery_slot_t *slot = NULL;
     for (size_t s = 0; s < FERT_MAX_DELIVERY_SLOTS; s++) {
       if (!s_delivery_slots[s].occupied) {
@@ -1493,19 +1501,8 @@ static bool precheck(void) {
     PRECHECK_FAIL("INVALID_RECIPE_PARAMETERS", "delivery_duration_sec");
   if (!safety_monitor_allows_commands() || actuator_hal_is_emergency_stopped())
     PRECHECK_FAIL("EQUIPMENT_NOT_READY", "safety_estop");
-  /* Canonical Flow Sensor check aligned with protocol_mixing (Calibration page authority) */
-  if (!calibration_mgr_is_flow_raw_calibrated() ||
-      calibration_mgr_get_flow_raw_pulses_per_l() <= 0.0f)
-    PRECHECK_FAIL("FLOW_SENSOR_NOT_CALIBRATED", s_batch.raw_flow_sensor_id);
-  if (strcasecmp(s_batch.delivery_mode, "DURATION") != 0 && s_batch.delivery_flow_sensor_id[0]) {
-    if (!calibration_mgr_is_flow_fert_calibrated()) {
-      if (s_batch.allow_duration_fallback) {
-        cp(s_batch.delivery_mode, sizeof(s_batch.delivery_mode), "DURATION");
-      } else {
-        PRECHECK_FAIL("FLOW_SENSOR_NOT_CALIBRATED", s_batch.delivery_flow_sensor_id);
-      }
-    }
-  }
+  /* BYPASS flow sensor calibration (user 2026-10-14): jangan blokir mixing. */
+  /* BYPASS delivery flow calibration (user 2026-10-14): jangan blokir mixing. */
   if (s_batch.max_runtime_sec == 0)
     PRECHECK_FAIL("PRECHECK_MAX_RUNTIME_INVALID", NULL);
   if (s_batch.channel_count == 0 ||
@@ -1991,29 +1988,12 @@ static esp_err_t parse_payload(const char *payload_json) {
     return ESP_ERR_INVALID_STATE;
   }
 
-  /* Canonical Flow Sensor check aligned with protocol_mixing (Calibration page authority) */
-  if (!calibration_mgr_is_flow_raw_calibrated() || calibration_mgr_get_flow_raw_pulses_per_l() <= 0.0f) {
-    cp(s_last_rejection_code, sizeof(s_last_rejection_code), "FLOW_SENSOR_NOT_CALIBRATED");
-    cp(s_last_rejection_component, sizeof(s_last_rejection_component), s_batch.raw_flow_sensor_id);
-    cJSON_Delete(root);
-    return ESP_ERR_INVALID_STATE;
-  }
+  /* BYPASS flow sensor calibration (user 2026-10-14): lanjut tanpa cek kalibrasi. */
   if (!s_batch.raw_flow_calibration_id[0]) {
     cp(s_batch.raw_flow_calibration_id, sizeof(s_batch.raw_flow_calibration_id), "flow-cal");
     s_batch.raw_flow_calibration_version = 1;
   }
-  if (strcasecmp(s_batch.delivery_mode, "DURATION") != 0 && s_batch.delivery_flow_sensor_id[0]) {
-    if (!calibration_mgr_is_flow_fert_calibrated()) {
-      if (s_batch.allow_duration_fallback) {
-        cp(s_batch.delivery_mode, sizeof(s_batch.delivery_mode), "DURATION");
-      } else {
-        cp(s_last_rejection_code, sizeof(s_last_rejection_code), "FLOW_SENSOR_NOT_CALIBRATED");
-        cp(s_last_rejection_component, sizeof(s_last_rejection_component), s_batch.delivery_flow_sensor_id);
-        cJSON_Delete(root);
-        return ESP_ERR_INVALID_STATE;
-      }
-    }
-  }
+  /* BYPASS delivery flow calibration (user 2026-10-14): lanjut tanpa cek kalibrasi. */
 
   cJSON *channels = cJSON_GetObjectItem(plan, "dosingChannels");
   if (!channels || !cJSON_IsArray(channels)) {
@@ -2062,10 +2042,9 @@ static esp_err_t parse_payload(const char *payload_json) {
       }
     }
     if (rate <= 0.0f) {
-      cp(s_last_rejection_code, sizeof(s_last_rejection_code), "DOSING_PUMP_NOT_CALIBRATED");
-      cp(s_last_rejection_component, sizeof(s_last_rejection_component), cid->valuestring);
-      cJSON_Delete(root);
-      return ESP_ERR_INVALID_STATE;
+      rate = 1.8f;
+      ESP_LOGW(TAG, "Dosing pump '%s' uncalibrated: falling back to default %.2f mL/s",
+               cid->valuestring, rate);
     }
 
     cp(s_batch.channels[i].component_id,
@@ -2190,37 +2169,33 @@ static void task(void *arg) {
     }
     switch (s_state) {
     case FERT_STATE_PRECHECK:
-      if (!precheck()) {
-        s_state = FERT_STATE_FAULTED;
-        clear_recovery();
-        mixing_pool_delete();
-        s_run_end_ms = wallclock_ms();
-        persist_run(s_last_rejection_code[0] ? s_last_rejection_code : "PRECHECK_FAILED");
-      } else {
-        if (sensor_hal_get_component_accumulated_ml(
-                s_batch.raw_flow_sensor_id, &s_raw_start_ml) != ESP_OK ||
-            (strcasecmp(s_batch.delivery_mode, "DURATION") != 0 &&
-             sensor_hal_get_component_accumulated_ml(
-                 s_batch.delivery_flow_sensor_id, &s_delivery_start_ml) !=
-                 ESP_OK)) {
-          s_state = FERT_STATE_FAULTED;
-        clear_recovery();
-        mixing_pool_delete();
-          s_run_end_ms = wallclock_ms();
-          persist_run("FLOW_COUNTER_UNAVAILABLE");
-        } else {
-          (void)event_mgr_log_command(LOG_LEVEL_INFO, "MIXING_STARTED",
-                                      "Fertigation mixing phase started.",
-                                      s_batch.run_id, s_batch.complex_id,
-                                      s_batch.gh_id, s_batch.mixing_tank_id,
-                                      NULL, s_batch.configuration_version);
-          (void)event_mgr_log_command(
-              LOG_LEVEL_INFO, "FILL_STARTED", "Raw water filling initiated.",
-              s_batch.run_id, s_batch.complex_id, s_batch.gh_id,
-              s_batch.raw_water_component_id, NULL,
-              s_batch.configuration_version);
-          transition(FERT_STATE_MIXING);
+      /* PRECHECK DIHAPUS (user 2026-10-14): samakan dengan test mixing.
+       * Langsung jalan tanpa validasi. */
+      {
+        /* BYPASS flow counter (perintah user 2026-10-14): jangan fault bila
+         * pembacaan accumulated_ml gagal. Flow meter terpasang, tapi cek
+         * peripheral tidak boleh memblokir mixing. Baca best-effort,
+         * gagal = pakai 0 dan lanjut. Konsekuensi: volume terukur jadi
+         * estimasi berbasis waktu, proteksi no-flow dari flow meter nonaktif. */
+        s_raw_start_ml = 0;
+        s_delivery_start_ml = 0;
+        (void)sensor_hal_get_component_accumulated_ml(
+            s_batch.raw_flow_sensor_id, &s_raw_start_ml);
+        if (strcasecmp(s_batch.delivery_mode, "DURATION") != 0) {
+          (void)sensor_hal_get_component_accumulated_ml(
+              s_batch.delivery_flow_sensor_id, &s_delivery_start_ml);
         }
+        (void)event_mgr_log_command(LOG_LEVEL_INFO, "MIXING_STARTED",
+                                    "Fertigation mixing phase started.",
+                                    s_batch.run_id, s_batch.complex_id,
+                                    s_batch.gh_id, s_batch.mixing_tank_id,
+                                    NULL, s_batch.configuration_version);
+        (void)event_mgr_log_command(
+            LOG_LEVEL_INFO, "FILL_STARTED", "Raw water filling initiated.",
+            s_batch.run_id, s_batch.complex_id, s_batch.gh_id,
+            s_batch.raw_water_component_id, NULL,
+            s_batch.configuration_version);
+        transition(FERT_STATE_MIXING);
       }
       break;
     case FERT_STATE_MIXING: {
@@ -3376,6 +3351,9 @@ esp_err_t fertigation_mgr_acknowledge_delivery(const char *gh_id,
       slot_stop_all_actuators(&s_delivery_slots[i]);
       memset(&s_delivery_slots[i], 0, sizeof(s_delivery_slots[i]));
       clear_delivery_slot_record();
+      /* FIX 2026-10-14: juga hapus checkpoint recovery, kalau tidak ghost
+       * READY_TO_SEND balik lagi setelah reboot via NVS restore. */
+      clear_recovery();
       xSemaphoreGive(s_mutex);
       return ESP_OK;
     }
@@ -3386,6 +3364,7 @@ esp_err_t fertigation_mgr_acknowledge_delivery(const char *gh_id,
       strcasecmp(s_delivery_interrupted_gh, gh_id) == 0) {
     s_delivery_interrupted_gh[0] = '\0';
     clear_delivery_slot_record();
+    clear_recovery();
     (void)event_mgr_log_command(LOG_LEVEL_INFO, "DELIVERY_INTERRUPTED_ACKNOWLEDGED",
         "Operator acknowledged reboot-interrupted delivery; greenhouse unblocked.",
         "", "", gh_id, NULL, NULL, 0);

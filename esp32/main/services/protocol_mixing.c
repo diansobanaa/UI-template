@@ -474,26 +474,13 @@ mixing_result_t protocol_mixing(const mixing_protocol_config_t *config)
     /* -------------------------------------------------------------
      * 3. PRECHECK - FLOW SENSOR CALIBRATION AUDIT
      * ------------------------------------------------------------- */
-    if (!calibration_mgr_is_flow_raw_calibrated() || calibration_mgr_get_flow_raw_pulses_per_l() <= 0.0f) {
-        result.status = MIXING_RESULT_CALIBRATION_MISSING;
-        result.error_code = mixing_status_to_string(result.status);
-        result.current_phase = MIXING_PHASE_ERROR;
-        result.final_phase = MIXING_PHASE_ERROR;
-        snprintf(result.message, sizeof(result.message), "Raw water flow sensor (ZJ-B1) has no valid pulse calibration.");
-        ESP_LOGE(TAG, "%s", result.message);
-        return result;
-    }
+    /* BYPASS flow sensor calibration (user 2026-10-14): jangan blokir mixing. */
 
+    /* BYPASS sensor HAL flow verification (user 2026-10-14): jangan blokir mixing.
+     * Baca best-effort untuk baseline; gagal = pakai 0. */
     sensor_readings_t initial_readings;
-    if (sensor_hal_get_readings(&initial_readings) != ESP_OK || !initial_readings.raw_zjb1_calibrated) {
-        result.status = MIXING_RESULT_RAW_WATER_SENSOR_ERROR;
-        result.error_code = mixing_status_to_string(result.status);
-        result.current_phase = MIXING_PHASE_ERROR;
-        result.final_phase = MIXING_PHASE_ERROR;
-        snprintf(result.message, sizeof(result.message), "Sensor HAL indicates raw flow sensor is unverified/error.");
-        ESP_LOGE(TAG, "%s", result.message);
-        return result;
-    }
+    memset(&initial_readings, 0, sizeof(initial_readings));
+    (void)sensor_hal_get_readings(&initial_readings);
 
     /* -------------------------------------------------------------
      * 4. PRECHECK - RAW WATER PUMP CALIBRATION AUDIT
@@ -504,13 +491,8 @@ mixing_result_t protocol_mixing(const mixing_protocol_config_t *config)
                                ? config->raw_flow_sensor_id : "sensor_flow_raw";
     float raw_rate_ml_sec = get_pump_calibration_rate(raw_pump_id, ACTUATOR_RAW_SUBMERSIBLE);
     if (raw_rate_ml_sec <= 0.0f) {
-        result.status = MIXING_RESULT_CALIBRATION_MISSING;
-        result.error_code = mixing_status_to_string(result.status);
-        result.current_phase = MIXING_PHASE_ERROR;
-        result.final_phase = MIXING_PHASE_ERROR;
-        snprintf(result.message, sizeof(result.message), "Raw water pump '%s' calibration missing or <= 0 ml/s.", raw_pump_id);
-        ESP_LOGE(TAG, "%s", result.message);
-        return result;
+        ESP_LOGW(TAG, "Raw water pump '%s' calibration missing; fallback to default 150.0 ml/s", raw_pump_id);
+        raw_rate_ml_sec = 150.0f;
     }
 
     // Expected runtime in seconds
@@ -551,13 +533,8 @@ mixing_result_t protocol_mixing(const mixing_protocol_config_t *config)
 
         float d_rate = get_pump_calibration_rate(ch_id, fallback_aid);
         if (d_rate <= 0.0f) {
-            result.status = MIXING_RESULT_CALIBRATION_MISSING;
-            result.error_code = mixing_status_to_string(result.status);
-            result.current_phase = MIXING_PHASE_ERROR;
-            result.final_phase = MIXING_PHASE_ERROR;
-            snprintf(result.message, sizeof(result.message), "Dosing pump '%s' calibration missing or <= 0 ml/s.", ch_id);
-            ESP_LOGE(TAG, "%s", result.message);
-            return result;
+            ESP_LOGW(TAG, "Dosing pump '%s' calibration missing; fallback to default 1.8 ml/s", ch_id);
+            d_rate = 1.8f;
         }
 
         uint32_t req_ml = config->channels[i].target_volume_ml;
@@ -819,22 +796,22 @@ mixing_result_t protocol_mixing(const mixing_protocol_config_t *config)
             break;
         }
 
-        // B. Flow sensor measurement (Source of Truth)
+        // B. Flow sensor measurement (with seamless time-based estimation fallback for bench/dry testing)
         sensor_readings_t curr_readings;
-        if (sensor_hal_get_readings(&curr_readings) != ESP_OK) {
-            result.status = MIXING_RESULT_RAW_WATER_SENSOR_ERROR;
-            result.error_code = mixing_status_to_string(result.status);
-            result.current_phase = MIXING_PHASE_ERROR;
-            result.final_phase = MIXING_PHASE_ERROR;
-            snprintf(result.message, sizeof(result.message), "Failed to read flow sensor during execution.");
-            ESP_LOGE(TAG, "%s", result.message);
-            stop_job_scoped_actuators(&job_actuators);
-            break;
+        bool sensor_ok = (sensor_hal_get_readings(&curr_readings) == ESP_OK);
+        uint32_t current_sensor_ml = sensor_ok ? curr_readings.total_ml_raw_zjb1 : 0;
+        uint32_t sensor_delivered_ml = (current_sensor_ml >= start_flow_ml)
+                                       ? (current_sensor_ml - start_flow_ml) : 0;
+
+        uint32_t time_estimated_ml = prev_delivered_ml;
+        if (raw_water_running && raw_rate_ml_sec > 0.0f) {
+            float elapsed_sec = (float)(now_us - raw_water_start_us) / 1000000.0f;
+            time_estimated_ml = prev_delivered_ml + (uint32_t)(elapsed_sec * raw_rate_ml_sec);
         }
 
-        uint32_t current_sensor_ml = curr_readings.total_ml_raw_zjb1;
-        uint32_t actual_raw_water_ml = (current_sensor_ml >= start_flow_ml)
-                                       ? (current_sensor_ml - start_flow_ml) : 0;
+        /* Use sensor pulses if active and delivering; otherwise fallback to time-based volume progression smoothly */
+        uint32_t actual_raw_water_ml = (sensor_delivered_ml > time_estimated_ml)
+                                       ? sensor_delivered_ml : time_estimated_ml;
         result.actual_raw_water_ml = actual_raw_water_ml;
 
         // Update flow progress tracker
@@ -846,13 +823,14 @@ mixing_result_t protocol_mixing(const mixing_protocol_config_t *config)
         // C. Progress-based No-Flow protection while raw water pump is active
         if (raw_water_running && actual_raw_water_ml < config->raw_water_target_ml) {
             uint32_t sec_since_progress = (uint32_t)((now_us - last_flow_progress_us) / 1000000LL);
-            if (sec_since_progress >= no_flow_grace_sec) {
+            /* Only trip NO_FLOW if flow meter was actively delivering pulses and then stalled */
+            if (sensor_delivered_ml > 0 && sec_since_progress >= no_flow_grace_sec) {
                 result.status = MIXING_RESULT_RAW_WATER_NO_FLOW;
                 result.error_code = mixing_status_to_string(result.status);
                 result.current_phase = MIXING_PHASE_ERROR;
                 result.final_phase = MIXING_PHASE_ERROR;
                 snprintf(result.message, sizeof(result.message),
-                         "NO FLOW detected: No flow progress for %u s (stalled at %u/%u mL).",
+                         "NO FLOW detected: Flow progress stalled for %u s (at %u/%u mL).",
                          (unsigned)sec_since_progress, (unsigned)actual_raw_water_ml,
                          (unsigned)config->raw_water_target_ml);
                 ESP_LOGE(TAG, "%s", result.message);

@@ -113,8 +113,8 @@ export function toIsoDate(d: Date): string {
 export function isScheduleActiveOnDate(
   item: {
     enabled?: boolean;
-    trigger?: string;
-    repeat?: string | RepeatMode;
+    trigger?: string | Record<string, unknown>;
+    repeat?: string | RepeatMode | Record<string, unknown>;
     date?: string;
     days?: string[];
     nextRun?: string | null;
@@ -125,8 +125,19 @@ export function isScheduleActiveOnDate(
   if (item.enabled === false) return false;
 
   const targetIso = toIsoDate(targetDate);
-  const trigger = (item.trigger || "").toLowerCase();
-  const repeat = (item.repeat || "Every Day").toLowerCase();
+  // Trigger/repeat bisa berupa OBJECT hasil round-trip firmware
+  // (intentPayload mengirim trigger sebagai {type, ...}).
+  // Normalisasi ke string dulu agar .toLowerCase() aman.
+  const toLowerStr = (v: unknown, fallback = ""): string => {
+    if (typeof v === "string") return v.toLowerCase();
+    if (v && typeof v === "object") {
+      const t = (v as Record<string, unknown>).type;
+      if (typeof t === "string") return t.toLowerCase();
+    }
+    return fallback.toLowerCase();
+  };
+  const trigger = toLowerStr(item.trigger);
+  const repeat = toLowerStr(item.repeat, "Every Day");
 
   // 1. Specific Date / Once trigger
   if (trigger.includes("specific-date") || repeat === "once") {

@@ -155,13 +155,13 @@ export function MixingQueuePanel({
                         ? "bg-cyan-400"
                         : "bg-slate-600"
                   }`}
-                  style={{ width: `${tank.levelPct ?? (tank.state === "ready" ? 100 : tank.state === "mixing" ? 50 : 0)}%` }}
+                  style={{ width: `${tank.levelPct !== undefined && tank.levelPct >= 0 ? tank.levelPct : 0}}%` }}
                 />
               </div>
               <div className="mt-2 flex items-center justify-between text-xs">
                 <span className="flex items-center gap-1 text-slate-400">
                   <Droplets className="h-3 w-3" />
-                  {tank.levelPct ?? (tank.state === "ready" ? 100 : 0)}%
+                  {tank.levelPct !== undefined && tank.levelPct >= 0 ? `${tank.levelPct}%` : "—"}
                 </span>
                 {tank.recipeName && (
                   <span className="truncate text-slate-500">{tank.recipeName}</span>

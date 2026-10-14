@@ -1506,6 +1506,20 @@ static esp_err_t sync_intents_locked(void) {
 
     if (act && act[0]) {
       copy_string(rs->action, sizeof(rs->action), act);
+      /* Normalisasi action ke format scheduler (UPPERCASE): UI mengirim
+       * "fertigation"/"wellPump"/"fan", scheduler strcmp "FERTIGATION"/
+       * "WATER_PUMP"/"FAN_TOGGLE" (case-sensitive). Tanpa ini, jadwal tidak
+       * pernah materialize ke daily list. */
+      if (strcasecmp(rs->action, "fertigation") == 0) {
+        copy_string(rs->action, sizeof(rs->action), "FERTIGATION");
+      } else if (strcasecmp(rs->action, "wellpump") == 0 ||
+                 strcasecmp(rs->action, "well_pump") == 0 ||
+                 strcasecmp(rs->action, "water_pump") == 0) {
+        copy_string(rs->action, sizeof(rs->action), "WATER_PUMP");
+      } else if (strcasecmp(rs->action, "fan") == 0 ||
+                 strcasecmp(rs->action, "fan_toggle") == 0) {
+        copy_string(rs->action, sizeof(rs->action), "FAN_TOGGLE");
+      }
     } else if ((kind && strcasestr(kind, "well")) || (type && strcasestr(type, "well")) ||
                (task && strcasestr(task, "well")) || (comp_id && strcasestr(comp_id, "well"))) {
       copy_string(rs->action, sizeof(rs->action), "WATER_PUMP");
@@ -1554,6 +1568,17 @@ static esp_err_t sync_intents_locked(void) {
     }
 
     const char *trig = json_string(it, "trigger");
+    /* FIX 2026-10-14: trigger bisa berupa OBJECT {type:"ONCE"/"INTERVAL"/"DAILY",...}.
+     * json_string() return NULL untuk object, baca type dari dalam object. */
+    char trig_type_buf[16] = {0};
+    cJSON *trig_obj_check = cJSON_GetObjectItem(it, "trigger");
+    if (!trig && trig_obj_check && cJSON_IsObject(trig_obj_check)) {
+      const char *tt = json_string(trig_obj_check, "type");
+      if (tt && tt[0]) {
+        strncpy(trig_type_buf, tt, sizeof(trig_type_buf)-1);
+        trig = trig_type_buf;
+      }
+    }
     const char *time_str = json_string(it, "time");
     if (!time_str || !time_str[0]) {
       cJSON *trig_obj = cJSON_GetObjectItem(it, "trigger");
@@ -1622,7 +1647,12 @@ static esp_err_t sync_intents_locked(void) {
 
     if (trig && strcasecmp(trig, "interval") == 0) {
       rs->type = SCHED_TYPE_INTERVAL;
-      rs->interval_min = json_u32(it, "intervalMin", 60);
+      rs->interval_min = json_u32(it, "intervalMin", 0);
+      /* FIX 2026-10-14: baca intervalMin dari dalam object trigger bila ada */
+      if (rs->interval_min == 0 && trig_obj_check && cJSON_IsObject(trig_obj_check)) {
+        rs->interval_min = json_u32(trig_obj_check, "intervalMin", 0);
+      }
+      if (rs->interval_min == 0) rs->interval_min = 60;
       if (rs->interval_min == 0) rs->interval_min = 60;
       if (time_str && strchr(time_str, ':')) {
         unsigned int h = 0, m = 0;
@@ -1632,7 +1662,12 @@ static esp_err_t sync_intents_locked(void) {
       }
     } else if (trig && strcasecmp(trig, "once") == 0) {
       rs->type = SCHED_TYPE_ONCE;
-      rs->once_timestamp = normalize_epoch_seconds(json_i64(it, "timestamp", 0));
+      /* FIX 2026-10-14: baca timestamp dari dalam object trigger bila ada */
+      int64_t ts = json_i64(it, "timestamp", 0);
+      if (ts == 0 && trig_obj_check && cJSON_IsObject(trig_obj_check)) {
+        ts = json_i64(trig_obj_check, "timestamp", 0);
+      }
+      rs->once_timestamp = normalize_epoch_seconds(ts);
     } else {
       rs->type = SCHED_TYPE_DAILY;
       if (time_str && strchr(time_str, ':')) {
@@ -2616,6 +2651,23 @@ static void materialize_today_schedule(time_t now) {
 }
 
 static void try_enqueue_pending_preparations(time_t now) {
+  /* FIX 2026-10-14: Reconcile ghost READY_TO_SEND occurrences.
+   * Jika occurrence READY_TO_SEND tapi delivery slot-nya sudah tidak ada
+   * (di-ack / di-clear / hilang), reset ke PENDING agar bisa di-mixing ulang.
+   * Tanpa ini, ghost READY_TO_SEND memblokir GH selamanya (is_gh_occupied). */
+  for (size_t i = 0; i < s_today_occurrence_count; i++) {
+    today_occurrence_t *occ = &s_today_occurrences[i];
+    if (occ->state == OCC_STATE_READY_TO_SEND) {
+      if (!fertigation_mgr_is_batch_ready(occ->gh_id, occ->occurrence_id)) {
+        ESP_LOGW(TAG, "Ghost READY_TO_SEND occurrence %s (GH %s) has no delivery slot; reset to PENDING for re-mixing",
+                 occ->occurrence_id, occ->gh_id);
+        occ->state = OCC_STATE_PENDING;
+        occ->batch_id[0] = '\0';
+        occ->queue_id[0] = '\0';
+      }
+    }
+  }
+
   /* 0. Purge completely unowned, stale delivery slots that have no active owner in s_today_occurrences */
   delivery_slot_t *dslots_orphan = calloc(FERT_MAX_DELIVERY_SLOTS, sizeof(delivery_slot_t));
   if (dslots_orphan) {
