@@ -34,12 +34,11 @@ import type { FertigationSchedule, Greenhouse, Recipe } from "@/lib/types";
 import { formatGreenhouseName } from "@/lib/format";
 
 import type { GreenhouseFertigationSummary } from "./ComplexFertigationOverview";
-import {
-  DosingQueueSection,
-  type DosingQueueJob,
-  type OperationalStep,
-  type NextScheduledOperation,
-  type DosingErrorInfo,
+import type {
+  DosingQueueJob,
+  OperationalStep,
+  NextScheduledOperation,
+  DosingErrorInfo,
 } from "./DosingQueueSection";
 import {
   GreenhouseMixingTanks,
@@ -1502,26 +1501,6 @@ function FertigationQueueDashboardComponent({
             isActionLoading={actionInProgress !== null}
           />
 
-          {/* Pipeline Antrean Peracikan Central (Dosing Queue) */}
-          <DosingQueueSection
-            activeJob={ghActiveJob}
-            queuedJobs={ghQueuedJobs}
-            blockedJobs={blockedJobs.filter((b) => b.ghId === gh.id)}
-            nextScheduledOp={nextScheduledOp}
-            errorInfo={errorInfo}
-            onAbortActive={handleAbort}
-            onPauseActive={handlePauseFertigation}
-            onResumeActive={handleResumeFertigation}
-            isPaused={isRecoveryRequired}
-            onOpenCycleAnalysis={handleOpenActiveJobAnalysis}
-            onSyncQueue={handleTriggerQueueSync}
-            onNavigateCalibration={handleNavigateCalibration}
-            onDismissError={handleDismissError}
-            isActionLoading={actionInProgress !== null}
-            isSyncingQueue={isAwaitingQueueSync}
-            syncCountdownSec={syncCountdown}
-            isMultiGh={false}
-          />
 
           {/* Fertigation & Transfer Schedules Container */}
           <FertigationTransferTable
@@ -1639,26 +1618,6 @@ function FertigationQueueDashboardComponent({
         {/* Power Cut Safe Recovery Notice Banner */}
         {renderRecoveryBanner()}
 
-        {/* 1. Dosing Queue Section (Central Unit 3-Step Progress & FIFO Dosing Queue List) */}
-        <DosingQueueSection
-          activeJob={activeJob}
-          queuedJobs={queuedJobs}
-          blockedJobs={blockedJobs}
-          nextScheduledOp={nextScheduledOp}
-          errorInfo={errorInfo}
-          onAbortActive={handleAbort}
-          onPauseActive={handlePauseFertigation}
-          onResumeActive={handleResumeFertigation}
-          isPaused={isRecoveryRequired}
-          onOpenCycleAnalysis={handleOpenActiveJobAnalysis}
-          onSyncQueue={handleTriggerQueueSync}
-          onNavigateCalibration={handleNavigateCalibration}
-          onDismissError={handleDismissError}
-          isActionLoading={actionInProgress !== null}
-          isSyncingQueue={isAwaitingQueueSync}
-          syncCountdownSec={syncCountdown}
-          isMultiGh={ghs.length > 1}
-        />
 
         {/* 2b. Jadwal Terlewat — Butuh Keputusan Operator (P2.3-final) */}
         {awaitingDecisionJobs.length > 0 && (

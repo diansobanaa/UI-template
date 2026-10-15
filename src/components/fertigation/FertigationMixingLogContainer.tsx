@@ -65,7 +65,8 @@ export interface FertigationMixingLogContainerProps {
   className?: string;
 }
 
-const STORAGE_KEY = "agrotech_fertigation_mixing_logs_v1";
+const STORAGE_KEY = "agrotech_fertigation_mixing_logs_v2";
+const RESET_CUTOFF_KEY = "agrotech_fertigation_logs_reset_cutoff_ms";
 
 const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogContainerProps> = ({
   complexId,
@@ -85,10 +86,31 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
   const [selectedGhFilter, setSelectedGhFilter] = useState<string>(selectedGhId || "ALL");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
+
+  // Reset cutoff timestamp: occurrences or events prior to this instant are excluded
+  const [resetCutoff, setResetCutoff] = useState<number>(() => {
+    try {
+      const savedCutoff = localStorage.getItem(RESET_CUTOFF_KEY);
+      if (savedCutoff) {
+        return parseInt(savedCutoff, 10);
+      }
+      const now = Date.now();
+      localStorage.setItem(RESET_CUTOFF_KEY, String(now));
+      localStorage.removeItem("agrotech_fertigation_mixing_logs_v1");
+      localStorage.removeItem(STORAGE_KEY);
+      return now;
+    } catch {
+      return Date.now();
+    }
+  });
+
   const [storedLogs, setStoredLogs] = useState<FertigationMixingLogItem[]>(() => {
     try {
+      const cutoff = parseInt(localStorage.getItem(RESET_CUTOFF_KEY) || "0", 10);
       const saved = localStorage.getItem(STORAGE_KEY);
-      return saved ? JSON.parse(saved) : [];
+      if (!saved) return [];
+      const parsed: FertigationMixingLogItem[] = JSON.parse(saved);
+      return Array.isArray(parsed) ? parsed.filter((item) => item.timestampMs > cutoff) : [];
     } catch {
       return [];
     }
@@ -105,10 +127,14 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
   }, [selectedGhId]);
 
   const confirmResetLogs = () => {
+    const now = Date.now();
     try {
+      localStorage.setItem(RESET_CUTOFF_KEY, String(now));
       localStorage.removeItem(STORAGE_KEY);
+      localStorage.removeItem("agrotech_fertigation_mixing_logs_v1");
       localStorage.removeItem("agrotech_dismissed_job_ids");
     } catch {}
+    setResetCutoff(now);
     setStoredLogs([]);
     lastFingerprintRef.current = "";
     setResetConfirmOpen(false);
@@ -194,6 +220,8 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
             const diag = errCode ? resolveFertigationError(errCode, evt.componentId) : undefined;
 
             const ts = evt.timestamp ? new Date(evt.timestamp).getTime() : Date.now();
+            if (ts <= resetCutoff) return;
+
             const logId = evt.eventId || evt.id || `evt-${code}-${ts}`;
 
             if (!existingMap.has(logId)) {
@@ -246,7 +274,7 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
         setIsRefreshing(false);
       }
     }
-  }, [selectedGhId, effectiveGreenhouses]);
+  }, [selectedGhId, effectiveGreenhouses, resetCutoff]);
 
   // Initial passive fetch on mount (once)
   useEffect(() => {
@@ -308,6 +336,8 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
             ? occ.scheduledTimestamp * 1000
             : Date.now() - idx * 60000;
 
+          if (tsMs <= resetCutoff) return;
+
           const errCode = occ.errorCode || (isFailed ? "DISPATCH_REJECTED" : undefined);
           const diag = errCode ? resolveFertigationError(errCode, occ.affectedComponent) : undefined;
 
@@ -365,6 +395,8 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
           const ghName = formatGreenhouseName(gh, 0);
 
           const tsMs = slot.completed_at_ms || slot.completedAtMs || Date.now();
+          if (tsMs <= resetCutoff) return;
+
           const errCode = slot.fault || (isFailed ? "DELIVERY_FAULT" : undefined);
           const diag = errCode ? resolveFertigationError(errCode, slot.deliveryPumpId) : undefined;
 
@@ -403,47 +435,12 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
       } catch {}
       return merged;
     });
-  }, [todaySchedule, activeDeliveries, effectiveGreenhouses]);
+  }, [todaySchedule, activeDeliveries, effectiveGreenhouses, resetCutoff]);
 
-  // Aggregate with greenhouse history fallback if empty
+  // Authoritative live log list (no fake history injection when reset)
   const allLogs = useMemo(() => {
-    if (storedLogs.length > 0) return storedLogs;
-
-    // Build baseline from greenhouse history if storedLogs is empty
-    const baseline: FertigationMixingLogItem[] = [];
-    effectiveGreenhouses.forEach((gh: Greenhouse) => {
-      if (Array.isArray(gh.history) && gh.history.length > 0) {
-        gh.history.forEach((h: any, idx: number) => {
-          const isFailed = h.result === "failed";
-          const diag = isFailed
-            ? resolveFertigationError("DELIVERY_TIMEOUT", "pump_dist")
-            : undefined;
-
-          baseline.push({
-            id: h.id || `hist-${gh.id}-${idx}`,
-            timestamp: `${h.date || "Hari Ini"} ${h.time || ""}`,
-            timestampMs: Date.now() - idx * 3600000,
-            type: idx % 2 === 0 ? "FERTIGATION" : "MIXING",
-            ghId: gh.id,
-            ghCode: gh.code,
-            ghName: formatGreenhouseName(gh, 0),
-            recipeName: h.recipeName || "Formula Standar",
-            targetWaterL: h.waterL || 80,
-            dosingAml: h.dosingAml || 150,
-            dosingBml: h.dosingBml || 150,
-            status: isFailed ? "FAILED" : "COMPLETED",
-            errorCode: isFailed ? "DELIVERY_TIMEOUT" : undefined,
-            affectedComponent: isFailed ? "pump_dist" : undefined,
-            failureReason: diag?.description,
-            diagnostic: diag,
-            source: "STORED_HISTORY",
-          });
-        });
-      }
-    });
-
-    return baseline.sort((a, b) => b.timestampMs - a.timestampMs);
-  }, [storedLogs, effectiveGreenhouses]);
+    return storedLogs;
+  }, [storedLogs]);
 
   // Compute counts for filter pills
   const counts = useMemo(() => {

@@ -3811,15 +3811,10 @@ esp_err_t scheduler_init(void) {
 }
 
 esp_err_t scheduler_get_dosing_queue(dosing_queue_entry_t *out_entries, size_t max_entries, size_t *out_count) {
-  if (!out_entries || !out_count) return ESP_ERR_INVALID_ARG;
-  if (!s_mutex) return ESP_ERR_INVALID_STATE;
-  if (xSemaphoreTake(s_mutex, portMAX_DELAY) != pdTRUE) return ESP_FAIL;
-  size_t count = s_dosing_queue_count < max_entries ? s_dosing_queue_count : max_entries;
-  for (size_t i = 0; i < count; i++) {
-    out_entries[i] = s_dosing_queue[i];
-  }
-  *out_count = count;
-  xSemaphoreGive(s_mutex);
+  (void)out_entries;
+  (void)max_entries;
+  if (!out_count) return ESP_ERR_INVALID_ARG;
+  *out_count = 0;
   return ESP_OK;
 }
 

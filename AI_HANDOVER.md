@@ -1,4 +1,41 @@
-# AI HANDOVER - SP-FERT-SCHEDULE-LIST-TWO-ROWS-045 (latest)
+# AI HANDOVER - SP-FERT-REMOVE-FIFO-QUEUE-046 (latest)
+
+## Status
+COMPLETE & BUILD-VERIFIED.
+1. **Timeline Jadwal Fertigasi Dikhususkan Hanya Fertigasi & Mixing**:
+   - Komponen `<TodayScheduleTimeline />` di Tab 1 ("Jadwal Fertigasi") dipaksa beroperasi dalam mode `selectedCategory="fertigation"` dan `mode="gh"`.
+   - Menampilkan 2 baris eksklusif: Baris 1: `Jadwal Fertigasi (Penyaluran Nutrisi)` (emerald) dan Baris 2: `Jadwal Mixing (Peracikan Central Dosing)` (cyan).
+   - Baris Well Pump, Fan, dan Lighting disembunyikan sepenuhnya dari tab Fertigasi.
+2. **Authoritative Reset Log Fertigasi**:
+   - Ditambahkan `RESET_CUTOFF_KEY = "agrotech_fertigation_logs_reset_cutoff_ms"` dan penyimpanan `STORAGE_KEY = "agrotech_fertigation_mixing_logs_v2"`.
+   - Mengabaikan semua event dan occurrence dengan timestamp `<= resetCutoff`.
+   - Menghapus fallback sintesis ke `gh.history` yang sebelumnya otomatis merepopulasi data tiruan saat log kosong.
+   - Hasil: Mengklik "Reset Log Fertigasi" benar-benar mengosongkan log hingga ada operasi baru.
+3. **Penghapusan Kontainer Antrean Dosing Central (FIFO Execution Order) & Firmware**:
+   - Menghapus `<DosingQueueSection />` dari Single Greenhouse view dan Complex overview di `FertigationQueueDashboard.tsx`.
+   - Mengubah `attach_queue_and_today_schedule()` di `api_fertigation_handlers.c` agar selalu mereturn array kosong `queuedBatches: []`.
+   - Mengubah `scheduler_get_dosing_queue()` di `scheduler.c` agar selalu mengembalikan `*out_count = 0` dan `ESP_OK`.
+4. **Verifikasi Otomatis**:
+   - `npx tsx scripts/test_fertigation_schedule_paired_rows.mjs`: PASS (4/4 tests).
+   - `node scripts/test_fertigation_queue_consistency.mjs`: PASS (15/15 tests).
+   - `npx tsc --noEmit`: PASS (0 errors).
+   - `npm run build`: PASS (1781 modules transformed, `dist/index.html` bundled in 36.97s with 0 errors).
+   - Canonical documentation: Sections 46, 47, dan 48 ditambahkan ke `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`.
+
+## Changes
+- `src/app/schedule/page.tsx`
+- `src/components/timeline/TodayScheduleTimeline.tsx`
+- `src/components/fertigation/FertigationMixingLogContainer.tsx`
+- `src/components/fertigation/FertigationQueueDashboard.tsx`
+- `esp32/main/http/api_fertigation_handlers.c`
+- `esp32/main/services/scheduler.c`
+- `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+- `AI_PROGRESS.md`
+- `AI_HANDOVER.md`
+
+---
+
+# AI HANDOVER - SP-FERT-SCHEDULE-LIST-TWO-ROWS-045
 
 ## Status
 COMPLETE & BUILD-VERIFIED.

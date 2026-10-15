@@ -252,13 +252,16 @@ function TodayScheduleTimelineComponent({
     });
 
     // Filter Options
-    const filters: Array<{ id: string; label: string }> = [
-      { id: "all", label: "All Schedule" },
-      { id: "fertigation", label: "Fertigation Schedule" },
-      { id: "pump", label: "Well Pump Schedule" },
-      { id: "fan", label: "Fan Schedule" },
-      { id: "lighting", label: "Lighting Schedule (OFF-Only)" },
-    ];
+    const filters: Array<{ id: string; label: string }> =
+      propCategory === "fertigation"
+        ? [{ id: "fertigation", label: "Fertigasi & Mixing" }]
+        : [
+            { id: "all", label: "All Schedule" },
+            { id: "fertigation", label: "Fertigation Schedule" },
+            { id: "pump", label: "Well Pump Schedule" },
+            { id: "fan", label: "Fan Schedule" },
+            { id: "lighting", label: "Lighting Schedule (OFF-Only)" },
+          ];
 
     // Helper: compute Fertigation occurrences for a given Greenhouse on selectedDate
     function getGhFertOccurrences(ghId: string, ghCode: string): TimelineRawEvent[] {
@@ -327,6 +330,51 @@ function TodayScheduleTimelineComponent({
             occurrenceIndex: oIdx + 1,
             totalOccurrences: occTimes.length,
           });
+
+          // If this is a distribution fertigation schedule without an explicit separate mixing schedule,
+          // also synthesize the paired mixing occurrence 15m prior
+          if (!isMixing) {
+            const hasExplicitPartner = schedules.some(
+              (other) => other.id === s.linkedScheduleId || (other.kind === "mixing" && other.targetFertigationTime === s.time)
+            );
+            if (!hasExplicitPartner) {
+              const lead = s.mixingLeadTimeMinutes || 15;
+              const mixStartMin = (startMin - lead + 1440) % 1440;
+              const mixEndMin = mixStartMin + lead;
+              let mixStatus: PlacedTimelineEvent["status"] = "scheduled";
+              if (isToday) {
+                const isMixRunning = currentMinutes >= mixStartMin && currentMinutes < mixEndMin;
+                const isMixPast = mixEndMin < currentMinutes;
+                mixStatus = isMixRunning ? "running" : isMixPast ? (s.lastRun ? "completed" : "missed") : "scheduled";
+              } else if (offsetDays < 0) {
+                mixStatus = "completed";
+              } else {
+                mixStatus = "scheduled";
+              }
+
+              events.push({
+                id: `mix-${ghId}-${s.id}-${oIdx}`,
+                sourceScheduleId: s.id,
+                scheduleType: "fertigation",
+                sourceScope: "greenhouse",
+                greenhouseId: ghId,
+                greenhouseCode: ghCode,
+                time: formatMinutesToClock(mixStartMin),
+                endTime: formatMinutesToClock(mixEndMin),
+                durationMin: lead,
+                title: `Mixing Nutrisi (${recipe.name})`,
+                subtitle: `Persiapan Central Dosing • JIT -${lead}m`,
+                status: mixStatus,
+                recipeName: recipe.name,
+                targetWaterL: s.targetWaterL || 80,
+                dosingAml: s.dosingAml || 120,
+                dosingBml: s.dosingBml || 120,
+                repeatRule: s.repeat || "Setiap Hari",
+                occurrenceIndex: oIdx + 1,
+                totalOccurrences: occTimes.length,
+              });
+            }
+          }
         });
       });
 
@@ -520,14 +568,43 @@ function TodayScheduleTimelineComponent({
       );
       const ghLight = getGhLightingOccurrences(activeGh.id, activeGh.code);
 
-      // Row 1: Fertigation Schedule
-      if (activeFilter === "all" || activeFilter === "fertigation") {
+      // Row 1 & 2: Fertigation & Mixing Schedules (Strictly Fertigasi & Mixing only)
+      const fertDeliveryEvents = ghFert.filter((e) => !e.title?.startsWith("Mixing"));
+      const fertMixingEvents = ghFert.filter((e) => e.title?.startsWith("Mixing"));
+
+      if (activeFilter === "fertigation") {
+        const { placed: placedFert, laneCount: fertLanes } = assignLanesToEvents(fertDeliveryEvents);
+        ghRows.push({
+          id: `gh-${activeGh.id}-row-fertigation-delivery`,
+          key: "fertigation-delivery",
+          label: "Jadwal Fertigasi (Penyaluran Nutrisi)",
+          subtitle: `${activeGh.code} Penyaluran larutan nutrisi ke tanaman`,
+          rowKind: "scheduleType",
+          scheduleType: "fertigation",
+          colorTone: "emerald",
+          events: placedFert,
+          laneCount: fertLanes,
+        });
+
+        const { placed: placedMix, laneCount: mixLanes } = assignLanesToEvents(fertMixingEvents);
+        ghRows.push({
+          id: `gh-${activeGh.id}-row-fertigation-mixing`,
+          key: "fertigation-mixing",
+          label: "Jadwal Mixing (Peracikan Central Dosing)",
+          subtitle: `${activeGh.code} Persiapan larutan nutrisi JIT Central Dosing`,
+          rowKind: "scheduleType",
+          scheduleType: "fertigation",
+          colorTone: "cyan",
+          events: placedMix,
+          laneCount: mixLanes,
+        });
+      } else if (activeFilter === "all") {
         const { placed, laneCount } = assignLanesToEvents(ghFert);
         ghRows.push({
           id: `gh-${activeGh.id}-row-fertigation`,
           key: "fertigation",
           label: "Fertigation Schedule",
-          subtitle: `${activeGh.code} Nutrient delivery`,
+          subtitle: `${activeGh.code} Nutrient delivery & mixing`,
           rowKind: "scheduleType",
           scheduleType: "fertigation",
           colorTone: "emerald",

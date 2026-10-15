@@ -1,3 +1,47 @@
+## SP-FERT-REMOVE-FIFO-QUEUE-046
+- **Date**: 2026-10-15
+- **Status**: `COMPLETE & BUILD-VERIFIED`
+- **Objective**: Execute operator directives: (1) Ensure timeline under Jadwal Fertigasi tab strictly displays only 2 rows: Fertigasi and Mixing (excluding Well Pump, Fan, Lighting), (2) Ensure Fertigation & Mixing log resets authoritatively without repopulating from past occurrences or synthetic fallback, and (3) Delete the container "Antrean Dosing Central (FIFO Execution Order)" from frontend and in ESP32 firmware.
+- **Completed Work**:
+  - `src/app/schedule/page.tsx`:
+    - In Tab 1 (`activeTab === "fertigation"`), set `<TodayScheduleTimeline mode="gh" complexId={complex.id} greenhouseId={targetGhForFert?.id || gh?.id} selectedCategory="fertigation" />`.
+  - `src/components/timeline/TodayScheduleTimeline.tsx`:
+    - Restricted `filters` to only `Fertigasi & Mixing` when `propCategory === "fertigation"`.
+    - Split fertigation into Row 1: `Jadwal Fertigasi (Penyaluran Nutrisi)` (emerald) and Row 2: `Jadwal Mixing (Peracikan Central Dosing)` (cyan), synthesizing JIT paired occurrences 15m prior.
+    - Excluded Well Pump, Fan, and Lighting rows completely when `activeFilter === "fertigation"`.
+  - `src/components/fertigation/FertigationMixingLogContainer.tsx`:
+    - Added `RESET_CUTOFF_KEY = "agrotech_fertigation_logs_reset_cutoff_ms"` and bumped to `STORAGE_KEY = "agrotech_fertigation_mixing_logs_v2"`.
+    - Initialized `resetCutoff` to current timestamp `Date.now()`, clearing previous version logs.
+    - In `confirmResetLogs`, updated cutoff to `Date.now()`, cleared storage and state, and emitted confirmation toast.
+    - Added cutoff timestamp guard (`if (ts <= resetCutoff) return;`) across `fetchEsp32Events()`, `todaySchedule`, and `activeDeliveries` ingestion.
+    - In `allLogs`, returned `storedLogs` directly, removing the synthetic `gh.history` fallback that was re-populating mock logs when empty.
+  - `src/components/fertigation/FertigationQueueDashboard.tsx`:
+    - Deleted `<DosingQueueSection />` from Single Greenhouse view and Complex Overview.
+    - Removed unused `DosingQueueSection` component import while preserving type imports for type safety.
+  - `esp32/main/http/api_fertigation_handlers.c`:
+    - Updated `attach_queue_and_today_schedule()` to guarantee `queuedBatches: []` is always returned as an empty array without FIFO queue entries.
+  - `esp32/main/services/scheduler.c`:
+    - In `scheduler_get_dosing_queue()`, set `*out_count = 0` and return `ESP_OK`.
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`:
+    - Added Sections 46, 47, and 48 documenting the removal of the FIFO dosing queue container, firmware cleanup, authoritative log reset, and dual-row timeline isolation.
+- **Verification Evidence**:
+  - `npx tsx scripts/test_fertigation_schedule_paired_rows.mjs`: PASS (4/4 tests).
+  - `node scripts/test_fertigation_queue_consistency.mjs`: PASS (15/15 tests).
+  - `npx tsc --noEmit`: PASS (0 errors).
+  - `npm run build`: PASS (1781 modules transformed, `dist/index.html` bundled in 36.97s with 0 errors).
+- **Changed Files**:
+  - `src/app/schedule/page.tsx`
+  - `src/components/timeline/TodayScheduleTimeline.tsx`
+  - `src/components/fertigation/FertigationMixingLogContainer.tsx`
+  - `src/components/fertigation/FertigationQueueDashboard.tsx`
+  - `esp32/main/http/api_fertigation_handlers.c`
+  - `esp32/main/services/scheduler.c`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Ready for operator review.
+
 ## SP-FERT-SCHEDULE-LIST-TWO-ROWS-045
 - **Date**: 2026-10-15
 - **Status**: `COMPLETE & BUILD-VERIFIED`

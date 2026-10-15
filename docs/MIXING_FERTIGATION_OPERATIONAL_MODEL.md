@@ -2175,4 +2175,46 @@ Setiap jadwal fertigasi yang dikonfigurasikan user ditampilkan secara strictly t
    - Fungsi murni `buildFertigationPairedRows(schedules, greenhouses, currentMinutes)` menyatukan kalkulasi baris di `ScheduleTable` (`src/app/schedule/page.tsx`) dan `FertigationTransferTable` (`src/components/fertigation/FertigationTransferTable.tsx`).
    - Mengelompokkan entri berpasangan, mengaitkan aksi Edit, Hapus, dan Toggle Enabled ke ID jadwal induk secara sinkron, dan mengurutkan baris dengan key konsisten `${fertTime}_1_fert` dan `${fertTime}_2_mix`.
 
+---
+
+## 46. Eliminasi Kontainer Antrean Dosing Central (FIFO Execution Order) & Pembersihan Firmware
+
+### 46.1 Latar Belakang & Rasional Desain
+Model operasional lama menggunakan konsep antrean FIFO (`s_dosing_queue` / `queuedBatches`) yang ditampilkan di UI dalam kontainer `<DosingQueueSection />` bertajuk *"Antrean Dosing Central (FIFO Execution Order)"*.
+Dengan adopsi penuh arsitektur **Just-In-Time (JIT) Paired Scheduling** (peracikan mixing otomatis dilakukan 15 menit sebelum distribusi fertigasi dengan resolusi tabrakan pergeseran waktu saat penyimpanan), kontainer FIFO antrean menjadi redundan dan membingungkan operator karena jadwal sudah terdefinisi secara presisi pada tabel berpasangan dan timeline.
+
+### 46.2 Perubahan UI & Firmware
+1. **Frontend (`FertigationQueueDashboard.tsx`):**
+   - Menghapus kontainer `<DosingQueueSection />` dari Single Greenhouse View dan Complex Overview.
+   - Mengeliminasi impor komponen dan mempertahankan impor tipe murni (`DosingQueueJob`, `OperationalStep`, dll.) untuk keamanan tipe.
+2. **Firmware ESP32 (`api_fertigation_handlers.c` & `scheduler.c`):**
+   - Handler API `attach_queue_and_today_schedule()` kini selalu mereturn array kosong `queuedBatches: []` sesuai kontrak OpenAPI.
+   - Fungsi `scheduler_get_dosing_queue()` mengatur `*out_count = 0` dan mengembalikan `ESP_OK`.
+   - Modul TFT (`tft_hal.c`) secara otomatis menampilkan *"Antrean: KOSONG (0)"* dan status interlock aman.
+
+---
+
+## 47. Mekanisme Authoritative Reset Log Fertigasi & Mixing (Cutoff Guard)
+
+### 47.1 Masalah Repopulasi Riwayat Pasca-Reset
+Sebelum perbaikan, ketika operator mengklik tombol *"Reset Log Fertigasi"*, data di `localStorage` dihapus namun efek `useEffect` pada `FertigationMixingLogContainer.tsx` yang tersinkronisasi dengan `todaySchedule` dan fallback `gh.history` langsung melakukan re-ingest terhadap kejadian jadwal selesai hari ini, sehingga log tampak tidak pernah ter-reset.
+
+### 47.2 Solusi Timestamp Cutoff & Pembersihan Fallback
+1. **Key Cutoff Terdedikasi:** Ditambahkan konstanta `RESET_CUTOFF_KEY = "agrotech_fertigation_logs_reset_cutoff_ms"` dan versi penyimpanan baru `STORAGE_KEY = "agrotech_fertigation_mixing_logs_v2"`.
+2. **Cutoff Filter Guard:**
+   - Ingest `fetchEsp32Events()` mengabaikan event dengan timestamp `ts <= resetCutoff`.
+   - Ingest loop `todaySchedule` dan `activeDeliveries` mengabaikan item dengan timestamp `tsMs <= resetCutoff`.
+3. **Penghapusan Fallback Sintetis:** Menghapus rekonsiliasi ke `gh.history` pada `allLogs` ketika `storedLogs` kosong, sehingga log benar-benar bersih (*clean state*) setelah di-reset oleh operator.
+
+---
+
+## 48. Timeline Khusus Fertigasi & Mixing (Dua Baris Eksklusif)
+
+1. **Eksklusivitas Tab Fertigasi:** Pada tab *"Jadwal Fertigasi"* di halaman `/schedule`, komponen `<TodayScheduleTimeline />` dipaksa ke mode `selectedCategory="fertigation"` dan `mode="gh"`.
+2. **Penyajian 2 Baris:**
+   - **Baris 1:** `Jadwal Fertigasi (Penyaluran Nutrisi)` beraksen Emerald.
+   - **Baris 2:** `Jadwal Mixing (Peracikan Central Dosing)` beraksen Cyan (mensintesis jadwal peracikan JIT -15m untuk tiap kejadian fertigasi).
+3. **Penyembunyian Jadwal Lain:** Kategori *Well Pump Schedule*, *Fan Schedule*, dan *Lighting Schedule* disembunyikan sepenuhnya dari tab Fertigasi agar fokus operator terpusat pada siklus nutrisi.
+
+
 

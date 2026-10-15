@@ -33,35 +33,10 @@ static esp_err_t start_handler(httpd_req_t *req){
 
 static void attach_queue_and_today_schedule(cJSON *out) {
     if (!out) return;
-    dosing_queue_entry_t q_entries[8];
-    size_t q_count = 0;
-    if (scheduler_get_dosing_queue(q_entries, 8, &q_count) == ESP_OK) {
-        cJSON *qb = cJSON_GetObjectItem(out, "queuedBatches");
-        if (!qb) qb = cJSON_AddArrayToObject(out, "queuedBatches");
-        else {
-            while (cJSON_GetArraySize(qb) > 0) cJSON_DeleteItemFromArray(qb, 0);
-        }
-        for (size_t i = 0; i < q_count; i++) {
-            cJSON *item = cJSON_CreateObject();
-            cJSON_AddStringToObject(item, "queueId", q_entries[i].queue_id);
-            cJSON_AddStringToObject(item, "occurrenceId", q_entries[i].occurrence_id);
-            cJSON_AddStringToObject(item, "scheduleId", q_entries[i].schedule_id);
-            cJSON_AddStringToObject(item, "ghId", q_entries[i].gh_id);
-            cJSON_AddStringToObject(item, "batchId", q_entries[i].batch_id);
-            const char *st_str = "PENDING";
-            if (q_entries[i].state == QUEUE_STATE_DISPATCHED) st_str = "DISPATCHED";
-            else if (q_entries[i].state == QUEUE_STATE_ACTIVE) st_str = "ACTIVE";
-            else if (q_entries[i].state == QUEUE_STATE_COMPLETED) st_str = "COMPLETED";
-            else if (q_entries[i].state == QUEUE_STATE_FAILED) st_str = "FAILED";
-            cJSON_AddStringToObject(item, "status", st_str);
-            if (q_entries[i].error_code[0]) {
-                cJSON_AddStringToObject(item, "errorCode", q_entries[i].error_code);
-            }
-            if (q_entries[i].affected_component_id[0]) {
-                cJSON_AddStringToObject(item, "affectedComponent", q_entries[i].affected_component_id);
-            }
-            cJSON_AddItemToArray(qb, item);
-        }
+    cJSON *qb = cJSON_GetObjectItem(out, "queuedBatches");
+    if (!qb) qb = cJSON_AddArrayToObject(out, "queuedBatches");
+    else {
+        while (cJSON_GetArraySize(qb) > 0) cJSON_DeleteItemFromArray(qb, 0);
     }
 
     today_occurrence_t *occs = malloc(sizeof(today_occurrence_t) * 32);

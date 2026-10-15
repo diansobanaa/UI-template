@@ -459,12 +459,12 @@ export function ScheduleContent({
       {/* ---------------- Tab 1: Jadwal Fertigasi (Default Focus) ---------------- */}
       {activeTab === "fertigation" && (
         <div className="space-y-5">
-          {/* Today's timeline */}
+          {/* Today's timeline (Strictly Fertigasi & Mixing) */}
           <TodayScheduleTimeline
-            mode={scopedGhId ? "gh" : "complex"}
+            mode="gh"
             complexId={complex.id}
-            greenhouseId={gh?.id}
-            selectedCategory="all"
+            greenhouseId={targetGhForFert?.id || gh?.id}
+            selectedCategory="fertigation"
           />
 
           {/* Paired Fertigation Schedules Table (Baris Fertigasi & Baris Mixing) */}
