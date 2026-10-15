@@ -45,6 +45,7 @@ import { esp32Client } from "@/lib/api/esp32-client";
 import { isDirectEsp32Enabled, isPythonBackendEnabled } from "@/lib/api/backend-client";
 import { PythonClient } from "@/lib/api/python-client";
 import { FertigationQueueDashboard } from "@/components/fertigation/FertigationQueueDashboard";
+import { buildFertigationPairedRows } from "@/lib/fertigationPairedRows";
 
 export default function SchedulePage() {
   return (
@@ -417,7 +418,7 @@ export function ScheduleContent({
       {/* Category Navigation Tabs: Eliminates vertical stacking and duplicate schedules/queues */}
       <div className="mb-5 flex flex-wrap items-center gap-2 border-b border-slate-800/80 pb-3">
         {[
-          { id: "fertigation" as const, label: "Fertigasi & Dosing", icon: Droplets, count: fertSchedules.filter((s) => s.enabled).length },
+          { id: "fertigation" as const, label: "Jadwal Fertigasi", icon: Droplets, count: fertSchedules.filter((s) => s.enabled).length },
           { id: "fan" as const, label: "Kipas Sirkulasi (Fan)", icon: Fan, count: fanSchedules.filter((s) => s.enabled).length },
           { id: "lighting" as const, label: "Pencahayaan (Lighting)", icon: Lightbulb, count: lightingSchedules.filter((s) => s.enabled).length },
           { id: "pump" as const, label: "Pompa Air Baku (Sumur)", icon: Waves, count: wellPumps.filter((s) => s.enabled).length },
@@ -455,17 +456,9 @@ export function ScheduleContent({
         })}
       </div>
 
-      {/* ---------------- Tab 1: Fertigasi & Dosing (Default Focus) ---------------- */}
+      {/* ---------------- Tab 1: Jadwal Fertigasi (Default Focus) ---------------- */}
       {activeTab === "fertigation" && (
         <div className="space-y-5">
-          {/* Real-time Complex Dosing Queue, Mixing Tanks & Fertigation Schedule Manager */}
-          <FertigationQueueDashboard
-            queue={queue}
-            complexId={complex.id}
-            selectedGhId={gh?.id}
-            onOpenCreate={openFertigationCreate}
-          />
-
           {/* Today's timeline */}
           <TodayScheduleTimeline
             mode={scopedGhId ? "gh" : "complex"}
@@ -473,6 +466,44 @@ export function ScheduleContent({
             greenhouseId={gh?.id}
             selectedCategory="all"
           />
+
+          {/* Paired Fertigation Schedules Table (Baris Fertigasi & Baris Mixing) */}
+          <DarkSectionCard
+            title={`Jadwal Fertigasi & Mixing — ${complex.code}`}
+            icon={Droplets}
+            iconTone="blue"
+            subtitle="Daftar jadwal fertigasi (distribusi nutrisi) & mixing (persiapan central dosing 15 menit sebelumnya)"
+            action={
+              <ActionButton tone="blue" onClick={openFertigationCreate}>
+                <Plus className="h-3.5 w-3.5" /> Buat Jadwal Fertigasi
+              </ActionButton>
+            }
+          >
+            <ScheduleTable
+              rows={buildFertigationPairedRows(fertSchedules, scheduleGreenhouses, currentMinutes)}
+              accent="blue"
+              addLabel="Jadwal Fertigasi"
+              onAdd={openFertigationCreate}
+              onToggle={(id, v) => handleToggle("fert", id, v, "Jadwal Fertigasi")}
+              onEdit={(id) => {
+                const found = fertSchedules.find((s) => s.id === id || s.linkedScheduleId === id);
+                setEditFert(found ?? null);
+                setFertOpen(true);
+              }}
+              onDelete={(id, name) => setDeleteTarget({ kind: "fert", id, name })}
+              togglingId={togglingId}
+            />
+          </DarkSectionCard>
+
+          {/* Real-time Complex Dosing Queue, Mixing Tanks & Fertigation Schedule Manager */}
+          {!embedded && (
+            <FertigationQueueDashboard
+              queue={queue}
+              complexId={complex.id}
+              selectedGhId={gh?.id}
+              onOpenCreate={openFertigationCreate}
+            />
+          )}
 
           {waterTransfers.length > 0 && (
             <DarkSectionCard
@@ -761,44 +792,7 @@ export function ScheduleContent({
           >
             <ScheduleTable
               rows={[
-                ...fertSchedules.map((s) => {
-                  const [h, m] = (s.time || "00:00").split(":").map(Number);
-                  const schedMinutes = (h || 0) * 60 + (m || 0);
-                  const isPast = schedMinutes < currentMinutes;
-                  const isMissed = isPast && (!s.lastRun || !s.lastRun.includes("Today"));
-                  const rowStatus: FertigationSchedule["status"] = !s.enabled
-                    ? "disabled"
-                    : isMissed
-                    ? "missed"
-                    : s.status;
-                  const rowNextRun = !s.enabled
-                    ? "Disabled"
-                    : isPast
-                    ? `Tomorrow ${s.time}`
-                    : `Today ${s.time}`;
-
-                  const ghObj = greenhouseService.get(s.ghId);
-                  const ghName = formatGreenhouseName(ghObj, scheduleGreenhouses.findIndex((g) => g.id === s.ghId));
-
-                  return {
-                    id: s.id,
-                    name: s.name,
-                    greenhouse: ghName,
-                    time: s.time,
-                    repeat: s.repeat,
-                    detail: `${s.targetWaterL} L • A ${s.dosingAml}ml / B ${s.dosingBml}ml`,
-                    lastRun: s.lastRun,
-                    nextRun: rowNextRun,
-                    enabled: s.enabled,
-                    status: rowStatus,
-                    activationState: s.activationState,
-                    blockedReasons: s.blockedReasons,
-                    type: "fertigation" as const,
-                    kind: s.kind || (s.action === "MIXING" ? "mixing" : "fertigation"),
-                    targetFertigationTime: s.targetFertigationTime,
-                    mixingLeadTimeMinutes: s.mixingLeadTimeMinutes,
-                  };
-                }),
+                ...buildFertigationPairedRows(fertSchedules, scheduleGreenhouses, currentMinutes),
                 ...waterTransfers.map((s) => ({
                   id: s.id,
                   name: s.name,
@@ -818,7 +812,10 @@ export function ScheduleContent({
               addLabel="Add Fertigation Schedule"
               onAdd={() => { setEditFert(null); setFertOpen(true); }}
               onToggle={(id, v) => handleToggle("fert", id, v, "Schedule")}
-              onEdit={(id) => { setEditFert(fertSchedules.find((s) => s.id === id) ?? null); setFertOpen(true); }}
+              onEdit={(id) => {
+                const found = fertSchedules.find((s) => s.id === id || s.linkedScheduleId === id);
+                if (found) { setEditFert(found); setFertOpen(true); }
+              }}
               onDelete={(id, name) => setDeleteTarget({ kind: "fert", id, name })}
               togglingId={togglingId}
             />
@@ -1086,6 +1083,7 @@ function ScheduleFrame({ embedded, complexId, children }: { embedded: boolean; c
 
 interface Row {
   id: string;
+  scheduleId?: string;
   name: string;
   greenhouse: string;
   time: string | undefined;
@@ -1101,6 +1099,7 @@ interface Row {
   kind?: string;
   targetFertigationTime?: string;
   mixingLeadTimeMinutes?: number;
+  sortKey?: string;
 }
 
 const ScheduleTable = memo(function ScheduleTable({
@@ -1128,7 +1127,10 @@ const ScheduleTable = memo(function ScheduleTable({
   const filtered = rows
     .filter((r) => r.name.toLowerCase().includes(query.trim().toLowerCase()))
     .filter((r) => (statusFilter === "all" ? true : statusFilter === "enabled" ? r.enabled : !r.enabled))
-    .sort((a, b) => (a.time ?? "").localeCompare(b.time ?? ""));
+    .sort((a, b) => {
+      if (a.sortKey && b.sortKey) return a.sortKey.localeCompare(b.sortKey);
+      return (a.time ?? "").localeCompare(b.time ?? "");
+    });
 
   const accentClasses = {
     blue: "border-blue-400/20 bg-blue-500/10 text-blue-300",
@@ -1252,6 +1254,8 @@ const ScheduleTable = memo(function ScheduleTable({
                           ? "border-indigo-400/20 bg-indigo-500/10 text-indigo-300"
                           : isMixing
                           ? "border-cyan-400/25 bg-cyan-500/10 text-cyan-300 shadow-[0_0_10px_rgba(6,182,212,0.1)]"
+                          : r.type === "fertigation"
+                          ? "border-emerald-400/25 bg-emerald-500/10 text-emerald-300 shadow-[0_0_10px_rgba(16,185,129,0.1)]"
                           : accentClasses
                       }`}>
                         <Clock className="h-3 w-3 stroke-[1.5]" /> {r.time}
@@ -1262,14 +1266,14 @@ const ScheduleTable = memo(function ScheduleTable({
                     <td className="py-3.5 pr-3 font-medium text-slate-300 font-mono text-[11px]">{r.nextRun ?? "–"}</td>
                     <td className="py-3.5 pr-3"><StatusPill status={r.status} /></td>
                     <td className="py-3.5 pr-3">
-                      <ScheduleToggle checked={r.enabled} onChange={(v) => onToggle(r.id, v)} disabled={togglingId === r.id} />
+                      <ScheduleToggle checked={r.enabled} onChange={(v) => onToggle(r.scheduleId || r.id, v)} disabled={togglingId === (r.scheduleId || r.id)} />
                     </td>
                     <td className="py-3.5">
                       <div className="flex justify-end gap-1">
-                        <IconButton aria-label="Edit" title="Edit" onClick={() => onEdit(r.id)} className="text-slate-500 hover:bg-blue-500/10 hover:text-blue-300">
+                        <IconButton aria-label="Edit" title="Edit" onClick={() => onEdit(r.scheduleId || r.id)} className="text-slate-500 hover:bg-blue-500/10 hover:text-blue-300">
                           <Pencil className="h-4 w-4" />
                         </IconButton>
-                        <IconButton aria-label="Delete" title="Delete" onClick={() => onDelete(r.id, r.name)} className="text-slate-500 hover:bg-red-500/10 hover:text-red-300">
+                        <IconButton aria-label="Delete" title="Delete" onClick={() => onDelete(r.scheduleId || r.id, r.name)} className="text-slate-500 hover:bg-red-500/10 hover:text-red-300">
                           <Trash2 className="h-4 w-4" />
                         </IconButton>
                       </div>

@@ -1,4 +1,45 @@
-# AI HANDOVER - SP-FERT-JIT-HIGH-END-DESIGN-044 (latest)
+# AI HANDOVER - SP-FERT-SCHEDULE-LIST-TWO-ROWS-045 (latest)
+
+## Status
+COMPLETE & BUILD-VERIFIED.
+1. **Restorasi Tab "Jadwal Fertigasi" di Baris Navigasi Schedule & Timer**:
+   - Tab navigasi pertama secara konsisten dinamai dan distandarisasi sebagai `Jadwal Fertigasi` (icon `Droplets` dengan counter aktif).
+   - Di `greenhouse/[ghId]/page.tsx`, `hideFertigationTab` diubah menjadi `false` dengan `defaultTab="fertigation"`.
+   - Di `/schedule`, tab `Jadwal Fertigasi` langsung menampilkan tabel jadwal berpasangan di bagian atas secara prominen sebelum queue dashboard.
+2. **Fitur Reset Log Fertigasi**:
+   - Ditambahkan tombol `Reset Log Fertigasi` (icon `Trash2`) pada `FertigationMixingLogContainer.tsx`.
+   - Dilengkapi modal dialog konfirmasi `<ConfirmDialog>`.
+   - Menghapus log lokal `agrotech_fertigation_mixing_logs_v1` dan `agrotech_dismissed_job_ids`, mereset state, dan menampilkan toast konfirmasi.
+3. **Format 2 Baris dalam List Jadwal Fertigasi**:
+   - Dibuat shared helper `buildFertigationPairedRows` di `src/lib/fertigationPairedRows.ts`.
+   - Setiap jadwal secara konsisten menghasilkan:
+     - **Baris a (Fertigasi)**: Waktu tepat distribusi (misal `06:00`), badge emerald `FERTIGASI` (`Droplets`), detail volume & resep.
+     - **Baris b (Mixing)**: Waktu persiapan peracikan Central Dosing (misal `05:45`), badge cyan `MIXING` (`FlaskConical`), detail JIT persiapan nutrisi.
+   - Diimplementasikan di `ScheduleTable` (`src/app/schedule/page.tsx`) dan `FertigationTransferTable` (`src/components/fertigation/FertigationTransferTable.tsx`).
+4. **Verifikasi Otomatis**:
+   - `npx tsx scripts/test_fertigation_schedule_paired_rows.mjs`: PASS (4/4 tests).
+   - `node scripts/test_paired_mixing_fertigation_scheduling.mjs`: PASS (7/7 tests).
+   - `node scripts/test_fertigation_queue_consistency.mjs`: PASS (15/15 tests).
+   - `npx tsc --noEmit`: PASS (0 errors).
+   - `npm run build`: PASS (1782 modules transformed, `dist/index.html` bundled in 10.41s with 0 errors).
+   - Section 50 ditambahkan ke `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`.
+
+## Changes
+- `src/lib/fertigationPairedRows.ts`
+- `src/app/schedule/page.tsx`
+- `src/app/greenhouse/[ghId]/page.tsx`
+- `src/components/fertigation/FertigationMixingLogContainer.tsx`
+- `src/components/fertigation/FertigationTransferTable.tsx`
+- `src/lib/api/backend-client.ts`
+- `scripts/test_fertigation_schedule_paired_rows.mjs`
+- `scripts/test_fertigation_queue_consistency.mjs`
+- `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+- `AI_PROGRESS.md`
+- `AI_HANDOVER.md`
+
+---
+
+# AI HANDOVER - SP-FERT-JIT-HIGH-END-DESIGN-044
 
 ## Status
 COMPLETE & BUILD-VERIFIED.

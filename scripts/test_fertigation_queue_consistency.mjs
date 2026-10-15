@@ -424,19 +424,19 @@ test("14. Mixing Tank Volume Isolation (No 333% overflow from 1000L reservoir)",
 // Test 15: Missed Schedule Detection on Schedule Page
 // -------------------------------------------------------------
 test("15. Missed Schedule Detection (Past schedule marked Missed)", () => {
-  const schedulePageFile = fs.readFileSync(
-    path.resolve("src/app/schedule/page.tsx"),
+  const fertRowsFile = fs.readFileSync(
+    path.resolve("src/lib/fertigationPairedRows.ts"),
     "utf8"
   );
 
   assert.match(
-    schedulePageFile,
-    /isMissed = isPast && \(!s\.lastRun \|\| !s\.lastRun\.includes\("Today"\)\)/,
+    fertRowsFile,
+    /isMissed = isPast && \(!schedObj\?\.lastRun \|\| !schedObj\.lastRun\.includes\("Today"\)\)/,
     "Past schedules with no execution today must be identified as missed"
   );
   assert.match(
-    schedulePageFile,
-    /Tomorrow \$\{s\.time\}/,
+    fertRowsFile,
+    /Tomorrow \$\{timeStr\}/,
     "Past schedules must roll over nextRun to Tomorrow"
   );
 });

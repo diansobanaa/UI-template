@@ -17,8 +17,11 @@ import {
   Wrench,
   XCircle,
   ExternalLink,
+  Trash2,
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
+import { useToast } from "@/components/ui/toast";
+import { ConfirmDialog } from "@/components/ui/overlay";
 import { resolveFertigationError, type FertigationErrorInfo } from "@/lib/fertigationErrorMap";
 import { esp32Client } from "@/lib/api/esp32-client";
 import { greenhouseService, complexService } from "@/lib/services";
@@ -74,6 +77,8 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
   className = "",
 }) => {
   const navigate = useNavigate();
+  const toast = useToast();
+  const [resetConfirmOpen, setResetConfirmOpen] = useState<boolean>(false);
 
   // Active filter states
   const [filterType, setFilterType] = useState<"ALL" | "MIXING" | "FERTIGATION" | "FAILED">("ALL");
@@ -98,6 +103,17 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
       setSelectedGhFilter(selectedGhId);
     }
   }, [selectedGhId]);
+
+  const confirmResetLogs = () => {
+    try {
+      localStorage.removeItem(STORAGE_KEY);
+      localStorage.removeItem("agrotech_dismissed_job_ids");
+    } catch {}
+    setStoredLogs([]);
+    lastFingerprintRef.current = "";
+    setResetConfirmOpen(false);
+    toast("Seluruh log riwayat fertigasi & mixing berhasil di-reset.", "info");
+  };
 
   // Stabilize greenhouses reference across parent re-renders
   const greenhouseKey = (greenhouses || []).map((g) => g.id).join(",");
@@ -525,6 +541,16 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
               <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? "animate-spin text-cyan-400" : ""}`} />
               <span>{isRefreshing ? "Menyinkronkan..." : "Perbarui Log"}</span>
             </button>
+
+            <button
+              type="button"
+              onClick={() => setResetConfirmOpen(true)}
+              title="Reset dan bersihkan seluruh log riwayat fertigasi & mixing"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2 text-xs font-semibold text-rose-300 transition hover:border-rose-500/50 hover:bg-rose-500/20 active:scale-95 shadow-sm"
+            >
+              <Trash2 className="h-3.5 w-3.5 text-rose-400" />
+              <span>Reset Log Fertigasi</span>
+            </button>
           </div>
         </div>
 
@@ -817,6 +843,16 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
           </div>
         )}
       </div>
+
+      <ConfirmDialog
+        open={resetConfirmOpen}
+        onClose={() => setResetConfirmOpen(false)}
+        onConfirm={confirmResetLogs}
+        title="Reset Log Fertigasi & Mixing"
+        message="Apakah Anda yakin ingin mereset dan membersihkan seluruh riwayat log fertigasi dan mixing? Tindakan ini akan menghapus log tersimpan dari tampilan."
+        confirmLabel="Reset Sekarang"
+        danger
+      />
     </section>
   );
 };

@@ -1,3 +1,53 @@
+## SP-FERT-SCHEDULE-LIST-TWO-ROWS-045
+- **Date**: 2026-10-15
+- **Status**: `COMPLETE & BUILD-VERIFIED`
+- **Objective**: Fulfill the three exact user requests: (1) Add the missing "Jadwal Fertigasi" list tab in Schedule & Timer, (2) Provide a Reset Fertigation & Mixing Log button with confirmation dialog, and (3) Format the fertigation schedule list as 2 distinct rows: Row a (Baris Fertigasi - distribution time, emerald FERTIGASI badge) and Row b (Baris Mixing - central dosing preparation time, cyan MIXING badge).
+- **Completed Work**:
+  - `src/lib/fertigationPairedRows.ts`:
+    - Created shared, pure helper `buildFertigationPairedRows(schedules, greenhouses, currentMinutes)` with time math wrapping around midnight.
+    - Generates exactly 2 paired rows per fertigation schedule: Row a (Baris Fertigasi) and Row b (Baris Mixing).
+    - Sorts with `${fertTime}_1_fert` and `${fertTime}_2_mix` so that both rows stay visually grouped together.
+  - `src/app/schedule/page.tsx`:
+    - Standardized Tab 1 label to `"Jadwal Fertigasi"` (icon `Droplets`).
+    - Rendered the paired fertigation schedule table directly at the top of Tab 1 inside a dedicated `DarkSectionCard` before the queue dashboard.
+    - Used `buildFertigationPairedRows` in Tab "Semua Jadwal" (`all`).
+    - Extended `Row` interface with `sortKey` and `scheduleId` to keep action buttons (toggle, edit, delete) synced to the parent schedule.
+  - `src/app/greenhouse/[ghId]/page.tsx`:
+    - Fixed `hideFertigationTab={false}` and `defaultTab="fertigation"` so the "Jadwal Fertigasi" tab is prominently available in the greenhouse detail view.
+  - `src/components/fertigation/FertigationTransferTable.tsx`:
+    - Switched from single-row mapping to `buildFertigationPairedRows()`, rendering both Row a (Fertigasi) and Row b (Mixing) for every schedule.
+    - Synced action buttons (toggle, edit, delete) to `r.scheduleId || r.id`.
+  - `src/components/fertigation/FertigationMixingLogContainer.tsx`:
+    - Added "Reset Log Fertigasi" button with `Trash2` icon.
+    - Added `<ConfirmDialog>` with destructive confirmation warning.
+    - Clears `agrotech_fertigation_mixing_logs_v1` and `agrotech_dismissed_job_ids`, resets state to empty array, and emits confirmation toast.
+  - `src/lib/api/backend-client.ts`:
+    - Safeguarded `import.meta.env` access with a fallback object to allow tests and Node tools to execute without errors.
+  - `scripts/test_fertigation_schedule_paired_rows.mjs`:
+    - Created automated unit test suite verifying time arithmetic, 2-row pair generation, tab presence, and reset log capability.
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`:
+    - Added Section 50 documenting the 2-row paired schedule list architecture, tab restoration, and log reset.
+- **Verification Evidence**:
+  - `npx tsx scripts/test_fertigation_schedule_paired_rows.mjs`: PASS (4/4 tests passed).
+  - `node scripts/test_paired_mixing_fertigation_scheduling.mjs`: PASS (7/7 tests passed).
+  - `node scripts/test_fertigation_queue_consistency.mjs`: PASS (15/15 tests passed).
+  - `npx tsc --noEmit`: PASS (0 errors).
+  - `npm run build`: PASS (1782 modules transformed, `dist/index.html` bundled in 10.41s with 0 errors).
+- **Changed Files**:
+  - `src/lib/fertigationPairedRows.ts`
+  - `src/app/schedule/page.tsx`
+  - `src/app/greenhouse/[ghId]/page.tsx`
+  - `src/components/fertigation/FertigationMixingLogContainer.tsx`
+  - `src/components/fertigation/FertigationTransferTable.tsx`
+  - `src/lib/api/backend-client.ts`
+  - `scripts/test_fertigation_schedule_paired_rows.mjs`
+  - `scripts/test_fertigation_queue_consistency.mjs`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Ready for operator review.
+
 ## SP-FERT-JIT-HIGH-END-DESIGN-044
 - **Date**: 2026-10-15
 - **Status**: `COMPLETE & BUILD-VERIFIED`

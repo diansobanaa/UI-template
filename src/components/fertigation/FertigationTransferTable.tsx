@@ -33,6 +33,7 @@ import {
 import { errorMessage } from "@/lib/errors";
 import { esp32Client } from "@/lib/api/esp32-client";
 import { isDirectEsp32Enabled } from "@/lib/api/backend-client";
+import { buildFertigationPairedRows } from "@/lib/fertigationPairedRows";
 
 interface DosingComponentInfo {
   componentId: string;
@@ -61,6 +62,7 @@ export interface FertigationTransferTableProps {
 
 interface ScheduleRow {
   id: string;
+  scheduleId?: string;
   name: string;
   greenhouse: string;
   ghId?: string;
@@ -75,6 +77,10 @@ interface ScheduleRow {
   blockedReasons?: ScheduleBlockedReason[];
   type: "fertigation" | "water-transfer";
   rawSchedule?: FertigationSchedule;
+  kind?: string;
+  targetFertigationTime?: string;
+  mixingLeadTimeMinutes?: number;
+  sortKey?: string;
 }
 
 export function FertigationTransferTable({
@@ -161,46 +167,11 @@ export function FertigationTransferTable({
 
   // Build combined schedule rows (Fertigation + Water Transfer)
   const rows: ScheduleRow[] = useMemo(() => {
-    const fertRows: ScheduleRow[] = filteredSchedules.map((s) => {
-      const [h, m] = (s.time || "00:00").split(":").map(Number);
-      const schedMinutes = (h || 0) * 60 + (m || 0);
-      const isPast = schedMinutes < currentMinutes;
-      const isMissed = isPast && (!s.lastRun || !s.lastRun.includes("Today"));
-      const rowStatus: FertigationSchedule["status"] = !s.enabled
-        ? "disabled"
-        : isMissed
-        ? "missed"
-        : s.status;
-      const rowNextRun = !s.enabled
-        ? "Disabled"
-        : isPast
-        ? `Tomorrow ${s.time}`
-        : `Today ${s.time}`;
-
-      const ghObj = greenhouses.find((g) => g.id === s.ghId) || greenhouseService.get(s.ghId);
-      const ghIndex = greenhouses.findIndex((g) => g.id === s.ghId);
-      const ghName = formatGreenhouseName(ghObj, ghIndex >= 0 ? ghIndex : 0);
-
-      const formulaDetail = `${s.targetWaterL} L • A ${s.dosingAml || 0}ml / B ${s.dosingBml || 0}ml`;
-
-      return {
-        id: s.id,
-        name: s.name,
-        greenhouse: ghName,
-        ghId: s.ghId,
-        time: s.time,
-        repeat: s.repeat || "Everyday",
-        detail: formulaDetail,
-        lastRun: s.lastRun || null,
-        nextRun: rowNextRun,
-        enabled: s.enabled,
-        status: rowStatus,
-        activationState: s.activationState,
-        blockedReasons: s.blockedReasons,
-        type: "fertigation" as const,
-        rawSchedule: s,
-      };
-    });
+    const fertRows = buildFertigationPairedRows(
+      filteredSchedules,
+      greenhouses,
+      currentMinutes
+    ) as ScheduleRow[];
 
     const activeTransfers =
       transferSchedules.length > 0
@@ -231,7 +202,10 @@ export function FertigationTransferTable({
     return rows
       .filter((r) => r.name.toLowerCase().includes(query.trim().toLowerCase()))
       .filter((r) => (statusFilter === "all" ? true : statusFilter === "enabled" ? r.enabled : !r.enabled))
-      .sort((a, b) => (a.time ?? "").localeCompare(b.time ?? ""));
+      .sort((a, b) => {
+        if (a.sortKey && b.sortKey) return a.sortKey.localeCompare(b.sortKey);
+        return (a.time ?? "").localeCompare(b.time ?? "");
+      });
   }, [rows, query, statusFilter]);
 
   // Handlers
@@ -548,8 +522,8 @@ export function FertigationTransferTable({
                       <td className="px-4 py-3.5">
                         <ScheduleToggle
                           checked={r.enabled}
-                          onChange={(v) => handleToggle(r.id, v, r.type)}
-                          disabled={togglingId === r.id || isActionLoading}
+                          onChange={(v) => handleToggle(r.scheduleId || r.id, v, r.type)}
+                          disabled={togglingId === (r.scheduleId || r.id) || isActionLoading}
                         />
                       </td>
                       <td className="px-4 py-3.5 text-right">
@@ -558,7 +532,7 @@ export function FertigationTransferTable({
                             <IconButton
                               aria-label="Edit"
                               title="Edit"
-                              onClick={() => handleEdit(r.id)}
+                              onClick={() => handleEdit(r.scheduleId || r.id)}
                               className="text-slate-400 hover:bg-blue-500/10 hover:text-blue-300"
                             >
                               <Pencil className="h-4 w-4" />
@@ -567,7 +541,7 @@ export function FertigationTransferTable({
                           <IconButton
                             aria-label="Delete"
                             title="Delete"
-                            onClick={() => handleDeleteClick(r.id, r.name, r.type)}
+                            onClick={() => handleDeleteClick(r.scheduleId || r.id, r.name, r.type)}
                             className="text-slate-400 hover:bg-red-500/10 hover:text-red-300"
                           >
                             <Trash2 className="h-4 w-4" />

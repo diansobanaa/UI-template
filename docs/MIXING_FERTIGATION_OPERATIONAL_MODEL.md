@@ -2143,3 +2143,36 @@ Untuk memberikan pengalaman pengguna kelas atas yang intuitif dan berstandar *Aw
    - Mengeliminasi transisi linear baku. Seluruh transisi, hover, dan state switches menggunakan custom spring cubic-bezier `transition-all duration-300 ease-[cubic-bezier(0.32,0.72,0,1)]`.
    - Mengikuti panduan performa: animasi hanya memanipulasi `transform` dan `opacity` (zero layout-reflow), tanpa blur berlebihan pada scroll container.
 
+---
+
+## 50. Arsitektur Dua Baris Jadwal, Tab Fertigasi, dan Reset Log (SP-FERT-SCHEDULE-LIST-TWO-ROWS-045)
+
+### 50.1 Restorasi Tab "Jadwal Fertigasi" di Bar Navigasi Schedule & Timer
+- **Penyebab Awal:** Pada antarmuka `Schedule & Timer` (termasuk saat di-embed di halaman detail greenhouse `greenhouse/[ghId]`), properti `hideFertigationTab` di-hardcode bernilai `true`, sehingga tab `[ Jadwal Fertigasi ]` terfilter dan hilang dari baris kategori navigasi (`[ Kipas ] [ Lampu ] [ Pompa Air ] [ Hardware ] [ Semua ]`).
+- **Solusi & Standarisasi:**
+  1. Tab navigasi pertama secara konsisten dinamai dan distandarisasi sebagai **`Jadwal Fertigasi`** (icon `Droplets` dengan counter aktif).
+  2. `hideFertigationTab` di `greenhouse/[ghId]/page.tsx` disetel `false` dengan `defaultTab="fertigation"`.
+  3. Ketika tab `Jadwal Fertigasi` aktif, antarmuka langsung menyajikan **Tabel Jadwal Fertigasi & Mixing** di bagian atas secara prominen sebelum dashboard queue kompleks, memberikan visibilitas seketika kepada operator.
+
+### 50.2 Fitur Reset & Pembersihan Riwayat Log Fertigasi
+- Pada komponen `FertigationMixingLogContainer.tsx`, ditambahkan tombol **`Reset Log Fertigasi`** (icon `Trash2` dengan styling rose-glass).
+- Dilengkapi modal dialog konfirmasi destruktif `<ConfirmDialog>`.
+- Saat dikonfirmasi, sistem membersihkan penyimpanan lokal `agrotech_fertigation_mixing_logs_v1` dan `agrotech_dismissed_job_ids`, mereset state ke array kosong `[]`, membersihkan cache fingerprint, dan memunculkan toast konfirmasi pembersihan.
+
+### 50.3 Format Dua Baris Berpasangan dalam List Jadwal Fertigasi
+Setiap jadwal fertigasi yang dikonfigurasikan user ditampilkan secara strictly terpisah menjadi **2 baris**:
+1. **Baris a: Baris Fertigasi (Penyaluran)**
+   - Waktu: Jam fertigasi tepat (misal: `06:00`).
+   - Badge: Emerald uppercase badge `FERTIGASI` (icon `Droplets`).
+   - Detail: Volume distribusi air baku dan resep nutrisi target (misal: `Distribusi Nutrisi • 80 L • A 150ml / B 150ml`).
+   - Peran: Menandai waktu pembukaan katup / penyalaan pompa transfer greenhouse ke tanaman.
+2. **Baris b: Baris Mixing (Peracikan JIT Central Dosing)**
+   - Waktu: Jam peracikan di Central Dosing (misal: `05:45` untuk lead 15m, atau waktu lebih awal jika ada pergeseran collision resolution dengan GH lain).
+   - Badge: Cyan uppercase badge `MIXING` (icon `FlaskConical`).
+   - Detail: Persiapan nutrisi terpusat (misal: `Persiapan Central Dosing • JIT -15m • Target Fertigasi: 06:00`).
+   - Peran: Menandai waktu unit dosing otomatis mulai mengisi air dan menginjeksi pekatan nutrisi A & B ke mixing tank.
+3. **Modul Shared Resolver (`src/lib/fertigationPairedRows.ts`):**
+   - Fungsi murni `buildFertigationPairedRows(schedules, greenhouses, currentMinutes)` menyatukan kalkulasi baris di `ScheduleTable` (`src/app/schedule/page.tsx`) dan `FertigationTransferTable` (`src/components/fertigation/FertigationTransferTable.tsx`).
+   - Mengelompokkan entri berpasangan, mengaitkan aksi Edit, Hapus, dan Toggle Enabled ke ID jadwal induk secara sinkron, dan mengurutkan baris dengan key konsisten `${fertTime}_1_fert` dan `${fertTime}_2_mix`.
+
+

@@ -1758,10 +1758,10 @@ function GreenhouseContent() {
             <div className="flex items-center justify-between">
               <div>
                 <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[10px] font-semibold tracking-[0.18em] uppercase text-cyan-400 bg-cyan-500/10 border border-cyan-500/20">
-                  Jadwal Otomasi Terjadwal Lainnya
+                  Jadwal Otomasi Terpadu
                 </span>
                 <h3 className="mt-1 text-base font-bold text-white">
-                  Jadwal Kipas, Lampu &amp; Pompa — {gh.code}
+                  Jadwal Fertigasi, Kipas, Lampu &amp; Pompa — {gh.code}
                 </h3>
               </div>
             </div>
@@ -1770,8 +1770,8 @@ function GreenhouseContent() {
               embedded
               selectedComplexId={complex.id}
               selectedGreenhouseId={gh.id}
-              hideFertigationTab={true}
-              defaultTab="fan"
+              hideFertigationTab={false}
+              defaultTab="fertigation"
             />
           </div>
         </div>

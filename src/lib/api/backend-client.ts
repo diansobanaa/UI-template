@@ -1,13 +1,15 @@
 import type { HardwarePortConfig } from "./contracts";
 import { getActiveBootstrapIp } from "../bootstrap-address";
 
-export const PYTHON_API_BASE = import.meta.env.VITE_PYTHON_API_BASE ?? "/api";
-export const ESP32_API_BASE = import.meta.env.VITE_ESP32_API_BASE ?? "";
+const env = (typeof import.meta !== "undefined" && (import.meta as any).env) ? (import.meta as any).env : ({} as Record<string, string | undefined>);
+
+export const PYTHON_API_BASE = env.VITE_PYTHON_API_BASE ?? "/api";
+export const ESP32_API_BASE = env.VITE_ESP32_API_BASE ?? "";
 
 /** Python backend is the default operational authority; set VITE_ENABLE_PYTHON_BACKEND=false
  * only in a non-operational test environment. */
 export const isPythonBackendEnabled = (): boolean =>
-  import.meta.env.VITE_ENABLE_PYTHON_BACKEND !== "false";
+  env.VITE_ENABLE_PYTHON_BACKEND !== "false";
 
 export class BackendNotConnectedError extends Error {
   constructor(message = "Backend is not connected.") {
@@ -36,9 +38,9 @@ export const DEFAULT_API_TOKEN = "agrotech-secret-key";
 export const defaultConfig: HardwarePortConfig = {
   pythonBaseUrl: PYTHON_API_BASE,
   esp32BaseUrl: ESP32_API_BASE || (typeof window !== "undefined" ? getActiveBootstrapIp() || undefined : undefined),
-  requestTimeoutMs: Number(import.meta.env.VITE_API_TIMEOUT_MS ?? 15000),
-  token: import.meta.env.VITE_API_TOKEN || (typeof window !== "undefined" ? localStorage.getItem("agrotech_api_token") : null) || DEFAULT_API_TOKEN,
-  directEsp32Enabled: import.meta.env.VITE_ENABLE_DIRECT_ESP32 !== "false",
+  requestTimeoutMs: Number(env.VITE_API_TIMEOUT_MS ?? 15000),
+  token: env.VITE_API_TOKEN || (typeof window !== "undefined" ? localStorage.getItem("agrotech_api_token") : null) || DEFAULT_API_TOKEN,
+  directEsp32Enabled: env.VITE_ENABLE_DIRECT_ESP32 !== "false",
 };
 
 export const isDirectEsp32Enabled = (): boolean =>
