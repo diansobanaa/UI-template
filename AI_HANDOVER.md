@@ -1,4 +1,29 @@
-# AI HANDOVER - SP-FERT-MIXING-EXECUTION-FIX-048 (latest)
+# AI HANDOVER - SP-FERT-MIXING-ACCURACY-REALTIME-049 (latest)
+
+## Status
+COMPLETE & HARDWARE-FLASH-VERIFIED.
+1. **Penyelarasan Nilai Target Dosis Nyata (Eliminasi Fallback Fiktif 150 mL)**:
+   - `fertigation_mgr_get_active_snapshot()` di firmware ESP32 kini secara lengkap men-serialize `channels[]` (`requestedMl`, `targetVolumeMl`), `dosingAml`, `dosingBml`, serta live 1-second `mixingPool` langsung ke respons `GET /api/v1/fertigation/status`.
+   - `resolveDosingTargets()` dan binding props di `FertigationQueueDashboard.tsx` memprioritaskan data live target dari kontroler, sehingga nilai konfigurasi operator (seperti 2000 mL) tampil persis dan tidak lagi jatuh ke fallback resep standar 150 mL.
+2. **Eliminasi Fase Post-Mix (0s)**:
+   - Di `protocol_mixing.c`, penolakan `MIXING_RESULT_POST_MIX_DURATION_SEMANTICS_UNDEFINED` untuk nilai 0 detik dihapus. Sekuens post-mix kini mengizinkan durasi 0s: begitu pengisian air baku dan injeksi pupuk tuntas, mixer langsung mati dan status bertransisi ke `SUCCESS`.
+   - Di UI (`MixingCycleAnalysisModal.tsx`, `calibration-math.ts`), default `postMixDurationSec` diubah menjadi `0` dan ditangani secara bersih tanpa fallback ke 30s.
+3. **Persistensi Timer Real-Time (Mencegah Reset ke 0 Saat Modal Ditutup/Dibuka)**:
+   - Firmware ESP32 kini menyertakan `runtimeSec` dan `elapsedSec` pada snapshot status aktif (dihitung dari `(now_ms() - s_state_start_ms) / 1000`).
+   - Modal web UI mengunci timer persisten dari hardware controller (`externalElapsedSec`), menghentikan perilaku reset state lokal ke 0 saat modal ditutup lalu dibuka kembali.
+4. **Koreksi Penentuan Bottleneck & Estimasi Sisa Waktu Adaptif**:
+   - Critical Path Method (CPM) diterapkan: Pompa Air Baku hanya menjadi bottleneck jika $T_{air} \ge T_{dosing}$. Jika $T_{dosing} > T_{air}$ (seperti skenario 2000 mL di mana dosing butuh ~18.5 menit vs air baku 6 menit), Dosing dilabeli secara tepat sebagai bottleneck sejati.
+   - Sisa waktu dihitung adaptif berdasarkan sisa volume aktual dibagi moving average debit flow meter, bukan sekadar pengurangan linear.
+5. **Verifikasi**:
+   - `node scripts/test_mixing_timing_analysis.mjs`: PASS (Test 1, Test 2 [2000mL Dosing bottleneck 1183s], Test 3 [150mL Raw water bottleneck 360s]).
+   - `npx tsc --noEmit`: PASS (0 errors).
+   - `npm run build`: PASS (0 errors, 18.63s).
+   - ESP32 Firmware Flashing: PASS (Wrote 1,694,208 bytes to COM3 at 460800 baud, Hash verified, Hard resetting via RTS pin... Done).
+   - Canonical Documentation: Section 51 ditambahkan ke `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`.
+
+---
+
+# AI HANDOVER - SP-FERT-MIXING-EXECUTION-FIX-048
 
 ## Status
 COMPLETE & HARDWARE-E2E-VERIFIED.

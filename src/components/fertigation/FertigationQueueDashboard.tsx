@@ -142,15 +142,37 @@ function FertigationQueueDashboardComponent({
 
   const handleOpenActiveJobAnalysis = () => {
     if (activeJob) {
+      const targetWaterL =
+        (liveStatus?.targetWaterMl ? liveStatus.targetWaterMl / 1000 : undefined) ||
+        (liveStatus?.rawWaterTargetMl ? liveStatus.rawWaterTargetMl / 1000 : undefined) ||
+        activeJob.targetWaterL ||
+        80;
+
+      const dosingA =
+        liveStatus?.dosingAml ||
+        liveStatus?.dosing_a_ml ||
+        liveStatus?.channels?.[0]?.requestedMl ||
+        liveStatus?.mixingPool?.channels?.[0]?.targetVolumeMl ||
+        activeJob.dosingAml ||
+        0;
+
+      const dosingB =
+        liveStatus?.dosingBml ||
+        liveStatus?.dosing_b_ml ||
+        liveStatus?.channels?.[1]?.requestedMl ||
+        liveStatus?.mixingPool?.channels?.[1]?.targetVolumeMl ||
+        activeJob.dosingBml ||
+        0;
+
       setSelectedAnalysisTarget({
         ghId: activeJob.ghId,
         ghName: `${activeJob.ghCode} (${activeJob.ghName})`,
         recipeName: activeJob.recipeName,
-        targetWaterL: activeJob.targetWaterL,
-        dosingAml: activeJob.dosingAml,
-        dosingBml: activeJob.dosingBml,
+        targetWaterL,
+        dosingAml: dosingA,
+        dosingBml: dosingB,
         thresholdPercent: liveStatus?.thresholdPercent || 20,
-        postMixDurationSec: liveStatus?.postMixDurationSec || activeJob.mixingDurationSec || 30,
+        postMixDurationSec: 0,
         isActive: true,
       });
       setCycleAnalysisModalOpen(true);
@@ -163,15 +185,23 @@ function FertigationQueueDashboardComponent({
     const gh = greenhouseService.get(tank.ghId);
     const dosingInfo = resolveDosingTargets(sched, gh, tank.targetWaterL, liveStatus);
 
+    const dosingA = isThisTankActive && activeJob
+      ? (liveStatus?.dosingAml || liveStatus?.dosing_a_ml || activeJob.dosingAml || dosingInfo.dosingAml)
+      : dosingInfo.dosingAml;
+
+    const dosingB = isThisTankActive && activeJob
+      ? (liveStatus?.dosingBml || liveStatus?.dosing_b_ml || activeJob.dosingBml || dosingInfo.dosingBml)
+      : dosingInfo.dosingBml;
+
     setSelectedAnalysisTarget({
       ghId: tank.ghId,
       ghName: `${tank.ghCode} (${tank.displayName})`,
       recipeName: tank.recipeName || dosingInfo.recipeName,
       targetWaterL: tank.targetWaterL || 80,
-      dosingAml: isThisTankActive && activeJob ? activeJob.dosingAml : dosingInfo.dosingAml,
-      dosingBml: isThisTankActive && activeJob ? activeJob.dosingBml : dosingInfo.dosingBml,
+      dosingAml: dosingA,
+      dosingBml: dosingB,
       thresholdPercent: liveStatus?.thresholdPercent || 20,
-      postMixDurationSec: liveStatus?.postMixDurationSec || 30,
+      postMixDurationSec: 0,
       isActive: isThisTankActive,
     });
     setCycleAnalysisModalOpen(true);
@@ -358,6 +388,10 @@ function FertigationQueueDashboardComponent({
       chA = sourceItem.dosingAml;
     } else if (sourceItem?.dosing_a_ml && sourceItem.dosing_a_ml > 0) {
       chA = sourceItem.dosing_a_ml;
+    } else if (sourceItem?.channels?.[0]?.requestedMl && sourceItem.channels[0].requestedMl > 0) {
+      chA = sourceItem.channels[0].requestedMl;
+    } else if (sourceItem?.mixingPool?.channels?.[0]?.targetVolumeMl && sourceItem.mixingPool.channels[0].targetVolumeMl > 0) {
+      chA = sourceItem.mixingPool.channels[0].targetVolumeMl;
     } else if (sched?.dosingAml && sched.dosingAml > 0) {
       chA = sched.dosingAml;
     } else if (sched?.dosingChannels?.[0]?.requestedMl && sched.dosingChannels[0].requestedMl > 0) {
@@ -375,6 +409,10 @@ function FertigationQueueDashboardComponent({
       chB = sourceItem.dosingBml;
     } else if (sourceItem?.dosing_b_ml && sourceItem.dosing_b_ml > 0) {
       chB = sourceItem.dosing_b_ml;
+    } else if (sourceItem?.channels?.[1]?.requestedMl && sourceItem.channels[1].requestedMl > 0) {
+      chB = sourceItem.channels[1].requestedMl;
+    } else if (sourceItem?.mixingPool?.channels?.[1]?.targetVolumeMl && sourceItem.mixingPool.channels[1].targetVolumeMl > 0) {
+      chB = sourceItem.mixingPool.channels[1].targetVolumeMl;
     } else if (sched?.dosingBml && sched.dosingBml > 0) {
       chB = sched.dosingBml;
     } else if (sched?.dosingChannels?.[1]?.requestedMl && sched.dosingChannels[1].requestedMl > 0) {
@@ -433,7 +471,7 @@ function FertigationQueueDashboardComponent({
           targetWaterMl: dosingInfo.targetWaterL * 1000,
           dosingAml: dosingInfo.dosingAml,
           dosingBml: dosingInfo.dosingBml,
-          mixingDurationSec: 180,
+          mixingDurationSec: 0,
           scheduledTimeStr: sched?.time || "Dalam Antrean",
           queuePosition: living.length + 1,
           status: isFailed ? (q.status === "BLOCKED" ? "BLOCKED" : "FAILED") : isDispatched ? "DISPATCHED" : "PENDING_FIFO",
@@ -1530,14 +1568,14 @@ function FertigationQueueDashboardComponent({
             greenhouseName={selectedAnalysisTarget?.ghName}
             recipeName={selectedAnalysisTarget?.recipeName}
             rawWaterTargetMl={(selectedAnalysisTarget?.targetWaterL || 80) * 1000}
-            dosingAml={selectedAnalysisTarget?.dosingAml || 150}
-            dosingBml={selectedAnalysisTarget?.dosingBml || 150}
+            dosingAml={selectedAnalysisTarget?.dosingAml ?? liveStatus?.dosingAml ?? liveStatus?.channels?.[0]?.requestedMl ?? 0}
+            dosingBml={selectedAnalysisTarget?.dosingBml ?? liveStatus?.dosingBml ?? liveStatus?.channels?.[1]?.requestedMl ?? 0}
             thresholdPercent={selectedAnalysisTarget?.thresholdPercent || liveStatus?.thresholdPercent || 20}
-            postMixDurationSec={selectedAnalysisTarget?.postMixDurationSec || liveStatus?.postMixDurationSec || 30}
+            postMixDurationSec={selectedAnalysisTarget?.postMixDurationSec ?? liveStatus?.postMixDurationSec ?? 0}
             isActive={selectedAnalysisTarget?.isActive}
             currentPhase={liveStatus?.currentPhase || liveStatus?.mixingPhase}
             actualWaterMl={liveStatus?.actualWaterMl || 0}
-            elapsedSec={liveStatus?.runtimeSec || liveStatus?.elapsedSec}
+            elapsedSec={liveStatus?.runtimeSec ?? liveStatus?.elapsedSec ?? (liveStatus?.mixingPool?.timestampMs ? Math.max(0, Math.round((Date.now() - liveStatus.mixingPool.timestampMs) / 1000)) : undefined)}
           />
         </div>
       );
@@ -1708,14 +1746,14 @@ function FertigationQueueDashboardComponent({
           greenhouseName={selectedAnalysisTarget?.ghName}
           recipeName={selectedAnalysisTarget?.recipeName}
           rawWaterTargetMl={(selectedAnalysisTarget?.targetWaterL || 80) * 1000}
-          dosingAml={selectedAnalysisTarget?.dosingAml || 150}
-          dosingBml={selectedAnalysisTarget?.dosingBml || 150}
+          dosingAml={selectedAnalysisTarget?.dosingAml ?? liveStatus?.dosingAml ?? liveStatus?.channels?.[0]?.requestedMl ?? 0}
+          dosingBml={selectedAnalysisTarget?.dosingBml ?? liveStatus?.dosingBml ?? liveStatus?.channels?.[1]?.requestedMl ?? 0}
           thresholdPercent={selectedAnalysisTarget?.thresholdPercent || liveStatus?.thresholdPercent || 20}
-          postMixDurationSec={selectedAnalysisTarget?.postMixDurationSec || liveStatus?.postMixDurationSec || 30}
+          postMixDurationSec={selectedAnalysisTarget?.postMixDurationSec ?? liveStatus?.postMixDurationSec ?? 0}
           isActive={selectedAnalysisTarget?.isActive}
           currentPhase={liveStatus?.currentPhase || liveStatus?.mixingPhase}
           actualWaterMl={liveStatus?.actualWaterMl || 0}
-          elapsedSec={liveStatus?.runtimeSec || liveStatus?.elapsedSec}
+          elapsedSec={liveStatus?.runtimeSec ?? liveStatus?.elapsedSec ?? (liveStatus?.mixingPool?.timestampMs ? Math.max(0, Math.round((Date.now() - liveStatus.mixingPool.timestampMs) / 1000)) : undefined)}
         />
       </div>
     </section>

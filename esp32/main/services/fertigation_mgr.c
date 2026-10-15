@@ -2954,11 +2954,27 @@ esp_err_t fertigation_mgr_get_active_snapshot(cJSON **out) {
   if (s_state == FERT_STATE_RECOVERY_HOLD) {
     cJSON_AddStringToObject(o, "recoveryDisposition",
                             "OPERATOR_DECISION_REQUIRED");
-    cJSON *pool_json = NULL;
-    if (mixing_pool_get_status_json(&pool_json) == ESP_OK && pool_json) {
-      cJSON_AddItemToObject(o, "recoveryPool", pool_json);
+  }
+
+  /* Expose 1-second persistent mixing pool directly whenever active */
+  cJSON *pool_json = NULL;
+  if (mixing_pool_get_status_json(&pool_json) == ESP_OK && pool_json) {
+    cJSON_AddItemToObject(o, "mixingPool", pool_json);
+    if (s_state == FERT_STATE_RECOVERY_HOLD) {
+      cJSON *rec_copy = cJSON_Duplicate(pool_json, 1);
+      if (rec_copy) {
+        cJSON_AddItemToObject(o, "recoveryPool", rec_copy);
+      }
     }
   }
+
+  uint32_t runtime_sec = 0;
+  if (active_run_state(s_state) && s_state_start_ms > 0) {
+    runtime_sec = (now_ms() >= s_state_start_ms) ? ((now_ms() - s_state_start_ms) / 1000U) : 0;
+  }
+  cJSON_AddNumberToObject(o, "runtimeSec", runtime_sec);
+  cJSON_AddNumberToObject(o, "elapsedSec", runtime_sec);
+
   cJSON_AddStringToObject(o, "runId", s_batch.run_id);
   cJSON_AddStringToObject(o, "complexId", s_batch.complex_id);
   cJSON_AddStringToObject(o, "ghId", s_batch.gh_id);
@@ -2966,6 +2982,30 @@ esp_err_t fertigation_mgr_get_active_snapshot(cJSON **out) {
   cJSON_AddNumberToObject(o, "configurationVersion",
                           s_batch.configuration_version);
   cJSON_AddNumberToObject(o, "targetWaterMl", s_batch.target_water_ml);
+
+  /* Serialize authoritative dosing channels requested targets */
+  cJSON *ch_arr = cJSON_AddArrayToObject(o, "channels");
+  cJSON *dosing_channels_arr = cJSON_AddArrayToObject(o, "dosingChannels");
+  int32_t dosing_a_ml = 0, dosing_b_ml = 0;
+  for (uint32_t i = 0; i < s_batch.channel_count && i < FERT_MAX_DOSING_CHANNELS; i++) {
+    cJSON *ch = cJSON_CreateObject();
+    cJSON_AddStringToObject(ch, "componentId", s_batch.channels[i].component_id);
+    cJSON_AddNumberToObject(ch, "requestedMl", s_batch.channels[i].requested_ml);
+    cJSON_AddNumberToObject(ch, "targetVolumeMl", s_batch.channels[i].requested_ml);
+    cJSON_AddItemToArray(ch_arr, ch);
+
+    cJSON *dch = cJSON_CreateObject();
+    cJSON_AddStringToObject(dch, "componentId", s_batch.channels[i].component_id);
+    cJSON_AddNumberToObject(dch, "requestedMl", s_batch.channels[i].requested_ml);
+    cJSON_AddItemToArray(dosing_channels_arr, dch);
+
+    if (i == 0) dosing_a_ml = s_batch.channels[i].requested_ml;
+    if (i == 1) dosing_b_ml = s_batch.channels[i].requested_ml;
+  }
+  cJSON_AddNumberToObject(o, "dosingAml", dosing_a_ml);
+  cJSON_AddNumberToObject(o, "dosingBml", dosing_b_ml);
+  cJSON_AddNumberToObject(o, "dosing_a_ml", dosing_a_ml);
+  cJSON_AddNumberToObject(o, "dosing_b_ml", dosing_b_ml);
   uint32_t live_raw = 0, live_del = 0;
   if (sensor_hal_get_component_accumulated_ml(s_batch.raw_flow_sensor_id,
                                               &live_raw) == ESP_OK &&

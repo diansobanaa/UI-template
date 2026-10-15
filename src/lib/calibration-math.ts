@@ -335,6 +335,12 @@ export interface MixingTimingAnalysisResult {
   mixingPump: MixingPumpTiming;
   dosingChannels: MixingPumpTiming[];
 
+  bottleneckComponentId: string;
+  isRawWaterBottleneck: boolean;
+  isDosingBottleneck: boolean;
+  estimatedRemainingSec: number;
+  effectiveRawRateMlSec: number;
+
   longestDosingChannelId: string;
   longestDosingDurationSec: number;
   dosingFinishTimeSec: number;
@@ -359,7 +365,8 @@ export function calculateMixingTimingAnalysis(input: MixingTimingAnalysisInput):
   const rawRateMlSec = Math.max(0.1, input.rawWaterRateMlSec > 0 ? input.rawWaterRateMlSec : 222.22);
   const pulsesPerL = Math.max(1, input.flowPulsesPerL || 660.0);
   const thresholdPct = Math.min(100, Math.max(0, input.thresholdPercent ?? 20));
-  const postMixSec = Math.max(0, input.postMixDurationSec ?? 30);
+  // Post-mix duration: defaults to 0 (eliminated per operational model), or user-configured
+  const postMixSec = Math.max(0, input.postMixDurationSec ?? 0);
 
   // Live execution variables
   const isActive = Boolean(input.isActive);
@@ -378,9 +385,9 @@ export function calculateMixingTimingAnalysis(input: MixingTimingAnalysisInput):
   // Dynamic Effective Raw Water Flow Rate:
   // If active with physical liquid flow measured over elapsed time, derive real empirical flow rate
   let effectiveRawRate = rawRateMlSec;
-  if (isActive && elapsedSec > 2 && actualWaterMl > 50) {
+  if (isActive && elapsedSec > 2 && actualWaterMl > 10) {
     const liveMeasuredRate = actualWaterMl / elapsedSec;
-    if (liveMeasuredRate >= 50 && liveMeasuredRate <= 500) {
+    if (liveMeasuredRate >= 5 && liveMeasuredRate <= 1000) {
       effectiveRawRate = liveMeasuredRate;
     }
   }
@@ -454,11 +461,17 @@ export function calculateMixingTimingAnalysis(input: MixingTimingAnalysisInput):
 
   const dosingFinishTimeSec = thresholdReachedTimeSec + longestDosingSec;
 
-  // 4. Post-Mix Agitation (starts strictly when raw water target reached AND all dosing finished)
+  // 4. Critical Path & Bottleneck Determination
+  // A component is ONLY a bottleneck if its completion time governs the total cycle time.
+  const isDosingBottleneck = dosingFinishTimeSec > rawRuntimeSec;
+  const isRawWaterBottleneck = !isDosingBottleneck;
+  const bottleneckComponentId = isDosingBottleneck ? (longestChannelId || "pump_dosing_a") : "pump_submersible";
+
+  // 5. Post-Mix Agitation (starts strictly when raw water target reached AND all dosing finished)
   const postMixStartTimeSec = Math.max(rawRuntimeSec, dosingFinishTimeSec);
   const postMixEndTimeSec = postMixStartTimeSec + postMixSec;
 
-  // 5. Mixing Pump (Agitation pump active from threshold trigger until post-mix completion)
+  // 6. Mixing Pump (Agitation pump active from threshold trigger until cycle completion)
   const mixingPumpRuntimeSec = Math.max(0, postMixEndTimeSec - thresholdReachedTimeSec);
   const mixingPump: MixingPumpTiming = {
     componentId: "mixing_pump",
@@ -474,12 +487,38 @@ export function calculateMixingTimingAnalysis(input: MixingTimingAnalysisInput):
     isCalibrated: true,
   };
 
-  // 6. Total times
+  // 7. Total times
   const totalTheoreticalTimeSec = Number(postMixEndTimeSec.toFixed(2));
-  // Real-world operational envelope: incorporates 100ms task delay, relay actuation, and hydraulic variance
+  // Real-world operational envelope: incorporates task delay, relay actuation, and hydraulic variance
   const totalRealMinTimeSec = Number((totalTheoreticalTimeSec * 0.98).toFixed(1));
   const totalRealMaxTimeSec = Number((totalTheoreticalTimeSec * 1.03 + 2).toFixed(1));
   const maxSafeTimeoutSec = Number((Math.max(rawTimeoutSec, thresholdReachedTimeSec + (longestDosingSec * 1.5)) + postMixSec).toFixed(1));
+
+  // 8. Adaptive Remaining Time (Sensor & Flow feedback)
+  let estimatedRemainingSec = Math.max(0, totalTheoreticalTimeSec - elapsedSec);
+  if (isActive) {
+    const remainingWaterMl = Math.max(0, rawTargetMl - actualWaterMl);
+    const remainingRawSec = effectiveRawRate > 0 && remainingWaterMl > 0 ? (remainingWaterMl / effectiveRawRate) : 0;
+
+    let maxRemainingDosingSec = 0;
+    for (const ch of dosingChannels) {
+      const rem = Math.max(0, ch.endTimeSec - elapsedSec);
+      if (rem > maxRemainingDosingSec) {
+        maxRemainingDosingSec = rem;
+      }
+    }
+
+    let remainingPostMixSec = 0;
+    if (postMixSec > 0) {
+      if (elapsedSec >= postMixStartTimeSec) {
+        remainingPostMixSec = Math.max(0, postMixEndTimeSec - elapsedSec);
+      } else {
+        remainingPostMixSec = postMixSec;
+      }
+    }
+
+    estimatedRemainingSec = Number((Math.max(remainingRawSec, maxRemainingDosingSec) + remainingPostMixSec).toFixed(1));
+  }
 
   return {
     rawWaterTargetMl: rawTargetMl,
@@ -492,6 +531,11 @@ export function calculateMixingTimingAnalysis(input: MixingTimingAnalysisInput):
     rawWaterPump,
     mixingPump,
     dosingChannels,
+    bottleneckComponentId,
+    isRawWaterBottleneck,
+    isDosingBottleneck,
+    estimatedRemainingSec,
+    effectiveRawRateMlSec: Number(effectiveRawRate.toFixed(2)),
     longestDosingChannelId: longestChannelId,
     longestDosingDurationSec: Number(longestDosingSec.toFixed(2)),
     dosingFinishTimeSec: Number(dosingFinishTimeSec.toFixed(2)),
@@ -503,4 +547,5 @@ export function calculateMixingTimingAnalysis(input: MixingTimingAnalysisInput):
     maxSafeTimeoutSec,
   };
 }
+
 

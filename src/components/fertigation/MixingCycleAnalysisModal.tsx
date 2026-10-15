@@ -62,7 +62,7 @@ export function MixingCycleAnalysisModal({
   dosingAml,
   dosingBml,
   thresholdPercent = 20,
-  postMixDurationSec = 30,
+  postMixDurationSec = 0,
   isActive = false,
   currentPhase = "",
   actualWaterMl = 0,
@@ -93,15 +93,17 @@ export function MixingCycleAnalysisModal({
     };
   }, [open]);
 
-  // Live timer tick when batch is active
+  // Live timer tick when batch is active: sync with external elapsed from ESP32
+  // and preserve elapsed state across modal close/open without resetting to 0.
   useEffect(() => {
-    if (!open || !isActive) {
-      setInternalElapsedSec(0);
-      return;
-    }
-
     if (externalElapsedSec !== undefined && externalElapsedSec > 0) {
       setInternalElapsedSec(externalElapsedSec);
+    }
+  }, [externalElapsedSec]);
+
+  useEffect(() => {
+    if (!open || !isActive) {
+      return;
     }
 
     const interval = setInterval(() => {
@@ -109,7 +111,7 @@ export function MixingCycleAnalysisModal({
     }, 1000);
 
     return () => clearInterval(interval);
-  }, [open, isActive, externalElapsedSec]);
+  }, [open, isActive]);
 
   const currentElapsed = externalElapsedSec !== undefined && externalElapsedSec > 0
     ? externalElapsedSec
@@ -142,7 +144,7 @@ export function MixingCycleAnalysisModal({
       rawWaterRateMlSec: rawRate,
       flowPulsesPerL: pulses,
       thresholdPercent: Number(thresholdPercent) || 20,
-      postMixDurationSec: Number(postMixDurationSec) || 30,
+      postMixDurationSec: Number(postMixDurationSec) >= 0 ? Number(postMixDurationSec) : 0,
       channels: [
         {
           componentId: "pump_dosing_a",
@@ -274,7 +276,7 @@ export function MixingCycleAnalysisModal({
                   {formatMinutesSeconds(currentElapsed)} / {formatMinutesSeconds(timingAnalysis.totalTheoreticalTimeSec)}
                 </span>
                 <div className="text-[10px] text-slate-400">
-                  Sisa Est: ~{formatMinutesSeconds(Math.max(0, timingAnalysis.totalTheoreticalTimeSec - currentElapsed))}
+                  Sisa Est: ~{formatMinutesSeconds(timingAnalysis.estimatedRemainingSec)}
                 </div>
               </div>
             </div>
@@ -359,6 +361,11 @@ export function MixingCycleAnalysisModal({
                 <div className="flex justify-between text-[11px] text-slate-300 mb-1">
                   <span className="font-semibold text-sky-400 flex items-center gap-1">
                     1. Pompa Air Baku 12V (pump_submersible)
+                    {timingAnalysis.isRawWaterBottleneck && (
+                      <span className="text-[9px] text-sky-300 bg-sky-500/20 border border-sky-500/40 px-1 py-0.2 rounded font-bold">
+                        Bottleneck
+                      </span>
+                    )}
                     {isActive && isPhaseRawWater && (
                       <span className="h-2 w-2 rounded-full bg-sky-400 animate-ping inline-block" />
                     )}
@@ -392,7 +399,7 @@ export function MixingCycleAnalysisModal({
                     <div className="flex justify-between text-[11px] text-slate-300 mb-1">
                       <span className="font-semibold text-amber-300 flex items-center gap-1">
                         2.{idx + 1} {ch.name} ({ch.componentId})
-                        {isLongest && (
+                        {ch.componentId === timingAnalysis.bottleneckComponentId && (
                           <span className="text-[9px] text-amber-300 bg-amber-500/20 border border-amber-500/40 px-1 py-0.2 rounded font-bold">
                             Bottleneck
                           </span>
@@ -447,30 +454,42 @@ export function MixingCycleAnalysisModal({
               </div>
 
               {/* 4. Post-Mix Duration Bar */}
-              <div>
-                <div className="flex justify-between text-[11px] text-slate-300 mb-1">
-                  <span className="font-semibold text-indigo-400 flex items-center gap-1">
-                    4. Post-Mix Agitasi Akhir
-                    {isActive && isPhasePostMix && (
-                      <span className="h-2 w-2 rounded-full bg-indigo-400 animate-ping inline-block" />
-                    )}
-                  </span>
-                  <span className="font-mono text-[10px] text-slate-400">
-                    {timingAnalysis.postMixStartTimeSec.toFixed(1)}s → {timingAnalysis.postMixEndTimeSec.toFixed(1)}s ({timingAnalysis.postMixDurationSec}s)
-                  </span>
-                </div>
-                <div className="relative h-4 w-full rounded-md bg-slate-800/90 overflow-hidden border border-slate-700/50">
-                  <div
-                    className="absolute top-0 bottom-0 bg-indigo-500 rounded-md transition-all duration-300 flex items-center px-2 text-[9px] font-bold text-white overflow-hidden text-ellipsis whitespace-nowrap shadow-sm"
-                    style={{
-                      left: `${(timingAnalysis.postMixStartTimeSec / totalTime) * 100}%`,
-                      width: `${Math.max(2, (timingAnalysis.postMixDurationSec / totalTime) * 100)}%`,
-                    }}
-                  >
-                    Post-Mix ({timingAnalysis.postMixDurationSec}s)
+              {timingAnalysis.postMixDurationSec > 0 ? (
+                <div>
+                  <div className="flex justify-between text-[11px] text-slate-300 mb-1">
+                    <span className="font-semibold text-indigo-400 flex items-center gap-1">
+                      4. Post-Mix Agitasi Akhir
+                      {isActive && isPhasePostMix && (
+                        <span className="h-2 w-2 rounded-full bg-indigo-400 animate-ping inline-block" />
+                      )}
+                    </span>
+                    <span className="font-mono text-[10px] text-slate-400">
+                      {timingAnalysis.postMixStartTimeSec.toFixed(1)}s → {timingAnalysis.postMixEndTimeSec.toFixed(1)}s ({timingAnalysis.postMixDurationSec}s)
+                    </span>
+                  </div>
+                  <div className="relative h-4 w-full rounded-md bg-slate-800/90 overflow-hidden border border-slate-700/50">
+                    <div
+                      className="absolute top-0 bottom-0 bg-indigo-500 rounded-md transition-all duration-300 flex items-center px-2 text-[9px] font-bold text-white overflow-hidden text-ellipsis whitespace-nowrap shadow-sm"
+                      style={{
+                        left: `${(timingAnalysis.postMixStartTimeSec / totalTime) * 100}%`,
+                        width: `${Math.max(2, (timingAnalysis.postMixDurationSec / totalTime) * 100)}%`,
+                      }}
+                    >
+                      Post-Mix ({timingAnalysis.postMixDurationSec}s)
+                    </div>
                   </div>
                 </div>
-              </div>
+              ) : (
+                <div className="flex items-center justify-between text-[11px] text-slate-400 py-1.5 px-3 rounded-md bg-slate-800/40 border border-slate-800/60 font-mono">
+                  <span className="flex items-center gap-1.5">
+                    <span className="h-1.5 w-1.5 rounded-full bg-slate-500" />
+                    4. Post-Mix Agitasi Akhir: <strong className="text-slate-300">0s (Non-Aktif / Tidak Diperlukan)</strong>
+                  </span>
+                  <span className="text-[10px] text-emerald-400 font-sans">
+                    Homogenisasi selesai saat air &amp; nutrisi tuntas
+                  </span>
+                </div>
+              )}
             </div>
 
             {/* Timeline Markers */}

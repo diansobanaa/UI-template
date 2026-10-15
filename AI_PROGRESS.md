@@ -1,3 +1,51 @@
+## SP-FERT-MIXING-ACCURACY-REALTIME-049
+- **Date**: 2026-10-15
+- **Status**: `COMPLETE & HARDWARE-FLASH-VERIFIED`
+- **Objective**: Execute operator directives on mixing cycle projection accuracy: (1) Fix dosing volumes showing generic 150 mL fallback ("tempelan") instead of user-configured targets (e.g. 2000 mL), (2) Eliminate post-mix agitation phase (0s) as solution is already homogenously mixed during concurrent agitation during filling, (3) Fix modal timer resetting to 0 when closed and reopened by serializing persistent `runtimeSec` from ESP32, and (4) Correct critical path & bottleneck determination (Air Baku is bottleneck when $T_{air} \ge T_{dosing}$, Dosing is bottleneck when $T_{dosing} > T_{air}$).
+- **Completed Work**:
+  - `esp32/main/services/fertigation_mgr.c`:
+    - Updated `fertigation_mgr_get_active_snapshot()` to serialize `runtimeSec`, `elapsedSec`, `channels[]` (`requestedMl`, `targetVolumeMl`), `dosingAml`, `dosingBml`, and live 1-second `mixingPool` object into the JSON payload of `GET /api/v1/fertigation/status`.
+  - `esp32/main/services/protocol_mixing.c`:
+    - Removed rejection rule `MIXING_RESULT_POST_MIX_DURATION_SEMANTICS_UNDEFINED` for `post_mix_duration_sec == 0`.
+    - Handled `config->post_mix_duration_sec == 0` in post-mix duration supervision so that once water fill and dosing are complete, the cycle cleanly transitions directly to `SUCCESS` and shuts off the mixing pump immediately without waiting.
+  - `src/lib/calibration-math.ts`:
+    - Added `bottleneckComponentId`, `isRawWaterBottleneck`, `isDosingBottleneck`, `estimatedRemainingSec`, and `effectiveRawRateMlSec` to `MixingTimingAnalysisResult`.
+    - Updated `calculateMixingTimingAnalysis()` to default `postMixDurationSec` to `0`.
+    - Implemented Critical Path Method (CPM) for true bottleneck identification: if $T_{air} \ge T_{dosing}$, `pump_submersible` is the bottleneck; if $T_{dosing} > T_{air}$, the longest dosing pump is the bottleneck.
+    - Implemented adaptive, sensor-derived remaining time calculation based on physical remaining mL and moving flow rate.
+  - `src/components/fertigation/MixingCycleAnalysisModal.tsx`:
+    - Defaulted `postMixDurationSec` to `0` and prevented `0 || 30` fallback.
+    - Prevented `internalElapsedSec` reset to 0 on modal close/reopen; synchronized directly with ESP32 `externalElapsedSec` (`runtimeSec`).
+    - Updated Gantt chart to badge `[Bottleneck]` on the true critical path (Air Baku or Dosing) and render clean 0s indicator for non-active post-mix.
+    - Updated Sisa Est counter to use `timingAnalysis.estimatedRemainingSec`.
+  - `src/components/fertigation/FertigationQueueDashboard.tsx`:
+    - Updated `resolveDosingTargets()` to read live `channels[]` and `mixingPool` targets from `sourceItem`.
+    - Updated modal bindings to pass live dosing targets and persistent `elapsedSec` from ESP32 status.
+    - Defaulted queue job `mixingDurationSec` to `0`.
+  - `scripts/test_mixing_timing_analysis.mjs`:
+    - Added Test 2 (80L, 2000mL Dosing, 0s Post-mix) and Test 3 (80L, 150mL Dosing, 0s Post-mix), verifying CPM bottleneck and 0s post-mix calculation.
+  - ESP32 Firmware Flashing:
+    - Successfully built and flashed firmware to ESP32 on `COM3` at 460800 baud using `scripts/flash_esp32.ps1` (Hard resetting via RTS pin... Done).
+  - Documentation:
+    - Added Section 51 to `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`.
+- **Verification Evidence**:
+  - `node scripts/test_mixing_timing_analysis.mjs`: PASS (Test 1, Test 2 [2000mL -> Dosing bottleneck 1183s], Test 3 [150mL -> Raw water bottleneck 360s]).
+  - `npx tsc --noEmit`: PASS (0 errors).
+  - `npm run build`: PASS (1781 modules transformed, `dist/index.html` bundled in 18.63s with 0 errors).
+  - ESP32 Flashing: PASS (Wrote 1694208 bytes at 0x20000 in 23.7s, Hash verified, Hard resetting via RTS pin... Done).
+- **Changed Files**:
+  - `esp32/main/services/fertigation_mgr.c`
+  - `esp32/main/services/protocol_mixing.c`
+  - `src/lib/calibration-math.ts`
+  - `src/components/fertigation/MixingCycleAnalysisModal.tsx`
+  - `src/components/fertigation/FertigationQueueDashboard.tsx`
+  - `scripts/test_mixing_timing_analysis.mjs`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Ready for operational greenhouse verification with user-configured recipe targets.
+
 ## SP-FERT-MIXING-EXECUTION-FIX-048
 - **Date**: 2026-10-15
 - **Status**: `COMPLETE & HARDWARE-E2E-VERIFIED`

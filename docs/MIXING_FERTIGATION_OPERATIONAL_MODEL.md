@@ -2269,6 +2269,58 @@ SUCCESS: Full E2E cycle verified! Mixing executed and finished -> Delivery execu
 Final dailyStats: runCountToday incremented to 4.
 ```
 
+---
+
+## 51. Akurasi Proyeksi Waktu Siklus Mixing, Eliminasi Fase Post-Mix (0s), dan Penyelarasan Volume Hardware (SP-FERT-MIXING-ACCURACY-REALTIME-049)
+
+### 51.1 Akar Masalah Ketidakakuratan Proyeksi Sebelumnya
+Analisis komprehensif terhadap proyeksi modal *Analisis Potensi & Estimasi Waktu Siklus (Hardware)* mengungkap empat titik kegagalan utama:
+1. **Penyusupan Nilai Dosis Fiktif ("Tempelan Fallback 150 mL"):**
+   - Operator mengonfigurasi dosis 2000 mL untuk Nutrisi A dan B (air baku 80 Liter).
+   - Namun, fungsi `fertigation_mgr_get_active_snapshot()` di firmware ESP32 sebelumnya tidak men-serialize array dosis `s_batch.channels[i].requested_ml` ke JSON respons `GET /api/v1/fertigation/status`.
+   - Akibat ketiadaan data ini, fungsi `resolveDosingTargets()` di Web UI secara sepihak jatuh (*fallback*) ke resep statis `rcp-standar` (dosis 150 mL). Kartu analisis memproyeksikan data fiktif 150 mL alih-alih nilai 2000 mL yang sebenarnya sedang atau akan dieksekusi.
+2. **Kekeliruan Penentuan Bottleneck (Bottleneck Terbalik):**
+   - Kode UI sebelumnya hanya membandingkan Dosing A vs Dosing B dan langsung mencap durasi terpanjang sebagai `[Bottleneck]`, mengabaikan durasi pengisian air baku.
+   - Pada dosis 150 mL, dosing selesai di detik 155s sedangkan air baku mengalir hingga detik 360s (air baku memiliki durasi kritis lebih dari 2x lipat). Label bottleneck pada dosing adalah kekeliruan matematis fatal.
+3. **Timer Mereset ke 0 Saat Modal Ditutup dan Dibuka:**
+   - Properti `runtimeSec` / `elapsedSec` tidak diekspos oleh firmware pada status aktif, sehingga modal mengandalkan timer lokal `useState(0)` yang di-reset setiap kali `open = false`.
+4. **Estimasi Sisa Waktu Linear Buta (*Blind Subtraction*):**
+   - Sisa waktu dihitung murni dari pengurangan linear $540\text{s} - 102\text{s} = 438\text{s}$ (~7m 18s), mengabaikan laju alir riil sensor pulsa flow meter.
+
+### 51.2 Kebijakan Operasional Baru — Eliminasi Fase Post-Mix (0 Detik)
+Secara operasional greenhouse:
+- Pompa pengaduk (*mixing pump*) telah beroperasi simultan sejak volume air baku melampaui ambang batas 20% (threshold 16 Liter pada target 80 Liter).
+- Untuk peracikan dengan dosis pekat/besar (seperti 2000 mL), proses pengadukan mekanik berlangsung terus-menerus selama belasan menit bersamaan dengan aliran turbulen air baku dan injeksi pupuk.
+- Homogenitas larutan AB-Mix telah tercapai sempurna sebelum atau bersamaan dengan berakhirnya pengisian.
+- **Mandat:** Fase *post-mix* tambahan dinonaktifkan (`post_mix_duration_sec = 0`).
+- **Modifikasi Firmware:** Di `protocol_mixing.c`, penolakan `MIXING_RESULT_POST_MIX_DURATION_SEMANTICS_UNDEFINED` dihapus. Nilai 0 detik diakui sebagai konfigurasi valid: begitu pengisian air baku dan injeksi nutrisi selesai, siklus langsung bertransisi ke `SUCCESS` dan mematikan pompa pengaduk seketika.
+
+### 51.3 Model Critical Path Method (CPM) & Penentuan Bottleneck yang Benar
+Durasi total siklus peracikan ditentukan oleh jalur kritis:
+1. $T_{\text{threshold}} = \frac{V_{\text{target}} \times \text{Threshold}\%}{Q_{\text{air}}}$
+2. $T_{\text{dosing}} = \max_i \left( \frac{V_{\text{dosing}, i}}{Q_{\text{dosing}, i}} \right)$
+3. $T_{\text{dosing\_selesai}} = T_{\text{threshold}} + T_{\text{dosing}}$
+4. $T_{\text{air\_selesai}} = \frac{V_{\text{target}}}{Q_{\text{air}}}$
+5. **Kondisi Bottleneck:**
+   - Jika $T_{\text{air\_selesai}} \ge T_{\text{dosing\_selesai}}$ (misal 150 mL dosis): **Pompa Air Baku adalah Bottleneck Tunggal** ($T_{\text{total}} = T_{\text{air\_selesai}}$).
+   - Jika $T_{\text{dosing\_selesai}} > T_{\text{air\_selesai}}$ (misal 2000 mL dosis): **Pompa Dosing adalah True Bottleneck** ($T_{\text{total}} = T_{\text{dosing\_selesai}}$). Pada skenario 80L air + 2000 mL dosis (@1.80 mL/s), dosing selesai di detik ke-1183 (~19.7 menit), menahan selesainya batch meskipun air baku sudah penuh di menit ke-6.
+
+### 51.4 Ringkasan Perubahan Implementasi
+- `esp32/main/services/fertigation_mgr.c`:
+  - `fertigation_mgr_get_active_snapshot()` men-serialize `runtimeSec`, `elapsedSec`, `channels[]` (`requestedMl`, `targetVolumeMl`), `dosingAml`, `dosingBml`, dan objek 1-detik live `mixingPool`.
+- `esp32/main/services/protocol_mixing.c`:
+  - Menghapus error check `post_mix_duration_sec == 0` dan menambahkan penanganan langsung penyelesaian sekuens ketika durasi post-mix adalah 0 detik.
+- `src/lib/calibration-math.ts`:
+  - Menambahkan properti `bottleneckComponentId`, `isRawWaterBottleneck`, `isDosingBottleneck`, dan `estimatedRemainingSec`.
+  - Mengimplementasikan perhitungan sisa waktu adaptif berbasis sensor alir aktual.
+  - Mengubah default `postMixDurationSec` menjadi `0`.
+- `src/components/fertigation/MixingCycleAnalysisModal.tsx`:
+  - Mengunci timer persisten dari hardware (`externalElapsedSec`), menghentikan perilaku reset ke 0 saat modal ditutup/dibuka.
+  - Memperbarui visualisasi Gantt chart dan badge bottleneck sesuai penentu waktu kritis nyata.
+- `src/components/fertigation/FertigationQueueDashboard.tsx`:
+  - Menyambungkan live dosing channels (`liveStatus.dosingAml`, `liveStatus.channels`, `liveStatus.mixingPool`) ke pemanggil modal sehingga target 2000 mL tampil secara persis.
+
+
 
 
 

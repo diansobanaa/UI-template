@@ -428,14 +428,7 @@ mixing_result_t protocol_mixing(const mixing_protocol_config_t *config)
         return result;
     }
 
-    if (config->post_mix_duration_sec == 0) {
-        result.status = MIXING_RESULT_POST_MIX_DURATION_SEMANTICS_UNDEFINED;
-        result.error_code = mixing_status_to_string(result.status);
-        result.current_phase = MIXING_PHASE_ERROR;
-        result.final_phase = MIXING_PHASE_ERROR;
-        snprintf(result.message, sizeof(result.message), "post_mix_duration_sec is 0: semantics undefined.");
-        return result;
-    }
+    /* post_mix_duration_sec == 0 is valid: indicates mixing pump turns off immediately when water & dosing complete */
 
     if (config->channel_count > MAX_MIXING_DOSING_CHANNELS) {
         result.status = MIXING_RESULT_INVALID_CONFIG;
@@ -1014,7 +1007,11 @@ mixing_result_t protocol_mixing(const mixing_protocol_config_t *config)
         // H. Post-mix duration supervision
         // Begins strictly AFTER raw water target is reached (pump OFF) AND all dosing pumps are complete
         if (!raw_water_running && all_dosing_done) {
-            if (!post_mix_started) {
+            if (config->post_mix_duration_sec == 0) {
+                post_mix_started = true;
+                post_mix_done = true;
+                result.post_mix_actual_runtime_ms = 0;
+            } else if (!post_mix_started) {
                 post_mix_started = true;
                 post_mix_start_us = now_us;
                 result.current_phase = MIXING_PHASE_POST_MIX;
