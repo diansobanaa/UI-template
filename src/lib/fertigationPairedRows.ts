@@ -4,7 +4,7 @@ import type {
   ScheduleActivationState,
   ScheduleBlockedReason,
 } from "./types";
-import { formatGreenhouseName } from "./format.ts";
+import { formatGreenhouseName } from "./format";
 
 export interface FertigationPairedRow {
   id: string;

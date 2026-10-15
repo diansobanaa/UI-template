@@ -8,6 +8,7 @@ import { ConfirmDialog, Drawer } from "@/components/ui/overlay";
 import { number, required, time as timeValid, assertValid, type FieldErrors } from "@/lib/validation";
 import type { FertigationSchedule, Recipe, RepeatMode, TriggerType } from "@/lib/types";
 import { recipeService } from "@/lib/services";
+import { stripPrefixes } from "@/lib/fertigationPairedRows";
 import { useDrawerForm } from "./useDrawerForm";
 
 const DAY_OPTIONS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -74,13 +75,16 @@ export function AddFertigationDrawer({
     setRecipeList(recipes);
     setRecipeMessage(null);
     if (initial) {
-      setName(initial.name);
+      setName(stripPrefixes(initial.name));
       setRecipeId(initial.recipeId || "");
       const found = recipes.find((r) => r.id === initial.recipeId);
       setRecipeName(found?.name || "");
       setEnabled(initial.enabled);
       setTrigger(initial.trigger);
-      setTime(initial.time);
+      const fertTime = (initial.kind === "mixing" || initial.action === "MIXING") && initial.targetFertigationTime
+        ? initial.targetFertigationTime
+        : initial.time;
+      setTime(fertTime);
       const r = initial.repeat || "Every Day";
       setRepeat(r as any);
       setDays(r.split(", ").filter((d) => DAY_OPTIONS.includes(d)));

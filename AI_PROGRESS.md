@@ -1,3 +1,44 @@
+## SP-FERT-SCHEDULE-EDIT-SYNC-051
+- **Date**: 2026-10-15
+- **Commit**: Pending
+- **Status**: `COMPLETE & TEST-VERIFIED`
+- **Objective**: Fix fertigation schedule editing desynchronization: when an operator edits a fertigation schedule time in the drawer, both the Fertigasi delivery schedule and the Mixing preparation schedule must be updated synchronously across ESP32 flash and RAM ("2 2 nya berubah").
+- **Completed Work**:
+  - `src/lib/services.ts`:
+    - Updated `scheduleService.updateFertigation()` to find and link the paired schedule (`mixSched` and `fertSched`).
+    - Treated `patch.time` as the authoritative Target Fertigation Time ($T_{\text{fert}}$).
+    - Automatically recalculated mixing time using JIT lead time: $T_{\text{mix}} = \text{resolveCollisionFreeMixingTime}(T_{\text{fert}} - \text{lead})$.
+    - Synchronized all common parameters (`name`, `time`, `targetWaterL`, `dosingChannels`, `recipeId`, `repeat`, `trigger`, `onlyToday`, `enabled`) across both schedules.
+    - Persisted both compiled execution plans to ESP32 via `esp32Client.saveScheduleIntent()` and updated RAM.
+  - `src/app/schedule/page.tsx`:
+    - Updated `onEdit` handler in both schedule tables to prioritize selecting the primary fertigation schedule instead of mistakenly selecting the mixing partner.
+  - `src/components/fertigation/FertigationTransferTable.tsx`:
+    - Updated `handleEdit` to prioritize selecting the fertigation schedule.
+  - `src/components/schedule/AddFertigationDrawer.tsx`:
+    - Cleaned `initial.name` using `stripPrefixes()`.
+    - Ensured form time initializes with `targetFertigationTime` if a mixing schedule is ever passed.
+  - `scripts/test_synchronized_fertigation_edit.mjs`:
+    - Created comprehensive unit test verifying two-way schedule synchronization when updating via either fertigation ID or mixing ID.
+  - Canonical Documentation:
+    - Added Subsection 52.3 to `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`.
+- **Verification Evidence**:
+  - `npx tsx scripts/test_synchronized_fertigation_edit.mjs`: PASS (Test 1 & Test 2 passed).
+  - `npx tsx scripts/test_fertigation_schedule_paired_rows.mjs`: PASS (4/4 passed).
+  - `npx tsx scripts/test_schedule_today_reactive_no_double.mjs`: PASS (All passed).
+  - `npx tsc --noEmit`: PASS (0 errors).
+  - `npm run build`: PASS (1781 modules transformed, 10.14s).
+- **Changed Files**:
+  - `src/lib/services.ts`
+  - `src/app/schedule/page.tsx`
+  - `src/components/fertigation/FertigationTransferTable.tsx`
+  - `src/components/schedule/AddFertigationDrawer.tsx`
+  - `scripts/test_synchronized_fertigation_edit.mjs`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Production release ready.
+
 ## SP-FERT-SCHEDULE-TABLE-UNIFY-TIMELINE-050
 - **Date**: 2026-10-15
 - **Commit**: `8e92a93`

@@ -2344,7 +2344,15 @@ Durasi total siklus peracikan ditentukan oleh jalur kritis:
      - Waktu kartu hanya menampilkan `{event.time}` (misal `15:21`), tanpa akhiran `– ${event.endTime}`.
      - Badge durasi kanan bawah digantikan dengan volume target `{event.targetWaterL}L` (misal `80L`), bukan `{event.displayDurationMin}m`.
      - Tooltip dan popover detail menampilkan `@ ${event.time} (${event.targetWaterL} L)`.
-   - Lajur timeline tetap mempertahankan dua lajur: lajur penyaluran fertigasi dan lajur peracikan mixing dengan JIT lead time.
+3. **Sinkronisasi Edit Jadwal Dua Arah (Synchronized Two-Way Schedule Updates):**
+   - **Masalah Sebelumnya:** Ketika operator mengedit jadwal fertigasi di UI, handler `onEdit` sebelumnya memilih entri jadwal mixing (`mixSched`) secara keliru karena urutan array NVS/RAM. Fungsi `updateFertigation()` kemudian hanya memperbarui jadwal mixing tanpa memperbarui jadwal fertigasi induknya (`fertSched`), sehingga waktu mixing bergeser sementara waktu fertigasi tertinggal di waktu lama.
+   - **Solusi Sinkronisasi Penuh (`services.ts`):**
+     - `updateFertigation(id, patch)` kini mencari dan mengidentifikasi pasangan jadwal (`fertSched` dan `mixSched`).
+     - Waktu yang diinput pada drawer diperlakukan secara otoritatif sebagai Waktu Target Fertigasi ($T_{\text{fert}}$).
+     - Waktu mixing ($T_{\text{mix}}$) dihitung secara otomatis menggunakan JIT lead time: $T_{\text{mix}} = \text{resolveCollisionFreeMixingTime}(T_{\text{fert}} - \text{lead})$.
+     - **Kedua jadwal (`fertSched` dan `mixSched`) diperbarui serentak secara atomik**: waktu, nama bersih, target air baku, saluran dosing A/B, resep, pengulangan, dan pemicu.
+     - Kedua intent dikirim dan disimpan ke ESP32 (`esp32Client.saveScheduleIntent`).
+     - Hasilnya, baik kartu timeline fertigasi, kartu timeline mixing, tabel jadwal, maupun sub-indikator JIT berpindah waktu secara serentak (*2 2 nya berubah*).
 
 
 

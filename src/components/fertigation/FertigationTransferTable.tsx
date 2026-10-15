@@ -216,7 +216,14 @@ export function FertigationTransferTable({
   };
 
   const handleEdit = (scheduleId: string) => {
-    const s = schedules.find((item) => item.id === scheduleId);
+    let s = schedules.find((item) => item.id === scheduleId);
+    if (s && (s.kind === "mixing" || s.action === "MIXING") && s.linkedScheduleId) {
+      const fertPartner = schedules.find((item) => item.id === s!.linkedScheduleId);
+      if (fertPartner) s = fertPartner;
+    }
+    if (!s) {
+      s = schedules.find((item) => item.linkedScheduleId === scheduleId && item.kind !== "mixing");
+    }
     if (s) {
       setEditFert(s);
       setFertOpen(true);

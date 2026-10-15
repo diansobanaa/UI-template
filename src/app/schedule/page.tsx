@@ -487,8 +487,15 @@ export function ScheduleContent({
               onAdd={openFertigationCreate}
               onToggle={(id, v) => handleToggle("fert", id, v, "Jadwal Fertigasi")}
               onEdit={(id) => {
-                const found = fertSchedules.find((s) => s.id === id || s.linkedScheduleId === id);
-                setEditFert(found ?? null);
+                let target = fertSchedules.find((s) => s.id === id);
+                if (target && (target.kind === "mixing" || target.action === "MIXING") && target.linkedScheduleId) {
+                  const fertPartner = fertSchedules.find((s) => s.id === target!.linkedScheduleId);
+                  if (fertPartner) target = fertPartner;
+                }
+                if (!target) {
+                  target = fertSchedules.find((s) => s.linkedScheduleId === id && s.kind !== "mixing");
+                }
+                setEditFert(target ?? null);
                 setFertOpen(true);
               }}
               onDelete={(id, name) => setDeleteTarget({ kind: "fert", id, name })}
@@ -818,8 +825,15 @@ export function ScheduleContent({
               onAdd={() => { setEditFert(null); setFertOpen(true); }}
               onToggle={(id, v) => handleToggle("fert", id, v, "Schedule")}
               onEdit={(id) => {
-                const found = fertSchedules.find((s) => s.id === id || s.linkedScheduleId === id);
-                if (found) { setEditFert(found); setFertOpen(true); }
+                let target = fertSchedules.find((s) => s.id === id);
+                if (target && (target.kind === "mixing" || target.action === "MIXING") && target.linkedScheduleId) {
+                  const fertPartner = fertSchedules.find((s) => s.id === target!.linkedScheduleId);
+                  if (fertPartner) target = fertPartner;
+                }
+                if (!target) {
+                  target = fertSchedules.find((s) => s.linkedScheduleId === id && s.kind !== "mixing");
+                }
+                if (target) { setEditFert(target); setFertOpen(true); }
               }}
               onDelete={(id, name) => setDeleteTarget({ kind: "fert", id, name })}
               togglingId={togglingId}

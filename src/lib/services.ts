@@ -21,6 +21,7 @@ import { getOperationalSnapshot, replaceComplex, replaceGreenhouse, removeGreenh
 import { saveBootstrapIp } from "./bootstrap-address";
 import { CANONICAL_GPIO_PIN_MAP } from "./data/gpioPinMap";
 import { calibrationReference, categoryFilterMap } from "./data/calibration-reference";
+import { stripPrefixes } from "./fertigationPairedRows";
 
 
 /** Simulated network latency removed for production hardening (defaults to 0ms). */
@@ -1976,13 +1977,43 @@ export const scheduleService = {
     // ITEM-2/LAYER-J: In-flight protection — block mutation if schedule has active occurrence.
     await assertScheduleNotInFlight(existing.ghId, id);
 
-    if (patch.name !== undefined) {
-      if (!patch.name.trim()) throw new ServiceError("VALIDATION_FAILED", "Schedule name is required.", "name");
-      if (gh.fertigationSchedules.some((s) => s.id !== id && s.name.toLowerCase() === patch.name!.trim().toLowerCase())) throw new ServiceError("DUPLICATE_ID", `A fertigation schedule named "${patch.name.trim()}" already exists in this greenhouse.`, "name");
-      patch = { ...patch, name: patch.name.trim() };
+    // 1. Locate paired schedule (partner) if exists
+    let partner = existing.linkedScheduleId
+      ? gh.fertigationSchedules.find((s) => s.id === existing.linkedScheduleId)
+      : undefined;
+    if (!partner) {
+      const cleanExisting = stripPrefixes(existing.name).toLowerCase();
+      partner = gh.fertigationSchedules.find(
+        (s) => s.id !== id && stripPrefixes(s.name).toLowerCase() === cleanExisting
+      );
     }
-    const proposed = { ...existing, ...patch } as FertigationSchedule;
-    const activeRecipeId = proposed.recipeId;
+
+    // 2. Identify which is Fertigation (delivery) and which is Mixing (preparation)
+    let fertSched: FertigationSchedule;
+    let mixSched: FertigationSchedule | undefined;
+
+    const existingIsMix = existing.kind === "mixing" || existing.action === "MIXING" || existing.name.toLowerCase().includes("[mixing]");
+    if (existingIsMix) {
+      mixSched = existing;
+      fertSched = partner || existing;
+    } else {
+      fertSched = existing;
+      mixSched = partner;
+    }
+
+    // 3. Resolve Clean Name
+    const rawInputName = patch.name !== undefined ? patch.name : (fertSched ? fertSched.name : existing.name);
+    const cleanName = stripPrefixes(rawInputName).trim() || "Jadwal Fertigasi";
+
+    // 4. Resolve Target Fertigation Time and Mixing Lead Time
+    // When editing via UI drawer, patch.time is the Target Fertigation (delivery) time
+    const targetFertTime = patch.time ?? (fertSched.kind === "mixing" ? fertSched.targetFertigationTime || fertSched.time : fertSched.time);
+    const lead = patch.mixingLeadTimeMinutes ?? fertSched.mixingLeadTimeMinutes ?? mixSched?.mixingLeadTimeMinutes ?? 15;
+    const excludeIds = [fertSched.id, mixSched?.id].filter(Boolean) as string[];
+    const newMixTime = this.resolveCollisionFreeMixingTime(gh.complexId, targetFertTime, lead, excludeIds);
+
+    // 5. Recipe, Water, and Dosing resolution
+    const activeRecipeId = patch.recipeId ?? fertSched.recipeId ?? existing.recipeId;
     const recipe = gh.recipes.find((r) => r.id === activeRecipeId || r.name.toLowerCase() === (activeRecipeId || "").toLowerCase()) || recipeService.get(activeRecipeId || "");
     if (patch.recipeId && !recipe && gh.recipes.length > 0 && !gh.recipes.some((r) => r.id === patch.recipeId)) {
       throw new ServiceError("INVALID_RELATIONSHIP", "The selected recipe does not belong to this greenhouse.", "recipeId");
@@ -1990,93 +2021,134 @@ export const scheduleService = {
     if (recipe && !gh.recipes.some((r) => r.id === recipe.id)) {
       gh.recipes.push(recipe);
     }
-    if (!proposed.dosingAml || proposed.dosingAml <= 0) {
-      proposed.dosingAml = (proposed.dosingChannels?.[0]?.requestedMl && proposed.dosingChannels[0].requestedMl > 0)
-        ? proposed.dosingChannels[0].requestedMl
-        : (recipe?.dosingAml && recipe.dosingAml > 0)
-        ? recipe.dosingAml
-        : Math.round((proposed.targetWaterL || 80) * 1.875);
-    }
-    if (!proposed.dosingBml || proposed.dosingBml <= 0) {
-      proposed.dosingBml = (proposed.dosingChannels?.[1]?.requestedMl && proposed.dosingChannels[1].requestedMl > 0)
-        ? proposed.dosingChannels[1].requestedMl
-        : (recipe?.dosingBml && recipe.dosingBml > 0)
-        ? recipe.dosingBml
-        : Math.round((proposed.targetWaterL || 80) * 1.875);
-    }
-    if (!proposed.dosingChannels || proposed.dosingChannels.length === 0) {
-      proposed.dosingChannels = (recipe?.dosingChannels && recipe.dosingChannels.length > 0)
+
+    const targetWaterL = patch.targetWaterL ?? fertSched.targetWaterL ?? existing.targetWaterL ?? 80;
+    let dosingChannels = patch.dosingChannels ?? fertSched.dosingChannels ?? existing.dosingChannels;
+    if (!dosingChannels || dosingChannels.length === 0) {
+      dosingChannels = (recipe?.dosingChannels && recipe.dosingChannels.length > 0)
         ? recipe.dosingChannels
         : [
-            { componentId: "dosing_a", requestedMl: proposed.dosingAml },
-            { componentId: "dosing_b", requestedMl: proposed.dosingBml },
+            { componentId: "dosing_a", requestedMl: patch.dosingAml ?? fertSched.dosingAml ?? 150 },
+            { componentId: "dosing_b", requestedMl: patch.dosingBml ?? fertSched.dosingBml ?? 150 },
           ];
     }
+    const dosingAml = dosingChannels[0]?.requestedMl ?? patch.dosingAml ?? fertSched.dosingAml ?? 150;
+    const dosingBml = dosingChannels[1]?.requestedMl ?? patch.dosingBml ?? fertSched.dosingBml ?? 150;
 
-    const intentPayload = {
-      ...proposed,
-      kind: proposed.kind || (proposed.action === "MIXING" ? "mixing" : "fertigation"),
-      action: proposed.action || (proposed.kind === "mixing" ? "MIXING" : "FERTIGATION"),
-      trigger: firmwareTriggerFor(proposed),
-      complexId: gh.complexId,
-      ghId: gh.id,
-      executionPlan: await buildIntentExecutionPlan(proposed, gh.complexId),
+    const repeat = patch.repeat ?? fertSched.repeat ?? existing.repeat ?? "Every Day";
+    const trigger = patch.trigger ?? fertSched.trigger ?? existing.trigger ?? "specific-time";
+    const intervalHours = patch.intervalHours !== undefined ? patch.intervalHours : fertSched.intervalHours;
+    const date = patch.date !== undefined ? patch.date : fertSched.date;
+    const onlyToday = patch.onlyToday !== undefined ? patch.onlyToday : (fertSched.onlyToday ?? existing.onlyToday ?? true);
+    const enabled = patch.enabled !== undefined ? patch.enabled : (fertSched.enabled ?? existing.enabled ?? true);
+    const status = patch.status ?? (enabled ? "scheduled" : "disabled");
+    const rawWaterStartThresholdPercent = patch.rawWaterStartThresholdPercent ?? fertSched.rawWaterStartThresholdPercent ?? 20;
+
+    // 6. Build synchronized updatedFert
+    const updatedFert: FertigationSchedule = {
+      ...fertSched,
+      ...patch,
+      id: fertSched.id,
+      name: `[Fertigasi] ${cleanName}`,
+      kind: "fertigation",
+      action: "FERTIGATION",
+      time: targetFertTime,
+      targetFertigationTime: targetFertTime,
+      mixingLeadTimeMinutes: lead,
+      linkedScheduleId: mixSched?.id,
+      recipeId: activeRecipeId,
+      targetWaterL,
+      dosingAml,
+      dosingBml,
+      dosingChannels,
+      repeat,
+      trigger,
+      intervalHours,
+      date,
+      onlyToday,
+      enabled,
+      status,
+      rawWaterStartThresholdPercent,
     };
 
-    // 1. Authoritative persistence on ESP32
+    // 7. Build synchronized updatedMix (if partner exists)
+    let updatedMix: FertigationSchedule | undefined;
+    if (mixSched) {
+      updatedMix = {
+        ...mixSched,
+        ...patch,
+        id: mixSched.id,
+        name: `[Mixing] ${cleanName}`,
+        kind: "mixing",
+        action: "MIXING",
+        time: newMixTime,
+        targetFertigationTime: targetFertTime,
+        mixingLeadTimeMinutes: lead,
+        linkedScheduleId: fertSched.id,
+        recipeId: activeRecipeId,
+        targetWaterL,
+        dosingAml,
+        dosingBml,
+        dosingChannels,
+        repeat,
+        trigger,
+        intervalHours,
+        date,
+        onlyToday,
+        enabled,
+        status,
+        rawWaterStartThresholdPercent,
+      };
+    }
+
+    // 8. Build compiled execution plans & save to ESP32
+    const fertPayload = {
+      ...updatedFert,
+      trigger: firmwareTriggerFor(updatedFert),
+      complexId: gh.complexId,
+      ghId: gh.id,
+      executionPlan: await buildIntentExecutionPlan(updatedFert, gh.complexId),
+    };
+
+    let mixPayload: any;
+    if (updatedMix) {
+      mixPayload = {
+        ...updatedMix,
+        trigger: firmwareTriggerFor(updatedMix),
+        complexId: gh.complexId,
+        ghId: gh.id,
+        executionPlan: await buildIntentExecutionPlan(updatedMix, gh.complexId),
+      };
+    }
+
     if (isDirectEsp32Enabled()) {
-      await esp32Client.saveScheduleIntent(intentPayload as any);
+      await esp32Client.saveScheduleIntent(fertPayload as any);
+      if (mixPayload) {
+        await esp32Client.saveScheduleIntent(mixPayload as any);
+      }
     }
     if (isPythonBackendEnabled() && !isDirectEsp32Enabled()) {
-      operationalPythonClient.updateSchedule(id, "fertigation", intentPayload as any).catch(() => { });
-    }
-
-    // 2. If this schedule has a linked paired schedule, update it too
-    let updatedSchedules = gh.fertigationSchedules.map((s) => s.id === id ? proposed : s);
-    if (existing.linkedScheduleId) {
-      const linked = gh.fertigationSchedules.find((s) => s.id === existing.linkedScheduleId);
-      if (linked) {
-        let updatedLinked = { ...linked };
-        if (proposed.kind === "fertigation" && (patch.time !== undefined || patch.mixingLeadTimeMinutes !== undefined)) {
-          const lead = proposed.mixingLeadTimeMinutes || 15;
-          const newMixTime = this.resolveCollisionFreeMixingTime(gh.complexId, proposed.time, lead, [id, linked.id]);
-          updatedLinked.time = newMixTime;
-          updatedLinked.mixingLeadTimeMinutes = lead;
-          updatedLinked.targetFertigationTime = proposed.time;
-        }
-        if (patch.enabled !== undefined) {
-          updatedLinked.enabled = patch.enabled;
-        }
-        if (patch.targetWaterL !== undefined) {
-          updatedLinked.targetWaterL = proposed.targetWaterL;
-        }
-
-        const linkedPayload = {
-          ...updatedLinked,
-          kind: updatedLinked.kind || "mixing",
-          action: updatedLinked.action || "MIXING",
-          trigger: firmwareTriggerFor(updatedLinked),
-          complexId: gh.complexId,
-          ghId: gh.id,
-          executionPlan: await buildIntentExecutionPlan(updatedLinked, gh.complexId),
-        };
-        if (isDirectEsp32Enabled()) {
-          await esp32Client.saveScheduleIntent(linkedPayload as any);
-        }
-        updatedSchedules = updatedSchedules.map((s) => s.id === linked.id ? updatedLinked : s);
+      operationalPythonClient.updateSchedule(updatedFert.id, "fertigation", fertPayload as any).catch(() => {});
+      if (updatedMix) {
+        operationalPythonClient.updateSchedule(updatedMix.id, "fertigation", mixPayload as any).catch(() => {});
       }
     }
 
-    // 3. Update RAM state
+    // 9. Update RAM state with both schedules
     replaceGreenhouse({
       ...gh,
-      fertigationSchedules: updatedSchedules,
+      fertigationSchedules: gh.fertigationSchedules.map((s) => {
+        if (s.id === updatedFert.id) return updatedFert;
+        if (updatedMix && s.id === updatedMix.id) return updatedMix;
+        return s;
+      }),
     });
 
     if (!isDirectEsp32Enabled()) {
-      await deployCompiledScheduleSet(gh.complexId, {}, id).catch((err) => console.warn("[scheduleService] Fertigation update deploy warning:", err));
+      await deployCompiledScheduleSet(gh.complexId, {}, updatedFert.id).catch((err) => console.warn("[scheduleService] Fertigation update deploy warning:", err));
     }
-    return proposed;
+
+    return updatedFert;
   },
 
   async deleteFertigation(id: string): Promise<void> {

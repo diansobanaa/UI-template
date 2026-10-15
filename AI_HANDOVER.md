@@ -1,4 +1,28 @@
-# AI HANDOVER - SP-FERT-SCHEDULE-TABLE-UNIFY-TIMELINE-050 (latest)
+# AI HANDOVER - SP-FERT-SCHEDULE-EDIT-SYNC-051 (latest)
+
+## Status
+COMPLETE & TEST-VERIFIED.
+1. **Penyebab Hanya Waktu Mixing Berubah Saat Mengedit Waktu Fertigasi & Solusinya**:
+   - **Root Cause 1 (`page.tsx` onEdit)**: Pada pemanggilan `onEdit(id)`, pencarian `s.id === id || s.linkedScheduleId === id` sebelumnya mencocokkan jadwal mixing terlebih dahulu karena posisinya di urutan pertama array schedules. Akibatnya, drawer form terisi dengan jadwal mixing (`mixSched`), bukan jadwal fertigasi induk.
+   - **Root Cause 2 (`services.ts` updateFertigation)**: Ketika form mengupdate jadwal mixing, fungsi `updateFertigation()` hanya memperbarui jadwal fertigation jika `proposed.kind === "fertigation"`. Karena `proposed.kind === "mixing"`, jadwal fertigation pasangannya tidak pernah diupdate, menyebabkan waktu mixing bergeser (misal `17:06`) sementara fertigasi tetap tertinggal di waktu lama (`15:21`).
+   - **Solusi Sinkronisasi Penuh (`scheduleService.updateFertigation`)**:
+     - `updateFertigation()` kini mencari dan mengidentifikasi pasangan jadwal (`fertSched` dan `mixSched`).
+     - Waktu dari form drawer diperlakukan secara otoritatif sebagai Target Fertigation Time ($T_{\text{fert}}$).
+     - Waktu mixing ($T_{\text{mix}}$) dihitung secara otomatis menggunakan JIT lead time: $T_{\text{mix}} = \text{resolveCollisionFreeMixingTime}(T_{\text{fert}} - \text{lead})$.
+     - **Kedua jadwal (`fertSched` dan `mixSched`) diperbarui serentak secara atomik**: waktu, nama bersih, target air baku, saluran dosing A/B, resep, pengulangan, dan pemicu.
+     - Kedua intent dikirim dan disimpan ke ESP32 (`esp32Client.saveScheduleIntent`).
+     - Pada UI, kedua kartu timeline (Fertigasi & Mixing) serta tabel berpindah serentak ke waktu baru (*2 2 nya berubah*).
+2. **Verifikasi**:
+   - `npx tsx scripts/test_synchronized_fertigation_edit.mjs`: PASS (Test 1: Fert 17:21 & Mix 17:06 sync; Test 2: Mix ID input -> Fert 18:30 & Mix 18:10 sync).
+   - `npx tsx scripts/test_fertigation_schedule_paired_rows.mjs`: PASS (4 passed, 0 failed).
+   - `npx tsx scripts/test_schedule_today_reactive_no_double.mjs`: PASS (All passed).
+   - `npx tsc --noEmit`: PASS (0 errors).
+   - `npm run build`: PASS (1781 modules transformed, 10.14s).
+   - Canonical Documentation: Subsection 52.3 ditambahkan ke `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`.
+
+---
+
+# AI HANDOVER - SP-FERT-SCHEDULE-TABLE-UNIFY-TIMELINE-050
 
 ## Status
 COMPLETE & TEST-VERIFIED (`8e92a93`).
