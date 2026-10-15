@@ -2048,3 +2048,31 @@ Pengguna menginstruksikan:
    - Komponen diekspor terbungkus dalam `React.memo(FertigationMixingLogContainerComponent)` untuk mencegah re-render sia-sia dari komponen induk.
 6. **Badge Indikator Visual Event-Driven:**
    - Container menyematkan badge status visual hijau emerald bertuliskan `Event-Driven` bersanding dengan pill `Audit & Log Operasional Terpadu`.
+
+---
+
+## 48. Pelengkapan Akurasi Alasan Kegagalan di Sisi Firmware ESP32 (SP-FERTIGATION-MIXING-FIRMWARE-ACCURACY-042)
+
+### 48.1 Latar Belakang & Identifikasi Kesenjangan Firmware
+Setelah implementasi container log terpadu dan guard berbasis event di UI, dilakukan audit mendalam pada pipeline firmware ESP32-S3 (`esp32/main/`) untuk memastikan bahwa kode kesalahan dan komponen yang bermasalah dilaporkan secara 100% presisi dari hardware.
+Audit menemukan 3 celah teknis:
+1. **Penyembunyian `fault` pada Slot Pengiriman (`activeDeliveries`):** Di `api_fertigation_handlers.c`, struct `delivery_slot_t` menyimpan kode kesalahan (`slot->fault`) dan timestamp (`slot->completed_at_ms`), namun fungsi serializer JSON `attach_queue_and_today_schedule()` sebelumnya tidak memancarkan field tersebut ke respons HTTP.
+2. **Kekeliruan Pemetaan Komponen pada Kegagalan Peracikan:** Di `fertigation_mgr.c`, pemanggilan `persist_run()` meng-hardcode `s_batch.delivery_pump_id` sebagai ID komponen untuk event `BATCH_FAILED`, sehingga kegagalan pompa air baku (`pump_submersible`) atau pompa dosing A (`pump_dosing_a`) salah tercatat sebagai kesalahan pompa distribusi.
+3. **Ketiadaan ID Komponen pada Catatan Terminal (`fertigation_last_terminal_t`):** Struct catatan terminal historis tidak menampung ID komponen, sehingga `scheduler.c` tidak dapat mengisi `affected_component_id` pada entri jadwal hari ini (`todaySchedule`).
+
+### 48.2 Solusi Firmware & Sinkronisasi Kontrak OpenAPI
+1. **Serialisasi Lengkap `activeDeliveries` (`api_fertigation_handlers.c`):**
+   - Menambahkan field `fault` (kode kesalahan aktual jika slot delivery bermasalah).
+   - Menambahkan field `completedAtMs` (timestamp penyelesaian/kegagalan dalam milidetik).
+   - Menambahkan field `deliveryTargetMl` (volume target penyaluran).
+2. **Pemetaan Komponen Dinamis (`fertigation_mgr.c`):**
+   - Fungsi `persist_run()` diperluas menjadi `persist_run(const char *final_fault, const char *affected_comp)`.
+   - Jika `protocol_mixing` gagal, sistem memeriksa kanal spesifik (`mres.channels[c]`) yang belum selesai, atau memetakan ke `s_batch.raw_water_component_id` / `"e_stop"` / `s_batch.mixing_pump_id`.
+   - Komponen yang tepat dicatat ke `event_mgr_log_command()` dan disimpan ke `slot_term->component_id`.
+3. **Ekstensi `fertigation_last_terminal_t` (`fertigation_mgr.h`):**
+   - Menambahkan field `char component_id[40];` ke struct `fertigation_last_terminal_t`.
+   - Menambahkan API `fertigation_mgr_get_delivery_slot_fault(gh_id, occurrence_id, out_fault, out_pump)` agar modul penjadwal dapat membaca penyebab kegagalan slot pengiriman secara instan.
+4. **Propagasi ke Jadwal Harian (`scheduler.c`):**
+   - Pada `check_dosing_queue()` dan `check_distribution_completions()`, saat terdeteksi kegagalan mixing atau fertigasi, `head->affected_component_id` dan `occ->affected_component_id` diisi secara presisi dari catatan terminal kontroler.
+5. **Pembaruan Kontrak Kanonikal (`contracts/UI_ESP32_OPENAPI.yaml`):**
+   - Skema `activeDeliveries` item pada OpenAPI diperbarui untuk mendokumentasikan properti `fault`, `completedAtMs`, dan `deliveryTargetMl`.

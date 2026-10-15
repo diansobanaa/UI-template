@@ -1525,6 +1525,9 @@ paths:
                                 batchId: { type: string }
                                 status: { type: string }
                                 deliveryPumpId: { type: string }
+                                fault: { type: string, description: "Explicit failure or fault error code if delivery slot faulted" }
+                                completedAtMs: { type: integer, format: int64, description: "Completion or fault timestamp in milliseconds" }
+                                deliveryTargetMl: { type: integer, description: "Target delivery volume in mL" }
                                 mixingTankState:
                                   type: string
                                   enum: [EMPTY, FILLING, READY_TO_FERTIGATE]

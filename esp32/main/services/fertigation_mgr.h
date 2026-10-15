@@ -91,6 +91,7 @@ typedef struct {
     char run_id[40];
     fertigation_state_t state;
     char fault[48];
+    char component_id[40];
     int64_t completed_at_ms;
 } fertigation_last_terminal_t;
 
@@ -202,6 +203,7 @@ typedef struct {
 
 bool fertigation_mgr_is_gh_busy(const char *gh_id);
 esp_err_t fertigation_mgr_get_delivery_slot_status(const char *gh_id, const char *occurrence_id, delivery_slot_state_t *out_state);
+esp_err_t fertigation_mgr_get_delivery_slot_fault(const char *gh_id, const char *occurrence_id, char *out_fault, size_t fault_len, char *out_pump, size_t pump_len);
 esp_err_t fertigation_mgr_acknowledge_delivery(const char *gh_id, const char *occurrence_id);
 esp_err_t fertigation_mgr_link_delivery_slot(const char *gh_id, const char *occurrence_id, const char *schedule_id);
 size_t fertigation_mgr_get_active_delivery_count(void);

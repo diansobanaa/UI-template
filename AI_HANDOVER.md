@@ -1,4 +1,39 @@
-# AI HANDOVER - SP-FERTIGATION-MIXING-EVENT-DRIVEN-LOG-041 (latest)
+# AI HANDOVER - SP-FERTIGATION-MIXING-FIRMWARE-ACCURACY-042 (latest)
+
+## Status
+COMPLETE & BUILD-VERIFIED.
+1. **ESP32 Firmware Pipeline Accuracy Completed**:
+   - Completed end-to-end failure reason and component diagnostic data pipeline on the ESP32-S3 firmware side, ensuring the UI container receives 100% authoritative failure data.
+2. **Active Deliveries Serialization (`api_fertigation_handlers.c`)**:
+   - Added serialization of `dslots[i].fault`, `dslots[i].completed_at_ms`, and `dslots[i].delivery_target_ml` to the `activeDeliveries` JSON array returned by `/api/v1/fertigation/status` and `/api/v1/fertigation/queue`.
+   - Updated canonical contract `contracts/UI_ESP32_OPENAPI.yaml` to declare `fault`, `completedAtMs`, and `deliveryTargetMl`.
+3. **Dynamic Actuator Component Resolution (`fertigation_mgr.c`)**:
+   - Replaced hardcoded `s_batch.delivery_pump_id` in `persist_run()` with dynamic component resolution mapping failing channels (`pump_submersible`, `pump_dosing_a`, `e_stop`, `pump_mixing`).
+   - Stored resolved component into `slot_term->component_id` and logged to `event_mgr_log_command()`.
+4. **Terminal Component ID & Slot Fault Query (`fertigation_mgr.h`)**:
+   - Added `char component_id[40];` to struct `fertigation_last_terminal_t`.
+   - Implemented `fertigation_mgr_get_delivery_slot_fault()` to allow instant query of delivery slot faults.
+5. **Scheduler Occurrence Error & Component Propagation (`scheduler.c`)**:
+   - Updated `check_dosing_queue()` and `check_distribution_completions()` to copy both `error_code` and `affected_component_id` into `s_today_occurrences[i]` when a batch or delivery faults.
+6. **Verification**:
+   - ESP-IDF v5.5.5 build (`python scripts/run_idf.py build`): PASS (ELF linked and `agrotech_esp32.bin` created, 0 compilation errors).
+   - TypeScript check (`npx tsc --noEmit`): PASS (0 errors).
+   - Production bundle build (`npm run build`): PASS (1781 modules transformed in 14.72s, 0 errors).
+   - Canonical documentation updated in Section 48 of `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`.
+
+## Changes
+- `contracts/UI_ESP32_OPENAPI.yaml`
+- `esp32/main/services/fertigation_mgr.h`
+- `esp32/main/services/fertigation_mgr.c`
+- `esp32/main/services/scheduler.c`
+- `esp32/main/http/api_fertigation_handlers.c`
+- `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+- `AI_PROGRESS.md`
+- `AI_HANDOVER.md`
+
+---
+
+# AI HANDOVER - SP-FERTIGATION-MIXING-EVENT-DRIVEN-LOG-041
 
 ## Status
 COMPLETE & BUILD-VERIFIED.

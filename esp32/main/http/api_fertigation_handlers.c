@@ -123,6 +123,15 @@ static void attach_queue_and_today_schedule(cJSON *out) {
             else if (dslots[i].state == DELIVERY_SLOT_FAULTED) st = "FAILED";
             cJSON_AddStringToObject(ds_item, "status", st);
             cJSON_AddStringToObject(ds_item, "deliveryPumpId", dslots[i].delivery_pump_id);
+            if (dslots[i].fault[0]) {
+                cJSON_AddStringToObject(ds_item, "fault", dslots[i].fault);
+            }
+            if (dslots[i].completed_at_ms > 0) {
+                cJSON_AddNumberToObject(ds_item, "completedAtMs", (double)dslots[i].completed_at_ms);
+            }
+            if (dslots[i].delivery_target_ml > 0) {
+                cJSON_AddNumberToObject(ds_item, "deliveryTargetMl", (double)dslots[i].delivery_target_ml);
+            }
             mixing_tank_state_t dt_st = fertigation_mgr_get_mixing_tank_state(dslots[i].gh_id);
             cJSON_AddStringToObject(ds_item, "mixingTankState", fertigation_mgr_mixing_tank_state_to_str(dt_st));
             cJSON_AddItemToArray(ds_arr, ds_item);

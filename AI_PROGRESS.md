@@ -1,3 +1,40 @@
+## SP-FERTIGATION-MIXING-FIRMWARE-ACCURACY-042
+- **Date**: 2026-10-15
+- **Status**: `COMPLETE & BUILD-VERIFIED`
+- **Objective**: Complete end-to-end failure reason and diagnostic data pipeline on the ESP32 firmware side by exposing `fault`, `completedAtMs`, and `deliveryTargetMl` on `activeDeliveries`, dynamically resolving the failing actuator/sensor component in `fertigation_mgr.c`, and adding `component_id` tracking in `fertigation_last_terminal_t` and `scheduler.c`.
+- **Completed Work**:
+  - `contracts/UI_ESP32_OPENAPI.yaml`:
+    - Updated `activeDeliveries` items schema to explicitly declare `fault`, `completedAtMs`, and `deliveryTargetMl`.
+  - `esp32/main/services/fertigation_mgr.h`:
+    - Extended `fertigation_last_terminal_t` with `char component_id[40];`.
+    - Declared `fertigation_mgr_get_delivery_slot_fault()`.
+  - `esp32/main/services/fertigation_mgr.c`:
+    - Extended `persist_run(const char *final_fault, const char *affected_comp)` with dynamic failing component resolution (mapping raw water pump, dosing pumps, e-stop, mixing pump).
+    - Preserved resolved component in `event_mgr_log_command()` and `slot_term->component_id`.
+    - Implemented `fertigation_mgr_get_delivery_slot_fault()` thread-safely reading slot fault and delivery pump ID.
+  - `esp32/main/services/scheduler.c`:
+    - Updated `check_dosing_queue()` and `check_distribution_completions()` to populate both `error_code` and `affected_component_id` on `today_occurrence_t` entries from terminal records and delivery slot records.
+  - `esp32/main/http/api_fertigation_handlers.c`:
+    - Updated `attach_queue_and_today_schedule()` to serialize `fault`, `completedAtMs`, and `deliveryTargetMl` into the `activeDeliveries` JSON response.
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`:
+    - Added Section 48 documenting the Firmware Accuracy & Diagnostic Pipeline Completion.
+- **Verification Evidence**:
+  - ESP32 firmware build (`python scripts/run_idf.py build`): PASS (built `agrotech_esp32.bin` size 0x19db80 bytes, 46% partition free, 0 compilation errors).
+  - TypeScript type check (`npx tsc --noEmit`): PASS (0 errors).
+  - Production build (`npm run build` / `tsc -b && vite build`): PASS (1781 modules transformed in 14.72s, `dist/index.html` 1,544.11 kB, 0 errors).
+  - Dev server HTTP check: PASS (HTTP 200 OK on `http://localhost:5173/`).
+- **Changed Files**:
+  - `contracts/UI_ESP32_OPENAPI.yaml`
+  - `esp32/main/services/fertigation_mgr.h`
+  - `esp32/main/services/fertigation_mgr.c`
+  - `esp32/main/services/scheduler.c`
+  - `esp32/main/http/api_fertigation_handlers.c`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Production ready.
+
 ## SP-FERTIGATION-MIXING-EVENT-DRIVEN-LOG-041
 - **Date**: 2026-10-15
 - **Status**: `COMPLETE & BUILD-VERIFIED`

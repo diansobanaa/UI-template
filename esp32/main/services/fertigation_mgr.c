@@ -408,7 +408,22 @@ static int fert_json_escape(char *buf, int buf_size, int offset,
   return offset;
 }
 
-static void persist_run(const char *final_fault) {
+static void persist_run(const char *final_fault, const char *affected_comp) {
+  const char *resolved_comp = affected_comp;
+  if (!resolved_comp || !resolved_comp[0]) {
+    if (final_fault && strstr(final_fault, "RAW_WATER")) {
+      resolved_comp = s_batch.raw_water_component_id[0] ? s_batch.raw_water_component_id : "pump_submersible";
+    } else if (final_fault && strstr(final_fault, "DOSING")) {
+      resolved_comp = (s_batch.channel_count > 0 && s_batch.channels[0].component_id[0]) ? s_batch.channels[0].component_id : "pump_dosing_a";
+    } else if (final_fault && (strstr(final_fault, "SAFETY") || strstr(final_fault, "EMERGENCY"))) {
+      resolved_comp = "e_stop";
+    } else if (s_batch.mixing_pump_id[0]) {
+      resolved_comp = s_batch.mixing_pump_id;
+    } else {
+      resolved_comp = s_batch.delivery_pump_id;
+    }
+  }
+
   const char *event_code =
       final_fault ? "BATCH_FAILED" : "FERTIGATION_RUN_COMPLETED";
   event_level_t event_level = final_fault ? LOG_LEVEL_ERROR : LOG_LEVEL_INFO;
@@ -416,7 +431,7 @@ static void persist_run(const char *final_fault) {
       final_fault ? final_fault : "Fertigation batch completed.";
   (void)event_mgr_log_command(event_level, event_code, event_message,
                               s_batch.run_id, s_batch.complex_id, s_batch.gh_id,
-                              s_batch.delivery_pump_id, NULL,
+                              resolved_comp, NULL,
                               s_batch.configuration_version);
 
   // ITEM-2: Per-slot last_terminal — find slot index matching this run_id.
@@ -443,6 +458,8 @@ static void persist_run(const char *final_fault) {
   cp(slot_term->run_id, sizeof(slot_term->run_id), s_batch.run_id);
   cp(slot_term->fault, sizeof(slot_term->fault),
      final_fault ? final_fault : "");
+  cp(slot_term->component_id, sizeof(slot_term->component_id),
+     resolved_comp ? resolved_comp : "");
   slot_term->completed_at_ms = wallclock_ms();
 
   // ITEM-2: Also update legacy global s_last_terminal for backward-compat
@@ -2169,7 +2186,7 @@ static void task(void *arg) {
       stop_all();
       s_run_end_ms = wallclock_ms();
       s_state = FERT_STATE_INTERRUPTED;
-      persist_run("SAFETY");
+      persist_run("SAFETY", "e_stop");
       vTaskDelay(pdMS_TO_TICKS(250));
       continue;
     }
@@ -2193,7 +2210,7 @@ static void task(void *arg) {
         clear_recovery();
         mixing_pool_delete();
         s_run_end_ms = elapsed_run_wall;
-        persist_run("MAX_RUNTIME_EXCEEDED");
+        persist_run("MAX_RUNTIME_EXCEEDED", s_batch.mixing_pump_id[0] ? s_batch.mixing_pump_id : "pump_mixing");
         vTaskDelay(pdMS_TO_TICKS(250));
         continue;
       }
@@ -2245,7 +2262,7 @@ static void task(void *arg) {
         clear_recovery();
         mixing_pool_delete();
               s_run_end_ms = wallclock_ms();
-              persist_run("ROUTING_VALVE_ACTUATOR_REJECTED");
+              persist_run("ROUTING_VALVE_ACTUATOR_REJECTED", s_batch.routing_valve_ids[0]);
               break;
             }
           }
@@ -2310,7 +2327,7 @@ static void task(void *arg) {
         clear_recovery();
         mixing_pool_delete();
             s_run_end_ms = wallclock_ms();
-            persist_run("MIXING_WORKER_SPAWN_FAILED");
+            persist_run("MIXING_WORKER_SPAWN_FAILED", "esp32_rtos");
             break;
         }
         break; // Return immediately from switch so delivery monitor loop runs!
@@ -2405,7 +2422,7 @@ static void task(void *arg) {
           }
 
           s_run_end_ms = wallclock_ms();
-          persist_run(NULL);
+          persist_run(NULL, NULL);
           transition(FERT_STATE_IDLE);
         } else if (mres.status == MIXING_RESULT_PAUSED) {
           stop_all();
@@ -2421,7 +2438,33 @@ static void task(void *arg) {
                         ? FERT_STATE_INTERRUPTED
                         : FERT_STATE_FAULTED;
           s_run_end_ms = wallclock_ms();
-          persist_run(mres.error_code);
+
+          const char *failing_comp = NULL;
+          if (mres.status == MIXING_RESULT_RAW_WATER_NO_FLOW ||
+              mres.status == MIXING_RESULT_RAW_WATER_TIMEOUT ||
+              mres.status == MIXING_RESULT_RAW_WATER_SENSOR_ERROR) {
+            failing_comp = s_batch.raw_water_component_id[0]
+                               ? s_batch.raw_water_component_id
+                               : "pump_submersible";
+          } else if (mres.status == MIXING_RESULT_DOSING_TIMEOUT ||
+                     mres.status == MIXING_RESULT_DOSING_ERROR ||
+                     mres.status == MIXING_RESULT_CALIBRATION_MISSING) {
+            for (uint32_t c = 0; c < mres.channel_count; c++) {
+              if (!mres.channels[c].completed && mres.channels[c].component_id[0]) {
+                failing_comp = mres.channels[c].component_id;
+                break;
+              }
+            }
+            if (!failing_comp && s_batch.channel_count > 0) {
+              failing_comp = s_batch.channels[0].component_id;
+            }
+          } else if (mres.status == MIXING_RESULT_EMERGENCY_STOP) {
+            failing_comp = "e_stop";
+          } else if (s_batch.mixing_pump_id[0]) {
+            failing_comp = s_batch.mixing_pump_id;
+          }
+
+          persist_run(mres.error_code, failing_comp);
         }
         break;
       }
@@ -2430,7 +2473,7 @@ static void task(void *arg) {
     case FERT_STATE_COMPLETE:
       stop_all();
       s_run_end_ms = wallclock_ms();
-      persist_run(NULL);
+      persist_run(NULL, NULL);
       transition(FERT_STATE_IDLE);
       break;
     default:
@@ -2766,7 +2809,7 @@ esp_err_t fertigation_mgr_cancel_batch(void) {
     } else {
       s_state = FERT_STATE_ABORTED;
       s_run_end_ms = wallclock_ms();
-      persist_run("OPERATOR_ABORT");
+      persist_run("OPERATOR_ABORT", "operator");
     }
     s_state = FERT_STATE_IDLE;
   }
@@ -2827,7 +2870,7 @@ esp_err_t fertigation_mgr_discard(void) {
   clear_recovery();
   stop_all();
   s_state = FERT_STATE_INTERRUPTED;
-  persist_run("POWER_LOSS_DISCARDED");
+  persist_run("POWER_LOSS_DISCARDED", "power");
   (void)event_mgr_log_command(
       LOG_LEVEL_WARNING, "FERTIGATION_POWER_LOSS_DISCARDED",
       "Fertigation batch discarded by operator after power loss.",
@@ -3388,6 +3431,37 @@ fertigation_mgr_get_delivery_slot_status(const char *gh_id,
           strcmp(occurrence_id, s_delivery_slots[i].occurrence_id) != 0)
         continue;
       *out_state = s_delivery_slots[i].state;
+      xSemaphoreGive(s_mutex);
+      return ESP_OK;
+    }
+  }
+  xSemaphoreGive(s_mutex);
+  return ESP_ERR_NOT_FOUND;
+}
+
+esp_err_t
+fertigation_mgr_get_delivery_slot_fault(const char *gh_id,
+                                        const char *occurrence_id,
+                                        char *out_fault, size_t fault_len,
+                                        char *out_pump, size_t pump_len) {
+  if (!s_mutex)
+    return ESP_ERR_INVALID_ARG;
+  if (xSemaphoreTake(s_mutex, portMAX_DELAY) != pdTRUE)
+    return ESP_FAIL;
+  for (size_t i = 0; i < FERT_MAX_DELIVERY_SLOTS; i++) {
+    if (s_delivery_slots[i].occupied) {
+      if (gh_id && gh_id[0] &&
+          strcasecmp(gh_id, s_delivery_slots[i].gh_id) != 0)
+        continue;
+      if (occurrence_id && occurrence_id[0] &&
+          strcmp(occurrence_id, s_delivery_slots[i].occurrence_id) != 0)
+        continue;
+      if (out_fault && fault_len > 0) {
+        cp(out_fault, fault_len, s_delivery_slots[i].fault);
+      }
+      if (out_pump && pump_len > 0) {
+        cp(out_pump, pump_len, s_delivery_slots[i].delivery_pump_id);
+      }
       xSemaphoreGive(s_mutex);
       return ESP_OK;
     }

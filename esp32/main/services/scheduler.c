@@ -3184,14 +3184,20 @@ static void process_dosing_queue(time_t now) {
       fertigation_last_terminal_t term = {0};
       if (fertigation_mgr_get_last_terminal_for_run(head->batch_id, &term) == ESP_OK && term.fault[0]) {
         copy_string(head->error_code, sizeof(head->error_code), term.fault);
+        if (term.component_id[0]) {
+          copy_string(head->affected_component_id, sizeof(head->affected_component_id), term.component_id);
+        }
       } else {
         copy_string(head->error_code, sizeof(head->error_code), "MIXING_FAULT");
       }
-      ESP_LOGE(TAG, "Batch %s preparation faulted: %s", head->batch_id, head->error_code);
+      ESP_LOGE(TAG, "Batch %s preparation faulted: %s (comp: %s)", head->batch_id, head->error_code, head->affected_component_id);
       for (size_t i = 0; i < s_today_occurrence_count; i++) {
         if (strcmp(s_today_occurrences[i].occurrence_id, head->occurrence_id) == 0) {
           s_today_occurrences[i].state = OCC_STATE_FAILED;
           copy_string(s_today_occurrences[i].error_code, sizeof(s_today_occurrences[i].error_code), head->error_code);
+          if (head->affected_component_id[0]) {
+            copy_string(s_today_occurrences[i].affected_component_id, sizeof(s_today_occurrences[i].affected_component_id), head->affected_component_id);
+          }
           break;
         }
       }
@@ -3214,6 +3220,9 @@ static void process_dosing_queue(time_t now) {
       head->state = QUEUE_STATE_FAILED;
       if (term_found && term.fault[0]) {
         copy_string(head->error_code, sizeof(head->error_code), term.fault);
+        if (term.component_id[0]) {
+          copy_string(head->affected_component_id, sizeof(head->affected_component_id), term.component_id);
+        }
       } else {
         copy_string(head->error_code, sizeof(head->error_code), "PHYSICAL_RUN_INTERRUPTED");
       }
@@ -3229,6 +3238,9 @@ static void process_dosing_queue(time_t now) {
           } else {
             s_today_occurrences[i].state = OCC_STATE_FAILED;
             copy_string(s_today_occurrences[i].error_code, sizeof(s_today_occurrences[i].error_code), head->error_code);
+            if (head->affected_component_id[0]) {
+              copy_string(s_today_occurrences[i].affected_component_id, sizeof(s_today_occurrences[i].affected_component_id), head->affected_component_id);
+            }
           }
           break;
         }
@@ -3308,7 +3320,16 @@ static void check_distribution_completions(void) {
           }
         } else if (slot_st == DELIVERY_SLOT_FAULTED) {
           occ->state = OCC_STATE_FAILED;
-          ESP_LOGE(TAG, "Occurrence %s distribution failed (slot faulted)", occ->occurrence_id);
+          char slot_fault[48] = {0}, slot_pump[40] = {0};
+          if (fertigation_mgr_get_delivery_slot_fault(occ->gh_id, occ->occurrence_id, slot_fault, sizeof(slot_fault), slot_pump, sizeof(slot_pump)) == ESP_OK) {
+            copy_string(occ->error_code, sizeof(occ->error_code), slot_fault[0] ? slot_fault : "DELIVERY_FAULT");
+            if (slot_pump[0]) {
+              copy_string(occ->affected_component_id, sizeof(occ->affected_component_id), slot_pump);
+            }
+          } else {
+            copy_string(occ->error_code, sizeof(occ->error_code), "DELIVERY_FAULT");
+          }
+          ESP_LOGE(TAG, "Occurrence %s distribution failed (slot faulted: %s, comp: %s)", occ->occurrence_id, occ->error_code, occ->affected_component_id);
           fertigation_mgr_acknowledge_delivery(occ->gh_id, occ->occurrence_id);
         }
       } else {
@@ -3346,7 +3367,11 @@ static void check_distribution_completions(void) {
             }
           } else if (term.state == FERT_STATE_FAULTED || term.state == FERT_STATE_ABORTED) {
             occ->state = OCC_STATE_FAILED;
-            ESP_LOGE(TAG, "Occurrence %s distribution failed", occ->occurrence_id);
+            copy_string(occ->error_code, sizeof(occ->error_code), term.fault[0] ? term.fault : "DISTRIBUTION_FAULT");
+            if (term.component_id[0]) {
+              copy_string(occ->affected_component_id, sizeof(occ->affected_component_id), term.component_id);
+            }
+            ESP_LOGE(TAG, "Occurrence %s distribution failed: %s (comp: %s)", occ->occurrence_id, occ->error_code, occ->affected_component_id);
           }
         }
       }
