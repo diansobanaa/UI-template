@@ -12,6 +12,7 @@ import {
   Power,
   RotateCcw,
   Sparkles,
+  FlaskConical,
 } from "lucide-react";
 import type { FertigationSchedule, Greenhouse, Recipe } from "@/lib/types";
 import type { DosingQueueJob } from "./DosingQueueSection";
@@ -234,20 +235,34 @@ export function FertigationScheduleManager({
             const gh = greenhouses.find((g) => g.id === s.ghId);
             const recipe = gh?.recipes?.find((r) => r.id === s.recipeId);
             const opStatus = getScheduleOperationalStatus(s);
+            const isMixing = s.kind === "mixing" || s.action === "MIXING";
 
             return (
               <div
                 key={s.id}
-                className="group relative flex flex-col justify-between rounded-xl border border-slate-800 bg-[#0e1a2a]/80 p-4 transition hover:border-slate-700"
+                className={`group relative flex flex-col justify-between rounded-xl border p-4 transition ${
+                  isMixing
+                    ? "border-cyan-500/20 bg-[#0b1d28]/80 hover:border-cyan-500/40"
+                    : "border-slate-800 bg-[#0e1a2a]/80 hover:border-slate-700"
+                }`}
               >
                 <div>
-                  {/* Top Row: Greenhouse Target + Status Badge */}
+                  {/* Top Row: Greenhouse Target + Kind Badge + Status Badge */}
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <div className="flex items-center gap-1.5">
-                        <span className="rounded-md bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-xs font-bold text-emerald-300">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="rounded-md bg-slate-800 border border-slate-700 px-2 py-0.5 text-xs font-bold text-slate-200">
                           {gh?.code || s.ghId}
                         </span>
+                        {isMixing ? (
+                          <span className="inline-flex items-center gap-1 rounded-md bg-cyan-500/15 border border-cyan-500/30 px-2 py-0.5 text-xs font-bold text-cyan-300">
+                            <FlaskConical className="h-3 w-3 text-cyan-400" /> Mixing
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-xs font-bold text-emerald-300">
+                            <Droplets className="h-3 w-3 text-emerald-400" /> Fertigasi
+                          </span>
+                        )}
                         <h4 className="text-sm font-bold text-slate-100">{s.name}</h4>
                       </div>
                       <p className="mt-1 text-xs text-slate-400 font-medium">
@@ -266,12 +281,18 @@ export function FertigationScheduleManager({
                     </span>
                   </div>
 
-                  {/* Middle: Clear Human Information (Section 4 Example) */}
+                  {/* Middle: Clear Human Information */}
                   <div className="mt-3.5 space-y-2 rounded-lg border border-slate-800/80 bg-slate-950/40 p-3 text-xs">
                     <div className="flex items-center justify-between">
-                      <span className="text-slate-400">Jadwal Berikutnya:</span>
-                      <span className="font-bold text-amber-300">{s.nextRun || `Hari ini ${s.time}`}</span>
+                      <span className="text-slate-400">{isMixing ? "Waktu Peracikan:" : "Waktu Penyaluran:"}</span>
+                      <span className="font-bold text-amber-300">{s.time} {s.nextRun ? `(${s.nextRun})` : ""}</span>
                     </div>
+                    {isMixing && s.targetFertigationTime && (
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-400">Target Fertigasi:</span>
+                        <span className="font-semibold text-emerald-300">{s.targetFertigationTime}</span>
+                      </div>
+                    )}
                     <div className="flex items-center justify-between">
                       <span className="text-slate-400">Resep Nutrisi:</span>
                       <span className="font-semibold text-slate-200">

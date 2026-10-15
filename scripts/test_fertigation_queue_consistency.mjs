@@ -310,7 +310,7 @@ test("9. Complex Overview Aggregation & Greenhouse Detail Isolation", () => {
   assert.match(overviewFile, /Menunggu Jadwal/);
 
   // Greenhouse detail is scoped to single greenhouse
-  assert.match(detailFile, /Operasi Fertigasi & Nutrisi \{ghCode\}/);
+  assert.match(detailFile, /Operasi Fertigasi (&|&amp;) Nutrisi \{ghCode\}/);
 });
 
 // -------------------------------------------------------------

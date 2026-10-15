@@ -1,4 +1,50 @@
-# AI HANDOVER - SP-FERTIGATION-MIXING-FIRMWARE-ACCURACY-042 (latest)
+# AI HANDOVER - SP-FERT-JUST-IN-TIME-MIXING-043 (latest)
+
+## Status
+COMPLETE & BUILD-VERIFIED.
+1. **Paired Scheduling & JIT Physical Execution Completed**:
+   - Replaced broken eager premature mixing queue with user-aligned Just-In-Time (JIT) Paired Scheduling.
+   - When a user schedules fertigation at 06:00, the system automatically creates two linked entries:
+     - `MIXING` schedule: 15 minutes before fertigation (05:45, or earlier if multi-GH collision).
+     - `FERTIGATION` schedule: exactly at 06:00.
+2. **Central Dosing Save-Time Collision Resolver (`src/lib/services.ts`)**:
+   - Implemented `resolveCollisionFreeMixingTime()` in `services.ts`: checks for any overlapping mixing jobs on the complex's central dosing unit.
+   - If collision detected (e.g. GH-01 already has 05:45–06:00 and GH-02 is also scheduled for 06:00), pushes GH-02 mixing start time earlier by the lead time (05:30).
+   - Allows infinite backwards chaining (05:15, 05:00, etc.) for multi-GH scaling.
+3. **Drawer Mixing Duration Setting (`AddFertigationDrawer.tsx`)**:
+   - Added user-customizable input field for *"Durasi Persiapan Mixing"* with default 15 minutes.
+4. **Visual Schedule Manager Differentiation (`FertigationScheduleManager.tsx`)**:
+   - Mixing schedules render with a distinct cyan theme, `FlaskConical` icon, and target fertigation details.
+   - Fertigation schedules render with an emerald theme, `Droplets` icon, and distribution details.
+5. **Firmware JIT Execution & Dead Code / Bloat Elimination (`scheduler.c`)**:
+   - Replaced Option C greedy queue with strictly JIT queue intake: only enqueues when `now >= occ->scheduled_timestamp`.
+   - Deleted continuous 3-minute agitation logic in `evaluate_today_occurrences` and `process_dosing_queue`. Pumps remain completely OFF while waiting in the tank.
+   - Deleted greedy next-batch chaining from `check_distribution_completions`.
+   - Linked completed mixing batches directly to the upcoming `FERTIGATION` occurrence for that greenhouse.
+6. **Documentation & Verification**:
+   - Section 49 added to canonical `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`.
+   - `node scripts/test_paired_mixing_fertigation_scheduling.mjs`: PASS (7/7 tests).
+   - `node scripts/test_fertigation_queue_consistency.mjs`: PASS (15/15 tests).
+   - `npx tsc --noEmit`: PASS (0 errors).
+   - `npm run build`: PASS (1781 modules transformed in 12.59s, 0 errors).
+   - `python scripts/run_idf.py build`: PASS (ESP-IDF v5.5.5, ELF linked, `agrotech_esp32.bin` created, 0 compilation errors).
+
+## Changes
+- `src/lib/types.ts`
+- `src/components/schedule/AddFertigationDrawer.tsx`
+- `src/lib/services.ts`
+- `src/components/fertigation/FertigationScheduleManager.tsx`
+- `src/components/greenhouse/DailyFertigationList.tsx`
+- `esp32/main/services/scheduler.c`
+- `scripts/test_fertigation_queue_consistency.mjs`
+- `scripts/test_paired_mixing_fertigation_scheduling.mjs`
+- `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+- `AI_PROGRESS.md`
+- `AI_HANDOVER.md`
+
+---
+
+# AI HANDOVER - SP-FERTIGATION-MIXING-FIRMWARE-ACCURACY-042
 
 ## Status
 COMPLETE & BUILD-VERIFIED.

@@ -295,6 +295,16 @@ export interface FertigationSchedule {
   blockedReasons?: ScheduleBlockedReason[];
   lastRun: string | null; // "2 Sep 06:00"
   nextRun: string | null;
+  /** Schedule action type: 'FERTIGATION' (distribution) or 'MIXING' (batch preparation) */
+  action?: "FERTIGATION" | "MIXING";
+  /** Schedule kind: 'fertigation' or 'mixing' */
+  kind?: "fertigation" | "mixing";
+  /** Configurable mixing lead time in minutes before fertigation delivery (default 15) */
+  mixingLeadTimeMinutes?: number;
+  /** Linked paired schedule ID (e.g., mixing schedule linked to fertigation schedule and vice-versa) */
+  linkedScheduleId?: Id;
+  /** Target delivery time when this is a mixing schedule */
+  targetFertigationTime?: string;
 }
 
 export interface WellPumpSchedule {

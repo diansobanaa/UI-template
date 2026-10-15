@@ -1,3 +1,52 @@
+## SP-FERT-JUST-IN-TIME-MIXING-043
+- **Date**: 2026-10-15
+- **Status**: `COMPLETE & BUILD-VERIFIED`
+- **Objective**: Rebuild the mixing queue system from zero into a Human-Centered Just-In-Time (JIT) Paired Scheduling model: generating two separate schedules at save-time (Mixing 15m prior & Fertigation at target time), calculating collision-free central dosing times across multi-GH complexes, eliminating premature 3-minute agitation, and removing greedy premature queue execution.
+- **Completed Work**:
+  - `src/lib/types.ts`:
+    - Extended `FertigationSchedule` with `action`, `kind`, `mixingLeadTimeMinutes`, `linkedScheduleId`, and `targetFertigationTime`.
+  - `src/components/schedule/AddFertigationDrawer.tsx`:
+    - Added user-configurable *"Durasi Persiapan Mixing"* input with default 15 minutes.
+    - Included `mixingLeadTimeMinutes` in the schedule submission payload.
+  - `src/lib/services.ts`:
+    - Implemented `resolveCollisionFreeMixingTime()` detecting central dosing unit collisions in the complex and shifting candidate mixing times earlier by the lead time without limits.
+    - Updated `createFertigation()` to automatically produce two linked schedules (`MIXING` and `FERTIGATION`) and persist both intents to ESP32.
+    - Updated `updateFertigation()` and `deleteFertigation()` to synchronize and cleanly delete paired schedules without orphan records.
+  - `src/components/fertigation/FertigationScheduleManager.tsx`:
+    - Visually differentiated Mixing schedules (cyan card border with `FlaskConical` icon and mixing details) from Fertigation schedules (emerald card border with `Droplets` icon and distribution details).
+  - `src/components/greenhouse/DailyFertigationList.tsx`:
+    - Cleaned up obsolete `"pre-mix"` T-3 status.
+  - `esp32/main/services/scheduler.c`:
+    - Normalized `action: "MIXING"` and stored valid fertigation/mixing execution plans.
+    - Updated `try_enqueue_pending_preparations()` to strictly enforce JIT checking (`(int64_t)now >= occ->scheduled_timestamp`), eliminating greedy early mixing hours in advance.
+    - Removed continuous 3-minute agitation in `evaluate_today_occurrences` and `process_dosing_queue` so pumps remain completely OFF during the waiting interval.
+    - Linked completed mixing batches directly to the upcoming `FERTIGATION` occurrence for the target greenhouse (`DELIVERY_SLOT_READY_TO_SEND`).
+    - Removed greedy next-batch chaining from `check_distribution_completions`.
+  - `scripts/test_paired_mixing_fertigation_scheduling.mjs`:
+    - Created comprehensive automated test suite (7/7 tests PASS).
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`:
+    - Added Section 49 documenting the complete JIT Paired Scheduling model and collision resolution logic.
+- **Verification Evidence**:
+  - `node scripts/test_paired_mixing_fertigation_scheduling.mjs`: PASS (7/7 tests passed).
+  - `node scripts/test_fertigation_queue_consistency.mjs`: PASS (15/15 tests passed).
+  - TypeScript type check (`npx tsc --noEmit`): PASS (0 errors).
+  - Production build (`npm run build`): PASS (1781 modules transformed in 12.59s, 0 errors).
+  - ESP32 firmware build (`python scripts/run_idf.py build`): PASS (`agrotech_esp32.bin` created, 46% partition free, 0 compilation errors).
+- **Changed Files**:
+  - `src/lib/types.ts`
+  - `src/components/schedule/AddFertigationDrawer.tsx`
+  - `src/lib/services.ts`
+  - `src/components/fertigation/FertigationScheduleManager.tsx`
+  - `src/components/greenhouse/DailyFertigationList.tsx`
+  - `esp32/main/services/scheduler.c`
+  - `scripts/test_fertigation_queue_consistency.mjs`
+  - `scripts/test_paired_mixing_fertigation_scheduling.mjs`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Ready for field operator scheduling.
+
 ## SP-FERTIGATION-MIXING-FIRMWARE-ACCURACY-042
 - **Date**: 2026-10-15
 - **Status**: `COMPLETE & BUILD-VERIFIED`

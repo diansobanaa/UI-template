@@ -54,6 +54,7 @@ export function AddFertigationDrawer({
   const [targetMode, setTargetMode] = useState<"volume" | "ppm">("volume");
   const [water, setWater] = useState("80");
   const [rawWaterStartThresholdPercent, setRawWaterStartThresholdPercent] = useState("20");
+  const [mixingLeadTimeMinutes, setMixingLeadTimeMinutes] = useState("15");
   const [dosingChannels, setDosingChannels] = useState<Record<string, string>>({});
   const [ppm, setPpm] = useState("");
   const [missedExecute, setMissedExecute] = useState(true);
@@ -88,6 +89,7 @@ export function AddFertigationDrawer({
       setTargetMode(initial.targetMode);
       setWater(String(initial.targetWaterL));
       setRawWaterStartThresholdPercent(String(initial.rawWaterStartThresholdPercent ?? 20));
+      setMixingLeadTimeMinutes(String(initial.mixingLeadTimeMinutes ?? 15));
       setDosingChannels(Object.fromEntries((initial.dosingChannels ?? []).map((c) => [c.componentId, String(c.requestedMl)])));
       setPpm(initial.targetPpm == null ? "" : String(initial.targetPpm));
       setMissedExecute(initial.missedPolicy === "execute");
@@ -108,6 +110,7 @@ export function AddFertigationDrawer({
       setTargetMode("volume");
       setWater(isFallbackMode ? "40" : "80");
       setRawWaterStartThresholdPercent("20");
+      setMixingLeadTimeMinutes("15");
       setDosingChannels({});
       setPpm("");
       setMissedExecute(true);
@@ -324,6 +327,7 @@ export function AddFertigationDrawer({
           targetMode,
           targetWaterL: targetW,
           rawWaterStartThresholdPercent: Number(rawWaterStartThresholdPercent) || 20,
+          mixingLeadTimeMinutes: Number(mixingLeadTimeMinutes) || 15,
           dosingAml: chA,
           dosingBml: chB,
           dosingChannels: finalChannels,
@@ -505,6 +509,31 @@ export function AddFertigationDrawer({
                     />
                   </div>
                 </div>
+
+                <div className="rounded-xl border border-blue-500/20 bg-blue-500/5 p-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <Label className="text-blue-400 font-semibold mb-0.5">Durasi Persiapan Mixing</Label>
+                      <p className="text-[11px] text-slate-400">
+                        Dimulai sebelum jam fertigasi (default 15 menit). Jika Central Dosing sedang meracik untuk GH lain, jadwal mixing akan dimundurkan otomatis.
+                      </p>
+                    </div>
+                    <div className="w-24 shrink-0">
+                      <div className="relative">
+                        <Input
+                          type="number"
+                          min="1"
+                          max="120"
+                          value={mixingLeadTimeMinutes}
+                          onChange={(e) => setMixingLeadTimeMinutes(e.target.value)}
+                          className="pr-7 text-right font-mono font-medium"
+                        />
+                        <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400">m</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
                 {trigger === "days-of-week" && (
                   <div>
                     <Label>Days of Week</Label>

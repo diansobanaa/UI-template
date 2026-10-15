@@ -2076,3 +2076,49 @@ Audit menemukan 3 celah teknis:
    - Pada `check_dosing_queue()` dan `check_distribution_completions()`, saat terdeteksi kegagalan mixing atau fertigasi, `head->affected_component_id` dan `occ->affected_component_id` diisi secara presisi dari catatan terminal kontroler.
 5. **Pembaruan Kontrak Kanonikal (`contracts/UI_ESP32_OPENAPI.yaml`):**
    - Skema `activeDeliveries` item pada OpenAPI diperbarui untuk mendokumentasikan properti `fault`, `completedAtMs`, dan `deliveryTargetMl`.
+
+---
+
+## 49. Perombakan Total Antrean Mixing: Paired Scheduling, Save-Time Collision Resolution, dan JIT Physical Execution (SP-FERT-JUST-IN-TIME-MIXING-043)
+
+### 49.1 Latar Belakang & Eliminasi Arsitektur Lama (Eager Bloat Elimination)
+Sebelum perombakan ini, sistem menggunakan pendekatan *eager mixing* (meracik segera saat jadwal dibuat, bahkan berjam-jam sebelum jam penyaluran aktual). Pendekatan tersebut menimbulkan banyak masalah nyata:
+1. Larutan nutrisi yang sudah tercampur terpaksa mengendap berjam-jam di dalam tangki mixing.
+2. Memerlukan siklus agitasi berkala (T-3 menit sebelum pengiriman) yang membebani relay dan pompa mixer.
+3. Terjadi persaingan tidak menentu pada unit Central Dosing serta potensi kegagalan prematur/watchdog timeout jauh sebelum waktu penyiraman tanaman.
+4. Chaining otomatis batch berikutnya hari itu langsung diracik pasca-distribusi tanpa memedulikan jam jadwal.
+
+### 49.2 Prinsip Human-Centered Operasional Baru
+Sesuai arahan operator/user, arsitektur dirombak total menjadi model **Just-In-Time (JIT) Paired Scheduling**:
+1. **Dua Baris Terpisah (Opsi B):** Ketika operator membuat jadwal fertigasi untuk jam `06:00`, sistem secara otomatis memecahnya dan menerbitkan **dua jadwal terkait terpisah**:
+   - **Jadwal 1 (Mixing):** Dimulai sebelum jam fertigasi (default 15 menit, misal `05:45`). Aksi: `MIXING`.
+   - **Jadwal 2 (Fertigasi):** Dimulai tepat jam yang ditentukan user (`06:00`). Aksi: `FERTIGATION`.
+2. **Durasi Slot Mixing Dapat Dikonfigurasi:** Operator dapat mengatur durasi slot mixing di drawer pembuatan jadwal fertigasi (default 15 menit).
+3. **Penyelesaian Tabrakan Multi-GH pada Central Dosing (Save-Time Collision Resolution):**
+   - Unit Central Dosing adalah resource fisik bersama (shared resource) yang hanya bisa meracik 1 batch pada satu waktu.
+   - Pompa distribusi masing-masing greenhouse adalah resource independen yang dapat menyiram secara paralel.
+   - Jika `GH-01` dijadwalkan fertigasi jam `06:00` $\rightarrow$ Mixing `GH-01`: `05:45 – 06:00`.
+   - Jika `GH-02` juga dijadwalkan fertigasi jam `06:00` $\rightarrow$ Sistem mendeteksi tabrakan di Central Dosing pada `05:45`, lalu **memundurkan jadwal mixing GH-02 sebesar 15 menit ke slot sebelumnya** $\rightarrow$ `05:30 – 05:45`.
+   - Pergeseran mundur tidak dibatasi (dapat mundur berantai ke 05:15, 05:00, dst. sesuai jumlah GH yang bersaing).
+   - Pada jam `06:00`, larutan di tangki `GH-01` dan `GH-02` sudah sama-sama siap, dan kedua pompa distribusi menyiram tanaman secara serentak.
+4. **Pompa Diam Saat Menunggu:**
+   - Selama jeda menunggu antara selesainya peracikan (misal `05:45` untuk GH-02) hingga jam fertigasi (`06:00`), semua pompa dan mixer di GH-02 **mati total (diam)**.
+   - Agitasi berkala T-3 menit dan logic loop watchdog lama dihapus secara bersih.
+   - Pompa hanya menyala sesuai siklus resmi protokol mixing dan protokol fertigasi.
+
+### 49.3 Perubahan Kode & Komponen
+1. **Frontend Drawer (`AddFertigationDrawer.tsx`):**
+   - Menambahkan field input numerik *"Durasi Persiapan Mixing"* dengan default 15 menit.
+2. **Service Penjadwalan & Algoritma Resolver (`src/lib/services.ts`):**
+   - Mengimplementasikan `resolveCollisionFreeMixingTime()` yang melakukan kalkulasi tumpang-tindih interval pada Central Dosing complex saat simpan jadwal (`createFertigation` dan `updateFertigation`).
+   - Menyimpan kedua entitas jadwal berpasangan ke ESP32 NVS/SPIFFS dan state RAM dengan `linkedScheduleId`.
+   - Memastikan penghapusan (`deleteFertigation`) membersihkan kedua jadwal berpasangan agar tidak meninggalkan jadwal yatim.
+3. **Tampilan Kartu Jadwal (`FertigationScheduleManager.tsx` & `DailyFertigationList.tsx`):**
+   - Kartu jadwal membedakan entri `MIXING` (badge cyan dengan icon `FlaskConical` dan label peracikan) dan `FERTIGATION` (badge emerald dengan icon `Droplets` dan label penyaluran).
+   - Menghapus status usang `pre-mix (T-3)`.
+4. **Firmware ESP32 (`esp32/main/services/scheduler.c`):**
+   - Normalisasi aksi `MIXING` dan penyimpanan execution plan terkait.
+   - Mengubah `try_enqueue_pending_preparations` agar strictly JIT: hanya meng-enqueue batch ke unit dosing ketika `now >= occ->scheduled_timestamp`.
+   - Menghapus eksekusi agitasi T-3 menit di `evaluate_today_occurrences` dan `process_dosing_queue`.
+   - Menghubungkan batch mixing yang selesai (`READY_TO_SEND`) ke occurrence `FERTIGATION` berikutnya untuk GH terkait.
+   - Menghapus chaining rakus batch berikutnya di `check_distribution_completions`.

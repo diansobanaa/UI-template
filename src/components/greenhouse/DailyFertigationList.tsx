@@ -14,7 +14,6 @@ export type DailyItemStatus =
   | "menunggu-mixing"   // Belum diracik, di queue mixing
   | "mixing"            // Sedang diracik
   | "ready"             // Tong ready, menunggu jadwal
-  | "pre-mix"           // T-3 menit: mixer ON (homogenisasi ulang)
   | "delivering"        // Sedang distribusi
   | "selesai"           // Selesai
   | "gagal";            // Gagal
@@ -45,11 +44,6 @@ const STATUS_CONFIG: Record<DailyItemStatus, { label: string; icon: React.Compon
     label: "Ready to Fertigate",
     icon: CheckCircle2,
     classes: "border-emerald-500/40 bg-emerald-500/15 text-emerald-300",
-  },
-  "pre-mix": {
-    label: "Pre-mix (T-3)",
-    icon: FlaskConical,
-    classes: "border-amber-500/40 bg-amber-500/15 text-amber-300",
   },
   "delivering": {
     label: "Delivering",
@@ -104,7 +98,7 @@ export function DailyFertigationList({
           {sorted.map((item, idx) => {
             const cfg = STATUS_CONFIG[item.status];
             const Icon = cfg.icon;
-            const isActive = item.status === "mixing" || item.status === "delivering" || item.status === "pre-mix";
+            const isActive = item.status === "mixing" || item.status === "delivering";
             return (
               <div key={item.id} className="relative flex gap-4 py-3">
                 {/* Time */}

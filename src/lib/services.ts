@@ -1720,6 +1720,80 @@ export const scheduleService = {
     return schedules.map((s) => enrichScheduleWithActivationState(s, "fan", ghId, gh?.complexId));
   },
 
+  /** Helper: parse HH:MM to minutes from midnight */
+  parseTimeToMinutes(t: string): number {
+    if (!t || !t.includes(":")) return 360;
+    const [h, m] = t.split(":").map(Number);
+    return ((h || 0) * 60 + (m || 0)) % 1440;
+  },
+
+  /** Helper: format minutes from midnight to HH:MM */
+  formatMinutesToTime(m: number): string {
+    const norm = ((m % 1440) + 1440) % 1440;
+    const h = Math.floor(norm / 60);
+    const min = norm % 60;
+    return `${String(h).padStart(2, "0")}:${String(min).padStart(2, "0")}`;
+  },
+
+  /**
+   * Authoritative Collision Resolver for Central Dosing Unit:
+   * When user schedules fertigation at T_fert, mixing starts at T_fert - leadTime (default 15m).
+   * If another GH in the same Complex already has a mixing slot at that time, shift earlier by leadTime.
+   */
+  resolveCollisionFreeMixingTime(
+    complexId: string,
+    targetFertigationTime: string,
+    mixingDurationMin: number = 15,
+    excludeScheduleIds: string[] = []
+  ): string {
+    const targetMin = this.parseTimeToMinutes(targetFertigationTime);
+    let candidateStart = targetMin - mixingDurationMin;
+    if (candidateStart < 0) candidateStart += 1440;
+
+    const snapshot = getOperationalSnapshot();
+    const complexGhs = snapshot.greenhouses.filter(
+      (g) => (g.complexId || "") === complexId || !complexId
+    );
+    const existingIntervals: Array<{ start: number; end: number }> = [];
+
+    for (const g of complexGhs) {
+      for (const s of g.fertigationSchedules) {
+        if (!s.enabled) continue;
+        if (excludeScheduleIds.includes(s.id)) continue;
+
+        const dur = s.mixingLeadTimeMinutes || 15;
+        if (s.kind === "mixing" || s.action === "MIXING") {
+          const start = this.parseTimeToMinutes(s.time);
+          existingIntervals.push({ start, end: start + dur });
+        } else if (s.kind === "fertigation" || !s.kind) {
+          const fertStart = this.parseTimeToMinutes(s.time);
+          let mStart = fertStart - dur;
+          if (mStart < 0) mStart += 1440;
+          existingIntervals.push({ start: mStart, end: mStart + dur });
+        }
+      }
+    }
+
+    let collision = true;
+    let iterations = 0;
+    while (collision && iterations < 96) {
+      iterations++;
+      const candEnd = candidateStart + mixingDurationMin;
+      const hasOverlap = existingIntervals.some((slot) => {
+        return candidateStart < slot.end && candEnd > slot.start;
+      });
+
+      if (hasOverlap) {
+        candidateStart -= mixingDurationMin;
+        if (candidateStart < 0) candidateStart += 1440;
+      } else {
+        collision = false;
+      }
+    }
+
+    return this.formatMinutesToTime(candidateStart);
+  },
+
   async createFertigation(input: Omit<FertigationSchedule, "id">): Promise<FertigationSchedule> {
     const gh = assertFound(greenhouseService.get(input.ghId), "Greenhouse");
     const recipe = gh.recipes.find((r) => r.id === input.recipeId || r.name.toLowerCase() === (input.recipeId || "").toLowerCase()) || recipeService.get(input.recipeId || "");
@@ -1732,7 +1806,6 @@ export const scheduleService = {
     if (!input.name.trim()) throw new ServiceError("VALIDATION_FAILED", "Schedule name is required.", "name");
     if (gh.fertigationSchedules.some((s) => s.name.toLowerCase() === input.name.trim().toLowerCase())) throw new ServiceError("DUPLICATE_ID", `A fertigation schedule named "${input.name.trim()}" already exists in this greenhouse.`, "name");
 
-    const id = (input as any).id || `fert-${Date.now()}`;
     const targetWater = Number(input.targetWaterL || recipe?.waterL || 80);
     const resolvedDosingA = (input.dosingAml && input.dosingAml > 0)
       ? input.dosingAml
@@ -1763,45 +1836,131 @@ export const scheduleService = {
           { componentId: "dosing_b", requestedMl: resolvedDosingB },
         ];
 
-    const created: FertigationSchedule = {
+    // Single internal schedule (e.g. raw mixing or already specialized)
+    if (input.kind === "mixing") {
+      const id = (input as any).id || `mix-${Date.now()}`;
+      const created: FertigationSchedule = {
+        ...input,
+        id,
+        name: input.name.trim(),
+        targetWaterL: targetWater,
+        dosingAml: resolvedDosingA,
+        dosingBml: resolvedDosingB,
+        dosingChannels: resolvedChannels,
+        kind: "mixing",
+        action: "MIXING",
+      } as FertigationSchedule;
+
+      const intentPayload = {
+        ...created,
+        kind: "mixing",
+        action: "MIXING",
+        trigger: firmwareTriggerFor(created),
+        complexId: gh.complexId,
+        ghId: gh.id,
+        executionPlan: await buildIntentExecutionPlan(created, gh.complexId),
+      };
+
+      if (isDirectEsp32Enabled()) {
+        await esp32Client.saveScheduleIntent(intentPayload as any);
+      }
+      if (isPythonBackendEnabled() && !isDirectEsp32Enabled()) {
+        operationalPythonClient.createSchedule(gh.complexId, "fertigation", intentPayload as any).catch(() => { });
+      }
+
+      replaceGreenhouse({
+        ...gh,
+        fertigationSchedules: [...gh.fertigationSchedules.filter((s) => s.id !== created.id), created],
+      });
+      return created;
+    }
+
+    // Standard User Action: Create TWO separate paired schedules:
+    // 1. Mixing schedule: starts 15 min prior (or earlier if collision on central dosing)
+    // 2. Fertigation schedule: starts at exact user time
+    const baseTs = Date.now();
+    const fertId = (input as any).id || `fert-${baseTs}`;
+    const mixId = `mix-${baseTs}`;
+    const mixLead = Number(input.mixingLeadTimeMinutes) || 15;
+    const resolvedMixTime = this.resolveCollisionFreeMixingTime(gh.complexId, input.time, mixLead);
+
+    const mixingSchedule: FertigationSchedule = {
       ...input,
-      id,
-      name: input.name.trim(),
+      id: mixId,
+      name: `[Mixing] ${input.name.trim()}`,
+      time: resolvedMixTime,
+      kind: "mixing",
+      action: "MIXING",
+      mixingLeadTimeMinutes: mixLead,
+      targetFertigationTime: input.time,
+      linkedScheduleId: fertId,
       targetWaterL: targetWater,
       dosingAml: resolvedDosingA,
       dosingBml: resolvedDosingB,
       dosingChannels: resolvedChannels,
     } as FertigationSchedule;
 
-    const intentPayload = {
-      ...created,
+    const fertSchedule: FertigationSchedule = {
+      ...input,
+      id: fertId,
+      name: `[Fertigasi] ${input.name.trim()}`,
+      time: input.time,
       kind: "fertigation",
       action: "FERTIGATION",
-      trigger: firmwareTriggerFor(created),
+      mixingLeadTimeMinutes: mixLead,
+      targetFertigationTime: input.time,
+      linkedScheduleId: mixId,
+      targetWaterL: targetWater,
+      dosingAml: resolvedDosingA,
+      dosingBml: resolvedDosingB,
+      dosingChannels: resolvedChannels,
+    } as FertigationSchedule;
+
+    const mixIntent = {
+      ...mixingSchedule,
+      kind: "mixing",
+      action: "MIXING",
+      trigger: firmwareTriggerFor(mixingSchedule),
       complexId: gh.complexId,
       ghId: gh.id,
-      executionPlan: await buildIntentExecutionPlan(created, gh.complexId),
+      executionPlan: await buildIntentExecutionPlan(mixingSchedule, gh.complexId),
     };
 
-    // 1. Authoritative persistence on ESP32 (firmware syncs runtime + enqueues internally)
+    const fertIntent = {
+      ...fertSchedule,
+      kind: "fertigation",
+      action: "FERTIGATION",
+      trigger: firmwareTriggerFor(fertSchedule),
+      complexId: gh.complexId,
+      ghId: gh.id,
+      executionPlan: await buildIntentExecutionPlan(fertSchedule, gh.complexId),
+    };
+
+    // 1. Authoritative persistence on ESP32 (both intents saved)
     if (isDirectEsp32Enabled()) {
-      await esp32Client.saveScheduleIntent(intentPayload as any);
+      await esp32Client.saveScheduleIntent(mixIntent as any);
+      await esp32Client.saveScheduleIntent(fertIntent as any);
     }
     if (isPythonBackendEnabled() && !isDirectEsp32Enabled()) {
-      operationalPythonClient.createSchedule(gh.complexId, "fertigation", intentPayload as any).catch(() => { });
+      operationalPythonClient.createSchedule(gh.complexId, "fertigation", mixIntent as any).catch(() => { });
+      operationalPythonClient.createSchedule(gh.complexId, "fertigation", fertIntent as any).catch(() => { });
     }
 
-    // 2. Update RAM state
+    // 2. Update RAM state with both schedules
     replaceGreenhouse({
       ...gh,
-      fertigationSchedules: [...gh.fertigationSchedules.filter((s) => s.id !== created.id), created],
+      fertigationSchedules: [
+        ...gh.fertigationSchedules.filter((s) => s.id !== fertId && s.id !== mixId),
+        mixingSchedule,
+        fertSchedule,
+      ],
     });
 
     // 3. Python backend mode only: ESP32-direct mode is handled inside the firmware.
     if (!isDirectEsp32Enabled()) {
-      await deployCompiledScheduleSet(gh.complexId, {}, created.id).catch((err) => console.warn("[scheduleService] Fertigation deploy warning:", err));
+      await deployCompiledScheduleSet(gh.complexId, {}, fertId).catch((err) => console.warn("[scheduleService] Fertigation deploy warning:", err));
     }
-    return created;
+    return fertSchedule;
   },
 
   async updateFertigation(id: string, patch: Partial<FertigationSchedule>): Promise<FertigationSchedule> {
@@ -1851,15 +2010,15 @@ export const scheduleService = {
 
     const intentPayload = {
       ...proposed,
-      kind: "fertigation",
-      action: "FERTIGATION",
+      kind: proposed.kind || (proposed.action === "MIXING" ? "mixing" : "fertigation"),
+      action: proposed.action || (proposed.kind === "mixing" ? "MIXING" : "FERTIGATION"),
       trigger: firmwareTriggerFor(proposed),
       complexId: gh.complexId,
       ghId: gh.id,
       executionPlan: await buildIntentExecutionPlan(proposed, gh.complexId),
     };
 
-    // 1. Authoritative persistence on ESP32 (firmware syncs runtime + enqueues internally)
+    // 1. Authoritative persistence on ESP32
     if (isDirectEsp32Enabled()) {
       await esp32Client.saveScheduleIntent(intentPayload as any);
     }
@@ -1867,13 +2026,48 @@ export const scheduleService = {
       operationalPythonClient.updateSchedule(id, "fertigation", intentPayload as any).catch(() => { });
     }
 
-    // 2. Update RAM state
+    // 2. If this schedule has a linked paired schedule, update it too
+    let updatedSchedules = gh.fertigationSchedules.map((s) => s.id === id ? proposed : s);
+    if (existing.linkedScheduleId) {
+      const linked = gh.fertigationSchedules.find((s) => s.id === existing.linkedScheduleId);
+      if (linked) {
+        let updatedLinked = { ...linked };
+        if (proposed.kind === "fertigation" && (patch.time !== undefined || patch.mixingLeadTimeMinutes !== undefined)) {
+          const lead = proposed.mixingLeadTimeMinutes || 15;
+          const newMixTime = this.resolveCollisionFreeMixingTime(gh.complexId, proposed.time, lead, [id, linked.id]);
+          updatedLinked.time = newMixTime;
+          updatedLinked.mixingLeadTimeMinutes = lead;
+          updatedLinked.targetFertigationTime = proposed.time;
+        }
+        if (patch.enabled !== undefined) {
+          updatedLinked.enabled = patch.enabled;
+        }
+        if (patch.targetWaterL !== undefined) {
+          updatedLinked.targetWaterL = proposed.targetWaterL;
+        }
+
+        const linkedPayload = {
+          ...updatedLinked,
+          kind: updatedLinked.kind || "mixing",
+          action: updatedLinked.action || "MIXING",
+          trigger: firmwareTriggerFor(updatedLinked),
+          complexId: gh.complexId,
+          ghId: gh.id,
+          executionPlan: await buildIntentExecutionPlan(updatedLinked, gh.complexId),
+        };
+        if (isDirectEsp32Enabled()) {
+          await esp32Client.saveScheduleIntent(linkedPayload as any);
+        }
+        updatedSchedules = updatedSchedules.map((s) => s.id === linked.id ? updatedLinked : s);
+      }
+    }
+
+    // 3. Update RAM state
     replaceGreenhouse({
       ...gh,
-      fertigationSchedules: gh.fertigationSchedules.map((s) => s.id === id ? proposed : s),
+      fertigationSchedules: updatedSchedules,
     });
 
-    // 3. Python backend mode only: ESP32-direct mode is handled inside the firmware.
     if (!isDirectEsp32Enabled()) {
       await deployCompiledScheduleSet(gh.complexId, {}, id).catch((err) => console.warn("[scheduleService] Fertigation update deploy warning:", err));
     }
@@ -1888,14 +2082,21 @@ export const scheduleService = {
     // ITEM-2/LAYER-J: In-flight protection — block delete if schedule has active occurrence.
     await assertScheduleNotInFlight(existing.ghId, id);
 
-    const remaining = gh.fertigationSchedules.filter((s) => s.id !== id);
+    const linkedId = existing.linkedScheduleId;
+    const remaining = gh.fertigationSchedules.filter((s) => s.id !== id && s.id !== linkedId);
 
     // 1. Authoritative deletion from ESP32 NVS/SPIFFS
     if (isDirectEsp32Enabled()) {
       await esp32Client.deleteScheduleIntent(id);
+      if (linkedId) {
+        await esp32Client.deleteScheduleIntent(linkedId).catch(() => {});
+      }
     }
     if (isPythonBackendEnabled() && !isDirectEsp32Enabled()) {
       operationalPythonClient.deleteSchedule(id).catch(() => { });
+      if (linkedId) {
+        operationalPythonClient.deleteSchedule(linkedId).catch(() => { });
+      }
     }
 
     // 2. Update RAM state
