@@ -68,7 +68,7 @@ export function ScheduleContent({
   hideFertigationTab?: boolean;
   defaultTab?: "fertigation" | "pump" | "fan" | "lighting" | "hardware" | "all";
 }) {
-  useDbVersion(); // re-render on authoritative operational-state changes
+  const dbVersion = useDbVersion(); // re-render on authoritative operational-state changes
   const [params] = useSearchParams();
   const toast = useToast();
 
@@ -461,6 +461,7 @@ export function ScheduleContent({
         <div className="space-y-5">
           {/* Today's timeline (Strictly Fertigasi & Mixing) */}
           <TodayScheduleTimeline
+            key={`timeline-fert-${targetGhForFert?.id || gh?.id || "default"}-${dbVersion}`}
             mode="gh"
             complexId={complex.id}
             greenhouseId={targetGhForFert?.id || gh?.id}
@@ -544,6 +545,7 @@ export function ScheduleContent({
       {activeTab === "pump" && (
         <div className="space-y-5">
           <TodayScheduleTimeline
+            key={`timeline-pump-${complex.id}-${dbVersion}`}
             mode="schedule"
             complexId={complex.id}
             greenhouseId={gh?.id}
@@ -597,6 +599,7 @@ export function ScheduleContent({
       {activeTab === "fan" && (
         <div className="space-y-5">
           <TodayScheduleTimeline
+            key={`timeline-fan-${gh?.id || "all"}-${dbVersion}`}
             mode="schedule"
             complexId={complex.id}
             greenhouseId={gh?.id}
@@ -644,6 +647,7 @@ export function ScheduleContent({
       {activeTab === "lighting" && (
         <div className="space-y-5">
           <TodayScheduleTimeline
+            key={`timeline-lighting-${gh?.id || "all"}-${dbVersion}`}
             mode="schedule"
             complexId={complex.id}
             greenhouseId={gh?.id}
@@ -767,6 +771,7 @@ export function ScheduleContent({
 
           {/* Today's timeline */}
           <TodayScheduleTimeline
+            key={`timeline-all-${scopedGhId || "complex"}-${dbVersion}`}
             mode={scopedGhId ? "gh" : "complex"}
             complexId={complex.id}
             greenhouseId={gh?.id}

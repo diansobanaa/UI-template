@@ -118,6 +118,7 @@ export function isScheduleActiveOnDate(
     date?: string;
     days?: string[];
     nextRun?: string | null;
+    onlyToday?: boolean;
   },
   targetDate: Date,
   referenceDate: Date = new Date()
@@ -125,6 +126,13 @@ export function isScheduleActiveOnDate(
   if (item.enabled === false) return false;
 
   const targetIso = toIsoDate(targetDate);
+  const todayIso = toIsoDate(referenceDate);
+
+  // If schedule is explicitly marked "onlyToday" (Hari Ini Saja), it only runs on todayIso!
+  if (item.onlyToday) {
+    return targetIso === todayIso;
+  }
+
   // Trigger/repeat bisa berupa OBJECT hasil round-trip firmware
   // (intentPayload mengirim trigger sebagai {type, ...}).
   // Normalisasi ke string dulu agar .toLowerCase() aman.
@@ -139,29 +147,12 @@ export function isScheduleActiveOnDate(
   const trigger = toLowerStr(item.trigger);
   const repeat = toLowerStr(item.repeat, "Every Day");
 
-  // 1. Specific Date / Once trigger
-  if (trigger.includes("specific-date") || repeat === "once") {
+  // 1. Specific Date / Once trigger / Hari Ini Saja
+  if (trigger.includes("specific-date") || repeat === "once" || repeat === "hari ini saja") {
     if (item.date && item.date.trim()) {
       return item.date.trim() === targetIso;
     }
-    // If no explicit date is provided (Fan/WellPump schedules or specific-time + Once),
-    // resolve scheduled date via nextRun or default to referenceDate (Today).
-    const todayIso = toIsoDate(referenceDate);
-    if (item.nextRun) {
-      const nr = item.nextRun.toLowerCase();
-      if (nr.includes("today") || nr.includes("hari ini")) {
-        return targetIso === todayIso;
-      }
-      if (nr.includes("tomorrow") || nr.includes("besok")) {
-        const tomorrow = new Date(referenceDate);
-        tomorrow.setDate(tomorrow.getDate() + 1);
-        return targetIso === toIsoDate(tomorrow);
-      }
-      const dateMatch = item.nextRun.match(/\d{4}-\d{2}-\d{2}/);
-      if (dateMatch) {
-        return targetIso === dateMatch[0];
-      }
-    }
+    // "Once" or "Hari Ini Saja" without explicit date runs on today
     return targetIso === todayIso;
   }
 

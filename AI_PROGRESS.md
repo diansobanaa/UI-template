@@ -1,3 +1,49 @@
+## SP-FERT-REACTIVE-TIMELINE-NO-DOUBLE-047
+- **Date**: 2026-10-15
+- **Status**: `COMPLETE & FLASH-VERIFIED`
+- **Objective**: Execute operator directives: (1) Fix schedule doubling so 1 schedule displays strictly as 1 pair (Row a Fertigasi & Row b Mixing, never 4 rows) and ensure Next Run for today's schedules displays `Today` (never `Tomorrow`), (2) Ensure bars on `TodayScheduleTimeline` appear and update reactively in real time without browser refresh when adding schedules, and (3) Build and flash ESP32 firmware to the board.
+- **Completed Work**:
+  - `src/lib/services.ts`:
+    - In `refreshSchedulesFromEsp32()`, preserved `kind`, `action`, `linkedScheduleId`, `targetFertigationTime`, and `mixingLeadTimeMinutes` so schedules returned from ESP32 retain their paired association.
+  - `src/lib/fertigationPairedRows.ts`:
+    - Added and exported `stripPrefixes()` to recursively strip duplicate `[Fertigasi]` and `[Mixing]` prefixes.
+    - Updated partner matching logic to match across sync cycles by clean name + `ghId` when `linkedScheduleId` is absent.
+    - Updated `calcRunStatus()` so that when `onlyToday` is `true` or repeat is `"Once"` / `"Hari Ini Saja"`, `nextRun` strictly remains `Today ${timeStr}` and never advances to `Tomorrow`.
+  - `src/components/timeline/TimelineEngine.ts`:
+    - Updated `isScheduleActiveOnDate()` to strictly evaluate `item.onlyToday` and `"Hari Ini Saja"` as active on `todayIso` and inactive on tomorrow/other dates, without erroneously checking past occurrence strings.
+  - `src/components/timeline/TodayScheduleTimeline.tsx`:
+    - Subscribed `TodayScheduleTimelineComponent` directly to `useDbVersion()`.
+    - Fixed `selectedDate` calculation using `clock.date` and `todayIso` instead of failing `split("-")` on `"15 Oct 2026"`.
+    - Added `dbVersion` to `ghs`, `activeGh`, and the `rows` `useMemo` dependency array.
+    - In `getGhFertOccurrences()`, updated `isMixing` and matched partner schedules via `stripPrefixes()`.
+  - `src/app/schedule/page.tsx`:
+    - Added reactive keys with `dbVersion` across all `<TodayScheduleTimeline ... />` instances.
+  - `scripts/test_schedule_today_reactive_no_double.mjs`:
+    - Created unit tests verifying `stripPrefixes`, single-pair non-duplication (exactly 2 rows), `onlyToday` nextRun staying Today, and timeline single-day activation.
+  - ESP32 Firmware Flashing:
+    - Successfully built and flashed firmware to ESP32 on `COM3` at 460800 baud using `scripts/flash_esp32.ps1` (Hard resetting via RTS pin... Done).
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`:
+    - Documented Section 49 detailing anti-duplication, single-day strictness, and zero-refresh timeline reactivity.
+- **Verification Evidence**:
+  - `npx tsx scripts/test_schedule_today_reactive_no_double.mjs`: PASS (4/4 tests).
+  - `npx tsx scripts/test_fertigation_schedule_paired_rows.mjs`: PASS (4/4 tests).
+  - `node scripts/test_fertigation_queue_consistency.mjs`: PASS (15/15 tests).
+  - `npx tsc --noEmit`: PASS (0 errors).
+  - `npm run build`: PASS (1781 modules transformed, `dist/index.html` bundled in 9.67s with 0 errors).
+  - Flashing result: PASS (Wrote 1693040 bytes to ESP32-S3 on COM3 at 460800 baud, Hash of data verified, Hard resetting via RTS pin... Done).
+- **Changed Files**:
+  - `src/app/schedule/page.tsx`
+  - `src/components/timeline/TimelineEngine.ts`
+  - `src/components/timeline/TodayScheduleTimeline.tsx`
+  - `src/lib/fertigationPairedRows.ts`
+  - `src/lib/services.ts`
+  - `scripts/test_schedule_today_reactive_no_double.mjs`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Ready for operator testing on hardware and UI.
+
 ## SP-FERT-REMOVE-FIFO-QUEUE-046
 - **Date**: 2026-10-15
 - **Status**: `COMPLETE & BUILD-VERIFIED`

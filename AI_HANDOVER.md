@@ -1,6 +1,35 @@
-# AI HANDOVER - SP-FERT-REMOVE-FIFO-QUEUE-046 (latest)
+# AI HANDOVER - SP-FERT-REACTIVE-TIMELINE-NO-DOUBLE-047 (latest)
 
 ## Status
+COMPLETE & FLASH-VERIFIED.
+1. **Eliminasi Tampilan Jadwal Dobel (Strict 1 Pair Non-Duplication)**:
+   - Dibuat fungsi `stripPrefixes()` untuk membersihkan awalan berulang `[Fertigasi]` dan `[Mixing]`.
+   - Heuristik pemasangan pada `buildFertigationPairedRows` kini mencocokkan pasangan berdasarkan `linkedScheduleId` dan fallback nama bersih (`stripPrefixes`) + `ghId`.
+   - `refreshSchedulesFromEsp32` di `services.ts` mempertahankan atribut `kind`, `action`, `linkedScheduleId`, dan `targetFertigationTime`.
+   - Hasil: 1 jadwal buatan user selalu dirender tepat sebagai 1 pasang (Baris a Fertigasi & Baris b Mixing), tidak pernah lagi berlipat ganda menjadi 4 baris.
+2. **Ketegasan "Hari Ini Saja" (onlyToday & Next Run)**:
+   - Pada `calcRunStatus`, bila `onlyToday` aktif atau repeat adalah `"Once"` / `"Hari Ini Saja"`, nilai `nextRun` tetap `Today ${timeStr}` (atau `Missed` / `Selesai` jika telah lewat), dan tidak akan pernah berpindah menjadi `Tomorrow`.
+   - Pada `TimelineEngine.ts`, `isScheduleActiveOnDate()` mengevaluasi `item.onlyToday` secara ketat hanya aktif pada hari ini (`todayIso`).
+3. **Reaktivitas Timeline Tanpa Refresh (Zero-Refresh Real-Time)**:
+   - `TodayScheduleTimeline` berlangganan langsung ke `useDbVersion()`.
+   - Kalkulasi `selectedDate` diperbaiki menggunakan `clock.date` dan `todayIso` (mengatasi kegagalan parsing format `"15 Oct 2026"`).
+   - `dbVersion` ditambahkan ke dependensi `ghs`, `activeGh`, dan kalkulasi `rows`.
+   - Di `src/app/schedule/page.tsx`, seluruh pemanggilan `<TodayScheduleTimeline ... />` menggunakan properti `key` berbasis `dbVersion`.
+   - Hasil: Penambahan atau perubahan jadwal langsung memicu pembaruan batang (bars) timeline seketika tanpa perlu refresh peramban.
+4. **Firmware Flashing**:
+   - Firmware ESP32 berhasil di-build dan di-flash ke board via `scripts/flash_esp32.ps1` pada port `COM3` (baud 460800).
+   - Status: Wrote 1,693,040 bytes, Hash of data verified, Hard resetting via RTS pin... Done.
+5. **Verifikasi Otomatis**:
+   - `npx tsx scripts/test_schedule_today_reactive_no_double.mjs`: PASS (4/4 tests).
+   - `npx tsx scripts/test_fertigation_schedule_paired_rows.mjs`: PASS (4/4 tests).
+   - `node scripts/test_fertigation_queue_consistency.mjs`: PASS (15/15 tests).
+   - `npx tsc --noEmit`: PASS (0 errors).
+   - `npm run build`: PASS (1781 modules transformed, `dist/index.html` bundled in 9.67s with 0 errors).
+   - Canonical documentation: Section 49 ditambahkan ke `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`.
+
+---
+
+# AI HANDOVER - SP-FERT-REMOVE-FIFO-QUEUE-046
 COMPLETE & BUILD-VERIFIED.
 1. **Timeline Jadwal Fertigasi Dikhususkan Hanya Fertigasi & Mixing**:
    - Komponen `<TodayScheduleTimeline />` di Tab 1 ("Jadwal Fertigasi") dipaksa beroperasi dalam mode `selectedCategory="fertigation"` dan `mode="gh"`.

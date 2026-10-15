@@ -2208,13 +2208,26 @@ Sebelum perbaikan, ketika operator mengklik tombol *"Reset Log Fertigasi"*, data
 
 ---
 
-## 48. Timeline Khusus Fertigasi & Mixing (Dua Baris Eksklusif)
+## 49. Konsistensi Penjadwalan: Anti-Duplikasi Pasangan, Hari Ini Saja, & Reaktivitas Timeline Real-Time
 
-1. **Eksklusivitas Tab Fertigasi:** Pada tab *"Jadwal Fertigasi"* di halaman `/schedule`, komponen `<TodayScheduleTimeline />` dipaksa ke mode `selectedCategory="fertigation"` dan `mode="gh"`.
-2. **Penyajian 2 Baris:**
-   - **Baris 1:** `Jadwal Fertigasi (Penyaluran Nutrisi)` beraksen Emerald.
-   - **Baris 2:** `Jadwal Mixing (Peracikan Central Dosing)` beraksen Cyan (mensintesis jadwal peracikan JIT -15m untuk tiap kejadian fertigasi).
-3. **Penyembunyian Jadwal Lain:** Kategori *Well Pump Schedule*, *Fan Schedule*, dan *Lighting Schedule* disembunyikan sepenuhnya dari tab Fertigasi agar fokus operator terpusat pada siklus nutrisi.
+### 49.1 Eliminasi Duplikasi Jadwal (Single-Pair Guarantee)
+1. **Penyebab Masalah Sebelumnya:** Saat jadwal disinkronkan kembali dari ESP32 (`refreshSchedulesFromEsp32`), atribut `kind`, `action`, `linkedScheduleId`, dan `targetFertigationTime` terpotong. Akibatnya algoritma pemasangan pada `buildFertigationPairedRows` gagal mengenali pasangan antara jadwal `[Mixing]` dan `[Fertigasi]`, sehingga masing-masing jadwal diperlakukan sebagai jadwal independen dan diekspansi menjadi 2 pasang (total 4 baris, terduplikasi).
+2. **Solusi Rekursif & Heuristik Kuat:**
+   - `stripPrefixes()` secara rekursif membersihkan awalan berulang seperti `[Fertigasi] [Fertigasi]` atau `[Mixing] [Mixing]`.
+   - `buildFertigationPairedRows()` mencocokkan pasangan berdasarkan `linkedScheduleId` dan fallback ke perbandingan `stripPrefixes(s.name) === stripPrefixes(p.name)` dalam greenhouse (`ghId`) yang sama.
+   - `refreshSchedulesFromEsp32()` mempertahankan atribut `kind`, `action`, `linkedScheduleId`, `targetFertigationTime`, dan `mixingLeadTimeMinutes`.
+   - Hasil: 1 jadwal fertigasi pengguna selalu dirender tepat sebagai 1 unit pasangan (Baris a: Fertigasi, Baris b: Mixing).
+
+### 49.2 Ketegasan "Hari Ini Saja" (onlyToday & Next Run)
+1. Ketika pengguna memilih atau mengonfigurasi jadwal dengan opsi `onlyToday === true` (atau repeat `Once` / `Hari Ini Saja`), kolom `NEXT RUN` di tabel jadwal tetap berlabel `Today ${timeStr}` (atau `Selesai` / `Missed` jika waktu telah lewat), dan **tidak pernah maju** menjadi `Tomorrow ${timeStr}`.
+2. Di `TimelineEngine.ts`, fungsi `isScheduleActiveOnDate()` mengevaluasi `item.onlyToday`. Jadwal dengan opsi ini secara tegas hanya aktif pada `todayIso` (hari ini) dan tidak akan muncul di navigasi hari esok atau tanggal lain.
+
+### 49.3 Reaktivitas Timeline Tanpa Refresh (Zero-Refresh Real-Time Reactivity)
+1. **Langganan `useDbVersion()`:** Komponen `TodayScheduleTimeline` berlangganan langsung ke hook `useDbVersion()`.
+2. **Pembaruan Dependensi Memo:** State `ghs`, `activeGh`, dan kalkulasi `rows` menyertakan `dbVersion` dalam array dependensi `useMemo`.
+3. **Dynamic Keying:** Di seluruh tab `src/app/schedule/page.tsx`, pemanggilan `<TodayScheduleTimeline ... />` menggunakan properti `key` yang mengikat `dbVersion` (misalnya `key={'timeline-fert-${targetGh}-${dbVersion}'}`).
+4. **Hasil:** Setiap kali pengguna membuat, mengubah, atau menghapus jadwal fertigasi, batang (bars) pada *Schedule Timeline* langsung muncul dan ter-update secara instan tanpa memerlukan refresh peramban (browser).
+
 
 
 

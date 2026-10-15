@@ -22,6 +22,8 @@ import {
   X,
 } from "lucide-react";
 import { useDeviceClock } from "@/lib/device-clock";
+import { useDbVersion } from "@/lib/useDb";
+import { stripPrefixes } from "@/lib/fertigationPairedRows";
 import {
   complexService,
   greenhouseService,
@@ -117,6 +119,7 @@ function TodayScheduleTimelineComponent({
   className = "",
 }: TodayScheduleTimelineProps) {
   const clock = useDeviceClock();
+  const dbVersion = useDbVersion();
   const currentMinutes = Math.floor(clock.secondsSinceMidnight / 60);
   const nowFraction = Math.max(0, Math.min(1, clock.dayFraction));
   const nowPct = nowFraction * 100;
@@ -136,14 +139,12 @@ function TodayScheduleTimelineComponent({
   }, [propCategory]);
 
   // Authoritative Selected Date (stable reference across seconds, advances at midnight or on offset change)
-  const baseDateStr = clock.dateStr || "";
+  const todayIso = toIsoDate(clock.date);
   const selectedDate = useMemo(() => {
-    const [y, m, d] = baseDateStr.split("-").map(Number);
-    const dateObj = !isNaN(y) && !isNaN(m) && !isNaN(d) ? new Date(y, m - 1, d) : new Date();
-    dateObj.setHours(0, 0, 0, 0);
+    const dateObj = new Date(clock.date.getFullYear(), clock.date.getMonth(), clock.date.getDate());
     dateObj.setDate(dateObj.getDate() + offsetDays);
     return dateObj;
-  }, [baseDateStr, offsetDays]);
+  }, [todayIso, offsetDays]);
 
   const isToday = offsetDays === 0;
 
@@ -180,7 +181,7 @@ function TodayScheduleTimelineComponent({
 
   const ghs = useMemo(() => {
     return greenhouseService.byComplex(activeComplex.id);
-  }, [activeComplex.id]);
+  }, [activeComplex.id, dbVersion]);
 
   const activeGh = useMemo(() => {
     return (
@@ -191,7 +192,7 @@ function TodayScheduleTimelineComponent({
         name: "Greenhouse 01",
       }
     );
-  }, [propGhId, ghs]);
+  }, [propGhId, ghs, dbVersion]);
 
   // ---------------- AUTHORITATIVE SCHEDULE OCCURRENCE CALCULATION ----------------
   const { rows, filterOptions } = useMemo(() => {
@@ -283,7 +284,7 @@ function TodayScheduleTimelineComponent({
           recipeService.get(s.recipeId || "") || { name: "Nutrient Standard" };
 
         occTimes.forEach((occTime, oIdx) => {
-          const isMixing = s.kind === "mixing" || s.action === "MIXING";
+          const isMixing = s.kind === "mixing" || s.action === "MIXING" || s.name.toLowerCase().startsWith("[mixing]");
           const startMin = parseClockToMinutes(occTime);
           const duration = isMixing ? (s.mixingLeadTimeMinutes || 15) : 60; // Mixing lead time or delivery duration
           const endMin = startMin + duration;
@@ -335,7 +336,12 @@ function TodayScheduleTimelineComponent({
           // also synthesize the paired mixing occurrence 15m prior
           if (!isMixing) {
             const hasExplicitPartner = schedules.some(
-              (other) => other.id === s.linkedScheduleId || (other.kind === "mixing" && other.targetFertigationTime === s.time)
+              (other) =>
+                other.id === s.linkedScheduleId ||
+                other.linkedScheduleId === s.id ||
+                ((other.kind === "mixing" || other.action === "MIXING" || other.name.toLowerCase().startsWith("[mixing]")) &&
+                  (other.targetFertigationTime === s.time ||
+                    stripPrefixes(other.name).toLowerCase() === stripPrefixes(s.name).toLowerCase()))
             );
             if (!hasExplicitPartner) {
               const lead = s.mixingLeadTimeMinutes || 15;
@@ -863,6 +869,7 @@ function TodayScheduleTimelineComponent({
     currentMinutes,
     isToday,
     offsetDays,
+    dbVersion,
   ]);
 
   // Center / scroll to Now marker

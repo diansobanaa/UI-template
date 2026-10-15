@@ -58,6 +58,12 @@ export function addMinutes(timeStr: string, minutesToAdd: number): string {
   return formatMinutesToTime(cur + minutesToAdd);
 }
 
+/** Helper: clean all repeated [Fertigasi] or [Mixing] prefixes */
+export function stripPrefixes(name?: string): string {
+  if (!name) return "";
+  return name.replace(/^(\[(Fertigasi|Mixing)\]\s*)+/gi, "").trim();
+}
+
 /**
  * Builds exactly 2 paired rows for every fertigation schedule:
  *  a. Baris Fertigasi (distribution time, emerald badge FERTIGASI)
@@ -80,16 +86,15 @@ export function buildFertigationPairedRows(
     let partner: FertigationSchedule | undefined;
     if (s.linkedScheduleId) {
       partner = schedules.find((p) => p.id === s.linkedScheduleId);
-    } else {
-      // Check heuristic matching: e.g. [Fertigasi] X and [Mixing] X with same ghId
-      const cleanName = s.name.replace(/^\[(Fertigasi|Mixing)\]\s*/i, "").trim().toLowerCase();
+    }
+    if (!partner) {
+      const cleanName = stripPrefixes(s.name).toLowerCase();
       partner = schedules.find(
         (p) =>
           p.id !== s.id &&
           !visited.has(p.id) &&
           p.ghId === s.ghId &&
-          p.name.replace(/^\[(Fertigasi|Mixing)\]\s*/i, "").trim().toLowerCase() === cleanName &&
-          ((s.kind === "mixing" && p.kind !== "mixing") || (s.kind !== "mixing" && p.kind === "mixing"))
+          stripPrefixes(p.name).toLowerCase() === cleanName
       );
     }
 
@@ -99,16 +104,29 @@ export function buildFertigationPairedRows(
     if (partner) {
       visited.add(s.id);
       visited.add(partner.id);
-      if (s.kind === "mixing") {
+      const sIsMix = s.kind === "mixing" || s.action === "MIXING" || s.name.toLowerCase().includes("[mixing]");
+      const pIsMix = partner.kind === "mixing" || partner.action === "MIXING" || partner.name.toLowerCase().includes("[mixing]");
+      if (sIsMix) {
         mixSched = s;
         fertSched = partner;
-      } else {
+      } else if (pIsMix) {
         fertSched = s;
         mixSched = partner;
+      } else {
+        const sMin = parseTimeToMinutes(s.time);
+        const pMin = parseTimeToMinutes(partner.time);
+        if (sMin < pMin) {
+          mixSched = s;
+          fertSched = partner;
+        } else {
+          fertSched = s;
+          mixSched = partner;
+        }
       }
     } else {
       visited.add(s.id);
-      if (s.kind === "mixing") {
+      const isMix = s.kind === "mixing" || s.action === "MIXING" || s.name.toLowerCase().includes("[mixing]");
+      if (isMix) {
         mixSched = s;
       } else {
         fertSched = s;
@@ -116,7 +134,7 @@ export function buildFertigationPairedRows(
     }
 
     const primarySched = fertSched || mixSched!;
-    const rawCleanName = primarySched.name.replace(/^\[(Fertigasi|Mixing)\]\s*/i, "").trim() || "Jadwal Fertigasi";
+    const rawCleanName = stripPrefixes(primarySched.name) || "Jadwal Fertigasi";
     const leadMinutes = primarySched.mixingLeadTimeMinutes || mixSched?.mixingLeadTimeMinutes || 15;
 
     // Resolve exact times
@@ -148,8 +166,12 @@ export function buildFertigationPairedRows(
         ? "missed"
         : (schedObj?.status || primarySched.status || "scheduled");
 
+      // For "Hari Ini Saja" (onlyToday === true or repeat === "Once"), nextRun should always be Today (or Selesai if past)
+      const isOnlyToday = Boolean(primarySched.onlyToday || schedObj?.onlyToday || (primarySched.repeat as any) === "Once" || (primarySched.repeat as any) === "Hari Ini Saja");
       const nextRun = !isEnabled
         ? "Disabled"
+        : isOnlyToday
+        ? `Today ${timeStr}`
         : isPast
         ? `Tomorrow ${timeStr}`
         : `Today ${timeStr}`;
