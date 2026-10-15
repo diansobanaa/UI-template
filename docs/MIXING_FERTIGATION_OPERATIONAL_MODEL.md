@@ -2320,6 +2320,33 @@ Durasi total siklus peracikan ditentukan oleh jalur kritis:
 - `src/components/fertigation/FertigationQueueDashboard.tsx`:
   - Menyambungkan live dosing channels (`liveStatus.dosingAml`, `liveStatus.channels`, `liveStatus.mixingPool`) ke pemanggil modal sehingga target 2000 mL tampil secara persis.
 
+---
+
+## 52. Unifikasi Tabel Jadwal Fertigasi & Eliminasi Durasi Artifisial Timeline
+
+### 52.1 Latar Belakang & Persyaratan Operasional
+1. **Pemisahan vs Kesatuan Jadwal:**
+   - Pada *Schedule Timeline*, pemisahan dua lajur (*track*), yaitu **Jadwal Fertigasi (Penyaluran Nutrisi)** dan **Jadwal Mixing (Peracikan Central Dosing)**, adalah representasi operasional fisik yang benar karena mixing terjadi mendahului fertigasi (JIT lead time, misal 15 menit).
+   - Namun, pada tabel daftar jadwal di bawah timeline, menampilkan dua baris terpisah (`[Fertigasi]` dan `[Mixing]`) untuk satu jadwal yang sama menciptakan redundansi dan kerancuan pengguna. Jadwal di tabel seharusnya cukup **1 baris tunggal (Fertigasi)** yang merepresentasikan kesatuan utuh fertigasi beserta persiapan mixing-nya.
+2. **Durasi Artifisial pada Kartu Fertigasi:**
+   - Penyaluran fertigasi ke greenhouse merupakan proses volumetrik (berdasarkan target liter air dan nutrisi, misalnya 80L), bukan tugas berdurasi tetap seperti kipas atau lampu.
+   - Sebelumnya, kartu timeline fertigasi menampilkan durasi artifisial `60m` atau `150m` dan rentang waktu sembarang (`15:21 – 16:21`). Hal ini dieliminasi: kartu fertigasi hanya menampilkan waktu eksekusi mulai (`15:21`) dan target volume (`80L`), tanpa durasi menit atau waktu selesai sembarang.
+
+### 52.2 Implementasi Teknis
+1. **Unifikasi Baris Tabel (`src/lib/fertigationPairedRows.ts`):**
+   - Fungsi `buildFertigationPairedRows()` kini menghasilkan tepat **1 baris representasi utuh** per jadwal fertigasi.
+   - Kolom nama bersih dari awalan berulang (`rawCleanName`), badge tunggal bernuansa hijau `[FERTIGASI]`, dan detail menyatukan informasi formula nutrisi serta waktu persiapan Central Dosing:
+     `Distribusi Nutrisi • 80 L • A 1500ml / B 2000ml` dengan sub-indikator `Persiapan Central Dosing: 15:06 (-15m JIT)`.
+   - Aksi Edit, Hapus, dan Toggle Enabled mengontrol jadwal fertigasi dan pasangannya secara sinkron.
+2. **Eliminasi Durasi pada Kartu Timeline (`TodayScheduleTimeline.tsx` & `TimelineEngine.ts`):**
+   - Menambahkan properti `isFertigationDelivery` dan `isMixing` pada `TimelineRawEvent`.
+   - Untuk kartu fertigasi (`isFertigationDelivery === true`):
+     - Waktu kartu hanya menampilkan `{event.time}` (misal `15:21`), tanpa akhiran `– ${event.endTime}`.
+     - Badge durasi kanan bawah digantikan dengan volume target `{event.targetWaterL}L` (misal `80L`), bukan `{event.displayDurationMin}m`.
+     - Tooltip dan popover detail menampilkan `@ ${event.time} (${event.targetWaterL} L)`.
+   - Lajur timeline tetap mempertahankan dua lajur: lajur penyaluran fertigasi dan lajur peracikan mixing dengan JIT lead time.
+
+
 
 
 

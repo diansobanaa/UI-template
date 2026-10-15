@@ -1,4 +1,30 @@
-# AI HANDOVER - SP-FERT-MIXING-ACCURACY-REALTIME-049 (latest)
+# AI HANDOVER - SP-FERT-SCHEDULE-TABLE-UNIFY-TIMELINE-050 (latest)
+
+## Status
+COMPLETE & TEST-VERIFIED.
+1. **Unifikasi Baris Tabel Jadwal Fertigasi (1 Baris Utuh sebagai Kesatuan dengan Mixing)**:
+   - Di `src/lib/fertigationPairedRows.ts`, `buildFertigationPairedRows()` kini menghasilkan tepat **1 baris representasi utuh** per jadwal fertigasi.
+   - Menghilangkan baris terpisah `[Mixing]` yang redundan dari tabel jadwal.
+   - Kolom nama dibersihkan dari awalan berulang (`[Fertigasi]`), menampilkan nama asli (misal `hjkhjk`).
+   - Detail menggabungkan target volume dan dosis (`Distribusi Nutrisi • 80 L • A 1500ml / B 2000ml`), serta menyertakan waktu persiapan Central Dosing (`Persiapan Central Dosing: 15:06 [-15m JIT]`).
+   - Kontrol status (Toggle Enabled, Edit, Delete) bekerja serentak pada jadwal fertigasi beserta partner mixing-nya.
+2. **Eliminasi Durasi Artifisial (60m / 150m) pada Kartu Penyaluran Fertigasi**:
+   - Di `TodayScheduleTimeline.tsx` dan `TimelineEngine.ts`, properti `isFertigationDelivery` dan `isMixing` ditambahkan ke event timeline.
+   - Kartu penyaluran fertigasi (`isFertigationDelivery === true`) kini menampilkan waktu mulai eksak `{event.time}` (misal `15:21`) tanpa akhiran durasi rentang sembarang (`- 16:21`).
+   - Badge durasi kanan bawah digantikan dengan volume target `{event.targetWaterL}L` (misal `80L`), bukan `60m` atau durasi menit artifisial.
+   - Tooltip dan popover detail menampilkan `@ ${event.time} (${event.targetWaterL} L)`.
+3. **Preservasi Dual Track Timeline**:
+   - Visual timeline di bagian atas tetap menyajikan dua lajur terpisah: lajur **Jadwal Fertigasi (Penyaluran Nutrisi)** dan lajur **Jadwal Mixing (Peracikan Central Dosing)** dengan JIT lead time (-15m), sesuai konfirmasi operator.
+4. **Verifikasi**:
+   - `npx tsx scripts/test_fertigation_schedule_paired_rows.mjs`: PASS (4 passed, 0 failed).
+   - `npx tsx scripts/test_schedule_today_reactive_no_double.mjs`: PASS (All passed).
+   - `npx tsc --noEmit`: PASS (0 errors).
+   - `npm run build`: PASS (1781 modules transformed, bundled cleanly in 9.75s).
+   - Canonical Documentation: Section 52 ditambahkan ke `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`.
+
+---
+
+# AI HANDOVER - SP-FERT-MIXING-ACCURACY-REALTIME-049
 
 ## Status
 COMPLETE & HARDWARE-FLASH-VERIFIED (`791fb87`).

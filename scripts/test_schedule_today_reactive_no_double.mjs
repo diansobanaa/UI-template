@@ -13,8 +13,8 @@ assert.strictEqual(stripPrefixes("[Fertigasi] test 1"), "test 1");
 assert.strictEqual(stripPrefixes("test 1"), "test 1");
 console.log("PASS: stripPrefixes works recursively");
 
-// 2. buildFertigationPairedRows with 2 items from ESP32 produces EXACTLY 2 rows (1 pair)
-console.log("Test 2: buildFertigationPairedRows no-double");
+// 2. buildFertigationPairedRows with 2 items from ESP32 produces EXACTLY 1 unified row (fertigasi dengan mixing)
+console.log("Test 2: buildFertigationPairedRows 1 unified row");
 const schedules = [
   {
     id: "mix-123",
@@ -40,18 +40,17 @@ const greenhouses = [{ id: "gh-01", code: "GH-01", name: "Greenhouse 01" }];
 // Current time: 12:02 (722 minutes)
 const rows = buildFertigationPairedRows(schedules, greenhouses, 722);
 console.log(`Generated rows count: ${rows.length}`);
-assert.strictEqual(rows.length, 2, "Must produce exactly 2 rows (1 pair), NOT 4 rows!");
+assert.strictEqual(rows.length, 1, "Must produce exactly 1 unified row for table!");
 assert.strictEqual(rows[0].pairedRowRole, "fertigation");
-assert.strictEqual(rows[1].pairedRowRole, "mixing");
-assert.strictEqual(rows[0].name, "[Fertigasi] test 1");
-assert.strictEqual(rows[1].name, "[Mixing] test 1");
-console.log("PASS: Exactly 2 rows produced for a paired schedule");
+assert.strictEqual(rows[0].name, "test 1");
+assert.strictEqual(rows[0].time, "12:02");
+assert.strictEqual(rows[0].mixingTime, "11:47");
+console.log("PASS: Exactly 1 unified row produced for schedule");
 
 // 3. nextRun with onlyToday remains Today
-console.log("Test 3: nextRun for onlyToday remains Today even if time is in past");
-// For mixing row (11:47, past 12:02)
-assert.ok(rows[1].nextRun.includes("Today 11:47"), `Next run should be Today 11:47, got ${rows[1].nextRun}`);
-assert.ok(!rows[1].nextRun.includes("Tomorrow"), "Next run must NOT be Tomorrow");
+console.log("Test 3: nextRun for onlyToday remains Today");
+assert.ok(rows[0].nextRun.includes("Today 12:02"), `Next run should be Today 12:02, got ${rows[0].nextRun}`);
+assert.ok(!rows[0].nextRun.includes("Tomorrow"), "Next run must NOT be Tomorrow");
 console.log("PASS: nextRun remains Today for onlyToday schedule");
 
 // 4. isScheduleActiveOnDate with onlyToday

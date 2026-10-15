@@ -1,3 +1,53 @@
+## SP-FERT-SCHEDULE-TABLE-UNIFY-TIMELINE-050
+- **Date**: 2026-10-15
+- **Commit**: Pending
+- **Status**: `COMPLETE & TEST-VERIFIED`
+- **Objective**: Execute operator directives on Schedule View UX: (1) Unify schedule table into exactly 1 row per fertigation schedule (Fertigasi sebagai kesatuan utuh dengan mixing), eliminating the separate redundant `[Mixing]` row in the table, (2) Eliminate arbitrary duration (`60m`, `150m`, or `15:21 – 16:21`) from fertigation delivery timeline cards, displaying start time and target volume (L) instead, and (3) Preserve both tracks (Jadwal Fertigasi and Jadwal Mixing) in the visual timeline header.
+- **Completed Work**:
+  - `src/lib/fertigationPairedRows.ts`:
+    - Updated `buildFertigationPairedRows()` to return exactly 1 unified row per fertigation schedule representing Fertigasi as an integrated entity with mixing.
+    - Set clean `name: rawCleanName` (omitting redundant `[Fertigasi]` tag prefix).
+    - Added `mixingTime: mixTime` and `mixingLeadTimeMinutes: leadMinutes` properties on the unified row.
+    - Combined formula details and JIT central mixing parameters.
+  - `src/components/timeline/TimelineEngine.ts`:
+    - Added `isFertigationDelivery?: boolean` and `isMixing?: boolean` properties to `TimelineRawEvent`.
+  - `src/components/timeline/TodayScheduleTimeline.tsx`:
+    - Tagged `isFertigationDelivery: !isMixing` and `isMixing: isMixing` on generated occurrences.
+    - Set compact non-stretching visual footprint (20 min) for fertigation delivery instead of hardcoded 60 min.
+    - On fertigation delivery cards: rendered time as `{event.time}` only (omitting `- ${event.endTime}`), and rendered target volume `{event.targetWaterL}L` instead of arbitrary duration badge `{event.displayDurationMin}m`.
+    - Maintained dual tracks: `Jadwal Fertigasi (Penyaluran Nutrisi)` and `Jadwal Mixing (Peracikan Central Dosing)`.
+    - Updated hover tooltip and detail popover for fertigation delivery to display `@ ${event.time} (${event.targetWaterL} L)`.
+  - `src/app/schedule/page.tsx`:
+    - Added `mixingTime?: string` to `Row` interface.
+    - In `ScheduleTable`: added JIT Central Dosing indicator with `FlaskConical` icon for unified fertigation rows.
+  - `src/components/fertigation/FertigationTransferTable.tsx`:
+    - Added `mixingTime?: string` to `ScheduleRow` interface.
+    - In table body: rendered JIT Central Dosing info badge with `FlaskConical` icon.
+  - `scripts/test_fertigation_schedule_paired_rows.mjs`:
+    - Updated Test 2 to verify that 1 unified row is generated with `mixingTime` and clean name.
+  - `scripts/test_schedule_today_reactive_no_double.mjs`:
+    - Updated Test 2 and Test 3 to verify 1 unified row output from ESP32 schedule pairs.
+  - Canonical Documentation:
+    - Added Section 52 to `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`.
+- **Verification Evidence**:
+  - `npx tsx scripts/test_fertigation_schedule_paired_rows.mjs`: PASS (4 passed, 0 failed).
+  - `npx tsx scripts/test_schedule_today_reactive_no_double.mjs`: PASS (All tests passed).
+  - `npx tsc --noEmit`: PASS (0 errors).
+  - `npm run build`: PASS (1781 modules transformed, `dist/index.html` bundled in 9.75s).
+- **Changed Files**:
+  - `src/lib/fertigationPairedRows.ts`
+  - `src/components/timeline/TimelineEngine.ts`
+  - `src/components/timeline/TodayScheduleTimeline.tsx`
+  - `src/app/schedule/page.tsx`
+  - `src/components/fertigation/FertigationTransferTable.tsx`
+  - `scripts/test_fertigation_schedule_paired_rows.mjs`
+  - `scripts/test_schedule_today_reactive_no_double.mjs`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Production release ready.
+
 ## SP-FERT-MIXING-ACCURACY-REALTIME-049
 - **Date**: 2026-10-15
 - **Commit**: `791fb87`

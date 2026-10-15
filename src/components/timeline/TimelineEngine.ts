@@ -49,6 +49,8 @@ export interface TimelineRawEvent {
   temperatureRule?: string;
   lightingAction?: "OFF";
   actuatorChannel?: string;
+  isFertigationDelivery?: boolean;
+  isMixing?: boolean;
 }
 
 export interface PlacedTimelineEvent extends TimelineRawEvent {

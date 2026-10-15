@@ -286,7 +286,7 @@ function TodayScheduleTimelineComponent({
         occTimes.forEach((occTime, oIdx) => {
           const isMixing = s.kind === "mixing" || s.action === "MIXING" || s.name.toLowerCase().startsWith("[mixing]");
           const startMin = parseClockToMinutes(occTime);
-          const duration = isMixing ? (s.mixingLeadTimeMinutes || 15) : 60; // Mixing lead time or delivery duration
+          const duration = isMixing ? (s.mixingLeadTimeMinutes || 15) : 20; // 20 min visual footprint for fertigasi delivery (compact, non-stretching)
           const endMin = startMin + duration;
 
           let status: PlacedTimelineEvent["status"] = "scheduled";
@@ -330,6 +330,8 @@ function TodayScheduleTimelineComponent({
             repeatRule: s.repeat || (s.trigger === "interval" ? `Setiap ${s.intervalHours || 4} Jam` : "Setiap Hari"),
             occurrenceIndex: oIdx + 1,
             totalOccurrences: occTimes.length,
+            isFertigationDelivery: !isMixing,
+            isMixing,
           });
 
           // If this is a distribution fertigation schedule without an explicit separate mixing schedule,
@@ -378,6 +380,8 @@ function TodayScheduleTimelineComponent({
                 repeatRule: s.repeat || "Setiap Hari",
                 occurrenceIndex: oIdx + 1,
                 totalOccurrences: occTimes.length,
+                isFertigationDelivery: false,
+                isMixing: true,
               });
             }
           }
@@ -1168,17 +1172,27 @@ function TodayScheduleTimelineComponent({
                                   top: `${topPx}px`,
                                   height: "38px",
                                 }}
-                                title={`${event.title}: ${event.time} – ${event.endTime || ""} (${event.displayDurationMin} min)`}
+                                title={
+                                  event.isFertigationDelivery
+                                    ? `${event.title}: @ ${event.time} (${event.targetWaterL || 80} L)`
+                                    : `${event.title}: ${event.time} – ${event.endTime || ""} (${event.displayDurationMin} min)`
+                                }
                               >
                                 <div className="flex h-full flex-col justify-center overflow-hidden">
                                   <div className="flex items-center justify-between gap-1">
                                     <span className="truncate text-[10px] font-bold text-slate-100 flex items-center gap-1">
                                       {renderEventIcon(event.scheduleType)}
                                       <span>
-                                        {event.time}
-                                        {event.endTime
-                                          ? ` – ${event.endTime}`
-                                          : ` – ${formatMinutesToClock(event.startMinutes + event.displayDurationMin)}`}
+                                        {event.isFertigationDelivery ? (
+                                          event.time
+                                        ) : (
+                                          <>
+                                            {event.time}
+                                            {event.endTime
+                                              ? ` – ${event.endTime}`
+                                              : ` – ${formatMinutesToClock(event.startMinutes + event.displayDurationMin)}`}
+                                          </>
+                                        )}
                                       </span>
                                     </span>
 
@@ -1197,9 +1211,15 @@ function TodayScheduleTimelineComponent({
                                     <span className="truncate text-[9px] font-medium text-slate-300/90">
                                       {event.title}
                                     </span>
-                                    <span className="shrink-0 text-[8px] text-slate-400">
-                                      {event.displayDurationMin}m
-                                    </span>
+                                    {event.isFertigationDelivery ? (
+                                      <span className="shrink-0 text-[8px] font-semibold text-emerald-300/90">
+                                        {event.targetWaterL || 80}L
+                                      </span>
+                                    ) : (
+                                      <span className="shrink-0 text-[8px] text-slate-400">
+                                        {event.displayDurationMin}m
+                                      </span>
+                                    )}
                                   </div>
                                 </div>
                               </div>
@@ -1356,11 +1376,17 @@ function TimelineDetailPopover({
           </div>
 
           <div className="text-slate-400">
-            {event.time}
-            {event.endTime
-              ? ` – ${event.endTime}`
-              : ` – ${formatMinutesToClock(event.startMinutes + event.displayDurationMin)}`}{" "}
-            ({event.displayDurationMin} min)
+            {event.isFertigationDelivery ? (
+              <span>Penyaluran Nutrisi @ {event.time} ({event.targetWaterL || 80} L)</span>
+            ) : (
+              <span>
+                {event.time}
+                {event.endTime
+                  ? ` – ${event.endTime}`
+                  : ` – ${formatMinutesToClock(event.startMinutes + event.displayDurationMin)}`}{" "}
+                ({event.displayDurationMin} min)
+              </span>
+            )}
           </div>
         </div>
 

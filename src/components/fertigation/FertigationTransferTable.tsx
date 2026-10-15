@@ -79,6 +79,7 @@ interface ScheduleRow {
   rawSchedule?: FertigationSchedule;
   kind?: string;
   targetFertigationTime?: string;
+  mixingTime?: string;
   mixingLeadTimeMinutes?: number;
   sortKey?: string;
 }
@@ -481,6 +482,15 @@ export function FertigationTransferTable({
                             <span>{r.name}</span>
                           </div>
                           <div className="mt-0.5 text-[11px] text-slate-400">{r.detail}</div>
+                          {r.type === "fertigation" && r.mixingTime && (
+                            <div className="mt-1 flex items-center gap-1.5 font-mono text-[10px] text-cyan-300/90">
+                              <FlaskConical className="h-2.5 w-2.5 text-cyan-400 shrink-0" />
+                              Persiapan Central Dosing: <span className="font-bold text-cyan-200">{r.mixingTime}</span>
+                              <span className="rounded border border-cyan-500/30 bg-cyan-500/10 px-1 text-[9px] text-cyan-200">
+                                -{r.rawSchedule?.mixingLeadTimeMinutes || r.mixingLeadTimeMinutes || 15}m JIT
+                              </span>
+                            </div>
+                          )}
                           {isMixing && r.rawSchedule?.targetFertigationTime && (
                             <div className="mt-1 flex items-center gap-1.5 font-mono text-[10px] text-cyan-300/90">
                               <ArrowRight className="h-2.5 w-2.5 text-cyan-400 shrink-0" />

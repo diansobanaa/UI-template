@@ -4,7 +4,7 @@ import type {
   ScheduleActivationState,
   ScheduleBlockedReason,
 } from "./types";
-import { formatGreenhouseName } from "./format";
+import { formatGreenhouseName } from "./format.ts";
 
 export interface FertigationPairedRow {
   id: string;
@@ -25,6 +25,7 @@ export interface FertigationPairedRow {
   type: "fertigation";
   kind: "fertigation" | "mixing";
   targetFertigationTime?: string;
+  mixingTime?: string;
   mixingLeadTimeMinutes?: number;
   sortKey: string;
   pairedRowRole: "fertigation" | "mixing";
@@ -65,9 +66,9 @@ export function stripPrefixes(name?: string): string {
 }
 
 /**
- * Builds exactly 2 paired rows for every fertigation schedule:
- *  a. Baris Fertigasi (distribution time, emerald badge FERTIGASI)
- *  b. Baris Mixing (central dosing preparation time, cyan badge MIXING)
+ * Builds unified fertigation rows for the schedule table.
+ * Each fertigation schedule is represented by exactly 1 row (fertigasi sebagai kesatuan dengan mixing),
+ * capturing distribution time, nutrient formula, and JIT Central Dosing preparation info.
  */
 export function buildFertigationPairedRows(
   schedules: FertigationSchedule[],
@@ -180,18 +181,18 @@ export function buildFertigationPairedRows(
     };
 
     const fertRun = calcRunStatus(fertTime, fertSched);
-    const mixRun = calcRunStatus(mixTime, mixSched);
 
     const targetWater = primarySched.targetWaterL || 80;
     const dosingA = primarySched.dosingAml || primarySched.dosingChannels?.[0]?.requestedMl || 0;
     const dosingB = primarySched.dosingBml || primarySched.dosingChannels?.[1]?.requestedMl || 0;
     const formulaDetail = `${targetWater} L • A ${dosingA}ml / B ${dosingB}ml`;
 
-    // 1. Row a: Baris Fertigasi (Distribution row)
+    // Unified Fertigation Row (Kesatuan Fertigasi & Mixing)
+    // Only 1 row in the table representing Fertigasi as a cohesive unit with its JIT mixing lead time
     const fertRow: FertigationPairedRow = {
-      id: fertSched?.id || `fert-${primarySched.id}`,
+      id: fertSched?.id || primarySched.id,
       scheduleId: fertSched?.id || primarySched.id,
-      name: `[Fertigasi] ${rawCleanName}`,
+      name: rawCleanName,
       baseName: rawCleanName,
       greenhouse: ghName,
       ghId: primarySched.ghId,
@@ -207,43 +208,17 @@ export function buildFertigationPairedRows(
       type: "fertigation",
       kind: "fertigation",
       targetFertigationTime: fertTime,
+      mixingTime: mixTime,
       mixingLeadTimeMinutes: leadMinutes,
       sortKey: `${fertTime}_1_fert`,
       pairedRowRole: "fertigation",
       rawSchedule: fertSched || primarySched,
     };
 
-    // 2. Row b: Baris Mixing (Central Dosing preparation row)
-    const mixRow: FertigationPairedRow = {
-      id: mixSched?.id || `mix-${primarySched.id}`,
-      scheduleId: fertSched?.id || primarySched.id,
-      name: `[Mixing] ${rawCleanName}`,
-      baseName: rawCleanName,
-      greenhouse: ghName,
-      ghId: primarySched.ghId,
-      time: mixTime,
-      repeat: primarySched.repeat || "Every Day",
-      detail: `Persiapan Central Dosing • JIT -${leadMinutes}m • Target Fertigasi: ${fertTime}`,
-      lastRun: mixSched?.lastRun || null,
-      nextRun: mixRun.nextRun,
-      enabled: mixRun.isEnabled,
-      status: mixRun.status,
-      activationState: mixSched?.activationState || primarySched.activationState,
-      blockedReasons: mixSched?.blockedReasons || primarySched.blockedReasons,
-      type: "fertigation",
-      kind: "mixing",
-      targetFertigationTime: fertTime,
-      mixingLeadTimeMinutes: leadMinutes,
-      sortKey: `${fertTime}_2_mix`,
-      pairedRowRole: "mixing",
-      rawSchedule: mixSched || primarySched,
-    };
-
-    // Push both paired rows (Baris a: Fertigasi, Baris b: Mixing)
+    // Single unified row per schedule
     rows.push(fertRow);
-    rows.push(mixRow);
   }
 
-  // Sort by sortKey (so for each fertigation time: row a Fertigasi is followed immediately by row b Mixing)
+  // Sort by time / sortKey
   return rows.sort((a, b) => a.sortKey.localeCompare(b.sortKey));
 }

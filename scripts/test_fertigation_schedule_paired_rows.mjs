@@ -43,8 +43,8 @@ test("1. Time arithmetic functions (parse, format, add, subtract)", () => {
   assert.strictEqual(addMinutes("23:55", 15), "00:10"); // wrap midnight
 });
 
-// 2. buildFertigationPairedRows outputs exactly 2 rows per schedule
-test("2. buildFertigationPairedRows generates 2 rows: a. Fertigasi & b. Mixing", () => {
+// 2. buildFertigationPairedRows outputs exactly 1 unified row per schedule
+test("2. buildFertigationPairedRows generates 1 unified row: Fertigasi as single unit with mixing", () => {
   const dummyGreenhouses = [
     { id: "gh-1", code: "GH-1", name: "Greenhouse 1" },
   ];
@@ -65,26 +65,19 @@ test("2. buildFertigationPairedRows generates 2 rows: a. Fertigasi & b. Mixing",
   };
 
   const rows = buildFertigationPairedRows([dummySchedule], dummyGreenhouses, 300); // current: 05:00
-  assert.strictEqual(rows.length, 2, "Must produce exactly 2 rows");
+  assert.strictEqual(rows.length, 1, "Must produce exactly 1 unified row");
 
   const fertRow = rows[0];
-  const mixRow = rows[1];
 
-  // Row a: Baris Fertigasi
+  // Unified Fertigasi row
   assert.strictEqual(fertRow.pairedRowRole, "fertigation");
   assert.strictEqual(fertRow.kind, "fertigation");
   assert.strictEqual(fertRow.time, "06:00");
-  assert.strictEqual(fertRow.name, "[Fertigasi] Pagi Standar");
+  assert.strictEqual(fertRow.mixingTime, "05:45");
+  assert.strictEqual(fertRow.mixingLeadTimeMinutes, 15);
+  assert.strictEqual(fertRow.name, "Pagi Standar");
   assert.match(fertRow.detail, /Distribusi Nutrisi/);
   assert.strictEqual(fertRow.sortKey, "06:00_1_fert");
-
-  // Row b: Baris Mixing
-  assert.strictEqual(mixRow.pairedRowRole, "mixing");
-  assert.strictEqual(mixRow.kind, "mixing");
-  assert.strictEqual(mixRow.time, "05:45");
-  assert.strictEqual(mixRow.name, "[Mixing] Pagi Standar");
-  assert.match(mixRow.detail, /Persiapan Central Dosing/);
-  assert.strictEqual(mixRow.sortKey, "06:00_2_mix");
 });
 
 // 3. Tab "Jadwal Fertigasi" is present in Schedule Page
