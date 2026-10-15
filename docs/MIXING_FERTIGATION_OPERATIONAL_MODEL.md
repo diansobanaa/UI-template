@@ -2355,8 +2355,95 @@ Durasi total siklus peracikan ditentukan oleh jalur kritis:
      - Hasilnya, baik kartu timeline fertigasi, kartu timeline mixing, tabel jadwal, maupun sub-indikator JIT berpindah waktu secara serentak (*2 2 nya berubah*).
 
 
+---
 
+## 53. Analisis & Penanganan Stress Test: Long Dosing, False Missed Tag & Duplicate Mixing Cycle
 
+### 53.1 Latar Belakang Masalah (Stress Test Skenario Dosis Besar)
+Pada pengujian *stress test* di mana volume dosing A dan B dinaikkan secara masif (misal 1500 mL dan 2000 mL dengan debit kalibrasi ~1.8 mL/detik sehingga dosing berlangsung ~19-20 menit), operator mendapati tiga perilaku anomali:
+1. **Pompa Raw, A, dan B berhenti tepat waktu (~20 menit), tetapi status mixing di UI tetap berjalan beberapa saat (sekitar 3 menit) sebelum selesai.**
+2. **Jadwal Fertigasi di tabel daftar jadwal ditandai berstatus `Missed` warna merah, padahal proses mixing baru saja selesai di 17:20.**
+3. **Setelah status mixing akhirnya selesai dan tong penampungan sudah penuh dengan nutrisi siap kirim (`DELIVERY_SLOT_READY_TO_SEND`), sistem malah menjalankan mixing untuk kedua kalinya alih-alih langsung menyalurkan air nutrisi ke greenhouse.**
 
+---
 
+### 53.2 Investigasi & Akar Masalah (Root Cause Analysis)
+
+#### 1. Akar Masalah Lingering Status Mixing (Post-Mix Duration Fallback)
+- **Lokasi Kode:** `esp32/main/services/fertigation_mgr.c` (baris ~1839).
+- **Mekanisme Kegagalan:**
+  Saat deserialisasi parameter `mixing_protocol_config_t` dari JSON payload, kode memiliki evaluasi batas berikut:
+  ```c
+  if (v && cJSON_IsNumber(v) && v->valuedouble > 0) {
+    s_batch.mixing_duration_sec = (uint32_t)v->valuedouble;
+  } else {
+    s_batch.mixing_duration_sec = 180; // DEFAULT 3 MENIT!
+  }
+  ```
+  Ketika UI mengirim `mixing_duration_sec = 0` (karena operator tidak membutuhkan pengadukan tambahan setelah dosing selesai), ekspresi `v->valuedouble > 0` bernilai `false`. Firmware secara keliru menganggap nilai 0 sebagai invalid/absen dan jatuh kembali (*fallback*) ke default **180 detik (3 menit)**. Akibatnya, setelah pompa dosing A & B dan pompa air baku selesai di menit ke-20, `protocol_mixing` terus menahan siklus status mixing selama 180 detik lagi untuk pengadukan sirkulasi.
+
+#### 2. Akar Masalah Status False `Missed` pada UI
+- **Lokasi Kode:** `src/lib/fertigationPairedRows.ts` (fungsi `calcRunStatus`).
+- **Mekanisme Kegagalan:**
+  Logika penentuan status baris jadwal sebelumnya hanya memeriksa:
+  ```ts
+  const isPast = schedMins < currentMinutes;
+  const isMissed = isPast && (!schedObj?.lastRun || !schedObj.lastRun.includes("Today"));
+  ```
+  Jadwal fertigasi dijadwalkan pukul `17:14`. Ketika jam sistem mencapai `17:15` - `17:20` saat mixing sedang berlangsung, `isPast` bernilai `true` dan `lastRun` belum ada untuk hari ini. Fungsi tidak memeriksa apakah jadwal atau pasangan mixing-nya sedang dalam status `running` atau `ACTIVE`. Akibatnya, UI langsung mencap jadwal fertigasi sebagai `Missed`, membingungkan operator yang melihat mesin sebenarnya sedang aktif bekerja.
+
+#### 3. Akar Masalah Siklus Mixing Ganda (Duplicate Mixing Cycle)
+- **Lokasi Kode:** `esp32/main/services/scheduler.c` & `esp32/main/services/fertigation_mgr.c`.
+- **Mekanisme Kegagalan:**
+  - **Kondisi Jam Terlampaui Saat Selesai Mixing:** Mixing yang dimulai pukul 16:59 baru selesai pada pukul 17:20. Saat mixing selesai di `process_dosing_queue()`, timestamp jadwal fertigasi target (17:14) sudah berada di masa lalu (`now >= scheduled_timestamp`).
+  - Sebelumnya, `process_dosing_queue()` hanya menetapkan status `OCC_STATE_READY_TO_SEND` dan tidak langsung menembakkan distribusi pompa fertigasi (`fertigation_mgr_trigger_distribution`).
+  - Di detik berikutnya, loop evaluasi jadwal `try_enqueue_pending_preparations()` dan `force_due_fertigation_trigger()` memeriksa apakah batch siap menggunakan `fertigation_mgr_is_batch_ready(occ->gh_id, occ->occurrence_id)`.
+  - Fungsi `fertigation_mgr_is_batch_ready()` mencocokkan `slot->occurrence_id` dengan `occ->occurrence_id`. Namun, slot delivery sebelumnya diisi dengan `occurrence_id` milik *jadwal mixing*, bukan *jadwal fertigasi*. Pengecekan ID yang kaku menghasilkan `false` (batch dianggap belum siap).
+  - Karena dianggap belum siap dan status occurrence masih dievaluasi untuk pemicuan, scheduler memanggil kembali `enqueue_preparation(occ)` yang mendaftarkan job mixing baru ke antrean dosing queue, memicu siklus peracikan nutrisi untuk kedua kalinya!
+
+---
+
+### 53.3 Solusi & Resolusi Teknis
+
+#### 1. Penerimaan Nilai 0 Detik Post-Mix (`fertigation_mgr.c`)
+- Memperbaiki validasi deserialisasi agar menerima 0 secara sah:
+  ```c
+  if (v && cJSON_IsNumber(v) && v->valuedouble >= 0) {
+    s_batch.mixing_duration_sec = (uint32_t)v->valuedouble;
+  } else {
+    s_batch.mixing_duration_sec = 0;
+  }
+  ```
+  Jika operator mengatur post-mix 0 detik, siklus mixing akan langsung tuntas begitu dosing dan air baku mencapai target, tanpa jeda artifisial 180 detik.
+
+#### 2. Adopsi Batch Greenhouse & Fleksibilitas Slot Delivery (`fertigation_mgr.c`)
+- Memperbarui `fertigation_mgr_is_batch_ready(const char *gh_id, const char *occurrence_id)`:
+  Jika slot terisi dan berada pada state `DELIVERY_SLOT_READY_TO_SEND` untuk greenhouse tersebut, fungsi mengembalikan `true` meskipun `occurrence_id` belum distempel oleh fertigasi atau bernilai `NULL`.
+- Memperbarui `fertigation_mgr_trigger_distribution()`:
+  Menambahkan **Pass 2 (Greenhouse-Level Adoption)**: jika pencocokan kaku `occurrence_id` tidak menemukan slot, fungsi mencari slot `READY_TO_SEND` yang sesuai dengan `gh_id` greenhouse, mengadopsi batch yang sudah jadi, dan menempelkan `occurrence_id` fertigasi secara otomatis.
+
+#### 3. Pemicuan Langsung Saat Mixing Tuntas & Pencegahan Duplikasi (`scheduler.c`)
+- **Pemicuan Distribusi Instan:** Di dalam `process_dosing_queue()`, saat batch selesai dibuat:
+  ```c
+  if ((int64_t)now >= s_today_occurrences[j].scheduled_timestamp) {
+    s_today_occurrences[j].state = OCC_STATE_DISTRIBUTING;
+    esp_err_t err = fertigation_mgr_trigger_distribution(head->gh_id, s_today_occurrences[j].occurrence_id);
+    ESP_LOGI(TAG, "Due FERTIGATION occurrence %s immediately distributing upon mixing completion (err=%d)",
+             s_today_occurrences[j].occurrence_id, (int)err);
+  }
+  ```
+  Jika jam fertigasi sudah tiba atau terlewati selama mixing berlangsung (17:20 >= 17:14), sistem tidak menunggu lagi melainkan langsung menyalakan pompa distribusi ke greenhouse.
+- **Pencegahan Enqueue Ulang:** Di dalam `try_enqueue_pending_preparations()` dan `force_due_fertigation_trigger()`:
+  Sebelum melakukan enqueue mixing baru, sistem memverifikasi `fertigation_mgr_is_batch_ready(occ->gh_id, NULL)`. Jika tong sudah memiliki larutan siap kirim, sistem langsung mengeksekusi distribusi dan **dilarang keras** memanggil `enqueue_preparation()`.
+- **Handling Safe State Saat Menunggu:** Di dalam `evaluate_today_occurrences()`, jika jam jadwal tiba saat greenhouse sedang dalam proses mixing (`is_gh_occupied`), status dialihkan ke `OCC_STATE_WAITING_BATCH`, menjaga konsistensi state machine.
+
+#### 4. Perlindungan Status UI (`fertigationPairedRows.ts`)
+- Memperbarui `calcRunStatus()` dengan memverifikasi properti `isRunning`:
+  ```ts
+  const isRunning = schedObj?.status === "running" || primarySched.status === "running" ||
+    mixSched?.status === "running" ||
+    schedObj?.activationState === "ACTIVE" || primarySched.activationState === "ACTIVE" ||
+    mixSched?.activationState === "ACTIVE";
+  ```
+  Status jadwal hanya dapat ditandai `missed` jika `isPast && !isRunning && !isCompleted`. Selama proses mixing atau penyaluran sedang aktif, status dijamin tetap menampilkan `running` (hijau beranimasi), bukan `missed`.
 

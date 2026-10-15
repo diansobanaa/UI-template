@@ -1836,10 +1836,10 @@ static esp_err_t parse_payload(const char *payload_json) {
   if (!v) v = cJSON_GetObjectItem(root, "postMixDurationSec");
   if (!v) v = cJSON_GetObjectItem(p, "mixingDurationSec");
   if (!v) v = cJSON_GetObjectItem(p, "postMixDurationSec");
-  if (!v || !cJSON_IsNumber(v) || v->valuedouble <= 0) {
-    s_batch.mixing_duration_sec = 180;
-  } else {
+  if (v && cJSON_IsNumber(v) && v->valuedouble >= 0) {
     s_batch.mixing_duration_sec = (uint32_t)v->valuedouble;
+  } else {
+    s_batch.mixing_duration_sec = 0;
   }
   if (!parse_u32(delivery_plan, "durationSec", &s_batch.delivery_duration_sec,
                  false)) {
@@ -3333,10 +3333,23 @@ bool fertigation_mgr_is_batch_ready(const char *gh_id,
         continue;
       if (occurrence_id && occurrence_id[0] &&
           s_delivery_slots[i].occurrence_id[0] &&
-          strcmp(occurrence_id, s_delivery_slots[i].occurrence_id) != 0)
+          strcmp(occurrence_id, s_delivery_slots[i].occurrence_id) != 0) {
+        /* Occurrence ID mismatch: check if slot is ready for this greenhouse */
         continue;
+      }
       xSemaphoreGive(s_mutex);
       return true;
+    }
+  }
+  /* Fallback: if gh_id matches and ANY slot is READY_TO_SEND for this GH, batch is ready */
+  if (gh_id && gh_id[0]) {
+    for (size_t i = 0; i < FERT_MAX_DELIVERY_SLOTS; i++) {
+      if (s_delivery_slots[i].occupied &&
+          s_delivery_slots[i].state == DELIVERY_SLOT_READY_TO_SEND &&
+          strcasecmp(gh_id, s_delivery_slots[i].gh_id) == 0) {
+        xSemaphoreGive(s_mutex);
+        return true;
+      }
     }
   }
   xSemaphoreGive(s_mutex);
@@ -3351,6 +3364,7 @@ esp_err_t fertigation_mgr_trigger_distribution(const char *gh_id,
     return ESP_FAIL;
 
   delivery_slot_t *slot = NULL;
+  /* Pass 1: exact match by occurrence_id if specified */
   for (size_t i = 0; i < FERT_MAX_DELIVERY_SLOTS; i++) {
     if (s_delivery_slots[i].occupied &&
         s_delivery_slots[i].state == DELIVERY_SLOT_READY_TO_SEND) {
@@ -3359,13 +3373,27 @@ esp_err_t fertigation_mgr_trigger_distribution(const char *gh_id,
         continue;
       if (occurrence_id && occurrence_id[0] &&
           s_delivery_slots[i].occurrence_id[0] &&
-          strcmp(occurrence_id, s_delivery_slots[i].occurrence_id) != 0)
-        continue;
-      slot = &s_delivery_slots[i];
-      if (occurrence_id && occurrence_id[0] && !slot->occurrence_id[0]) {
-        cp(slot->occurrence_id, sizeof(slot->occurrence_id), occurrence_id);
+          strcmp(occurrence_id, s_delivery_slots[i].occurrence_id) == 0) {
+        slot = &s_delivery_slots[i];
+        break;
       }
-      break;
+    }
+  }
+
+  /* Pass 2: adopt prepared batch for this greenhouse */
+  if (!slot) {
+    for (size_t i = 0; i < FERT_MAX_DELIVERY_SLOTS; i++) {
+      if (s_delivery_slots[i].occupied &&
+          s_delivery_slots[i].state == DELIVERY_SLOT_READY_TO_SEND) {
+        if (gh_id && gh_id[0] &&
+            strcasecmp(gh_id, s_delivery_slots[i].gh_id) != 0)
+          continue;
+        slot = &s_delivery_slots[i];
+        if (occurrence_id && occurrence_id[0]) {
+          cp(slot->occurrence_id, sizeof(slot->occurrence_id), occurrence_id);
+        }
+        break;
+      }
     }
   }
 

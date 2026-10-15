@@ -2823,6 +2823,14 @@ static void try_enqueue_pending_preparations(time_t now) {
       if ((int64_t)now < occ->scheduled_timestamp) {
         continue;
       }
+      if (fertigation_mgr_is_batch_ready(occ->gh_id, NULL)) {
+        esp_err_t err = fertigation_mgr_trigger_distribution(occ->gh_id, occ->occurrence_id);
+        if (err == ESP_OK) {
+          occ->state = OCC_STATE_DISTRIBUTING;
+          ESP_LOGI(TAG, "JIT: Batch already ready for GH %s -> distributing immediately", occ->gh_id);
+        }
+        continue;
+      }
       if (!is_gh_occupied(occ->gh_id)) {
         esp_err_t err = enqueue_preparation(occ);
         if (err == ESP_OK) {
@@ -2878,7 +2886,7 @@ static void force_due_fertigation_trigger(time_t now) {
       continue;
 
     /* If batch is already ready in slot, distribute it instead of re-enqueueing or purging! */
-    if (fertigation_mgr_is_batch_ready(occ->gh_id, occ->occurrence_id)) {
+    if (fertigation_mgr_is_batch_ready(occ->gh_id, NULL)) {
       ESP_LOGI(TAG, "Due trigger: Batch already ready for GH %s (occ %s) -> triggering distribution",
                occ->gh_id, occ->occurrence_id);
       esp_err_t err = fertigation_mgr_trigger_distribution(occ->gh_id, occ->occurrence_id);
@@ -3168,14 +3176,23 @@ static void process_dosing_queue(time_t now) {
           /* Find and link the paired upcoming FERTIGATION occurrence for this GH */
           for (size_t j = 0; j < s_today_occurrence_count; j++) {
             if (strcasecmp(s_today_occurrences[j].gh_id, head->gh_id) == 0 &&
-                s_today_occurrences[j].state == OCC_STATE_PENDING) {
+                (s_today_occurrences[j].state == OCC_STATE_PENDING || s_today_occurrences[j].state == OCC_STATE_WAITING_BATCH)) {
               runtime_schedule_t *frs = find_schedule_by_id(s_today_occurrences[j].schedule_id);
               if (frs && strcmp(frs->action, "FERTIGATION") == 0) {
-                s_today_occurrences[j].state = OCC_STATE_READY_TO_SEND;
                 copy_string(s_today_occurrences[j].batch_id, sizeof(s_today_occurrences[j].batch_id), head->batch_id);
                 fertigation_mgr_link_delivery_slot(head->gh_id, s_today_occurrences[j].occurrence_id, s_today_occurrences[j].schedule_id);
-                ESP_LOGI(TAG, "Linked prepared batch %s to upcoming FERTIGATION occurrence %s (sched timestamp %lld)",
-                         head->batch_id, s_today_occurrences[j].occurrence_id, (long long)s_today_occurrences[j].scheduled_timestamp);
+
+                if ((int64_t)now >= s_today_occurrences[j].scheduled_timestamp) {
+                  /* Scheduled time has arrived or passed! Distribute immediately! */
+                  s_today_occurrences[j].state = OCC_STATE_DISTRIBUTING;
+                  esp_err_t err = fertigation_mgr_trigger_distribution(head->gh_id, s_today_occurrences[j].occurrence_id);
+                  ESP_LOGI(TAG, "Due FERTIGATION occurrence %s immediately distributing upon mixing completion (err=%d)",
+                           s_today_occurrences[j].occurrence_id, (int)err);
+                } else {
+                  s_today_occurrences[j].state = OCC_STATE_READY_TO_SEND;
+                  ESP_LOGI(TAG, "Linked prepared batch %s to upcoming FERTIGATION occurrence %s (sched timestamp %lld)",
+                           head->batch_id, s_today_occurrences[j].occurrence_id, (long long)s_today_occurrences[j].scheduled_timestamp);
+                }
                 break;
               }
             }
@@ -3295,6 +3312,20 @@ static void evaluate_today_occurrences(time_t now) {
         occ->state = OCC_STATE_WAITING_BATCH;
         ESP_LOGI(TAG, "Occurrence %s scheduled time arrived while still preparing -> WAITING_BATCH",
                  occ->occurrence_id);
+      } else if (occ->state == OCC_STATE_PENDING) {
+        /* Check if batch is already ready in tank or actively being prepared */
+        if (fertigation_mgr_is_batch_ready(occ->gh_id, NULL)) {
+          esp_err_t err = fertigation_mgr_trigger_distribution(occ->gh_id, occ->occurrence_id);
+          if (err == ESP_OK) {
+            occ->state = OCC_STATE_DISTRIBUTING;
+            ESP_LOGI(TAG, "Occurrence %s due and batch ready; triggered distribution for GH %s",
+                     occ->occurrence_id, occ->gh_id);
+          }
+        } else if (is_gh_occupied(occ->gh_id)) {
+          occ->state = OCC_STATE_WAITING_BATCH;
+          ESP_LOGI(TAG, "Occurrence %s scheduled time arrived while GH %s is preparing batch -> WAITING_BATCH",
+                   occ->occurrence_id, occ->gh_id);
+        }
       }
     }
   }

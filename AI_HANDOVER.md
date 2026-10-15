@@ -1,4 +1,35 @@
-# AI HANDOVER - SP-FERT-SCHEDULE-EDIT-SYNC-051 (latest)
+# AI HANDOVER - SP-FERT-STRESS-TEST-REMIX-FIX-052 (latest)
+
+## Status
+COMPLETE & HARDWARE-FLASH-VERIFIED (`1eeb26e`).
+1. **Penyebab 3 Masalah Stress Test & Solusinya**:
+   - **Masalah 1 (Pompa berhenti di menit ke-20 tetapi status mixing tetap berjalan beberapa menit)**:
+     - *Root Cause*: Pada `fertigation_mgr.c` baris 1839, deserialisasi JSON memeriksa `v->valuedouble > 0`. Nilai `0` untuk post-mix dianggap invalid/absen sehingga firmware jatuh kembali (*fallback*) ke default **180 detik (3 menit)** pengadukan sirkulasi.
+     - *Solusi*: Diubah menjadi `v->valuedouble >= 0`. Jika diset 0s, status mixing langsung berhenti seketika saat pompa dosing & air selesai tanpa jeda 3 menit.
+   - **Masalah 2 (Jadwal Fertigasi ditandai "Missed" warna merah padahal mixing masih berjalan)**:
+     - *Root Cause*: Pada `src/lib/fertigationPairedRows.ts` (fungsi `calcRunStatus`), evaluasi jadwal hanya mengecek `isPast = schedMins < currentMinutes`. Karena jam menunjukkan `17:15`-`17:20` (melewati jadwal target 17:14) dan `lastRun` belum ada, UI langsung menandai `missed` tanpa memeriksa apakah eksekusi mixing atau jadwal tersebut sedang dalam status `running` atau `ACTIVE`.
+     - *Solusi*: Ditambahkan pengaman `isRunning` pada `calcRunStatus()`. Status `missed` di-block sepenuhnya jika salah satu proses pasangan sedang berjalan. Status tetap menampilkan `running` hijau.
+   - **Masalah 3 (Setelah mixing selesai dan tong penuh, mixing malah diulang untuk kedua kali)**:
+     - *Root Cause*:
+       1. Saat mixing selesai di `process_dosing_queue()` pada 17:20, jadwal fertigasi (17:14) sudah lewat waktu (`now >= scheduled_timestamp`), namun tidak langsung ditembakkan distribusi pompanya.
+       2. Pada loop scheduler berikutnya, `try_enqueue_pending_preparations()` dan `force_due_fertigation_trigger()` mengecek kesiapan tong via `fertigation_mgr_is_batch_ready(occ->gh_id, occ->occurrence_id)`. Pengecekan ID kaku gagal karena slot delivery masih distempel oleh `occurrence_id` milik *jadwal mixing*, bukan *jadwal fertigasi*.
+       3. Karena dianggap belum siap, scheduler memanggil `enqueue_preparation(occ)` lagi, memicu siklus peracikan nutrisi untuk kedua kalinya!
+     - *Solusi*:
+       1. Di `process_dosing_queue()`, jika `now >= scheduled_timestamp`, sistem langsung menyalakan distribusi (`fertigation_mgr_trigger_distribution()`) secara instan.
+       2. Di `fertigation_mgr.c`, `fertigation_mgr_is_batch_ready()` mengembalikan `true` jika slot berstatus `READY_TO_SEND` untuk greenhouse tersebut, dan `fertigation_mgr_trigger_distribution()` mengadopsi batch tersebut (Pass 2 Greenhouse-Level Adoption).
+       3. Di `scheduler.c`, sebelum melakukan `enqueue_preparation()`, scheduler memastikan tong belum berisi larutan siap (`fertigation_mgr_is_batch_ready(occ->gh_id, NULL)`). Jika sudah siap, dilarang keras enqueue mixing baru!
+2. **Verifikasi**:
+   - Firmware Build & Flash: Sukses (ESP32-S3 pada COM3 di 460800 baud).
+   - `npx tsx scripts/test_synchronized_fertigation_edit.mjs`: PASS.
+   - `npx tsx scripts/test_fertigation_schedule_paired_rows.mjs`: PASS.
+   - `npx tsx scripts/test_schedule_today_reactive_no_double.mjs`: PASS.
+   - `npx tsc --noEmit`: PASS (0 errors).
+   - `npm run build`: PASS (Vite singlefile bundled cleanly in 10.04s).
+   - Canonical Documentation: Section 53 ditambahkan ke `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`.
+
+---
+
+# AI HANDOVER - SP-FERT-SCHEDULE-EDIT-SYNC-051
 
 ## Status
 COMPLETE & TEST-VERIFIED (`a6fbd3b`).

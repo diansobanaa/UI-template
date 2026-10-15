@@ -158,11 +158,24 @@ export function buildFertigationPairedRows(
     const calcRunStatus = (timeStr: string, schedObj?: FertigationSchedule) => {
       const schedMins = parseTimeToMinutes(timeStr);
       const isPast = schedMins < currentMinutes;
-      const isMissed = isPast && (!schedObj?.lastRun || !schedObj.lastRun.includes("Today"));
+      const isRunning = schedObj?.status === "running" || primarySched.status === "running" ||
+        mixSched?.status === "running" ||
+        schedObj?.activationState === "ACTIVE" || primarySched.activationState === "ACTIVE" ||
+        mixSched?.activationState === "ACTIVE";
+      const isCompleted = Boolean(
+        (schedObj?.lastRun && schedObj.lastRun.includes("Today")) ||
+        (primarySched.lastRun && primarySched.lastRun.includes("Today")) ||
+        schedObj?.status === "completed" || primarySched.status === "completed"
+      );
+      const isMissed = isPast && !isRunning && !isCompleted && (schedObj?.status !== "running");
       const isEnabled = schedObj ? schedObj.enabled : primarySched.enabled;
 
       const status: FertigationSchedule["status"] = !isEnabled
         ? "disabled"
+        : isRunning
+        ? "running"
+        : isCompleted
+        ? "completed"
         : isMissed
         ? "missed"
         : (schedObj?.status || primarySched.status || "scheduled");

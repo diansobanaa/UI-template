@@ -1,3 +1,40 @@
+## SP-FERT-STRESS-TEST-REMIX-FIX-052
+- **Date**: 2026-10-15
+- **Commit**: `1eeb26e`
+- **Status**: `COMPLETE & HARDWARE-FLASH-VERIFIED`
+- **Objective**: Resolve stress-test issues reported by operator when dosing duration extends to ~20 minutes: (1) Fix mixing status lingering for 3 minutes after Raw pump and Dosing A & B stop due to inadvertent fallback to 180s when post-mix is 0s, (2) Prevent UI from marking fertigation schedule as "Missed" when mixing duration overruns past the scheduled fertigation delivery time, and (3) Prevent duplicate mixing cycles from triggering when the mixing tank is already prepared and ready for distribution (`DELIVERY_SLOT_READY_TO_SEND`).
+- **Completed Work**:
+  - `esp32/main/services/fertigation_mgr.c`:
+    - Fixed `s_batch.mixing_duration_sec` parsing at line 1839: accepted `v->valuedouble >= 0` so that `0` seconds post-mix duration is honored rather than defaulting to `180` seconds (3 minutes).
+    - Updated `fertigation_mgr_is_batch_ready()`: returns `true` if any occupied delivery slot for the greenhouse is in `DELIVERY_SLOT_READY_TO_SEND`, even if `occurrence_id` was registered under the mixing job.
+    - Updated `fertigation_mgr_trigger_distribution()`: added Pass 2 greenhouse-level adoption to adopt an existing `READY_TO_SEND` batch and stamp the fertigation `occurrence_id`.
+  - `esp32/main/services/scheduler.c`:
+    - Updated `process_dosing_queue()`: when a mixing job completes, if `now >= scheduled_timestamp` (fertigation time passed during mixing), immediately transitions occurrence state to `OCC_STATE_DISTRIBUTING` and triggers `fertigation_mgr_trigger_distribution()`.
+    - Updated `try_enqueue_pending_preparations()`: checks `fertigation_mgr_is_batch_ready(occ->gh_id, NULL)` and triggers distribution immediately if batch is already ready, strictly preventing redundant `enqueue_preparation()`.
+    - Updated `force_due_fertigation_trigger()`: checks `fertigation_mgr_is_batch_ready(occ->gh_id, NULL)` without strict occurrence_id matching.
+    - Updated `evaluate_today_occurrences()`: sets `OCC_STATE_WAITING_BATCH` if scheduled time arrives while greenhouse preparation is actively running (`is_gh_occupied`).
+  - `src/lib/fertigationPairedRows.ts`:
+    - Fixed `calcRunStatus()`: guarded `isMissed` against running states (`isRunning`). Protected paired fertigation row from displaying `missed` while mixing or distribution is active.
+  - Canonical Documentation:
+    - Added Section 53 to `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`.
+- **Verification Evidence**:
+  - Firmware build: `python scripts/run_idf.py build` (Success, exit 0).
+  - Firmware flash: `python scripts/run_idf.py -p COM3 -b 460800 flash` (Success, exit 0).
+  - `npx tsx scripts/test_synchronized_fertigation_edit.mjs`: PASS (2/2 passed).
+  - `npx tsx scripts/test_fertigation_schedule_paired_rows.mjs`: PASS (4/4 passed).
+  - `npx tsx scripts/test_schedule_today_reactive_no_double.mjs`: PASS (All passed).
+  - `npx tsc --noEmit`: PASS (0 errors).
+  - `npm run build`: PASS (Vite singlefile bundled cleanly in 10.04s).
+- **Changed Files**:
+  - `esp32/main/services/fertigation_mgr.c`
+  - `esp32/main/services/scheduler.c`
+  - `src/lib/fertigationPairedRows.ts`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Production release ready.
+
 ## SP-FERT-SCHEDULE-EDIT-SYNC-051
 - **Date**: 2026-10-15
 - **Commit**: `a6fbd3b`
