@@ -1,3 +1,33 @@
+## SP-FERTIGATION-MIXING-EVENT-DRIVEN-LOG-041
+- **Date**: 2026-10-15
+- **Status**: `COMPLETE & BUILD-VERIFIED`
+- **Objective**: Fix constant container refreshing/spinning loop in `FertigationMixingLogContainer.tsx` by converting it to a purely event-driven architecture with fingerprint state guards, removing interval polling, and restricting the loading spinner to explicit manual refreshes.
+- **Completed Work**:
+  - `src/components/fertigation/FertigationMixingLogContainer.tsx`:
+    - Eliminated unthrottled `setInterval(..., 15000)` polling timer.
+    - Updated `fetchEsp32Events(isManual = false)` so that `setIsRefreshing(true)` and the spinning indicator ONLY trigger when the operator explicitly clicks `[Perbarui Log]`. Background event fetches run silently.
+    - Implemented `currentFingerprint` state guard tracking `occurrenceId:state:errorCode:batchId` and delivery slots `slot:occupied:state:fault:completed_at_ms`. Log updates now short-circuit immediately without re-rendering when the operational data is unchanged.
+    - Added `subscribeOperationalState()` event listener to reactively fetch logs when controller operational state or network reconnect events occur.
+    - Stabilized greenhouse list reference across parent re-renders via `lastGreenhousesRef` and `greenhouseKey`.
+    - Added visual badge `Event-Driven` with `Sparkles` icon next to the container title.
+    - Wrapped container in `React.memo(FertigationMixingLogContainerComponent)` to block unnecessary parent re-renders.
+  - `src/components/fertigation/FertigationQueueDashboard.tsx`:
+    - Defined module-level static fallback arrays `EMPTY_OCCURRENCES_LIST` and `EMPTY_DELIVERIES_LIST` to avoid instantiating new array references on every 3-second poll.
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`:
+    - Added Section 47 documenting the Root Cause Analysis, Fingerprint State Guard, and Event-Driven Trigger Architecture.
+- **Verification Evidence**:
+  - TypeScript type check (`npx tsc --noEmit`): PASS (0 errors).
+  - Production build (`npm run build` / `tsc -b && vite build`): PASS (1781 modules transformed in 10.81s, `dist/index.html` 1,544.11 kB, 0 errors).
+  - Dev server HTTP check: PASS (HTTP 200 OK on `http://localhost:5173/`).
+- **Changed Files**:
+  - `src/components/fertigation/FertigationMixingLogContainer.tsx`
+  - `src/components/fertigation/FertigationQueueDashboard.tsx`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Production ready.
+
 ## SP-FERTIGATION-MIXING-UNIFIED-LOG-040
 - **Date**: 2026-10-15
 - **Status**: `COMPLETE & BUILD-VERIFIED`

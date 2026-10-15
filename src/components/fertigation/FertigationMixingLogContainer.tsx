@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo, useEffect, useCallback } from "react";
+import React, { useState, useMemo, useEffect, useCallback, useRef } from "react";
 import {
   AlertTriangle,
   Beaker,
@@ -23,6 +23,7 @@ import { resolveFertigationError, type FertigationErrorInfo } from "@/lib/fertig
 import { esp32Client } from "@/lib/api/esp32-client";
 import { greenhouseService, complexService } from "@/lib/services";
 import { formatGreenhouseName } from "@/lib/format";
+import { subscribeOperationalState } from "@/lib/operational-state";
 import type { Greenhouse } from "@/lib/types";
 
 export type OperationType = "MIXING" | "FERTIGATION";
@@ -63,7 +64,7 @@ export interface FertigationMixingLogContainerProps {
 
 const STORAGE_KEY = "agrotech_fertigation_mixing_logs_v1";
 
-export const FertigationMixingLogContainer: React.FC<FertigationMixingLogContainerProps> = ({
+const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogContainerProps> = ({
   complexId,
   complexName,
   selectedGhId,
@@ -88,6 +89,9 @@ export const FertigationMixingLogContainer: React.FC<FertigationMixingLogContain
     }
   });
 
+  // Track operational signature to avoid redundant re-renders on repeated 3s status polling
+  const lastFingerprintRef = useRef<string>("");
+
   // Sync selectedGhFilter when selectedGhId changes
   useEffect(() => {
     if (selectedGhId) {
@@ -95,12 +99,23 @@ export const FertigationMixingLogContainer: React.FC<FertigationMixingLogContain
     }
   }, [selectedGhId]);
 
+  // Stabilize greenhouses reference across parent re-renders
+  const greenhouseKey = (greenhouses || []).map((g) => g.id).join(",");
+  const lastGreenhousesRef = useRef<Greenhouse[]>(greenhouses || []);
+  const lastGreenhouseKeyRef = useRef<string>(greenhouseKey);
+
+  if (greenhouseKey !== lastGreenhouseKeyRef.current) {
+    lastGreenhouseKeyRef.current = greenhouseKey;
+    lastGreenhousesRef.current = greenhouses || [];
+  }
+  const stableGreenhouses = lastGreenhousesRef.current;
+
   // Resolve greenhouses
   const effectiveGreenhouses: Greenhouse[] = useMemo(() => {
-    if (greenhouses && greenhouses.length > 0) return greenhouses;
+    if (stableGreenhouses && stableGreenhouses.length > 0) return stableGreenhouses;
     const cid = complexId || complexService.list()[0]?.id;
     return cid ? greenhouseService.byComplex(cid) : [];
-  }, [greenhouses, complexId]);
+  }, [stableGreenhouses, complexId]);
 
   const resolvedComplexCode = useMemo(() => {
     if (complexName) return complexName;
@@ -110,8 +125,11 @@ export const FertigationMixingLogContainer: React.FC<FertigationMixingLogContain
   }, [complexName, complexId]);
 
   // Fetch live ESP32 system events and merge into logs
-  const fetchEsp32Events = useCallback(async () => {
-    setIsRefreshing(true);
+  // isManual === true only when the operator explicitly clicks "Perbarui Log"
+  const fetchEsp32Events = useCallback(async (isManual = false) => {
+    if (isManual) {
+      setIsRefreshing(true);
+    }
     try {
       const resp = await esp32Client.getLogs(undefined, selectedGhId || undefined, 40);
       const events = resp?.events || (resp as any)?.items || [];
@@ -121,6 +139,7 @@ export const FertigationMixingLogContainer: React.FC<FertigationMixingLogContain
           const existingMap = new Map<string, FertigationMixingLogItem>();
           prev.forEach((item) => existingMap.set(item.id, item));
 
+          let hasNewItem = false;
           events.forEach((evt: any) => {
             const code = (evt.code || "").toUpperCase();
             const isMixing =
@@ -162,6 +181,7 @@ export const FertigationMixingLogContainer: React.FC<FertigationMixingLogContain
             const logId = evt.eventId || evt.id || `evt-${code}-${ts}`;
 
             if (!existingMap.has(logId)) {
+              hasNewItem = true;
               existingMap.set(logId, {
                 id: logId,
                 timestamp: evt.timestamp
@@ -189,6 +209,11 @@ export const FertigationMixingLogContainer: React.FC<FertigationMixingLogContain
             }
           });
 
+          // Avoid state updates if no new log events were added and this is not a manual refresh
+          if (!hasNewItem && !isManual) {
+            return prev;
+          }
+
           const merged = Array.from(existingMap.values()).sort(
             (a, b) => b.timestampMs - a.timestampMs
           );
@@ -201,22 +226,45 @@ export const FertigationMixingLogContainer: React.FC<FertigationMixingLogContain
     } catch {
       // Direct ESP32 might be offline, fallback gracefully
     } finally {
-      setIsRefreshing(false);
+      if (isManual) {
+        setIsRefreshing(false);
+      }
     }
   }, [selectedGhId, effectiveGreenhouses]);
 
-  // Initial and periodic fetch
+  // Initial passive fetch on mount (once)
   useEffect(() => {
-    void fetchEsp32Events();
-    const timer = setInterval(() => {
-      void fetchEsp32Events();
-    }, 15000);
-    return () => clearInterval(timer);
+    void fetchEsp32Events(false);
   }, [fetchEsp32Events]);
 
-  // Synchronize with active occurrences & deliveries from props
+  // Event-driven listener: triggers strictly when operational state changes (e.g. controller reconnects, state transition)
+  useEffect(() => {
+    const unsubscribe = subscribeOperationalState(() => {
+      void fetchEsp32Events(false);
+    });
+    return () => {
+      unsubscribe();
+    };
+  }, [fetchEsp32Events]);
+
+  // Synchronize with active occurrences & deliveries from props (Strictly Event-Driven Guard)
   useEffect(() => {
     if (!Array.isArray(todaySchedule) && !Array.isArray(activeDeliveries)) return;
+
+    // Generate lightweight fingerprint of schedule and delivery states
+    const schedFingerprint = (todaySchedule || [])
+      .map((occ: any, idx: number) => `${occ.occurrenceId || occ.occurrence_id || idx}:${occ.state || occ.status || ''}:${occ.errorCode || ''}:${occ.batchId || ''}`)
+      .join(";");
+    const dlvFingerprint = (activeDeliveries || [])
+      .map((slot: any, idx: number) => `${slot.slot || idx}:${slot.occupied ? '1' : '0'}:${slot.state || slot.status || ''}:${slot.fault || ''}:${slot.completed_at_ms || slot.completedAtMs || ''}`)
+      .join(";");
+    const currentFingerprint = `${schedFingerprint}#${dlvFingerprint}`;
+
+    // If no operational state, error, or completion event has occurred, SKIP to avoid continuous re-rendering
+    if (currentFingerprint === lastFingerprintRef.current) {
+      return;
+    }
+    lastFingerprintRef.current = currentFingerprint;
 
     setStoredLogs((prev) => {
       const existingMap = new Map<string, FertigationMixingLogItem>();
@@ -444,6 +492,9 @@ export const FertigationMixingLogContainer: React.FC<FertigationMixingLogContain
                 <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[10px] font-semibold tracking-[0.18em] uppercase text-cyan-400 bg-cyan-500/10 border border-cyan-500/20">
                   Audit &amp; Log Operasional Terpadu
                 </span>
+                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-400">
+                  <Sparkles className="h-2.5 w-2.5" /> Event-Driven
+                </span>
                 <span className="rounded-full border border-slate-700 bg-slate-800/80 px-2.5 py-0.5 text-[11px] font-medium text-slate-300">
                   {counts.all} Riwayat
                 </span>
@@ -466,9 +517,9 @@ export const FertigationMixingLogContainer: React.FC<FertigationMixingLogContain
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={fetchEsp32Events}
+              onClick={() => void fetchEsp32Events(true)}
               disabled={isRefreshing}
-              title="Perbarui log audit dari kontroler ESP32"
+              title="Perbarui log audit dari kontroler ESP32 secara manual"
               className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700/80 bg-slate-800/60 px-3.5 py-2 text-xs font-semibold text-slate-200 transition hover:bg-slate-700 hover:text-white active:scale-95 disabled:opacity-50"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? "animate-spin text-cyan-400" : ""}`} />
@@ -769,3 +820,5 @@ export const FertigationMixingLogContainer: React.FC<FertigationMixingLogContain
     </section>
   );
 };
+
+export const FertigationMixingLogContainer = React.memo(FertigationMixingLogContainerComponent);

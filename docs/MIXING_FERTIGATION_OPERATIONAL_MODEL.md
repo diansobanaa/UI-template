@@ -2014,3 +2014,37 @@ Container mengumpulkan data secara hibrida dan real-time:
 2. **Authoritative ESP32 Delivery Slots (`liveStatus.activeDeliveries`):** Slot penyaluran aktif, selesai, atau bermasalah (`state: DELIVERY_SLOT_FAULTED`, `fault`).
 3. **ESP32 System Events Audit Trail (`GET /api/v1/events`):** Event resmi kontroler (`BATCH_FAILED`, `MIXING_COMPLETED`, `FERTIGATION_DELIVERED`, `DELIVERY_FAULT`, `DELIVERY_TIMEOUT`, `FLOW_FAULT`, dll.).
 4. **LocalStorage Persistent Audit Store (`agrotech_fertigation_mixing_logs_v1`):** Menjamin seluruh riwayat batch dan catatan kegagalan tetap tersimpan saat operator me-refresh halaman browser.
+
+---
+
+## 47. Arsitektur Pembaruan Log Berbasis Event (Event-Driven Trigger Guard) (SP-FERTIGATION-MIXING-EVENT-DRIVEN-LOG-041)
+
+### 47.1 Latar Belakang & Keluhan Pengguna
+Pada pengoperasian dashboard fertigation sebelumnya, container log terpadu mengalami siklus re-render dan refresh berulang setiap 3 detik ("refresh terus"). Indikator tombol berkedip menampilkan *"Menyinkronkan..."* dan ikon memutar secara konstan tanpa henti.
+
+Pengguna menginstruksikan:
+> *"waduh kenapa containernya refresh terus? gak bisa di triger pas ada event aja?"*
+
+### 47.2 Analisis Akar Masalah (Root Cause Analysis)
+1. **Unthrottled Timer Polling:** `FertigationMixingLogContainer.tsx` memiliki interval polling `setInterval(..., 15000)` yang memanggil `fetchEsp32Events()`.
+2. **Global Loading Indicator Flag:** `fetchEsp32Events()` mengeksekusi `setIsRefreshing(true)` tanpa membedakan apakah pemanggilan berasal dari klik tombol manual operator atau proses sinkronisasi pasif di latar belakang.
+3. **Instabilitas Referensi Objek Props:** Komponen induk `FertigationQueueDashboard.tsx` melakukan polling status kontroler setiap 3 detik. Pada setiap tick polling, passing props seperti `greenhouses={[gh]}`, `todaySchedule={liveStatus?.todaySchedule || []}`, dan `activeDeliveries={liveStatus?.activeDeliveries || []}` menghasilkan referensi array baru (`new Array`).
+4. **Cascade Re-render Loop:** Referensi array baru tersebut memicu `useEffect` sinkronisasi log di dalam container secara tanpa henti setiap 3 detik, mengeksekusi `setStoredLogs(...)` dan memicu re-render seluruh kartu log.
+
+### 47.3 Arsitektur Solusi & Event-Driven Trigger Guard
+1. **Penghapusan Polling Interval Mandiri:**
+   - Interval timer `setInterval(..., 15000)` dihapus sepenuhnya dari `FertigationMixingLogContainer`.
+2. **Fingerprint State Guard (Deteksi Perubahan Nyata):**
+   - Mengimplementasikan `currentFingerprint` dari jadwal (`occurrenceId:state:errorCode:batchId`) dan slot pengiriman (`slot:occupied:state:fault:completed_at_ms`).
+   - Log hanya diproses jika `currentFingerprint !== lastFingerprintRef.current`. Jika kondisi fisik atau status tidak berubah, effect langsung `return` tanpa menyentuh state atau DOM.
+3. **Pemisahan Manual Refresh vs Event-Driven Background Ingestion:**
+   - Parameter `isManual = false` dijadikan default pada `fetchEsp32Events`.
+   - `setIsRefreshing(true)` dan animasi ikon berputar HANYA diaktifkan ketika operator secara sadar mengklik tombol `[Perbarui Log]`.
+   - Sinkronisasi pasif berjalan hening tanpa mengubah teks tombol atau memicu animasi spinning yang mengganggu pandangan mata operator.
+4. **Subscription Event Kontroler (`subscribeOperationalState`):**
+   - Komponen mendengarkan event operasional via `subscribeOperationalState()`. Pembaruan log audit ESP32 ditrigger saat terjadi event transisi status kontroler atau reconnect jaringan.
+5. **Stabilisasi Prop & Komponen Memoized (`React.memo`):**
+   - Menggunakan ref stabil untuk daftar greenhouse dan menyediakan fallback array statis (`EMPTY_OCCURRENCES_LIST`, `EMPTY_DELIVERIES_LIST`) di komponen induk.
+   - Komponen diekspor terbungkus dalam `React.memo(FertigationMixingLogContainerComponent)` untuk mencegah re-render sia-sia dari komponen induk.
+6. **Badge Indikator Visual Event-Driven:**
+   - Container menyematkan badge status visual hijau emerald bertuliskan `Event-Driven` bersanding dengan pill `Audit & Log Operasional Terpadu`.

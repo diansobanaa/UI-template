@@ -52,6 +52,9 @@ import { FertigationTransferTable } from "./FertigationTransferTable";
 import { MixingCycleAnalysisModal } from "./MixingCycleAnalysisModal";
 import { FertigationMixingLogContainer } from "./FertigationMixingLogContainer";
 
+const EMPTY_OCCURRENCES_LIST: any[] = [];
+const EMPTY_DELIVERIES_LIST: any[] = [];
+
 interface FertigationQueueDashboardProps {
   queue?: FertigationSchedule[];
   complexId?: string;
@@ -1536,8 +1539,8 @@ function FertigationQueueDashboardComponent({
             complexName={complex?.code || effectiveComplexId || "complex-01"}
             selectedGhId={gh.id}
             greenhouses={[gh]}
-            todaySchedule={liveStatus?.todaySchedule || []}
-            activeDeliveries={liveStatus?.activeDeliveries || []}
+            todaySchedule={liveStatus?.todaySchedule || EMPTY_OCCURRENCES_LIST}
+            activeDeliveries={liveStatus?.activeDeliveries || EMPTY_DELIVERIES_LIST}
           />
 
           {/* Reusable Timing & Cycle Analysis Modal */}
@@ -1734,8 +1737,8 @@ function FertigationQueueDashboardComponent({
           complexId={effectiveComplexId}
           complexName={complex?.code || effectiveComplexId || "complex-01"}
           greenhouses={ghs}
-          todaySchedule={liveStatus?.todaySchedule || []}
-          activeDeliveries={liveStatus?.activeDeliveries || []}
+          todaySchedule={liveStatus?.todaySchedule || EMPTY_OCCURRENCES_LIST}
+          activeDeliveries={liveStatus?.activeDeliveries || EMPTY_DELIVERIES_LIST}
         />
 
         {/* Reusable Timing & Cycle Analysis Modal */}

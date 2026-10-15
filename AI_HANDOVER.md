@@ -1,4 +1,37 @@
-# AI HANDOVER - SP-FERTIGATION-MIXING-UNIFIED-LOG-040 (latest)
+# AI HANDOVER - SP-FERTIGATION-MIXING-EVENT-DRIVEN-LOG-041 (latest)
+
+## Status
+COMPLETE & BUILD-VERIFIED.
+1. **Event-Driven Trigger Architecture**:
+   - Converted `FertigationMixingLogContainer.tsx` to an event-driven model, resolving the user's issue ("waduh kenapa containernya refresh terus? gak bisa di triger pas ada event aja?").
+   - Container no longer re-renders or spins its loading indicator continuously every 3 seconds.
+2. **Fingerprint State Guard**:
+   - `lastFingerprintRef` monitors hashes of schedule occurrences (`occurrenceId:state:errorCode:batchId`) and delivery slots (`slot:occupied:state:fault:completed_at_ms`).
+   - If operational state hasn't changed, effect execution short-circuits immediately with zero DOM or state updates.
+3. **Timer Elimination & Manual Spinner Isolation**:
+   - Removed `setInterval(..., 15000)` polling timer.
+   - Background fetches run silently without setting `isRefreshing(true)`.
+   - The spinning icon and *"Menyinkronkan..."* text ONLY activate when the operator explicitly clicks `[Perbarui Log]`.
+4. **Subscription Event Kontroler**:
+   - Subscribed to `subscribeOperationalState()` to trigger log updates upon genuine controller reconnection or operational state changes.
+5. **Prop Stability & Memoization**:
+   - `EMPTY_OCCURRENCES_LIST` and `EMPTY_DELIVERIES_LIST` static constants prevent new array references on every 3-second poll.
+   - Wrapped `FertigationMixingLogContainer` in `React.memo` and stabilized greenhouse reference with `lastGreenhousesRef`.
+6. **Documentation & Verification**:
+   - Section 47 added to canonical `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`.
+   - `npx tsc --noEmit` PASS (0 errors).
+   - `npm run build` PASS (built in 10.81s, 0 errors).
+
+## Changes
+- `src/components/fertigation/FertigationMixingLogContainer.tsx`
+- `src/components/fertigation/FertigationQueueDashboard.tsx`
+- `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+- `AI_PROGRESS.md`
+- `AI_HANDOVER.md`
+
+---
+
+# AI HANDOVER - SP-FERTIGATION-MIXING-UNIFIED-LOG-040
 
 ## Status
 COMPLETE & BUILD-VERIFIED.
