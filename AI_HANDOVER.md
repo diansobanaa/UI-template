@@ -1,7 +1,7 @@
 # AI HANDOVER - SP-FERT-SCHEDULE-EDIT-SYNC-051 (latest)
 
 ## Status
-COMPLETE & TEST-VERIFIED.
+COMPLETE & TEST-VERIFIED (`a6fbd3b`).
 1. **Penyebab Hanya Waktu Mixing Berubah Saat Mengedit Waktu Fertigasi & Solusinya**:
    - **Root Cause 1 (`page.tsx` onEdit)**: Pada pemanggilan `onEdit(id)`, pencarian `s.id === id || s.linkedScheduleId === id` sebelumnya mencocokkan jadwal mixing terlebih dahulu karena posisinya di urutan pertama array schedules. Akibatnya, drawer form terisi dengan jadwal mixing (`mixSched`), bukan jadwal fertigasi induk.
    - **Root Cause 2 (`services.ts` updateFertigation)**: Ketika form mengupdate jadwal mixing, fungsi `updateFertigation()` hanya memperbarui jadwal fertigation jika `proposed.kind === "fertigation"`. Karena `proposed.kind === "mixing"`, jadwal fertigation pasangannya tidak pernah diupdate, menyebabkan waktu mixing bergeser (misal `17:06`) sementara fertigasi tetap tertinggal di waktu lama (`15:21`).

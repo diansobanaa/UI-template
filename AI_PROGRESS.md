@@ -1,6 +1,6 @@
 ## SP-FERT-SCHEDULE-EDIT-SYNC-051
 - **Date**: 2026-10-15
-- **Commit**: Pending
+- **Commit**: `a6fbd3b`
 - **Status**: `COMPLETE & TEST-VERIFIED`
 - **Objective**: Fix fertigation schedule editing desynchronization: when an operator edits a fertigation schedule time in the drawer, both the Fertigasi delivery schedule and the Mixing preparation schedule must be updated synchronously across ESP32 flash and RAM ("2 2 nya berubah").
 - **Completed Work**:
