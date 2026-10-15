@@ -54,6 +54,13 @@ static void attach_queue_and_today_schedule(cJSON *out) {
             cJSON_AddStringToObject(item, "complexId", occs[i].complex_id);
             cJSON_AddStringToObject(item, "ghId", occs[i].gh_id);
             cJSON_AddNumberToObject(item, "scheduledTimestamp", (double)occs[i].scheduled_timestamp);
+            const char *act_str = "FERTIGATION";
+            if (strstr(occs[i].occurrence_id, "-mix-") != NULL ||
+                strstr(occs[i].schedule_id, "mix-") != NULL) {
+                act_str = "MIXING";
+            }
+            cJSON_AddStringToObject(item, "action", act_str);
+            cJSON_AddStringToObject(item, "scheduleAction", act_str);
             const char *st_str = "PENDING";
             if (occs[i].state == OCC_STATE_PREPARING) st_str = "PREPARING";
             else if (occs[i].state == OCC_STATE_WAITING_BATCH) st_str = "WAITING_BATCH";

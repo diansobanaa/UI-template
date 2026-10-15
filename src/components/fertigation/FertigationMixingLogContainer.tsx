@@ -110,7 +110,26 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
       const saved = localStorage.getItem(STORAGE_KEY);
       if (!saved) return [];
       const parsed: FertigationMixingLogItem[] = JSON.parse(saved);
-      return Array.isArray(parsed) ? parsed.filter((item) => item.timestampMs > cutoff) : [];
+      if (Array.isArray(parsed)) {
+        return parsed
+          .filter((item) => (item.timestampMs || 0) > cutoff)
+          .map((item) => {
+            if (item.id.includes("-fert-") || item.id.includes("occ-fert")) {
+              return {
+                ...item,
+                type: "FERTIGATION",
+                recipeName: item.recipeName && !item.recipeName.toLowerCase().includes("formula") 
+                  ? item.recipeName 
+                  : "Penyaluran Nutrisi ke Tanaman",
+                dosingAml: undefined,
+                dosingBml: undefined,
+                deliveryPumpId: item.deliveryPumpId || "pump_dist",
+              };
+            }
+            return item;
+          });
+      }
+      return [];
     } catch {
       return [];
     }
@@ -349,8 +368,25 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
             ? "RUNNING"
             : "COMPLETED";
 
+          const isFert =
+            occ.action === "FERTIGATION" ||
+            occ.scheduleAction === "FERTIGATION" ||
+            occId.includes("-fert-") ||
+            occId.startsWith("occ-fert") ||
+            (typeof occ.scheduleId === "string" && occ.scheduleId.startsWith("fert-")) ||
+            isDistributing;
+
+          const isMix =
+            occ.action === "MIXING" ||
+            occ.scheduleAction === "MIXING" ||
+            occId.includes("-mix-") ||
+            occId.startsWith("occ-mix") ||
+            (typeof occ.scheduleId === "string" && occ.scheduleId.startsWith("mix-"));
+
+          const opType: "FERTIGATION" | "MIXING" = isFert ? "FERTIGATION" : isMix ? "MIXING" : "MIXING";
+
           const logId = `sched-${occId}`;
-          if (!existingMap.has(logId) || isFailed) {
+          if (!existingMap.has(logId) || isFailed || existingMap.get(logId)?.type !== opType) {
             existingMap.set(logId, {
               id: logId,
               timestamp: new Date(tsMs).toLocaleString("id-ID", {
@@ -360,14 +396,17 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
                 minute: "2-digit",
               }),
               timestampMs: tsMs,
-              type: isDistributing || (isDone && !occ.batchId) ? "FERTIGATION" : "MIXING",
+              type: opType,
               ghId: targetGhId,
               ghCode,
               ghName,
-              recipeName: occ.recipeName || "Formula Nutrisi Terjadwal",
+              recipeName: opType === "FERTIGATION"
+                ? (occ.recipeName && !occ.recipeName.toLowerCase().includes("formula") ? occ.recipeName : "Penyaluran Nutrisi ke Tanaman")
+                : (occ.recipeName || "Formula Nutrisi Terjadwal"),
               targetWaterL: occ.targetWaterL || 80,
-              dosingAml: occ.dosingAml || 150,
-              dosingBml: occ.dosingBml || 150,
+              dosingAml: opType === "MIXING" ? (occ.dosingAml || 150) : undefined,
+              dosingBml: opType === "MIXING" ? (occ.dosingBml || 150) : undefined,
+              deliveryPumpId: opType === "FERTIGATION" ? (occ.deliveryPumpId || "pump_dist") : undefined,
               status: logStatus,
               errorCode: errCode,
               affectedComponent: occ.affectedComponent || diag?.componentId,
@@ -763,10 +802,10 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
                           </span>
                         </div>
                       )}
-                      {!isMixing && item.deliveryPumpId && (
+                      {!isMixing && (
                         <div>
-                          <span className="text-slate-500 font-medium mr-1.5">Pompa Distribusi:</span>
-                          <span className="font-mono text-emerald-300">{item.deliveryPumpId}</span>
+                          <span className="text-slate-500 font-medium mr-1.5">Metode Distribusi:</span>
+                          <span className="font-mono text-emerald-300">Pompa Distribusi ({item.deliveryPumpId || "pump_dist"})</span>
                         </div>
                       )}
                     </div>

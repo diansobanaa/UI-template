@@ -1,4 +1,26 @@
-# AI HANDOVER - SP-FERT-TOTAL-DOUBLE-DOSING-ELIMINATION-054 (latest)
+# AI HANDOVER - SP-FERT-LOG-TYPE-CLASSIFICATION-FIX-055 (latest)
+
+## Status
+COMPLETE & HARDWARE-FLASH-VERIFIED (`db076d0`).
+1. **Analisis Screenshot & Akar Masalah False "Double Mixing"**:
+   - Operator melihat 2 baris berlabel `MIXING (PERACIKAN)` di halaman log operasional terpadu:
+     - Baris 1: `ID: sched-occ-fert-1792051552624-1792066920` (Pukul 19.22)
+     - Baris 2: `ID: sched-occ-mix-1792051552624-1792066320` (Pukul 19.12)
+   - *Penyebab*: Di `FertigationMixingLogContainer.tsx` baris 363, penentuan tipe operasi adalah `type: isDistributing || (isDone && !occ.batchId) ? "FERTIGATION" : "MIXING"`. Karena semua occurrence setelah peracikan memiliki `batchId`, ekspresi `!occ.batchId` selalu false saat operasi telah selesai (`isDone === true`). Akibatnya, occurrence fertigasi (`occ-fert-...`) salah dilabeli sebagai `"MIXING"` dan disuntikkan parameter default `Injeksi Nutrisi: A: 150 ml • B: 150 ml`.
+   - *Solusi*:
+     - Di `FertigationMixingLogContainer.tsx`: Memperbaiki deteksi tipe secara ketat berdasarkan `occ.action`, `occ.scheduleAction`, dan keberadaan pola `-fert-` / `occ-fert`. Untuk tipe `FERTIGATION`, teks injeksi nutrisi dihapus dan diganti dengan informasi pompa distribusi (`pump_dist`). Menambahkan auto-healing pada pembacaan `localStorage` agar entri cache lama otomatis diperbaiki.
+     - Di `api_fertigation_handlers.c`: Endpoint `/api/v1/fertigation/status` pada `todaySchedule` kini menyertakan field `"action"` dan `"scheduleAction"` secara eksplisit (`"FERTIGATION"` vs `"MIXING"`).
+2. **Verifikasi**:
+   - Firmware Build & Flash: Sukses (COM3, baud 460800, RTS reset).
+   - Frontend Build: `npm run build` sukses (singlefile bundle 10.52s).
+   - `npx tsx scripts/test_synchronized_fertigation_edit.mjs`: PASS (2/2 passed).
+   - `npx tsx scripts/test_fertigation_schedule_paired_rows.mjs`: PASS (4/4 passed).
+   - `npx tsc --noEmit`: PASS (0 errors).
+   - Canonical Documentation: Section 56 ditambahkan ke `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`.
+
+---
+
+# AI HANDOVER - SP-FERT-TOTAL-DOUBLE-DOSING-ELIMINATION-054
 
 ## Status
 COMPLETE & HARDWARE-FLASH-VERIFIED (`a277324`).

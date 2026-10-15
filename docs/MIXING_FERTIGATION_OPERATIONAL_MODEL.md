@@ -2523,5 +2523,30 @@ Pada pengujian *stress test* di mana volume dosing A dan B dinaikkan secara masi
    - Menaikkan `TASK_COMMAND_MGR_STACK` dari 4608 menjadi **7168 byte** untuk mencegah stack overflow pada `cmd_worker`.
    - Menaikkan stack `diag_task` dari 3072 menjadi **5120 byte** di PSRAM.
 
+---
+
+## 56. Koreksi Klasifikasi Log Fertigasi vs Mixing & Eliminasi Pelabelan Ganda Peracikan (SP-FERT-LOG-TYPE-CLASSIFICATION-FIX-055)
+
+### 56.1 Gejala & Screenshot Analisis
+1. **Dua Baris Berlabel `MIXING (PERACIKAN)` Muncul Sekaligus:**
+   - Pada halaman Audit & Log Operasional Terpadu (`FertigationMixingLogContainer.tsx`), terlihat 2 baris historis yang keduanya berlabel `MIXING (PERACIKAN)` dengan volume air 80 L dan injeksi nutrisi A: 150 ml, B: 150 ml:
+     - Baris 1: `ID: sched-occ-fert-1792051552624-1792066920` (Pukul 19.22) -> Berlabel `MIXING (PERACIKAN)`
+     - Baris 2: `ID: sched-occ-mix-1792051552624-1792066320` (Pukul 19.12) -> Berlabel `MIXING (PERACIKAN)`
+2. **Akar Masalah UI (False Mixing Classification):**
+   - Di `FertigationMixingLogContainer.tsx` baris 363, penentuan tipe operasi ditulis sebagai:
+     `type: isDistributing || (isDone && !occ.batchId) ? "FERTIGATION" : "MIXING"`
+   - Karena setiap occurrence (baik mixing maupun fertigasi) selalu memiliki `batchId` setelah batch diracik (`batch-gh-muii7dtg-...`), kondisi `!occ.batchId` selalu bernilai `false`.
+   - Akibatnya, saat operasi fertigasi selesai (`isDone === true`), sistem UI salah melabeli occurrence fertigasi (`occ-fert-...`) sebagai `"MIXING"`, menampilkan badge `MIXING (PERACIKAN)`, dan menyuntikkan teks default `Injeksi Nutrisi: A: 150 ml • B: 150 ml`.
+   - Hal ini membuat operator menyangka mikrokontroler melakukan mixing dua kali, padahal eksekusi kedua pukul 19.22 adalah **penyaluran pupuk ke tanaman (fertigasi)** menggunakan pompa distribusi (`pump_dist`).
+
+### 56.2 Solusi Firmware & Frontend
+1. **Frontend Disambiguation (`FertigationMixingLogContainer.tsx`):**
+   - Mengubah penentuan tipe dengan memeriksa `occ.action`, `occ.scheduleAction`, substring `-fert-` / `occ-fert`, dan prefix ID jadwal `fert-`. Jika cocok, tipe operasi dipastikan **100% `FERTIGATION`**.
+   - Untuk operasi `FERTIGATION`, parameter injeksi nutrisi (`dosingAml`, `dosingBml`) diatur ke `undefined` sehingga tidak lagi memunculkan teks injeksi nutrisi di baris fertigasi, melainkan menampilkan `Metode Distribusi: Pompa Distribusi (pump_dist)`.
+   - Menambahkan auto-healing pada pembacaan `localStorage` (`agrotech_fertigation_mixing_logs_v2`) untuk mengoreksi baris-baris riwayat lama yang sempat salah terlabel.
+2. **Firmware Explicit Contract (`api_fertigation_handlers.c`):**
+   - Pada endpoint status `/api/v1/fertigation/status` (`attach_queue_and_today_schedule`), setiap item dalam `todaySchedule` kini secara eksplisit mencantumkan field `"action"` dan `"scheduleAction"` (`"FERTIGATION"` atau `"MIXING"`).
+
+
 
 

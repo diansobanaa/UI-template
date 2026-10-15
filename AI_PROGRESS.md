@@ -1,3 +1,34 @@
+## SP-FERT-LOG-TYPE-CLASSIFICATION-FIX-055
+- **Date**: 2026-10-15
+- **Commit**: `db076d0`
+- **Status**: `COMPLETE & HARDWARE-FLASH-VERIFIED`
+- **Objective**: Fix occurrence type classification in `FertigationMixingLogContainer.tsx` and firmware `attach_queue_and_today_schedule`: resolve false "double mixing" UI display where completed fertigation occurrences (`occ-fert-...`) were rendered with badge `MIXING (PERACIKAN)` and injected nutrients (`A: 150 ml, B: 150 ml`).
+- **Completed Work**:
+  - `src/components/fertigation/FertigationMixingLogContainer.tsx`:
+    - Fixed occurrence type classification in line 363: strictly maps `occ-fert-` / `action === "FERTIGATION"` to `"FERTIGATION"`, and `occ-mix-` / `action === "MIXING"` to `"MIXING"`.
+    - Sanitized `dosingAml` and `dosingBml` to `undefined` on `FERTIGATION` rows, eliminating the false nutrient injection display for fertigation.
+    - Updated display for fertigation rows to show `Metode Distribusi: Pompa Distribusi (pump_dist)` instead of nutrient dosing.
+    - Added auto-healing logic during `storedLogs` initialization from `localStorage` to retroactively repair any cached misclassified rows.
+  - `esp32/main/http/api_fertigation_handlers.c`:
+    - In `attach_queue_and_today_schedule()`: explicitly added `"action"` and `"scheduleAction"` fields (`"FERTIGATION"` vs `"MIXING"`) to each item in `todaySchedule`.
+  - Canonical Documentation:
+    - Added Section 56 to `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`.
+- **Verification Evidence**:
+  - Firmware build: `python scripts/run_idf.py build` (Success, code 0).
+  - Firmware flash: `python scripts/run_idf.py -p COM3 -b 460800 flash` (Success, code 0).
+  - Frontend build: `npm run build` (Success, singlefile bundled in 10.52s).
+  - `npx tsx scripts/test_synchronized_fertigation_edit.mjs`: PASS (2/2 passed).
+  - `npx tsx scripts/test_fertigation_schedule_paired_rows.mjs`: PASS (4/4 passed).
+  - `npx tsc --noEmit`: PASS (0 errors).
+- **Changed Files**:
+  - `esp32/main/http/api_fertigation_handlers.c`
+  - `src/components/fertigation/FertigationMixingLogContainer.tsx`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Production release ready.
+
 ## SP-FERT-TOTAL-DOUBLE-DOSING-ELIMINATION-054
 - **Date**: 2026-10-15
 - **Commit**: `a277324`
