@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { getSystemDate, toIsoDateString } from "@/lib/cropCycleProcessor";
-import { AlertCircle, BookmarkPlus, CalendarClock, CheckCircle2, Droplets, ShieldCheck, Zap } from "lucide-react";
+import { AlertCircle, ArrowRight, BookmarkPlus, CalendarClock, CheckCircle2, Clock, Droplets, FlaskConical, ShieldCheck, Zap } from "lucide-react";
 import { Button, Checkbox, FieldError, InfoNote, Input, Label, RadioCard, Select, Textarea, Toggle } from "@/components/ui/primitives";
 import { ConfirmDialog, Drawer } from "@/components/ui/overlay";
 import { number, required, time as timeValid, assertValid, type FieldErrors } from "@/lib/validation";
@@ -152,6 +152,18 @@ export function AddFertigationDrawer({
   })();
 
   const form = useDrawerForm({ open, onClose, dirty });
+
+  // Helper: compute preview mixing start time based on target fertigation time & lead time
+  const previewMixingStart = (() => {
+    if (!time || !time.includes(":")) return "05:45";
+    const [h, m] = time.split(":").map(Number);
+    const fertMin = (Number.isFinite(h) ? h : 6) * 60 + (Number.isFinite(m) ? m : 0);
+    const lead = Math.max(1, Number(mixingLeadTimeMinutes) || 15);
+    const mixMin = (fertMin - lead + 1440) % 1440;
+    const mixH = Math.floor(mixMin / 60);
+    const mixM = mixMin % 60;
+    return `${String(mixH).padStart(2, "0")}:${String(mixM).padStart(2, "0")}`;
+  })();
 
   // keep targets in sync when recipe changes (volume mode, create only)
   useEffect(() => {
@@ -510,25 +522,77 @@ export function AddFertigationDrawer({
                   </div>
                 </div>
 
-                <div className="rounded-xl border border-blue-500/20 bg-blue-500/5 p-3">
-                  <div className="flex items-center justify-between gap-3">
-                    <div>
-                      <Label className="text-blue-400 font-semibold mb-0.5">Durasi Persiapan Mixing</Label>
-                      <p className="text-[11px] text-slate-400">
-                        Dimulai sebelum jam fertigasi (default 15 menit). Jika Central Dosing sedang meracik untuk GH lain, jadwal mixing akan dimundurkan otomatis.
-                      </p>
+                {/* JIT Pre-Mix Engine Configuration (High-End Visual Design) */}
+                <div className="relative overflow-hidden rounded-2xl border border-cyan-500/25 bg-gradient-to-b from-cyan-950/40 via-[#071624] to-[#040d16] p-1.5 shadow-[0_12px_36px_rgba(6,182,212,0.12)] ring-1 ring-white/5">
+                  <div className="rounded-[calc(1rem-0.125rem)] bg-[#05111b]/95 p-4 border border-cyan-500/15 shadow-[inset_0_1px_1px_rgba(255,255,255,0.06)] space-y-3.5">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex items-center gap-2">
+                        <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-cyan-500/30 bg-cyan-500/15 text-cyan-300">
+                          <FlaskConical className="h-4 w-4 stroke-[1.5]" />
+                        </span>
+                        <div>
+                          <Label className="text-cyan-300 font-bold mb-0 text-xs">
+                            Durasi Persiapan Mixing Nutrisi
+                          </Label>
+                          <span className="font-mono text-[9px] uppercase tracking-[0.2em] font-semibold text-cyan-400/80">
+                            JUST-IN-TIME (JIT) ENGINE
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Live Calculated Timeline Preview Pill */}
+                      <div className="inline-flex items-center gap-1.5 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-3 py-1 font-mono text-[11px] shadow-sm">
+                        <span className="text-slate-400">Jadwal:</span>
+                        <span className="font-bold text-amber-300">{time || "06:00"}</span>
+                        <ArrowRight className="h-3 w-3 text-cyan-400" />
+                        <span className="text-cyan-300/80">Mixing:</span>
+                        <span className="font-bold text-cyan-300">{previewMixingStart}</span>
+                        <span className="text-[10px] text-cyan-400/70">(-{mixingLeadTimeMinutes || 15}m)</span>
+                      </div>
                     </div>
-                    <div className="w-24 shrink-0">
-                      <div className="relative">
-                        <Input
-                          type="number"
-                          min="1"
-                          max="120"
-                          value={mixingLeadTimeMinutes}
-                          onChange={(e) => setMixingLeadTimeMinutes(e.target.value)}
-                          className="pr-7 text-right font-mono font-medium"
-                        />
-                        <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400">m</span>
+
+                    <p className="text-[11px] text-slate-400 leading-relaxed">
+                      Sistem akan membuat 2 baris terpisah: <strong className="text-cyan-300 font-medium">Mixing</strong> ({previewMixingStart}) dan <strong className="text-emerald-300 font-medium">Fertigasi</strong> ({time || "06:00"}). Jika Central Dosing sedang meracik untuk greenhouse lain pada jam tersebut, slot mixing akan dimundurkan otomatis tanpa menabrak antrean.
+                    </p>
+
+                    <div className="flex flex-wrap items-center justify-between gap-3 pt-1 border-t border-white/5">
+                      {/* Quick Presets */}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[10px] font-mono text-slate-500 uppercase mr-1">Preset:</span>
+                        {[10, 15, 20, 30].map((preset) => {
+                          const isActive = String(preset) === String(mixingLeadTimeMinutes);
+                          return (
+                            <button
+                              key={preset}
+                              type="button"
+                              onClick={() => setMixingLeadTimeMinutes(String(preset))}
+                              className={`rounded-full px-2.5 py-1 font-mono text-[11px] font-semibold transition-all duration-200 active:scale-95 ${
+                                isActive
+                                  ? "border border-cyan-400/50 bg-cyan-500/25 text-cyan-200 shadow-[0_0_12px_rgba(6,182,212,0.25)] ring-1 ring-cyan-400/30"
+                                  : "border border-white/10 bg-white/5 text-slate-400 hover:border-white/20 hover:text-slate-200"
+                              }`}
+                            >
+                              {preset}m{preset === 15 ? " (Std)" : ""}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {/* Precision Numeric Stepper */}
+                      <div className="w-28 shrink-0">
+                        <div className="relative">
+                          <Input
+                            type="number"
+                            min="1"
+                            max="120"
+                            value={mixingLeadTimeMinutes}
+                            onChange={(e) => setMixingLeadTimeMinutes(e.target.value)}
+                            className="pr-8 text-right font-mono font-bold text-cyan-300 bg-black/40 border-cyan-500/30 focus:border-cyan-400 focus:ring-2 focus:ring-cyan-500/20"
+                          />
+                          <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 font-mono text-xs text-slate-400">
+                            min
+                          </span>
+                        </div>
                       </div>
                     </div>
                   </div>

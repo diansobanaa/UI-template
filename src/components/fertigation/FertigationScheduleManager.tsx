@@ -13,6 +13,9 @@ import {
   RotateCcw,
   Sparkles,
   FlaskConical,
+  ArrowRight,
+  Gauge,
+  Sliders,
 } from "lucide-react";
 import type { FertigationSchedule, Greenhouse, Recipe } from "@/lib/types";
 import type { DosingQueueJob } from "./DosingQueueSection";
@@ -55,7 +58,7 @@ export function FertigationScheduleManager({
     if (!s.enabled) {
       return {
         label: "menunggu jam jadwal",
-        badgeClass: "border-slate-800 bg-slate-800/40 text-slate-400",
+        badgeClass: "border-white/10 bg-white/[0.03] text-slate-400",
         dotClass: "bg-slate-500",
       };
     }
@@ -85,8 +88,8 @@ export function FertigationScheduleManager({
     if (isReadyToSend) {
       return {
         label: "ready to fertigate",
-        badgeClass: "border-emerald-500/30 bg-emerald-500/15 text-emerald-300 font-semibold",
-        dotClass: "bg-emerald-400",
+        badgeClass: "border-emerald-500/30 bg-emerald-500/15 text-emerald-300 font-semibold shadow-[0_0_12px_rgba(16,185,129,0.15)]",
+        dotClass: "bg-emerald-400 ring-2 ring-emerald-400/30",
       };
     }
 
@@ -117,15 +120,15 @@ export function FertigationScheduleManager({
     if (isActiveDosing || isInQueuedJobs || isInLiveQueue || isOccInDosingPrep) {
       return {
         label: "on queue dosing",
-        badgeClass: "border-cyan-500/30 bg-cyan-500/15 text-cyan-300 font-semibold",
-        dotClass: "bg-cyan-400 animate-pulse",
+        badgeClass: "border-cyan-500/30 bg-cyan-500/15 text-cyan-300 font-semibold shadow-[0_0_12px_rgba(6,182,212,0.15)]",
+        dotClass: "bg-cyan-400 animate-pulse ring-2 ring-cyan-400/30",
       };
     }
 
     // 3. Menunggu jam jadwal: Default for upcoming scheduled runs
     return {
       label: "menunggu jam jadwal",
-      badgeClass: "border-slate-700/80 bg-slate-800/60 text-slate-300",
+      badgeClass: "border-amber-500/20 bg-amber-500/10 text-amber-300/90",
       dotClass: "bg-amber-400",
     };
   };
@@ -138,7 +141,7 @@ export function FertigationScheduleManager({
       case "days-of-week":
         return `${s.repeat || "Hari Tertentu"} pukul ${s.time}`;
       case "interval":
-        return `Tiap ${s.intervalHours || 3} Jam (Mulai ${s.time} s/d ${s.endTime || "Selesai"})`;
+        return `Tiap ${s.intervalHours || 3} Jam (${s.time} s/d ${s.endTime || "Selesai"})`;
       case "specific-date":
         return `Tanggal ${s.date || "Hari Ini"} pukul ${s.time}`;
       default:
@@ -147,39 +150,46 @@ export function FertigationScheduleManager({
   };
 
   return (
-    <div className={`space-y-4 ${className}`}>
-      {/* Header & Filter */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-emerald-300">
-            <Clock className="h-4 w-4" />
+    <div className={`space-y-5 ${className}`}>
+      {/* Header & Controls bar */}
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-4">
+        <div className="flex items-center gap-3">
+          <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-white/10 bg-white/[0.03] text-emerald-300 shadow-[inset_0_1px_1px_rgba(255,255,255,0.1)] ring-1 ring-white/5">
+            <Clock className="h-5 w-5 stroke-[1.5]" />
           </div>
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.2em] font-semibold text-emerald-300">
+                JIT AUTOMATION
+              </span>
               <h3
-                className="text-sm font-bold tracking-tight text-slate-100 cursor-default"
+                className="text-sm sm:text-base font-bold tracking-tight text-white cursor-default"
                 title="Jadwal otomatisasi penyiraman dan pemberian nutrisi terencana per greenhouse."
               >
-                Jadwal Otomasi Fertigasi (Fertigation Schedules)
+                Jadwal Otomasi Fertigasi &amp; Mixing
               </h3>
-              <span className="rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
-                {schedules.length} Jadwal Aktif
+              <span className="rounded-full border border-white/10 bg-white/5 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-slate-300">
+                {schedules.length} Jadwal
               </span>
             </div>
+            <p className="mt-0.5 text-xs text-slate-400 font-medium">
+              Sistem JIT: Peracikan otomatis Central Dosing mendahului penyaluran ke tangki greenhouse.
+            </p>
           </div>
         </div>
 
-        {/* Greenhouse Filter Tabs + Add Button */}
-        <div className="flex flex-wrap items-center gap-2">
+        {/* Greenhouse Filter Tabs + Add Button with Island Architecture */}
+        <div className="flex flex-wrap items-center gap-2.5">
           {greenhouses.length > 1 && (
-            <div className="flex rounded-lg border border-slate-800 bg-slate-900/80 p-0.5 text-xs">
+            <div className="flex rounded-full border border-white/10 bg-[#07131e]/90 p-1 text-xs shadow-[inset_0_1px_1px_rgba(255,255,255,0.05)] ring-1 ring-white/5">
               <button
                 type="button"
                 onClick={() => setSelectedGhFilter("ALL")}
-                className={`rounded-md px-2.5 py-1 font-semibold transition ${selectedGhFilter === "ALL"
-                    ? "bg-slate-800 text-slate-100 shadow-sm"
+                className={`rounded-full px-3 py-1 font-mono text-xs font-semibold transition-all duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] ${
+                  selectedGhFilter === "ALL"
+                    ? "bg-white/15 text-white shadow-sm ring-1 ring-white/20"
                     : "text-slate-400 hover:text-slate-200"
-                  }`}
+                }`}
               >
                 Semua GH
               </button>
@@ -188,10 +198,11 @@ export function FertigationScheduleManager({
                   key={g.id}
                   type="button"
                   onClick={() => setSelectedGhFilter(g.id)}
-                  className={`rounded-md px-2.5 py-1 font-semibold transition ${selectedGhFilter === g.id
-                      ? "bg-emerald-600/80 text-white shadow-sm"
+                  className={`rounded-full px-3 py-1 font-mono text-xs font-semibold transition-all duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] ${
+                    selectedGhFilter === g.id
+                      ? "bg-emerald-500/25 text-emerald-200 shadow-sm ring-1 ring-emerald-500/40"
                       : "text-slate-400 hover:text-slate-200"
-                    }`}
+                  }`}
                 >
                   {g.code || g.id}
                 </button>
@@ -203,34 +214,40 @@ export function FertigationScheduleManager({
             <button
               type="button"
               onClick={onOpenCreate}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-600/90 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-500 active:scale-95"
+              className="group relative inline-flex items-center gap-2.5 rounded-full border border-emerald-500/30 bg-gradient-to-r from-emerald-500/20 via-emerald-500/30 to-teal-500/20 pl-4 pr-1.5 py-1.5 text-xs font-semibold text-emerald-100 shadow-[0_0_25px_rgba(16,185,129,0.2)] transition-all duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] hover:border-emerald-500/50 hover:bg-emerald-500/30 active:scale-[0.98]"
             >
-              <Plus className="h-3.5 w-3.5" /> Tambah Jadwal
+              <span>Tambah Jadwal</span>
+              <span className="flex h-6 w-6 items-center justify-center rounded-full bg-emerald-500/25 text-emerald-200 shadow-sm transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] group-hover:rotate-90">
+                <Plus className="h-3.5 w-3.5 stroke-[2]" />
+              </span>
             </button>
           )}
         </div>
       </div>
 
-      {/* Schedule Cards Grid */}
+      {/* Schedule Cards Grid with Double-Bezel Architecture */}
       {filteredSchedules.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-slate-800 bg-[#0e1a2a]/40 p-8 text-center">
-          <Clock className="mx-auto h-8 w-8 text-slate-600 mb-2" />
-          <h4 className="text-sm font-semibold text-slate-300">Belum Ada Jadwal Fertigasi</h4>
-          <p className="mt-1 text-xs text-slate-500 max-w-sm mx-auto">
+        <div className="rounded-[1.75rem] border border-dashed border-white/10 bg-white/[0.02] p-10 text-center ring-1 ring-white/5">
+          <Clock className="mx-auto h-9 w-9 text-slate-600 mb-3 stroke-[1.25]" />
+          <h4 className="text-sm font-semibold text-slate-200">Belum Ada Jadwal Fertigasi</h4>
+          <p className="mt-1 text-xs text-slate-400 max-w-sm mx-auto leading-relaxed">
             Buat jadwal fertigasi terencana untuk menyiram dan meracik nutrisi otomatis pada jam-jam tertentu.
           </p>
           {onOpenCreate && (
             <button
               type="button"
               onClick={onOpenCreate}
-              className="mt-3.5 inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500"
+              className="group mt-4 inline-flex items-center gap-2 rounded-full border border-emerald-500/30 bg-emerald-500/20 pl-4 pr-2 py-1.5 text-xs font-semibold text-emerald-200 transition-all duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] hover:bg-emerald-500/30 active:scale-[0.98]"
             >
-              <Plus className="h-3.5 w-3.5" /> Buat Jadwal Baru
+              <span>Buat Jadwal Baru</span>
+              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-emerald-500/30 text-white">
+                <Plus className="h-3 w-3 stroke-[2]" />
+              </span>
             </button>
           )}
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {filteredSchedules.map((s) => {
             const gh = greenhouses.find((g) => g.id === s.ghId);
             const recipe = gh?.recipes?.find((r) => r.id === s.recipeId);
@@ -240,94 +257,153 @@ export function FertigationScheduleManager({
             return (
               <div
                 key={s.id}
-                className={`group relative flex flex-col justify-between rounded-xl border p-4 transition ${
+                className={`group relative rounded-[1.75rem] p-1.5 transition-all duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] hover:scale-[1.01] ${
                   isMixing
-                    ? "border-cyan-500/20 bg-[#0b1d28]/80 hover:border-cyan-500/40"
-                    : "border-slate-800 bg-[#0e1a2a]/80 hover:border-slate-700"
+                    ? "border border-cyan-500/25 bg-gradient-to-b from-cyan-950/30 via-cyan-900/10 to-transparent shadow-[0_12px_40px_rgba(6,182,212,0.12)] hover:border-cyan-500/45 hover:shadow-[0_16px_50px_rgba(6,182,212,0.2)]"
+                    : "border border-emerald-500/25 bg-gradient-to-b from-emerald-950/30 via-emerald-900/10 to-transparent shadow-[0_12px_40px_rgba(16,185,129,0.12)] hover:border-emerald-500/45 hover:shadow-[0_16px_50px_rgba(16,185,129,0.2)]"
                 }`}
               >
-                <div>
-                  {/* Top Row: Greenhouse Target + Kind Badge + Status Badge */}
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="rounded-md bg-slate-800 border border-slate-700 px-2 py-0.5 text-xs font-bold text-slate-200">
-                          {gh?.code || s.ghId}
-                        </span>
-                        {isMixing ? (
-                          <span className="inline-flex items-center gap-1 rounded-md bg-cyan-500/15 border border-cyan-500/30 px-2 py-0.5 text-xs font-bold text-cyan-300">
-                            <FlaskConical className="h-3 w-3 text-cyan-400" /> Mixing
+                {/* Inner Core Container (Concentric Math Radii: calc(1.75rem - 0.375rem)) */}
+                <div className="flex h-full flex-col justify-between rounded-[calc(1.75rem-0.375rem)] bg-[#07131e]/95 p-4.5 border border-white/5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.08)] space-y-4">
+                  <div>
+                    {/* Top Row: Greenhouse Badge + JIT Action Badge + Power State */}
+                    <div className="flex items-start justify-between gap-2.5">
+                      <div className="space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="rounded-full border border-white/10 bg-white/5 px-2.5 py-0.5 font-mono text-[10px] font-bold text-slate-300">
+                            {gh?.code || s.ghId}
                           </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-xs font-bold text-emerald-300">
-                            <Droplets className="h-3 w-3 text-emerald-400" /> Fertigasi
-                          </span>
-                        )}
-                        <h4 className="text-sm font-bold text-slate-100">{s.name}</h4>
-                      </div>
-                      <p className="mt-1 text-xs text-slate-400 font-medium">
-                        {formatHumanTiming(s)}
-                      </p>
-                    </div>
 
-                    <span
-                      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${s.enabled
-                          ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
-                          : "border-slate-700 bg-slate-800 text-slate-400"
+                          {isMixing ? (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-cyan-500/30 bg-cyan-500/15 px-2.5 py-0.5 font-mono text-[10px] font-bold text-cyan-300 tracking-wider uppercase">
+                              <FlaskConical className="h-3 w-3 stroke-[1.5] text-cyan-300" /> Mixing (Peracikan Nutrisi)
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-0.5 font-mono text-[10px] font-bold text-emerald-300 tracking-wider uppercase">
+                              <Droplets className="h-3 w-3 stroke-[1.5] text-emerald-300" /> Fertigasi
+                            </span>
+                          )}
+                        </div>
+
+                        <h4 className="text-[13px] font-bold text-slate-100 tracking-tight">
+                          {s.name}
+                        </h4>
+                        <p className="text-[11px] text-slate-400 font-medium">
+                          {formatHumanTiming(s)}
+                        </p>
+                      </div>
+
+                      {/* Power Status Badge */}
+                      <span
+                        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-semibold transition ${
+                          s.enabled
+                            ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                            : "border-white/10 bg-white/5 text-slate-500"
                         }`}
-                    >
-                      <span className={`h-1.5 w-1.5 rounded-full ${s.enabled ? "bg-emerald-400" : "bg-slate-500"}`} />
-                      {s.enabled ? "Aktif" : "Nonaktif"}
-                    </span>
-                  </div>
-
-                  {/* Middle: Clear Human Information */}
-                  <div className="mt-3.5 space-y-2 rounded-lg border border-slate-800/80 bg-slate-950/40 p-3 text-xs">
-                    <div className="flex items-center justify-between">
-                      <span className="text-slate-400">{isMixing ? "Waktu Peracikan:" : "Waktu Penyaluran:"}</span>
-                      <span className="font-bold text-amber-300">{s.time} {s.nextRun ? `(${s.nextRun})` : ""}</span>
+                      >
+                        <span
+                          className={`h-1.5 w-1.5 rounded-full ${
+                            s.enabled ? "bg-emerald-400 ring-2 ring-emerald-400/30" : "bg-slate-500"
+                          }`}
+                        />
+                        {s.enabled ? "Aktif" : "Nonaktif"}
+                      </span>
                     </div>
-                    {isMixing && s.targetFertigationTime && (
+
+                    {/* Clock & Schedule Time Display with JIT Connection */}
+                    <div className="mt-3.5 rounded-2xl border border-white/5 bg-black/35 p-3.5 space-y-2.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.03)]">
                       <div className="flex items-center justify-between">
-                        <span className="text-slate-400">Target Fertigasi:</span>
-                        <span className="font-semibold text-emerald-300">{s.targetFertigationTime}</span>
-                      </div>
-                    )}
-                    <div className="flex items-center justify-between">
-                      <span className="text-slate-400">Resep Nutrisi:</span>
-                      <span className="font-semibold text-slate-200">
-                        {recipe?.name || "Nutrisi Standar"}{" "}
-                        <span className="text-slate-400 font-normal">
-                          (A: {s.dosingAml || recipe?.dosingAml || Math.round((s.targetWaterL || 80) * 1.875)} ml, B: {s.dosingBml || recipe?.dosingBml || Math.round((s.targetWaterL || 80) * 1.875)} ml)
+                        <span className="text-[11px] font-medium text-slate-400">
+                          {isMixing ? "Waktu Peracikan Central:" : "Waktu Penyaluran GH:"}
                         </span>
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-slate-400">Target Volume:</span>
-                      <span className="font-semibold text-slate-200">{s.targetWaterL} Liter Air Baku</span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-slate-400">Status Operasi:</span>
-                      <span className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] ${opStatus.badgeClass}`}>
-                        <span className={`h-1.5 w-1.5 rounded-full ${opStatus.dotClass}`} />
-                        {opStatus.label}
-                      </span>
+                        <div className="flex items-baseline gap-1.5">
+                          <span className={`font-mono text-xl font-bold tracking-tight ${isMixing ? "text-cyan-300" : "text-amber-300"}`}>
+                            {s.time}
+                          </span>
+                          {s.nextRun && (
+                            <span className="font-mono text-[10px] text-slate-400">
+                              ({s.nextRun})
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* If this is a mixing job with a linked target fertigation time, show high-end connection pill */}
+                      {isMixing && s.targetFertigationTime && (
+                        <div className="flex items-center justify-between rounded-xl border border-cyan-500/20 bg-cyan-950/25 px-2.5 py-1.5 text-[11px]">
+                          <span className="text-cyan-300/80 font-medium flex items-center gap-1">
+                            <ArrowRight className="h-3 w-3 text-cyan-400" />
+                            Target Fertigasi:
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-mono font-bold text-emerald-300">
+                              {s.targetFertigationTime}
+                            </span>
+                            <span className="rounded-md border border-cyan-500/30 bg-cyan-500/10 px-1.5 py-0.2 text-[9px] font-mono text-cyan-200">
+                              -{s.mixingLeadTimeMinutes || 15}m JIT
+                            </span>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Recipe & Dosing Details */}
+                      <div className="flex items-center justify-between text-xs pt-1 border-t border-white/5">
+                        <span className="text-slate-400">Resep Nutrisi:</span>
+                        <span className="font-semibold text-slate-200 truncate max-w-[170px]" title={recipe?.name || "Nutrisi Standar"}>
+                          {recipe?.name || "Nutrisi Standar"}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="text-slate-400">Target Air Baku:</span>
+                        <span className="font-mono font-semibold text-slate-200">
+                          {s.targetWaterL} Liter
+                        </span>
+                      </div>
+
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="text-slate-400">Dosing A / B:</span>
+                        <span className="font-mono text-slate-300">
+                          {s.dosingAml || recipe?.dosingAml || Math.round((s.targetWaterL || 80) * 1.875)} ml / {s.dosingBml || recipe?.dosingBml || Math.round((s.targetWaterL || 80) * 1.875)} ml
+                        </span>
+                      </div>
+
+                      <div className="flex items-center justify-between text-xs pt-1 border-t border-white/5">
+                        <span className="text-slate-400">Status Operasi:</span>
+                        <span className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] font-medium ${opStatus.badgeClass}`}>
+                          <span className={`h-1.5 w-1.5 rounded-full ${opStatus.dotClass}`} />
+                          {opStatus.label}
+                        </span>
+                      </div>
                     </div>
                   </div>
-                </div>
 
-                {/* Footer: Schedule Automation Status */}
-                <div className="mt-3.5 flex items-center justify-between border-t border-slate-800/80 pt-3">
-                  {onToggleSchedule ? (
-                    <button
-                      type="button"
-                      onClick={() => onToggleSchedule(s.id, !s.enabled)}
-                      className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-400 hover:text-slate-200 transition"
-                    >
-                      <Power className="h-3 w-3" />
-                      {s.enabled ? "Nonaktifkan" : "Aktifkan"}
-                    </button>
-                  ) : <span />}
+                  {/* Footer Action: Button-in-Button Toggle */}
+                  <div className="flex items-center justify-between border-t border-white/10 pt-3">
+                    <span className="font-mono text-[10px] text-slate-500">
+                      ID: {s.id.slice(0, 10)}…
+                    </span>
+
+                    {onToggleSchedule && (
+                      <button
+                        type="button"
+                        onClick={() => onToggleSchedule(s.id, !s.enabled)}
+                        disabled={isActionLoading}
+                        className={`group inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-semibold transition-all duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] active:scale-[0.98] ${
+                          s.enabled
+                            ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300 hover:border-emerald-500/50 hover:bg-emerald-500/20"
+                            : "border-white/10 bg-white/5 text-slate-400 hover:border-white/20 hover:text-slate-200"
+                        }`}
+                      >
+                        <span className={`flex h-4 w-4 items-center justify-center rounded-full transition-transform duration-300 group-hover:scale-110 ${
+                          s.enabled ? "bg-emerald-500/25 text-emerald-200" : "bg-white/10 text-slate-400"
+                        }`}>
+                          <Power className="h-2.5 w-2.5 stroke-[2]" />
+                        </span>
+                        <span>{s.enabled ? "Nonaktifkan" : "Aktifkan"}</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             );

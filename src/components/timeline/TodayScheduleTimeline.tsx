@@ -280,8 +280,9 @@ function TodayScheduleTimelineComponent({
           recipeService.get(s.recipeId || "") || { name: "Nutrient Standard" };
 
         occTimes.forEach((occTime, oIdx) => {
+          const isMixing = s.kind === "mixing" || s.action === "MIXING";
           const startMin = parseClockToMinutes(occTime);
-          const duration = 60; // Standard single-session delivery duration
+          const duration = isMixing ? (s.mixingLeadTimeMinutes || 15) : 60; // Mixing lead time or delivery duration
           const endMin = startMin + duration;
 
           let status: PlacedTimelineEvent["status"] = "scheduled";
@@ -313,8 +314,10 @@ function TodayScheduleTimelineComponent({
             time: occTime,
             endTime: formatMinutesToClock(endMin),
             durationMin: duration,
-            title: `Fertigation (${recipe.name})`,
-            subtitle: `${s.targetWaterL || 80} L • ${recipe.name}`,
+            title: isMixing ? `Mixing Nutrisi (${recipe.name})` : `Fertigasi (${recipe.name})`,
+            subtitle: isMixing
+              ? `Persiapan ${s.targetWaterL || 80} L • Lead ${s.mixingLeadTimeMinutes || 15}m JIT`
+              : `${s.targetWaterL || 80} L • ${recipe.name}`,
             status,
             recipeName: recipe.name,
             targetWaterL: s.targetWaterL || 80,

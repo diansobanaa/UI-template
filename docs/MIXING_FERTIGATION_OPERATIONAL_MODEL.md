@@ -2122,3 +2122,24 @@ Sesuai arahan operator/user, arsitektur dirombak total menjadi model **Just-In-T
    - Menghapus eksekusi agitasi T-3 menit di `evaluate_today_occurrences` dan `process_dosing_queue`.
    - Menghubungkan batch mixing yang selesai (`READY_TO_SEND`) ke occurrence `FERTIGATION` berikutnya untuk GH terkait.
    - Menghapus chaining rakus batch berikutnya di `check_distribution_completions`.
+
+### 49.4 Elevasi Desain Antarmuka: High-End Visual Design ($150k Agency-Tier UX)
+Untuk memberikan pengalaman pengguna kelas atas yang intuitif dan berstandar *Awwwards-tier / Linear-tier*, seluruh komponen antarmuka yang terlibat dalam alur JIT Scheduling dan Mixing dirombak menggunakan metodologi `/high-end-visual-design`:
+1. **Arsitektur Doppelrand (Double-Bezel Nested Shell):**
+   - Kartu jadwal pada `FertigationScheduleManager.tsx`, tabel jadwal pada `FertigationTransferTable.tsx`, dan timeline harian pada `DailyFertigationList.tsx` menggunakan arsitektur konsentris ganda.
+   - Shell terluar (`rounded-[1.75rem]` hingga `rounded-[2rem]`) dilapisi mesh gradient ethereal dan hairline border (`border-white/10 ring-1 ring-white/5`).
+   - Core bagian dalam menggunakan radius matematis konsentris (`rounded-[calc(2rem-0.375rem)]`) dengan latar belakang OLED gelap (`#07131e`), inner highlight (`shadow-[inset_0_1px_1px_rgba(255,255,255,0.08)]`), dan kontras visual yang tajam.
+2. **Diferensiasi Kromatik Ethereal Glass (Mixing vs Fertigasi):**
+   - **Kartu & Baris Mixing (Peracikan):** Menggunakan aksen glow *electric cyan* (`border-cyan-500/25 bg-cyan-950/20`), icon `FlaskConical`, badge mono `MIXING (Peracikan Nutrisi)`, serta pill penunjuk keterkaitan ke jam fertigasi target (`Target Fertigasi: 06:00 (-15m JIT)`).
+   - **Kartu & Baris Fertigasi (Penyaluran):** Menggunakan aksen glow *emerald* (`border-emerald-500/25 bg-emerald-950/20`), icon `Droplets`, dan penanda volume serta resep nutrisi.
+3. **Island & Button-in-Button CTA Architecture:**
+   - Tombol interaktif primer (seperti "Tambah Jadwal" dan tombol switch daya) dirancang dengan bentuk kapsul (`rounded-full`) dengan nested circular icon wrapper (`w-6 h-6 rounded-full bg-white/15`) yang memiliki kinetic tension (hover rotation & translation).
+   - Seluruh interaksi tombol mengimplementasikan micro-press physics (`active:scale-[0.98]`).
+4. **Kalkulator & Stepper JIT Interaktif (`AddFertigationDrawer.tsx`):**
+   - Bagian *Durasi Persiapan Mixing* dirombak menjadi panel instrumen *Machined Double-Bezel Hardware Card*.
+   - Dilengkapi *Live Timeline Preview Pill* yang secara dinamis menghitung jam mulai mixing saat operator mengetik waktu fertigasi (misal: `Jadwal: 06:00 → Mixing: 05:45 (-15m)`).
+   - Menyediakan kapsul preset instan `[ 10m ] [ 15m (Std) ] [ 20m ] [ 30m ]` serta numeric stepper monospace dengan glowing focus ring.
+5. **Koreografi Gerak & Kurva Fluid Physics:**
+   - Mengeliminasi transisi linear baku. Seluruh transisi, hover, dan state switches menggunakan custom spring cubic-bezier `transition-all duration-300 ease-[cubic-bezier(0.32,0.72,0,1)]`.
+   - Mengikuti panduan performa: animasi hanya memanipulasi `transform` dan `opacity` (zero layout-reflow), tanpa blur berlebihan pada scroll container.
+

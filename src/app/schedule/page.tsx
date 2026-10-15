@@ -4,9 +4,11 @@ import { Suspense, useEffect, useState, memo, type ComponentType, type ReactNode
 import { useSearchParams } from "react-router-dom";
 import {
   AlertTriangle,
+  ArrowRight,
   Clock,
   Droplets,
   Fan,
+  FlaskConical,
   Lightbulb,
   ListOrdered,
   MonitorCog,
@@ -792,6 +794,9 @@ export function ScheduleContent({
                     activationState: s.activationState,
                     blockedReasons: s.blockedReasons,
                     type: "fertigation" as const,
+                    kind: s.kind || (s.action === "MIXING" ? "mixing" : "fertigation"),
+                    targetFertigationTime: s.targetFertigationTime,
+                    mixingLeadTimeMinutes: s.mixingLeadTimeMinutes,
                   };
                 }),
                 ...waterTransfers.map((s) => ({
@@ -1093,6 +1098,9 @@ interface Row {
   activationState?: ScheduleActivationState;
   blockedReasons?: ScheduleBlockedReason[];
   type?: "fertigation" | "fan" | "pump" | "water-transfer";
+  kind?: string;
+  targetFertigationTime?: string;
+  mixingLeadTimeMinutes?: number;
 }
 
 const ScheduleTable = memo(function ScheduleTable({
@@ -1192,46 +1200,83 @@ const ScheduleTable = memo(function ScheduleTable({
               </tr>
             </thead>
             <tbody>
-              {filtered.map((r) => (
-                <tr key={r.id} className={`border-b border-slate-800/60 last:border-0 ${r.enabled ? "" : "opacity-50"} ${r.type === 'water-transfer' ? 'bg-indigo-950/10' : ''}`}>
-                  <td className="py-3.5 pr-3">
-                    <div className="font-semibold text-slate-100 flex items-center gap-1.5">
-                      {r.type === 'water-transfer' && <RefreshCw className="h-3 w-3 text-indigo-400" />}
-                      {r.name}
-                    </div>
-                    <div className="mt-0.5 text-[11px] text-slate-500">{r.detail}</div>
-                    {(r.status === "blocked" || r.activationState === "BLOCKED") && r.blockedReasons && r.blockedReasons.length > 0 && (
-                      <div className="mt-1.5 inline-flex items-center gap-1.5 rounded-md border border-amber-500/25 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-300">
-                        <span>⚠</span>
-                        <span>{r.blockedReasons[0].message}</span>
+              {filtered.map((r) => {
+                const isMixing = r.type === "fertigation" && r.kind === "mixing";
+                return (
+                  <tr
+                    key={r.id}
+                    className={`border-b border-slate-800/60 transition-colors duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] hover:bg-slate-800/35 last:border-0 ${
+                      r.enabled ? "" : "opacity-45"
+                    } ${r.type === "water-transfer" ? "bg-indigo-950/15" : isMixing ? "bg-cyan-950/10" : ""}`}
+                  >
+                    <td className="py-3.5 pr-3">
+                      <div className="font-semibold text-slate-100 flex flex-wrap items-center gap-1.5">
+                        {r.type === "water-transfer" && (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-indigo-400/30 bg-indigo-500/15 px-2 py-0.5 font-mono text-[9px] font-bold text-indigo-300 tracking-wider uppercase">
+                            <RefreshCw className="h-2.5 w-2.5 text-indigo-300 shrink-0" /> TRANSFER
+                          </span>
+                        )}
+                        {r.type === "fertigation" && isMixing && (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-cyan-500/30 bg-cyan-500/15 px-2 py-0.5 font-mono text-[9px] font-bold text-cyan-300 tracking-wider uppercase">
+                            <FlaskConical className="h-2.5 w-2.5 text-cyan-300 stroke-[1.5] shrink-0" /> MIXING
+                          </span>
+                        )}
+                        {r.type === "fertigation" && !isMixing && (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2 py-0.5 font-mono text-[9px] font-bold text-emerald-300 tracking-wider uppercase">
+                            <Droplets className="h-2.5 w-2.5 text-emerald-300 stroke-[1.5] shrink-0" /> FERTIGASI
+                          </span>
+                        )}
+                        <span>{r.name}</span>
                       </div>
-                    )}
-                  </td>
-                  <td className="py-3.5 pr-3 font-medium text-slate-300">{r.greenhouse}</td>
-                  <td className="py-3.5 pr-3">
-                    <span className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-bold ${r.type === 'water-transfer' ? 'border-indigo-400/20 bg-indigo-500/10 text-indigo-300' : accentClasses}`}>
-                      <Clock className="h-3 w-3" /> {r.time}
-                    </span>
-                  </td>
-                  <td className="py-3.5 pr-3 text-slate-300">{r.repeat}</td>
-                  <td className="py-3.5 pr-3 text-slate-500">{r.lastRun ?? "–"}</td>
-                  <td className="py-3.5 pr-3 font-medium text-slate-300">{r.nextRun ?? "–"}</td>
-                  <td className="py-3.5 pr-3"><StatusPill status={r.status} /></td>
-                  <td className="py-3.5 pr-3">
-                    <ScheduleToggle checked={r.enabled} onChange={(v) => onToggle(r.id, v)} disabled={togglingId === r.id} />
-                  </td>
-                  <td className="py-3.5">
-                    <div className="flex justify-end gap-1">
-                      <IconButton aria-label="Edit" title="Edit" onClick={() => onEdit(r.id)} className="text-slate-500 hover:bg-blue-500/10 hover:text-blue-300">
-                        <Pencil className="h-4 w-4" />
-                      </IconButton>
-                      <IconButton aria-label="Delete" title="Delete" onClick={() => onDelete(r.id, r.name)} className="text-slate-500 hover:bg-red-500/10 hover:text-red-300">
-                        <Trash2 className="h-4 w-4" />
-                      </IconButton>
-                    </div>
-                  </td>
-                </tr>
-              ))}
+                      <div className="mt-0.5 text-[11px] text-slate-400">{r.detail}</div>
+                      {isMixing && r.targetFertigationTime && (
+                        <div className="mt-1 flex items-center gap-1.5 font-mono text-[10px] text-cyan-300/90">
+                          <ArrowRight className="h-2.5 w-2.5 text-cyan-400 shrink-0" />
+                          Target Fertigasi: <span className="font-bold text-emerald-300">{r.targetFertigationTime}</span>
+                          <span className="rounded border border-cyan-500/30 bg-cyan-500/10 px-1 text-[9px] text-cyan-200">
+                            -{r.mixingLeadTimeMinutes || 15}m JIT
+                          </span>
+                        </div>
+                      )}
+                      {(r.status === "blocked" || r.activationState === "BLOCKED") && r.blockedReasons && r.blockedReasons.length > 0 && (
+                        <div className="mt-1.5 inline-flex items-center gap-1.5 rounded-md border border-amber-500/25 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-300">
+                          <span>⚠</span>
+                          <span>{r.blockedReasons[0].message}</span>
+                        </div>
+                      )}
+                    </td>
+                    <td className="py-3.5 pr-3 font-medium text-slate-300">{r.greenhouse}</td>
+                    <td className="py-3.5 pr-3">
+                      <span className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono text-[11px] font-bold tracking-tight shadow-sm ${
+                        r.type === "water-transfer"
+                          ? "border-indigo-400/20 bg-indigo-500/10 text-indigo-300"
+                          : isMixing
+                          ? "border-cyan-400/25 bg-cyan-500/10 text-cyan-300 shadow-[0_0_10px_rgba(6,182,212,0.1)]"
+                          : accentClasses
+                      }`}>
+                        <Clock className="h-3 w-3 stroke-[1.5]" /> {r.time}
+                      </span>
+                    </td>
+                    <td className="py-3.5 pr-3 text-slate-300">{r.repeat}</td>
+                    <td className="py-3.5 pr-3 text-slate-500 font-mono text-[11px]">{r.lastRun ?? "–"}</td>
+                    <td className="py-3.5 pr-3 font-medium text-slate-300 font-mono text-[11px]">{r.nextRun ?? "–"}</td>
+                    <td className="py-3.5 pr-3"><StatusPill status={r.status} /></td>
+                    <td className="py-3.5 pr-3">
+                      <ScheduleToggle checked={r.enabled} onChange={(v) => onToggle(r.id, v)} disabled={togglingId === r.id} />
+                    </td>
+                    <td className="py-3.5">
+                      <div className="flex justify-end gap-1">
+                        <IconButton aria-label="Edit" title="Edit" onClick={() => onEdit(r.id)} className="text-slate-500 hover:bg-blue-500/10 hover:text-blue-300">
+                          <Pencil className="h-4 w-4" />
+                        </IconButton>
+                        <IconButton aria-label="Delete" title="Delete" onClick={() => onDelete(r.id, r.name)} className="text-slate-500 hover:bg-red-500/10 hover:text-red-300">
+                          <Trash2 className="h-4 w-4" />
+                        </IconButton>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -1256,19 +1301,19 @@ function ActionButton({
   disabled?: boolean;
 }) {
   const tones = {
-    blue: "border-blue-400/20 bg-blue-600/90 text-blue-50 shadow-[0_8px_22px_rgba(37,99,235,0.20)] hover:bg-blue-500/95 hover:border-blue-300/30",
-    cyan: "border-cyan-400/20 bg-cyan-500/12 text-cyan-200 hover:bg-cyan-500/18 hover:border-cyan-300/30",
-    green: "border-emerald-400/20 bg-emerald-500/12 text-emerald-200 hover:bg-emerald-500/18 hover:border-emerald-300/30",
-    violet: "border-violet-400/20 bg-violet-500/12 text-violet-200 hover:bg-violet-500/18 hover:border-violet-300/30",
-    slate: "border-slate-700 bg-slate-800/45 text-slate-300 hover:bg-slate-700/55 hover:text-slate-100",
+    blue: "border-blue-400/30 bg-gradient-to-r from-blue-600/90 to-blue-500/80 text-blue-50 shadow-[0_8px_24px_rgba(37,99,235,0.22)] hover:border-blue-300/40 hover:from-blue-500 hover:to-blue-400",
+    cyan: "border-cyan-400/30 bg-gradient-to-r from-cyan-600/85 to-cyan-500/75 text-cyan-50 shadow-[0_8px_24px_rgba(6,182,212,0.22)] hover:border-cyan-300/40 hover:from-cyan-500 hover:to-cyan-400",
+    green: "border-emerald-400/30 bg-gradient-to-r from-emerald-600/85 to-teal-500/75 text-emerald-50 shadow-[0_8px_24px_rgba(16,185,129,0.22)] hover:border-emerald-300/40 hover:from-emerald-500 hover:to-emerald-400",
+    violet: "border-violet-400/30 bg-gradient-to-r from-violet-600/85 to-purple-500/75 text-violet-50 shadow-[0_8px_24px_rgba(139,92,246,0.22)] hover:border-violet-300/40 hover:from-violet-500 hover:to-violet-400",
+    slate: "border-slate-700 bg-slate-800/60 text-slate-200 hover:bg-slate-700/70 hover:text-white",
   }[tone];
-  const sizing = size === "sm" ? "h-9 px-3 text-[11px]" : "h-10 px-3.5 text-[12px]";
+  const sizing = size === "sm" ? "h-9 px-3.5 text-[11px]" : "h-10 px-4 text-[12px]";
   return (
     <button
       type="button"
       disabled={disabled}
       onClick={onClick}
-      className={`inline-flex items-center justify-center gap-1.5 rounded-lg border font-semibold tracking-[-0.005em] transition duration-150 disabled:cursor-not-allowed disabled:opacity-45 ${sizing} ${tones} ${className}`}
+      className={`group inline-flex items-center justify-center gap-2 rounded-full border font-semibold tracking-tight transition-all duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45 ${sizing} ${tones} ${className}`}
     >
       {children}
     </button>
