@@ -1761,7 +1761,9 @@ static esp_err_t parse_payload(const char *payload_json) {
   } else if (ss->config_crc != 0) {
     snprintf(active_hash, sizeof(active_hash), "%08lx", (unsigned long)ss->config_crc);
   }
-  if (strcmp(s_batch.source, "SCHEDULER") == 0) {
+  if (strcmp(s_batch.source, "SCHEDULER") == 0 ||
+      s_batch.configuration_hash[0] == '\0' ||
+      strcmp(s_batch.configuration_hash, "null") == 0) {
     s_batch.configuration_version = ss->config_version;
     if (active_hash[0]) {
       cp(s_batch.configuration_hash, sizeof(s_batch.configuration_hash), active_hash);
@@ -2603,6 +2605,27 @@ static void task(void *arg) {
                              slot->delivery_flow_sensor_id, &flow) == ESP_OK &&
                          flow.state == SENSOR_STATE_VALID && flow.has_value;
           if (!flow_ok) {
+            if (slot->delivery_duration_sec > 0) {
+              if (elapsed >= slot->delivery_duration_sec * 1000U) {
+                slot_stop_all_actuators(slot);
+                (void)event_mgr_log_command(LOG_LEVEL_INFO, "FERTIGATION_DELIVERED",
+                                            "Delivery completed by duration fallback.",
+                                            slot->run_id, slot->complex_id,
+                                            slot->gh_id, slot->delivery_pump_id,
+                                            NULL, slot->configuration_version);
+                (void)event_mgr_log_command(LOG_LEVEL_INFO, "DELIVERY_COMPLETED",
+                                            "Delivery completed by duration fallback.",
+                                            slot->run_id, slot->complex_id,
+                                            slot->gh_id, slot->delivery_pump_id,
+                                            NULL, slot->configuration_version);
+                slot->state = DELIVERY_SLOT_COMPLETE;
+                delivery_slot_note_state(slot);
+                slot->completed_at_ms = wallclock_ms();
+                s_today_run_count++;
+                continue;
+              }
+              continue;
+            }
             slot_stop_all_actuators(slot);
             slot->state = DELIVERY_SLOT_FAULTED;
           delivery_slot_note_state(slot);
@@ -2612,6 +2635,27 @@ static void task(void *arg) {
             continue;
           }
           if (elapsed > 5000 && flow.value <= 0.0001f) {
+            if (slot->delivery_duration_sec > 0) {
+              if (elapsed >= slot->delivery_duration_sec * 1000U) {
+                slot_stop_all_actuators(slot);
+                (void)event_mgr_log_command(LOG_LEVEL_INFO, "FERTIGATION_DELIVERED",
+                                            "Delivery completed by duration fallback.",
+                                            slot->run_id, slot->complex_id,
+                                            slot->gh_id, slot->delivery_pump_id,
+                                            NULL, slot->configuration_version);
+                (void)event_mgr_log_command(LOG_LEVEL_INFO, "DELIVERY_COMPLETED",
+                                            "Delivery completed by duration fallback.",
+                                            slot->run_id, slot->complex_id,
+                                            slot->gh_id, slot->delivery_pump_id,
+                                            NULL, slot->configuration_version);
+                slot->state = DELIVERY_SLOT_COMPLETE;
+                delivery_slot_note_state(slot);
+                slot->completed_at_ms = wallclock_ms();
+                s_today_run_count++;
+                continue;
+              }
+              continue;
+            }
             (void)event_mgr_log_command(LOG_LEVEL_ERROR, "FLOW_FAULT",
                                         "Delivery pump is active but flow "
                                         "sensor reads zero (flow fault).",

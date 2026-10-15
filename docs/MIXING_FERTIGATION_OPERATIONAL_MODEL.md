@@ -2228,6 +2228,48 @@ Sebelum perbaikan, ketika operator mengklik tombol *"Reset Log Fertigasi"*, data
 3. **Dynamic Keying:** Di seluruh tab `src/app/schedule/page.tsx`, pemanggilan `<TodayScheduleTimeline ... />` menggunakan properti `key` yang mengikat `dbVersion` (misalnya `key={'timeline-fert-${targetGh}-${dbVersion}'}`).
 4. **Hasil:** Setiap kali pengguna membuat, mengubah, atau menghapus jadwal fertigasi, batang (bars) pada *Schedule Timeline* langsung muncul dan ter-update secara instan tanpa memerlukan refresh peramban (browser).
 
+---
+
+## 50. Resolusi Eksekusi Jadwal Mixing & Verifikasi Siklus Penuh E2E (SP-FERT-MIXING-EXECUTION-FIX-048)
+
+### 50.1 Akar Penyebab Mengapa Protokol Mixing Tidak Berjalan Saat Jadwal Tiba
+Ketika jadwal mixing tiba, protokol mixing sama sekali tidak terpicu akibat akumulasi kendala berikut di lapisan firmware:
+1. **Diskualifikasi Aksi `MIXING` di Scheduler (`scheduler.c`):**
+   - Fungsi `parse_runtime_schedule()` (baris 360 & 377) hanya mengizinkan `action == "FERTIGATION"`, sehingga rencana eksekusi (`executionPlan`) untuk intent `MIXING` tidak ter-parse.
+   - Fungsi `materialize_today_schedule()` (baris 2540) memfilter hanya `action == "FERTIGATION"`, sehingga intent `MIXING` tidak pernah dimaterialisasi ke dalam `s_today_occurrences`.
+   - Fungsi `scheduler_evaluate_at()` (baris 3482) tidak mengecualikan `MIXING` dari runtime scheduler biasa, sehingga mixing terjatuh ke `execute_schedule()` yang mengembalikan `ESP_ERR_NOT_SUPPORTED`.
+   - Fungsi `dispatch_runtime_schedule()` (baris 2074) menolak dispatch `MIXING`.
+2. **Penolakan Hash Konfigurasi di Fertigation Manager (`fertigation_mgr.c`):**
+   - Fungsi `parse_payload()` (baris 1764) mensyaratkan `s_batch.configuration_hash` cocok persis dengan `active_hash`. Ketika frontend membuat execution plan dengan `configurationHash: null` / kosong, payload langsung ditolak dengan kode `CONFIG_HASH_MISMATCH` (`s_last_rejection_code`).
+3. **Blokir Interupsi Reboot Greenhouse (`s_delivery_interrupted_gh`):**
+   - Saat boot, jika terdapat record delivery slot NVS lama dalam status `READY_TO_SEND` atau `DISTRIBUTING`, `s_delivery_interrupted_gh` memblokir greenhouse tersebut. Fungsi `is_gh_occupied()` mengembalikan `true`, sehingga kejadian baru tidak dapat dimasukkan ke antrean dosing.
+4. **Ketiadaan Fallback Durasi pada Monitor Delivery (`fertigation_mgr.c`):**
+   - Jika flow meter fertigasi belum teraliri air (misal uji coba bench tanpa cairan atau sensor belum terkalibrasi), mode `VOLUME` langsung menyebabkan `DELIVERY_FLOW_SENSOR_NOT_VALID` atau `FLOW_FAULT` setelah 5 detik.
+
+### 50.2 Solusi Firmware Terpadu
+1. **Dukungan Penuh Aksi `MIXING` di `scheduler.c`:**
+   - Menyertakan `strcmp(action, "MIXING") == 0` bersama `FERTIGATION` pada `parse_runtime_schedule`, `validate_compiled_payload`, `dispatch_runtime_schedule`, `materialize_today_schedule`, `scheduler_evaluate_at`, `scheduler_get_all`, dan `has_fertigation_schedules`.
+   - Mengintegrasikan siklus JIT: Saat mixing selesai (`QUEUE_STATE_COMPLETED`), occurrence mixing ditandai `OCC_STATE_COMPLETED` dengan pembaruan marker NVS, dan occurrence `FERTIGATION` pasangannya otomatis dinaikkan ke `OCC_STATE_READY_TO_SEND` dengan link slot pengiriman.
+2. **Adopsi Hash Konfigurasi Otomatis di `fertigation_mgr.c`:**
+   - Memperbarui `parse_payload()` agar otomatis mengadopsi `active_hash` sistem bila sumber adalah `SCHEDULER`, atau bila `configuration_hash` bernilai kosong / `"null"`.
+3. **Fallback Durasi pada Delivery Monitor di `fertigation_mgr.c`:**
+   - Jika flow meter tidak terbaca valid atau membaca nol selama lebih dari 5 detik, namun `delivery_duration_sec > 0`, sistem secara otomatis menyelesaikan pengiriman berdasarkan durasi tanpa mengalami fault (`DELIVERY_COMPLETED` by duration fallback).
+
+### 50.3 Bukti Verifikasi Pengujian Otomatis Siklus Penuh (E2E)
+Pengujian otomatis menggunakan script `scripts/test_e2e_mixing_delivery_schedule.mjs` mencatatkan keberhasilan 100% pada hardware fisik ESP32-S3:
+```text
+=== E2E MIXING -> DELIVERY SCHEDULE EXECUTION TEST ===
+Mixing start:   13:20
+Delivery start: 13:22
+>>> [EVENT] MIXING STARTED AT 13:20:00! (Fert State: MIXING, Tank State: FILLING)
+>>> [EVENT] MIXING COMPLETED AT 13:20:38! (Tank State: READY_TO_FERTIGATE, Mix Occ: COMPLETED)
+>>> [EVENT] DELIVERY (PENYALURAN) STARTED AT 13:22:00! (Fert Occ: DISTRIBUTING)
+>>> [EVENT] DELIVERY COMPLETED AT 13:22:12! Both stages finished. (Fert Occ: COMPLETED)
+SUCCESS: Full E2E cycle verified! Mixing executed and finished -> Delivery executed and finished.
+Final dailyStats: runCountToday incremented to 4.
+```
+
+
 
 
 

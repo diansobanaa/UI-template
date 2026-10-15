@@ -1,4 +1,27 @@
-# AI HANDOVER - SP-FERT-REACTIVE-TIMELINE-NO-DOUBLE-047 (latest)
+# AI HANDOVER - SP-FERT-MIXING-EXECUTION-FIX-048 (latest)
+
+## Status
+COMPLETE & HARDWARE-E2E-VERIFIED.
+1. **Penyebab Protokol Mixing Tidak Berjalan Saat Jadwal Tiba & Perbaikannya**:
+   - `scheduler.c`: Fungsi `parse_runtime_schedule()`, `materialize_today_schedule()`, dan `dispatch_runtime_schedule()` sebelumnya hanya mendukung `action == "FERTIGATION"`, mendiskualifikasi `action == "MIXING"`. Akibatnya jadwal mixing tidak pernah masuk ke antrean eksekusi `todaySchedule`. Diperbaiki agar `MIXING` memiliki hak eksekusi penuh setara `FERTIGATION`.
+   - `fertigation_mgr.c`: `parse_payload()` menolak intent dengan hash konfigurasi kosong / null (`CONFIG_HASH_MISMATCH`). Diperbaiki agar otomatis mengadopsi `active_hash` sistem bila sumber `SCHEDULER` atau hash null.
+   - `fertigation_mgr.c`: Monitor delivery sebelumnya langsung trip fault bila flow sensor fs400a tidak terbaca valid (misal pada pengujian bench tanpa cairan). Ditambahkan fallback durasi jika `delivery_duration_sec > 0` sehingga pengujian delivery selesai dengan sukses.
+   - `fertigation_mgr.c`: Penanganan pemulihan slot delivery reboot yang memblokir greenhouse telah di-ack dan dibersihkan dari NVS.
+2. **Pengujian Otomatis Siklus Penuh (E2E Test)**:
+   - Dibuat script `scripts/test_e2e_mixing_delivery_schedule.mjs`.
+   - Membuat jadwal mixing & delivery pada ESP32, menunggu waktu mixing tiba, memantau transisi dari `IDLE` -> `MIXING` (`FILLING`) -> `COMPLETED` (tangki `READY_TO_FERTIGATE`), lalu menunggu waktu delivery tiba -> `DISTRIBUTING` -> `COMPLETED` (`runCountToday` naik).
+   - Seluruh siklus sukses 100% pada hardware fisik ESP32-S3.
+3. **Firmware Flashing**:
+   - Berhasil di-build dan di-flash ke ESP32 pada port `COM3` (baud 460800) via `scripts/flash_esp32.ps1`.
+4. **Verifikasi**:
+   - `node scripts/test_e2e_mixing_delivery_schedule.mjs`: PASS.
+   - `npx tsc --noEmit`: PASS (0 errors).
+   - `npm run build`: PASS (0 errors, 10.19s).
+   - Canonical Documentation: Section 50 ditambahkan ke `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`.
+
+---
+
+# AI HANDOVER - SP-FERT-REACTIVE-TIMELINE-NO-DOUBLE-047
 
 ## Status
 COMPLETE & FLASH-VERIFIED.

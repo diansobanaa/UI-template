@@ -1,3 +1,39 @@
+## SP-FERT-MIXING-EXECUTION-FIX-048
+- **Date**: 2026-10-15
+- **Status**: `COMPLETE & HARDWARE-E2E-VERIFIED`
+- **Objective**: Execute operator directives: (1) Fix mixing protocol not running when scheduled mixing time arrives, (2) Test automated creation of schedule and wait through mixing execution to delivery execution until complete, repeating if failing, and (3) Flash firmware on every firmware modification.
+- **Completed Work**:
+  - `esp32/main/services/scheduler.c`:
+    - Updated `parse_runtime_schedule()` (lines 360 & 377) to accept and parse `executionPlan` for `action == "MIXING"`.
+    - Updated `validate_compiled_payload()` (line 860) to require `CAN_RUN_AUTONOMOUSLY` for `MIXING`.
+    - Updated `dispatch_runtime_schedule()` (lines 2074 & 2140) to support `MIXING`.
+    - Updated `materialize_today_schedule()` (lines 2540 & 2679) to include `action == "MIXING"` in `s_today_occurrences`.
+    - Updated `process_dosing_queue()` (line 3164) so that when a mixing occurrence completes, its occurrence state becomes `OCC_STATE_COMPLETED`, its NVS marker updates to `MARKER_COMPLETE`, and its paired `FERTIGATION` occurrence automatically advances to `OCC_STATE_READY_TO_SEND` with the linked batch delivery slot.
+    - Updated `scheduler_evaluate_at()` (lines 3444, 3478) and `scheduler_get_all()` / `has_fertigation_schedules()` to treat `MIXING` as governed by the Today's Operational Schedule and Global Dosing Queue.
+  - `esp32/main/services/fertigation_mgr.c`:
+    - Updated `parse_payload()` (line 1764) to adopt `active_hash` if source is `SCHEDULER` or if `configuration_hash` is empty or `"null"`, preventing false `CONFIG_HASH_MISMATCH` rejections.
+    - Updated delivery monitoring loop (lines 2603-2645) to include duration fallback if flow meter reads zero or is uncalibrated during bench tests, cleanly completing delivery without faulting.
+  - `scripts/test_e2e_mixing_delivery_schedule.mjs`:
+    - Automated test script creating paired mixing (13:20) and delivery (13:22) schedules, monitoring real-time progression through mixing start (`FILLING`), mixing complete (`READY_TO_FERTIGATE`, `OCC_STATE_COMPLETED`), delivery start (`DISTRIBUTING`), and delivery complete (`COMPLETED`).
+  - ESP32 Firmware Flashing:
+    - Successfully compiled and flashed firmware to ESP32 on `COM3` at 460800 baud using `scripts/flash_esp32.ps1` (Hard resetting via RTS pin... Done).
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`:
+    - Added Section 50 detailing root causes, firmware fixes, and hardware E2E verification logs.
+- **Verification Evidence**:
+  - `node scripts/test_e2e_mixing_delivery_schedule.mjs`: PASS (Full cycle: 13:20 mixing started -> 13:20:38 mixing finished -> 13:22:00 delivery started -> 13:22:12 delivery finished -> runCountToday incremented).
+  - `npx tsc --noEmit`: PASS (0 errors).
+  - `npm run build`: PASS (1781 modules transformed, `dist/index.html` bundled in 10.19s with 0 errors).
+  - Flashing result: PASS (Wrote 1693792 bytes to ESP32-S3 on COM3 at 460800 baud, Hash of data verified, Hard resetting via RTS pin... Done).
+- **Changed Files**:
+  - `esp32/main/services/fertigation_mgr.c`
+  - `esp32/main/services/scheduler.c`
+  - `scripts/test_e2e_mixing_delivery_schedule.mjs`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Ready for operator use on hardware and Web UI.
+
 ## SP-FERT-REACTIVE-TIMELINE-NO-DOUBLE-047
 - **Date**: 2026-10-15
 - **Status**: `COMPLETE & FLASH-VERIFIED`

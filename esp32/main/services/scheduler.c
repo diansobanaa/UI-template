@@ -360,7 +360,7 @@ static bool parse_runtime_schedule(cJSON *item, runtime_schedule_t *out) {
     return false;
   }
 
-  if (strcmp(action, "FERTIGATION") == 0) {
+  if (strcmp(action, "FERTIGATION") == 0 || strcmp(action, "MIXING") == 0) {
     cJSON *ep = cJSON_GetObjectItem(item, "executionPlan");
     if (!ep && cJSON_IsObject(cJSON_GetObjectItem(item, "parameters"))) {
       ep = cJSON_GetObjectItem(cJSON_GetObjectItem(item, "parameters"),
@@ -377,7 +377,7 @@ static bool parse_runtime_schedule(cJSON *item, runtime_schedule_t *out) {
     out->duration_sec =
         (int32_t)json_i64(params, "durationSec", out->duration_sec);
     out->raw_water_ml = (int32_t)json_i64(params, "rawWaterVolumeMl", 0);
-    if (strcmp(action, "FERTIGATION") != 0 && out->duration_sec <= 0)
+    if (strcmp(action, "FERTIGATION") != 0 && strcmp(action, "MIXING") != 0 && out->duration_sec <= 0)
       out->duration_sec = 60;
   }
 
@@ -860,7 +860,7 @@ static esp_err_t validate_compiled_payload(const char *json_str) {
         break;
       }
       const char *required = NULL;
-      if (strcmp(action, "FERTIGATION") == 0)
+      if (strcmp(action, "FERTIGATION") == 0 || strcmp(action, "MIXING") == 0)
         required = "CAN_RUN_AUTONOMOUSLY";
       else if (strcmp(action, "FAN_TOGGLE") == 0)
         required = "CAN_CLIMATE_CONTROL";
@@ -2074,7 +2074,7 @@ static esp_err_t dispatch_runtime_schedule(runtime_schedule_t *sched,
                 sched->component_ids[0]);
   cmd->submitted_at = (int64_t)now;
 
-  if (strcmp(sched->action, "FERTIGATION") == 0) {
+  if (strcmp(sched->action, "FERTIGATION") == 0 || strcmp(sched->action, "MIXING") == 0) {
     if (!sched->fertigation_payload_json[0]) {
       free(cmd);
       return ESP_ERR_INVALID_ARG;
@@ -2140,7 +2140,7 @@ static esp_err_t dispatch_runtime_schedule(runtime_schedule_t *sched,
       sched->component_count > 0 ? sched->component_ids[0] : NULL,
       sched->resource_count > 0 ? sched->resources[0].resource_id : NULL,
       sched->configuration_version);
-  if (strcmp(sched->action, "FERTIGATION") == 0) {
+  if (strcmp(sched->action, "FERTIGATION") == 0 || strcmp(sched->action, "MIXING") == 0) {
     (void)event_mgr_log_command(
         LOG_LEVEL_INFO, "MIXING_QUEUED",
         "Fertigation batch queued for execution.",
@@ -2540,7 +2540,7 @@ static void materialize_today_schedule(time_t now) {
 
   for (size_t i = 0; i < s_runtime_count; i++) {
     runtime_schedule_t *rs = &s_runtime[i];
-    if (!rs->valid || strcmp(rs->action, "FERTIGATION") != 0)
+    if (!rs->valid || (strcmp(rs->action, "FERTIGATION") != 0 && strcmp(rs->action, "MIXING") != 0))
       continue;
 
     time_t occ_time = 0;
@@ -2679,7 +2679,7 @@ static void materialize_today_schedule(time_t now) {
          * jadwal yang terlewat. FERTIGATION yang diketahui belum start
          * masuk AWAITING_DECISION; operator memilih Lanjutkan/Lewati via UI. */
         bool decided = false;
-        if (strcmp(rs->action, "FERTIGATION") == 0) {
+        if (strcmp(rs->action, "FERTIGATION") == 0 || strcmp(rs->action, "MIXING") == 0) {
           bool known_unstarted = true;
           if (m_idx >= 0 &&
               s_markers[m_idx].last_occurrence_timestamp == (int64_t)occ_time &&
@@ -3164,6 +3164,7 @@ static void process_dosing_queue(time_t now) {
           /* Mixing occurrence is completed! */
           occ->state = OCC_STATE_COMPLETED;
           ESP_LOGI(TAG, "Mixing occurrence %s completed preparation for GH %s", occ->occurrence_id, head->gh_id);
+          marker_update(rs, MARKER_COMPLETE, occ->scheduled_timestamp, (int64_t)now, head->batch_id);
           /* Find and link the paired upcoming FERTIGATION occurrence for this GH */
           for (size_t j = 0; j < s_today_occurrence_count; j++) {
             if (strcasecmp(s_today_occurrences[j].gh_id, head->gh_id) == 0 &&
@@ -3440,7 +3441,7 @@ esp_err_t scheduler_evaluate_at(time_t now) {
       for (size_t i = 0; i < s_runtime_count; i++) {
         runtime_schedule_t *rs = &s_runtime[i];
         if (!rs->valid) continue;
-        if (strcmp(rs->action, "FERTIGATION") == 0) {
+        if (strcmp(rs->action, "FERTIGATION") == 0 || strcmp(rs->action, "MIXING") == 0) {
           fert_sched_count++;
         } else if (is_well_pump_schedule(rs)) {
           pump_sched_count++;
@@ -3478,8 +3479,8 @@ esp_err_t scheduler_evaluate_at(time_t now) {
         sched->marker_state == MARKER_RECOVERY_HOLD)
       continue;
 
-    /* FERTIGATION schedules are governed by Today's Operational Schedule and Global Dosing Queue */
-    if (strcmp(sched->action, "FERTIGATION") == 0)
+    /* FERTIGATION and MIXING schedules are governed by Today's Operational Schedule and Global Dosing Queue */
+    if (strcmp(sched->action, "FERTIGATION") == 0 || strcmp(sched->action, "MIXING") == 0)
       continue;
 
     /* WATER_PUMP and FAN_TOGGLE are state-reconciled directly against the active schedule window */
@@ -3679,7 +3680,7 @@ esp_err_t scheduler_get_all(schedule_entry_t *out_entries, size_t max_entries,
     dst->enabled = src->valid;
     dst->type = src->type;
     dst->action =
-        strcmp(src->action, "FERTIGATION") == 0  ? SCHED_ACTION_FERTIGATION
+        (strcmp(src->action, "FERTIGATION") == 0 || strcmp(src->action, "MIXING") == 0) ? SCHED_ACTION_FERTIGATION
         : strcmp(src->action, "WATER_PUMP") == 0 ? SCHED_ACTION_WATER_PUMP
         : strcmp(src->action, "FAN_TOGGLE") == 0 ? SCHED_ACTION_FAN_TOGGLE
         : (strcmp(src->action, "LIGHTING_OFF") == 0 || strcmp(src->action, "LIGHT_OFF") == 0) ? SCHED_ACTION_LIGHTING_OFF
@@ -3995,7 +3996,7 @@ esp_err_t scheduler_trigger_daily_now(void) {
 
 static bool has_fertigation_schedules(void) {
   for (size_t i = 0; i < s_runtime_count; i++) {
-    if (s_runtime[i].valid && strcmp(s_runtime[i].action, "FERTIGATION") == 0) {
+    if (s_runtime[i].valid && (strcmp(s_runtime[i].action, "FERTIGATION") == 0 || strcmp(s_runtime[i].action, "MIXING") == 0)) {
       return true;
     }
   }
