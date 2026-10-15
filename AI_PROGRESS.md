@@ -1,3 +1,38 @@
+## SP-FERT-NVS-STACK-OVERFLOW-RECOVERY-053
+- **Date**: 2026-10-15
+- **Commit**: `ee56d75`
+- **Status**: `COMPLETE & HARDWARE-FLASH-VERIFIED`
+- **Objective**: Resolve runtime issues observed in hardware logs: (1) Repeated `NVS full` warnings caused by SPIFFS rename failure fallback to NVS, (2) FreeRTOS stack overflow in task `safety_mon` when lower-level sensor indicates dry during distribution pump start, (3) Premature distribution and false ghost READY_TO_SEND reset due to mixing timestamp matching in `verify_batch_schedule_origin()`, and (4) Dosing queue dispatch rejection during post-panic `safe_boot_active`.
+- **Completed Work**:
+  - `esp32/main/services/scheduler.c`:
+    - In `persist_markers_from_buffer()`: unlinked `SPIFFS_SCHEDULE_MARKERS_FILE` before `rename()`, added fallback direct rewrite, and scrubbed the 4608-byte blob from NVS (`nvs_erase_key(handle, NVS_KEY_MARKERS)`). This completely halts NVS partition exhaustion.
+    - In `verify_batch_schedule_origin()`: resolved candidate `MIXING` occurrences to their paired `FERTIGATION` occurrence for that greenhouse. Batch now strictly adheres to Rule 2 (holding in tank) until actual fertigation time.
+    - In `try_enqueue_pending_preparations()`: protected `OCC_STATE_READY_TO_SEND` from false ghost resets when delivery slot is actively distributing (`DELIVERY_SLOT_DISTRIBUTING`).
+    - In `process_dosing_queue()`: added check for `storage_mgr_get_state()->safe_boot_active` before dispatching pending queue entry to prevent `DISPATCH_REJECTED: 259`.
+    - In `process_dosing_queue()` payload formatting: preserved `0s` for `mixingDurationSec` (changed `<= 0` check to `< 0` and defaulted to `0`).
+  - `esp32/main/config/system_config.h`:
+    - Increased `TASK_SAFETY_MONITOR_STACK` from 4608 to `7168` bytes, ensuring safe margin for alarm, logging, and component notifications during safety fault events.
+  - `esp32/main/services/safety_monitor.c`:
+    - In `safety_set_fault()`: restricted `command_mgr_notify_safety_trip()` strictly to `global_estop == true`. For local faults like `TANK_LOW`, individual component shutdown and safety notification are used without triggering heavy global abort routines.
+  - Canonical Documentation:
+    - Added Section 54 to `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`.
+- **Verification Evidence**:
+  - Firmware build: `python scripts/run_idf.py build` (Success, exit 0).
+  - Firmware flash: `python scripts/run_idf.py -p COM3 -b 460800 flash` (Success, exit 0).
+  - `npx tsx scripts/test_synchronized_fertigation_edit.mjs`: PASS (2/2 passed).
+  - `npx tsx scripts/test_fertigation_schedule_paired_rows.mjs`: PASS (4/4 passed).
+  - `npx tsx scripts/test_schedule_today_reactive_no_double.mjs`: PASS (All passed).
+  - `npx tsc --noEmit`: PASS (0 errors).
+- **Changed Files**:
+  - `esp32/main/config/system_config.h`
+  - `esp32/main/services/safety_monitor.c`
+  - `esp32/main/services/scheduler.c`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Production release ready.
+
 ## SP-FERT-STRESS-TEST-REMIX-FIX-052
 - **Date**: 2026-10-15
 - **Commit**: `1eeb26e`

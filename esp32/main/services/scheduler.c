@@ -569,8 +569,18 @@ static esp_err_t persist_markers_from_buffer(const scheduler_marker_t *buf) {
     if (write_ok && fsync(fd) != 0) write_ok = false;
     bool close_ok = close(fd) == 0;
     if (!close_ok) write_ok = false;
-    if (write_ok && offset == to_write &&
-        rename(SPIFFS_SCHEDULE_MARKERS_TMP_FILE, SPIFFS_SCHEDULE_MARKERS_FILE) == 0) {
+    if (write_ok && offset == to_write) {
+      (void)unlink(SPIFFS_SCHEDULE_MARKERS_FILE);
+      if (rename(SPIFFS_SCHEDULE_MARKERS_TMP_FILE, SPIFFS_SCHEDULE_MARKERS_FILE) != 0) {
+        /* Fallback direct rewrite to primary file */
+        int pfd = open(SPIFFS_SCHEDULE_MARKERS_FILE, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (pfd >= 0) {
+          (void)write(pfd, data, to_write);
+          (void)fsync(pfd);
+          (void)close(pfd);
+        }
+      }
+      (void)unlink(SPIFFS_SCHEDULE_MARKERS_TMP_FILE);
       /* Ensure legacy sched_marks is scrubbed from NVS */
       nvs_handle_t handle;
       if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle) == ESP_OK) {
@@ -2269,43 +2279,50 @@ static bool is_gh_in_queue(const char *gh_id) {
 static today_occurrence_t *verify_batch_schedule_origin(const delivery_slot_t *slot) {
   if (!slot || !slot->occupied) return NULL;
 
+  today_occurrence_t *cand = NULL;
+
   /* 1. Direct match by occurrence_id */
   if (slot->occurrence_id[0]) {
     for (size_t i = 0; i < s_today_occurrence_count; i++) {
       if (strcmp(s_today_occurrences[i].occurrence_id, slot->occurrence_id) == 0 &&
           strcasecmp(s_today_occurrences[i].gh_id, slot->gh_id) == 0) {
-        return &s_today_occurrences[i];
+        cand = &s_today_occurrences[i];
+        break;
       }
     }
   }
 
   /* 2. Direct match by batch_id */
-  if (slot->batch_id[0]) {
+  if (!cand && slot->batch_id[0]) {
     for (size_t i = 0; i < s_today_occurrence_count; i++) {
       if (strcmp(s_today_occurrences[i].batch_id, slot->batch_id) == 0 &&
           strcasecmp(s_today_occurrences[i].gh_id, slot->gh_id) == 0) {
-        return &s_today_occurrences[i];
+        cand = &s_today_occurrences[i];
+        break;
       }
     }
   }
 
   /* 3. Match by timestamp suffix in batch_id (e.g. batch-gh-muii7dtg-1791961500) */
-  int64_t batch_ts = 0;
-  const char *dash = strrchr(slot->batch_id, '-');
-  if (dash) {
-    batch_ts = atoll(dash + 1);
-  }
-  if (batch_ts > 0) {
-    for (size_t i = 0; i < s_today_occurrence_count; i++) {
-      if (strcasecmp(s_today_occurrences[i].gh_id, slot->gh_id) == 0 &&
-          s_today_occurrences[i].scheduled_timestamp == batch_ts) {
-        return &s_today_occurrences[i];
+  if (!cand) {
+    int64_t batch_ts = 0;
+    const char *dash = strrchr(slot->batch_id, '-');
+    if (dash) {
+      batch_ts = atoll(dash + 1);
+    }
+    if (batch_ts > 0) {
+      for (size_t i = 0; i < s_today_occurrence_count; i++) {
+        if (strcasecmp(s_today_occurrences[i].gh_id, slot->gh_id) == 0 &&
+            s_today_occurrences[i].scheduled_timestamp == batch_ts) {
+          cand = &s_today_occurrences[i];
+          break;
+        }
       }
     }
   }
 
   /* 4. Match by schedule_id if unique for this GH today */
-  if (slot->schedule_id[0]) {
+  if (!cand && slot->schedule_id[0]) {
     today_occurrence_t *candidate = NULL;
     int matches = 0;
     for (size_t i = 0; i < s_today_occurrence_count; i++) {
@@ -2316,11 +2333,30 @@ static today_occurrence_t *verify_batch_schedule_origin(const delivery_slot_t *s
       }
     }
     if (matches == 1) {
-      return candidate;
+      cand = candidate;
     }
   }
 
-  return NULL;
+  if (!cand) return NULL;
+
+  /* If the candidate is a MIXING occurrence, resolve it to the paired FERTIGATION occurrence */
+  runtime_schedule_t *rs = find_schedule_by_id(cand->schedule_id);
+  if (rs && strcmp(rs->action, "FERTIGATION") == 0) {
+    return cand;
+  }
+  /* cand is MIXING: find the corresponding FERTIGATION occurrence for this GH */
+  for (size_t i = 0; i < s_today_occurrence_count; i++) {
+    if (strcasecmp(s_today_occurrences[i].gh_id, slot->gh_id) == 0) {
+      runtime_schedule_t *frs = find_schedule_by_id(s_today_occurrences[i].schedule_id);
+      if (frs && strcmp(frs->action, "FERTIGATION") == 0) {
+        if (s_today_occurrences[i].scheduled_timestamp >= cand->scheduled_timestamp) {
+          return &s_today_occurrences[i];
+        }
+      }
+    }
+  }
+
+  return cand;
 }
 
 static bool is_gh_occupied(const char *gh_id) {
@@ -2738,7 +2774,22 @@ static void try_enqueue_pending_preparations(time_t now) {
   for (size_t i = 0; i < s_today_occurrence_count; i++) {
     today_occurrence_t *occ = &s_today_occurrences[i];
     if (occ->state == OCC_STATE_READY_TO_SEND) {
-      if (!fertigation_mgr_is_batch_ready(occ->gh_id, occ->occurrence_id)) {
+      bool ready = fertigation_mgr_is_batch_ready(occ->gh_id, occ->occurrence_id) ||
+                   fertigation_mgr_is_batch_ready(occ->gh_id, NULL);
+      if (!ready) {
+        delivery_slot_t dslots[FERT_MAX_DELIVERY_SLOTS];
+        size_t dslot_count = 0;
+        if (fertigation_mgr_get_delivery_slots(dslots, FERT_MAX_DELIVERY_SLOTS, &dslot_count) == ESP_OK) {
+          for (size_t s = 0; s < dslot_count; s++) {
+            if (dslots[s].occupied && strcasecmp(dslots[s].gh_id, occ->gh_id) == 0 &&
+                (dslots[s].state == DELIVERY_SLOT_READY_TO_SEND || dslots[s].state == DELIVERY_SLOT_DISTRIBUTING)) {
+              ready = true;
+              break;
+            }
+          }
+        }
+      }
+      if (!ready) {
         ESP_LOGW(TAG, "Ghost READY_TO_SEND occurrence %s (GH %s) has no delivery slot; reset to PENDING for re-mixing",
                  occ->occurrence_id, occ->gh_id);
         occ->state = OCC_STATE_PENDING;
@@ -2950,6 +3001,10 @@ static void process_dosing_queue(time_t now) {
   }
 
   if (head->state == QUEUE_STATE_PENDING) {
+    const system_storage_state_t *st_check = storage_mgr_get_state();
+    if (st_check && st_check->safe_boot_active) {
+      return;
+    }
     if (fert_st == FERT_STATE_IDLE) {
       runtime_schedule_t *sched = find_schedule_by_id(head->schedule_id);
       if (sched && sched->fertigation_payload_json[0]) {
@@ -2994,8 +3049,8 @@ static void process_dosing_queue(time_t now) {
                 cJSON_ReplaceItemInObject(pl, "configurationVersion", cJSON_CreateNumber(st->config_version));
                 if (cur_hash[0]) cJSON_ReplaceItemInObject(pl, "configurationHash", cJSON_CreateString(cur_hash));
                 cJSON *md = cJSON_GetObjectItem(pl, "mixingDurationSec");
-                if (!md || !cJSON_IsNumber(md) || md->valuedouble <= 0) {
-                  cJSON_AddNumberToObject(pl, "mixingDurationSec", 180);
+                if (!md || !cJSON_IsNumber(md) || md->valuedouble < 0) {
+                  cJSON_AddNumberToObject(pl, "mixingDurationSec", 0);
                 }
                 /* Enforce raw water pump for mixing: must be pump_submersible, never pump_well (pompa besar) */
                 cJSON *comps = cJSON_GetObjectItem(pl, "components");

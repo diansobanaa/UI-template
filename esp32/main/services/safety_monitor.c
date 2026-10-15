@@ -193,13 +193,12 @@ static void safety_set_fault(const char *code, const char *message, bool global_
     s_state = global_estop ? SAFETY_STATE_EMERGENCY_STOP : SAFETY_STATE_FAULT;
     xSemaphoreGive(s_mutex);
 
-    if (global_estop && !actuator_hal_is_emergency_stopped()) {
-        actuator_hal_emergency_stop();
-    }
-    (void)command_mgr_notify_safety_trip(fault_code, message ? message : "Safety fault");
-
-    // Centralized Alarm Integration: raise appropriate priority audible/visual alarm
     if (global_estop) {
+        if (!actuator_hal_is_emergency_stopped()) {
+            actuator_hal_emergency_stop();
+        }
+        (void)command_mgr_notify_safety_trip(fault_code, message ? message : "Safety fault");
+        // Centralized Alarm Integration: raise critical priority audible/visual alarm
         (void)alarm_mgr_raise(ALARM_PRIO_CRITICAL, fault_code, message ? message : "Critical safety trip", NULL, NULL);
     } else {
         if (strcmp(fault_code, "TANK_LOW") != 0) {

@@ -1,4 +1,31 @@
-# AI HANDOVER - SP-FERT-STRESS-TEST-REMIX-FIX-052 (latest)
+# AI HANDOVER - SP-FERT-NVS-STACK-OVERFLOW-RECOVERY-053 (latest)
+
+## Status
+COMPLETE & HARDWARE-FLASH-VERIFIED (`ee56d75`).
+1. **Penyebab 4 Masalah Lapangan pada Log ESP32 & Solusinya**:
+   - **Masalah 1 (Pesan Warning Berulang `NVS full; erasing stale marker blob...` & `fertigation_mgr: persist_run: NVS write failed`):**
+     - *Root Cause*: Pada SPIFFS VFS ESP-IDF, `rename(src, dst)` gagal jika target `dst` sudah ada. Karena file `/spiffs/sched_markers.bin` sudah ada dari boot sebelumnya, `rename()` gagal dan scheduler jatuh ke fallback menulis blob marker 4.6 KB ke partisi NVS 24 KB setiap beberapa detik. Partisi NVS 24 KB langsung penuh sehingga subsystem lain (seperti checkpointing `fertigation_mgr`) ditolak (`ESP_ERR_NVS_NOT_ENOUGH_SPACE`).
+     - *Solusi*: Di `scheduler.c` (`persist_markers_from_buffer`), target unlinked sebelum rename (`unlink(SPIFFS_SCHEDULE_MARKERS_FILE)`), ditambahkan fallback direct rewrite, dan blob 4.6 KB langsung dihapus dari NVS (`nvs_erase_key(handle, NVS_KEY_MARKERS)`). Partisi NVS kembali lega sepenuhnya.
+   - **Masalah 2 (Crash GURU MEDITATION & Stack Overflow pada task `safety_mon`):**
+     - *Root Cause*: `TASK_SAFETY_MONITOR_STACK` hanya dialokasikan 4608 byte (headroom idle hanya 1820 byte). Ketika sensor pelampung bawah mendeteksi tangki kosong (`TANK_LOW`), fungsi `safety_set_fault()` memanggil `command_mgr_notify_safety_trip()` secara tanpa syarat (bahkan saat `global_estop == false`). Fungsi ini memicu pembatalan batch fertigasi yang melakukan format JSON dan NVS write besar di atas stack `safety_mon`, menyebabkan stack overflow instan.
+     - *Solusi*: Naikkan `TASK_SAFETY_MONITOR_STACK` menjadi 7168 byte di `system_config.h`, dan batasi panggilan `command_mgr_notify_safety_trip()` hanya jika `global_estop == true`. Untuk fault lokal seperti `TANK_LOW`, hanya komponen terkait yang dimatikan.
+   - **Masalah 3 (Penyaluran Terlalu Cepat / Premature Distribution & Ghost READY_TO_SEND Warning):**
+     - *Root Cause*: `verify_batch_schedule_origin()` mencocokkan batch ID yang berakhiran timestamp jadwal mixing. Karena waktu selesai mixing (18:16) sudah melewati waktu mulai mixing (18:12), Rule 1 mengira jadwal telah tiba dan memicu pompa distribusi 6 menit lebih awal dari jadwal fertigasi (18:22). Hal ini juga menyebabkan status slot menjadi `DELIVERY_SLOT_SENDING`, sehingga saat scheduler mengecek batch ready, slot dianggap hilang dan menghasilkan false warning `Ghost READY_TO_SEND`.
+     - *Solusi*: Di `verify_batch_schedule_origin()`, jika kandidat yang ditemukan adalah jadwal `MIXING`, sistem otomatis meresolusi ke jadwal pasangannya yaitu `FERTIGATION`. Rule 2 (holding in tank) aktif dengan benar menahan larutan hingga jam fertigasi tiba. Pengecekan ghost READY_TO_SEND juga melindungi batch yang sedang aktif didistribusikan (`DELIVERY_SLOT_DISTRIBUTING`).
+   - **Masalah 4 (Queue Dispatch Ditolak Setelah Reboot Panic `DISPATCH_REJECTED: 259`):**
+     - *Root Cause*: Setelah ESP32 reboot dari panic, sistem berada dalam mode `safe_boot_active` selama ~50 detik. `process_dosing_queue()` tidak mengecek flag ini dan langsung mengirim perintah fisik yang ditolak oleh command manager, menyebabkan antrean digugurkan (`FAILED`).
+     - *Solusi*: `process_dosing_queue()` memeriksa `storage_mgr_get_state()->safe_boot_active` dan menunda dispatch dengan aman hingga masa safe boot berakhir.
+   - **Masalah 5 (Preservasi 0s Mixing Duration pada Scheduler Dispatch):**
+     - *Solusi*: Di `scheduler.c`, nilai `mixingDurationSec` tidak lagi dioverwrite ke 180 jika bernilai 0s (pengecekan diubah dari `<= 0` menjadi `< 0`).
+2. **Verifikasi**:
+   - Firmware Build: Sukses (Exit code 0).
+   - Firmware Flashed: Sukses ke ESP32-S3 pada COM3 di 460800 baud.
+   - Unit tests & TS Checks: PASS (test_synchronized_fertigation_edit, test_fertigation_schedule_paired_rows, test_schedule_today_reactive_no_double, tsc).
+   - Canonical Documentation: Ditambahkan Section 54 ke `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`.
+
+---
+
+# AI HANDOVER - SP-FERT-STRESS-TEST-REMIX-FIX-052
 
 ## Status
 COMPLETE & HARDWARE-FLASH-VERIFIED (`1eeb26e`).

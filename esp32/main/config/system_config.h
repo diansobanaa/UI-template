@@ -44,8 +44,8 @@ extern "C" {
 #define TASK_CROPCYCLE_STACK 4096
 #define TASK_CROPCYCLE_PRIO 3
 
-// STACK-TUNING: measured peak used 2780 B. 4608 B provides 1828 B (~65%) safety margin while saving 1536 B internal DRAM.
-#define TASK_SAFETY_MONITOR_STACK 4608
+// STACK-TUNING: measured peak used 2780 B idle, but safety trip call chain (alarm, event log, component notifications) requires additional headroom. 7168 B prevents stack overflow during safety events.
+#define TASK_SAFETY_MONITOR_STACK 7168
 #define TASK_SAFETY_MONITOR_PRIO 7
 
 /* FreeRTOS Queue Lengths */

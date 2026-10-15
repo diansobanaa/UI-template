@@ -2447,3 +2447,45 @@ Pada pengujian *stress test* di mana volume dosing A dan B dinaikkan secara masi
   ```
   Status jadwal hanya dapat ditandai `missed` jika `isPast && !isRunning && !isCompleted`. Selama proses mixing atau penyaluran sedang aktif, status dijamin tetap menampilkan `running` (hijau beranimasi), bukan `missed`.
 
+---
+
+## 54. Resolusi Insiden NVS Full, Stack Overflow Task safety_mon, Premature Distribution, & Safe-Boot Queue Protection (SP-FERT-NVS-STACK-OVERFLOW-RECOVERY-053)
+
+### 54.1 Gejala & Log Lapangan (Hardware Log Analysis)
+1. **NVS Full Berulang Kali (`W (8066) SCHEDULER: NVS full...` & `W (306119) FERT_MGR: NVS full...`):**
+   Scheduler berulang kali menampilkan warning `NVS full; erasing stale marker blob and retrying once`, dan `fertigation_mgr` gagal melakukan checkpointing: `persist_run: NVS write failed (ESP_ERR_NVS_NOT_ENOUGH_SPACE)`.
+2. **Stack Overflow & Crash Task `safety_mon` (`***ERROR*** A stack overflow in task safety_mon has been detected.`):**
+   Saat pompa distribusi (`pump_dist`) aktif dan mendeteksi kondisi sensor level bawah kering (`TANK_LOW`), sistem mengalami crash `panic_abort` dengan backtrace korup pada `safety_mon`.
+3. **Penyaluran Terlalu Cepat (Premature Distribution) & Ghost READY_TO_SEND Warning:**
+   Setelah batch mixing selesai, sistem langsung menyalakan pompa distribusi sebelum waktu jadwal fertigasi tiba (misal mixing selesai 18:16 padahal jadwal fertigasi 18:22), lalu mencetak warning `Ghost READY_TO_SEND occurrence ... has no delivery slot; reset to PENDING for re-mixing`.
+4. **Queue Dispatch Ditolak Setelah Reboot Panic (`SAFE_BOOT_ACTIVE`):**
+   Setelah sistem reboot akibat panic stack overflow, scheduler langsung mencoba mendispatch antrean `q-0001` saat kontroler masih dalam masa perlindungan `safe_boot_active` (~50 detik), sehingga command ditolak (`DISPATCH_REJECTED: 259`) dan antrean langsung dimatikan permanen (`FAILED`).
+
+### 54.2 Analisis Akar Masalah (Root Causes)
+1. **Kegagalan Rename SPIFFS Menyebabkan Fallback NVS Berulang:**
+   Pada VFS SPIFFS ESP-IDF, `rename(src, dst)` gagal jika target `dst` sudah ada. Karena target `/spiffs/sched_markers.bin` sudah ada dari boot sebelumnya, `rename()` gagal dan scheduler jatuh ke fallback menulis blob 4.6 KB ke partisi NVS 24 KB setiap beberapa detik. Partisi NVS 24 KB langsung penuh dan menolak penulisan checkpoint oleh subsystem lain.
+2. **Panggilan Global Emergency Stop pada Fault Lokal Non-Estop (`safety_monitor.c`):**
+   Fungsi `safety_set_fault()` memanggil `command_mgr_notify_safety_trip()` secara tanpa syarat, bahkan ketika `global_estop == false` (seperti saat `TANK_LOW`). Panggilan ini memicu pembatalan batch fertigasi yang melakukan serialisasi cJSON dan NVS write besar-besaran langsung di atas stack `safety_mon` yang hanya dialokasikan 4608 byte (headroom tersisa hanya 1820 byte).
+3. **Pencocokan Timestamp Suffix Batch ID Mengembalikan Mixing Occurrence:**
+   Fungsi `verify_batch_schedule_origin()` mencocokkan `slot->batch_id` yang berakhiran timestamp jadwal mixing (misal 18:12). Karena waktu 18:16 sudah melewati 18:12, scheduler mengira waktu jadwal telah lewat dan memicu Rule 1 untuk mendistribusikan secara instan, mengabaikan jadwal fertigasi sebenarnya di 18:22.
+4. **Pencegahan Dispatch Saat Safe Boot Belum Terpasang:**
+   Fungsi `process_dosing_queue()` tidak memeriksa status `storage_mgr_get_state()->safe_boot_active` sebelum mengirimkan batch mixing ke command manager.
+
+### 54.3 Solusi & Resolusi Firmware
+1. **Unlink Target Sebelum SPIFFS Rename & NVS Blob Scrubbing (`scheduler.c`):**
+   - Sebelum memanggil `rename()`, sistem memanggil `unlink(SPIFFS_SCHEDULE_MARKERS_FILE)`.
+   - Menambahkan fallback direct write jika rename gagal, memastikan data tersimpan 100% ke flash SPIFFS 9 MB.
+   - Blob 4608 byte langsung dihapus dari NVS (`nvs_erase_key(handle, NVS_KEY_MARKERS)`), mengembalikan kelegaan partisi NVS.
+2. **Pengamanan Task `safety_mon` & Isolasi Non-Global Trip (`system_config.h` & `safety_monitor.c`):**
+   - Menaikkan alokasi stack `TASK_SAFETY_MONITOR_STACK` dari 4608 menjadi **7168 byte** (ruang cadangan ~4.4 KB).
+   - Membatasi `command_mgr_notify_safety_trip()` hanya dieksekusi saat `global_estop == true`. Untuk fault lokal seperti `TANK_LOW`, hanya komponen terkait yang dimatikan via `command_mgr_notify_component_safety_fault()`.
+3. **Resolusi Origin Batch ke Jadwal Fertigasi Pasangan (`scheduler.c`):**
+   - Pada `verify_batch_schedule_origin()`, jika kandidat yang ditemukan adalah jadwal `MIXING`, sistem otomatis mencari occurrence pasangannya yaitu `FERTIGATION` untuk greenhouse tersebut.
+   - Dengan begitu, Rule 2 berlaku secara tepat: larutan yang telah siap ditahan di tangki (`holding in tank`) hingga jadwal fertigasi (18:22) benar-benar tiba.
+   - Pengecekan ghost READY_TO_SEND diperluas untuk mengenali status `DELIVERY_SLOT_DISTRIBUTING`.
+4. **Pencegahan Dispatch Antrean Saat Safe Boot (`scheduler.c`):**
+   - `process_dosing_queue()` memverifikasi `st->safe_boot_active`. Jika aktif, scheduler menunggu secara aman tanpa memicu penolakan antrean `DISPATCH_REJECTED`.
+5. **Preservasi Nilai 0 Detik Post-Mix pada Scheduler (`scheduler.c`):**
+   - Mengubah pengecekan `md->valuedouble <= 0` menjadi `< 0` dan default `0`, memastikan operator yang mengatur post-mix 0s tidak dioverwrite menjadi 180s saat dispatch.
+
+
