@@ -1,6 +1,6 @@
 ## SP-FERT-SCHEDULE-TABLE-UNIFY-TIMELINE-050
 - **Date**: 2026-10-15
-- **Commit**: Pending
+- **Commit**: `8e92a93`
 - **Status**: `COMPLETE & TEST-VERIFIED`
 - **Objective**: Execute operator directives on Schedule View UX: (1) Unify schedule table into exactly 1 row per fertigation schedule (Fertigasi sebagai kesatuan utuh dengan mixing), eliminating the separate redundant `[Mixing]` row in the table, (2) Eliminate arbitrary duration (`60m`, `150m`, or `15:21 – 16:21`) from fertigation delivery timeline cards, displaying start time and target volume (L) instead, and (3) Preserve both tracks (Jadwal Fertigasi and Jadwal Mixing) in the visual timeline header.
 - **Completed Work**:

@@ -1,7 +1,7 @@
 # AI HANDOVER - SP-FERT-SCHEDULE-TABLE-UNIFY-TIMELINE-050 (latest)
 
 ## Status
-COMPLETE & TEST-VERIFIED.
+COMPLETE & TEST-VERIFIED (`8e92a93`).
 1. **Unifikasi Baris Tabel Jadwal Fertigasi (1 Baris Utuh sebagai Kesatuan dengan Mixing)**:
    - Di `src/lib/fertigationPairedRows.ts`, `buildFertigationPairedRows()` kini menghasilkan tepat **1 baris representasi utuh** per jadwal fertigasi.
    - Menghilangkan baris terpisah `[Mixing]` yang redundan dari tabel jadwal.
