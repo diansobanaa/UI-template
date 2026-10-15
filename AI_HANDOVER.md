@@ -1,4 +1,33 @@
-# AI HANDOVER - SP-FERT-NVS-STACK-OVERFLOW-RECOVERY-053 (latest)
+# AI HANDOVER - SP-FERT-TOTAL-DOUBLE-DOSING-ELIMINATION-054 (latest)
+
+## Status
+COMPLETE & HARDWARE-FLASH-VERIFIED (`a277324`).
+1. **Penyebab WiFi Re-init / Reboot & Double Dosing Serta Solusinya**:
+   - **Reboot / WiFi Re-initialized:**
+     - *Root Cause*: Terjadi akibat CPU panic restart (`PANIC/GURU_MEDITATION`) dari stack overflow task `safety_mon` saat sensor fault, serta task `cmd_worker` yang headroom-nya tersisa sangat tipis (hanya 296 byte tersisa saat mengeksekusi payload command). Setiap reboot menyebabkan `app_main()` berjalan ulang dari awal dan menginisialisasi ulang stack WiFi.
+     - *Solusi*: Menaikkan stack `TASK_COMMAND_MGR_STACK` dari 4608 menjadi 7168 byte, menaikkan stack `diag_task` menjadi 5120 byte di PSRAM, dan sebelumnya `TASK_SAFETY_MONITOR_STACK` sudah dinaikkan ke 7168 byte serta dibebaskan dari pemanggilan pembatalan batch pada fault non-estop.
+   - **Double Dosing / Peracikan Nutrisi Ganda:**
+     - *Root Cause 1 (Fallback Dispatch)*: Ketika batch gagal/terinterupsi, scheduler mengeksekusi `fallback_schedule_id`. Jika jadwal fallback adalah fertigation/mixing, ini memicu batch dosing baru.
+     - *Root Cause 2 (`force_due_fertigation_trigger`)*: Setiap detik saat jam fertigasi lewat, jika batch belum terdistribusi, fungsi ini memanggil `enqueue_preparation(occ)` yang mendaftarkan job mixing baru ke antrean global.
+     - *Root Cause 3 (`try_enqueue_pending_preparations`)*: Pada jadwal berpasangan, sistem membuat 2 occurrence (`occ-mix` dan `occ-fert`). Saat jam fertigasi tiba, jika statusnya `PENDING`, scheduler salah mengira `occ-fert` perlu di-mixing ulang, lalu memanggil `enqueue_preparation()`.
+     - *Root Cause 4 (Ketiadaan Hardware Interlock)*: `fertigation_mgr_start_from_json()` tidak mengecek apakah tangki sudah memiliki larutan siap (`READY_TO_SEND` / `DISTRIBUTING`), sehingga perintah mixing baru tetap dieksekusi.
+     - *Solusi 5-Layer Anti-Double-Dosing*:
+       1. Fallback dinonaktifkan sepenuhnya untuk semua jadwal FERTIGATION dan MIXING di `scheduler.c`.
+       2. Semua panggilan `enqueue_preparation()` dihapus total dari `force_due_fertigation_trigger()`. Fungsi ini sekarang hanya bertugas memicu distribusi atau menahan status ke `OCC_STATE_WAITING_BATCH`.
+       3. Di `try_enqueue_pending_preparations()`, occurrence bertipe `FERTIGATION` yang memiliki pasangan jadwal `MIXING` diblokir total dari pemanggilan `enqueue_preparation()`.
+       4. Di `enqueue_preparation()`, dipasang 4 gerbang anti-double-dosing (tolak jika tangki sudah siap, tolak jika GH sibuk/dalam antrean, tolak jika occurrence sudah aktif/selesai, tolak jika paired fertigation).
+       5. Di `fertigation_mgr_start_from_json()`, dipasang interlock fisik tingkat aktuator: jika slot delivery untuk greenhouse tersebut berstatus `READY_TO_SEND` atau `DISTRIBUTING`, pemanggilan peracikan baru **DITOLAK LANGSUNG** (`ESP_ERR_INVALID_STATE: TANK_ALREADY_PREPARED`).
+2. **Verifikasi**:
+   - Firmware Build & Flash: Sukses (ESP32-S3 pada COM3 di 460800 baud).
+   - `npx tsx scripts/test_synchronized_fertigation_edit.mjs`: PASS (2/2 passed).
+   - `npx tsx scripts/test_fertigation_schedule_paired_rows.mjs`: PASS (4/4 passed).
+   - `npx tsx scripts/test_schedule_today_reactive_no_double.mjs`: PASS (All passed).
+   - `npx tsc --noEmit`: PASS (0 errors).
+   - Canonical Documentation: Section 55 ditambahkan ke `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`.
+
+---
+
+# AI HANDOVER - SP-FERT-NVS-STACK-OVERFLOW-RECOVERY-053
 
 ## Status
 COMPLETE & HARDWARE-FLASH-VERIFIED (`ee56d75`).

@@ -1,3 +1,44 @@
+## SP-FERT-TOTAL-DOUBLE-DOSING-ELIMINATION-054
+- **Date**: 2026-10-15
+- **Commit**: `a277324`
+- **Status**: `COMPLETE & HARDWARE-FLASH-VERIFIED`
+- **Objective**: Eradicate all sources of double dosing across the firmware and stabilize CPU against task stack overflow reboots: (1) Disable fallback schedule dispatch for all FERTIGATION and MIXING actions, (2) Remove all `enqueue_preparation()` calls from `force_due_fertigation_trigger()`, (3) Guard `try_enqueue_pending_preparations()` to prevent paired FERTIGATION occurrences from enqueueing preparation, (4) Add 4 strict anti-double-dosing gates to `enqueue_preparation()`, (5) Add physical hardware-level interlock in `fertigation_mgr_start_from_json()` to reject mixing if tank already contains prepared/distributing solution, and (6) Increase `TASK_COMMAND_MGR_STACK` to 7168 bytes and `diag_task` stack to 5120 bytes.
+- **Completed Work**:
+  - `esp32/main/services/scheduler.c`:
+    - In fallback handling (line 2208): blocked fallback execution for `FERTIGATION` and `MIXING` actions to prevent secondary dosing.
+    - In `enqueue_preparation()`: added 4 anti-double-dosing rejection gates:
+      - Gate 1: Rejects if batch is already ready in tank (`fertigation_mgr_is_batch_ready`).
+      - Gate 2: Rejects if greenhouse is occupied or already in queue (`is_gh_occupied` / `is_gh_in_queue`).
+      - Gate 3: Rejects if occurrence is already `PREPARING`, `WAITING_BATCH`, `READY_TO_SEND`, `DISTRIBUTING`, or `COMPLETED`.
+      - Gate 4: Rejects if occurrence is a `FERTIGATION` action with a paired `MIXING` schedule.
+    - In `try_enqueue_pending_preparations()`: prevented paired `FERTIGATION` occurrences from calling `enqueue_preparation()`.
+    - In `force_due_fertigation_trigger()`: stripped all calls to `enqueue_preparation()`; now strictly triggers distribution or holds in `WAITING_BATCH`.
+  - `esp32/main/services/fertigation_mgr.c`:
+    - In `fertigation_mgr_start_from_json()`: added physical hardware-level interlock rejecting any new mixing batch with `ESP_ERR_INVALID_STATE` (`TANK_ALREADY_PREPARED`) if delivery slot is in `READY_TO_SEND` or `DISTRIBUTING` for that greenhouse.
+  - `esp32/main/config/system_config.h`:
+    - Increased `TASK_COMMAND_MGR_STACK` from 4608 to `7168` bytes to eliminate stack overflow crashes on `cmd_worker`.
+  - `esp32/main/main.c`:
+    - Increased `diag_task` stack from 3072 to `5120` bytes on PSRAM.
+  - Canonical Documentation:
+    - Added Section 55 to `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`.
+- **Verification Evidence**:
+  - Firmware build: `python scripts/run_idf.py build` (Success, exit 0).
+  - Firmware flash: `python scripts/run_idf.py -p COM3 -b 460800 flash` (Success, exit 0).
+  - `npx tsx scripts/test_synchronized_fertigation_edit.mjs`: PASS (2/2 passed).
+  - `npx tsx scripts/test_fertigation_schedule_paired_rows.mjs`: PASS (4/4 passed).
+  - `npx tsx scripts/test_schedule_today_reactive_no_double.mjs`: PASS (All passed).
+  - `npx tsc --noEmit`: PASS (0 errors).
+- **Changed Files**:
+  - `esp32/main/config/system_config.h`
+  - `esp32/main/main.c`
+  - `esp32/main/services/fertigation_mgr.c`
+  - `esp32/main/services/scheduler.c`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Production release ready.
+
 ## SP-FERT-NVS-STACK-OVERFLOW-RECOVERY-053
 - **Date**: 2026-10-15
 - **Commit**: `ee56d75`

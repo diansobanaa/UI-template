@@ -388,7 +388,7 @@ void app_main(void) {
    * heap fragmentation, and stack exhaustion patterns over time.
    * Stack 3072, prio 1 (lowest non-idle), core 0 (to not compete with
    * safety/scheduler on core 1). */
-  psram_task_create_pinned(diagnostics_task, "diag_task", 3072, NULL, 1, NULL,
+  psram_task_create_pinned(diagnostics_task, "diag_task", 5120, NULL, 1, NULL,
                            0);
 }
 

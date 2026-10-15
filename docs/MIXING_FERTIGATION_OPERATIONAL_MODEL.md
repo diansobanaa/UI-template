@@ -2488,4 +2488,40 @@ Pada pengujian *stress test* di mana volume dosing A dan B dinaikkan secara masi
 5. **Preservasi Nilai 0 Detik Post-Mix pada Scheduler (`scheduler.c`):**
    - Mengubah pengecekan `md->valuedouble <= 0` menjadi `< 0` dan default `0`, memastikan operator yang mengatur post-mix 0s tidak dioverwrite menjadi 180s saat dispatch.
 
+---
+
+## 55. Penghapusan Menyeluruh Double Dosing & Stabilisasi Crash Reboot Berulang (SP-FERT-TOTAL-DOUBLE-DOSING-ELIMINATION-054)
+
+### 55.1 Gejala & Log Lapangan (Hardware Log Analysis)
+1. **Pemicu Reboot / WiFi Diinisialisasi Ulang Berulang Kali:**
+   - ESP32 me-restart CPU dengan reset reason `0x4 (PANIC/GURU_MEDITATION)` akibat stack overflow pada task `safety_mon` saat fault sensor, serta headroom `cmd_worker` yang sempat tersisa hanya 296 byte (`hwm= 296 B INT prio=6`).
+   - Setiap reboot memicu ulang fungsi `app_main()` yang menginisialisasi ulang stack WiFi (`WiFi initialized successfully`).
+2. **Double Dosing / Peracikan Ganda Terjadi Lagi:**
+   - Setelah batch mixing pertama tuntas dan larutan siap di tangki, terjadi siklus peracikan kedua (dosing pump A dan B menyala kembali).
+   - Teridentifikasi 4 jalur penyebab:
+     a. **Jadwal Fallback (`fallback_enabled`):** Ketika command gagal/terganggu, scheduler memanggil fallback schedule yang bisa memicu batch peracikan baru.
+     b. **Fungsi `force_due_fertigation_trigger()`:** Saat jadwal FERTIGATION jatuh tempo (misal 17:15 / 18:22), fungsi ini memanggil `enqueue_preparation(occ)` yang mendaftarkan job mixing baru ke antrean global dosing queue!
+     c. **Pemisahan Jadwal Paired (`MIXING` vs `FERTIGATION`):** Scheduler membuat 2 occurrence terpisah (`occ-mix` dan `occ-fert`). Jika `occ-fert` masih `PENDING` saat gilirannya tiba, `try_enqueue_pending_preparations()` menganggap `occ-fert` sebagai job yang perlu di-mixing ulang.
+     d. **Ketiadaan Interlock Fisik di `fertigation_mgr_start_from_json()`:** Jika ada perintah mixing masuk saat tangki sudah berisi larutan siap (`DELIVERY_SLOT_READY_TO_SEND` atau `DELIVERY_SLOT_DISTRIBUTING`), `fertigation_mgr` tetap menjalankan proses dosing tanpa memeriksa isi tangki.
+
+### 55.2 Solusi 5-Layer Anti-Double-Dosing & Peninggian Stack
+1. **Layer 1: Menonaktifkan Eksekusi Fallback untuk FERTIGATION & MIXING (`scheduler.c`):**
+   - Pada `scheduler.c` baris 2208, ditambahkan proteksi ketat: jika `sched->action == "FERTIGATION"` atau `"MIXING"`, eksekusi fallback diblokir sepenuhnya (`Anti-Double-Dosing: Fallback disabled`).
+2. **Layer 2: Menghapus `enqueue_preparation()` dari `force_due_fertigation_trigger()` (`scheduler.c`):**
+   - Fungsi `force_due_fertigation_trigger()` **DILARANG KERAS** memanggil `enqueue_preparation()`.
+   - Fungsi ini kini hanya bertugas memicu distribusi jika batch sudah siap di tangki (`fertigation_mgr_trigger_distribution`), atau menahan status ke `OCC_STATE_WAITING_BATCH` jika greenhouse sedang sibuk.
+3. **Layer 3: Perlindungan Jadwal Pasangan pada `try_enqueue_pending_preparations()` (`scheduler.c`):**
+   - Pada `try_enqueue_pending_preparations()`, jika occurrence bertipe `FERTIGATION` dan memiliki jadwal pasangan `MIXING`, occurrence fertigasi **TIDAK AKAN PERNAH** memanggil `enqueue_preparation()`. Hanya jadwal `MIXING` yang berhak meracik.
+4. **Layer 4: 4 Pintu Gerbang Anti-Double-Dosing di `enqueue_preparation()` (`scheduler.c`):**
+   - Gate 1: Menolak jika tangki sudah memiliki larutan siap (`fertigation_mgr_is_batch_ready`).
+   - Gate 2: Menolak jika greenhouse sedang aktif atau sudah ada dalam antrean dosing queue (`is_gh_occupied` / `is_gh_in_queue`).
+   - Gate 3: Menolak jika occurrence sudah berstatus `PREPARING`, `WAITING_BATCH`, `READY_TO_SEND`, `DISTRIBUTING`, atau `COMPLETED`.
+   - Gate 4: Menolak jika occurrence bertipe `FERTIGATION` yang memiliki jadwal pasangan `MIXING`.
+5. **Layer 5: Interlock Fisik di `fertigation_mgr_start_from_json()` (`fertigation_mgr.c`):**
+   - Pada level eksekusi aktuator/hardware, jika slot delivery untuk greenhouse tersebut sedang dalam status `DELIVERY_SLOT_READY_TO_SEND` atau `DELIVERY_SLOT_DISTRIBUTING`, pemanggilan mixing baru langsung **DITOLAK SEKETIKA** dengan return code `ESP_ERR_INVALID_STATE` (`TANK_ALREADY_PREPARED`).
+6. **Stabilisasi Stack CPU (`system_config.h` & `main.c`):**
+   - Menaikkan `TASK_COMMAND_MGR_STACK` dari 4608 menjadi **7168 byte** untuk mencegah stack overflow pada `cmd_worker`.
+   - Menaikkan stack `diag_task` dari 3072 menjadi **5120 byte** di PSRAM.
+
+
 

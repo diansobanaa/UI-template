@@ -31,8 +31,8 @@ extern "C" {
 #define TASK_HTTP_SERVER_STACK 10240
 #define TASK_HTTP_SERVER_PRIO 5
 
-// STACK-TUNING: measured peak used 2192 B. 4608 B provides 2416 B (>100%) safety margin while saving 3584 B internal DRAM.
-#define TASK_COMMAND_MGR_STACK 4608
+// STACK-TUNING: measured peak used 2192 B idle, but command handling with JSON payloads requires headroom to prevent stack overflow. 7168 B provides safe margin.
+#define TASK_COMMAND_MGR_STACK 7168
 #define TASK_COMMAND_MGR_PRIO 6
 
 // HEAP-FIX: Was 8192, reduced to 4096 caused stack overflow (telemetry_sampler

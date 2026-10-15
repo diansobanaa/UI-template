@@ -2818,6 +2818,19 @@ esp_err_t fertigation_mgr_start_from_json(const char *json_payload) {
   }
   esp_err_t e = parse_payload(json_payload);
   if (e == ESP_OK) {
+    /* Anti-double-dosing check: Verify tank for this GH does not already contain a ready/distributing batch */
+    for (size_t i = 0; i < FERT_MAX_DELIVERY_SLOTS; i++) {
+      if (s_delivery_slots[i].occupied &&
+          (s_delivery_slots[i].state == DELIVERY_SLOT_READY_TO_SEND ||
+           s_delivery_slots[i].state == DELIVERY_SLOT_DISTRIBUTING) &&
+          strcasecmp(s_delivery_slots[i].gh_id, s_batch.gh_id) == 0) {
+        ESP_LOGW(TAG, "Anti-Double-Dosing: GH %s already has prepared batch %s (slot state %d)! Rejecting new mixing batch.",
+                 s_batch.gh_id, s_delivery_slots[i].batch_id, (int)s_delivery_slots[i].state);
+        cp(s_last_rejection_code, sizeof(s_last_rejection_code), "TANK_ALREADY_PREPARED");
+        xSemaphoreGive(s_mutex);
+        return ESP_ERR_INVALID_STATE;
+      }
+    }
     s_run_start_ms = wallclock_ms();
     s_run_end_ms = 0;
     memset(s_phase_ts, 0, sizeof(s_phase_ts));

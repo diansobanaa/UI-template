@@ -2207,26 +2207,32 @@ static void refresh_running_state(void) {
 
       if (receipt->status != CMD_STATUS_COMPLETED && sched->fallback_enabled &&
           sched->fallback_schedule_id[0]) {
-        runtime_schedule_t *fb =
-            find_schedule_by_id(sched->fallback_schedule_id);
-        if (fb && !fb->running) {
-          if (acquire_resource_locks(fb)) {
-            time_t now_sec = time(NULL);
-            esp_err_t fb_err =
-                dispatch_runtime_schedule(fb, (int64_t)now_sec, now_sec);
-            if (fb_err != ESP_OK) {
-              release_resource_locks(fb);
-              ESP_LOGE(TAG, "Failed to dispatch fallback schedule '%s': %d",
-                       fb->schedule_id, fb_err);
+        /* Anti-double-dosing: Never trigger fallback execution for FERTIGATION or MIXING */
+        if (strcmp(sched->action, "FERTIGATION") == 0 || strcmp(sched->action, "MIXING") == 0) {
+          ESP_LOGW(TAG, "Anti-Double-Dosing: Fallback disabled for %s schedule '%s' to eliminate double dosing",
+                   sched->action, sched->schedule_id);
+        } else {
+          runtime_schedule_t *fb =
+              find_schedule_by_id(sched->fallback_schedule_id);
+          if (fb && !fb->running) {
+            if (acquire_resource_locks(fb)) {
+              time_t now_sec = time(NULL);
+              esp_err_t fb_err =
+                  dispatch_runtime_schedule(fb, (int64_t)now_sec, now_sec);
+              if (fb_err != ESP_OK) {
+                release_resource_locks(fb);
+                ESP_LOGE(TAG, "Failed to dispatch fallback schedule '%s': %d",
+                         fb->schedule_id, fb_err);
+              } else {
+                ESP_LOGW(
+                    TAG,
+                    "Triggered fallback schedule '%s' due to failure of '%s'",
+                    fb->schedule_id, sched->schedule_id);
+              }
             } else {
-              ESP_LOGW(
-                  TAG,
-                  "Triggered fallback schedule '%s' due to failure of '%s'",
-                  fb->schedule_id, sched->schedule_id);
+              ESP_LOGW(TAG, "Could not acquire locks for fallback schedule '%s'",
+                       fb->schedule_id);
             }
-          } else {
-            ESP_LOGW(TAG, "Could not acquire locks for fallback schedule '%s'",
-                     fb->schedule_id);
           }
         }
       }
@@ -2420,8 +2426,40 @@ static esp_err_t enqueue_preparation(today_occurrence_t *occ) {
                         occ->gh_id);
     return ESP_ERR_NO_MEM;
   }
-  if (is_gh_occupied(occ->gh_id)) {
+  /* Anti-double-dosing Gate 1: Never prepare if tank already has a ready/distributing batch */
+  if (fertigation_mgr_is_batch_ready(occ->gh_id, NULL)) {
+    ESP_LOGW(TAG, "Anti-Double-Dosing: GH %s already has prepared batch in tank; enqueue_preparation REJECTED!", occ->gh_id);
     return ESP_ERR_INVALID_STATE;
+  }
+
+  /* Anti-double-dosing Gate 2: Never prepare if greenhouse is occupied or already in queue */
+  if (is_gh_occupied(occ->gh_id) || is_gh_in_queue(occ->gh_id)) {
+    ESP_LOGW(TAG, "Anti-Double-Dosing: GH %s occupied or already in queue; enqueue_preparation REJECTED!", occ->gh_id);
+    return ESP_ERR_INVALID_STATE;
+  }
+
+  /* Anti-double-dosing Gate 3: Occurrence must not already be in an active/done state */
+  if (occ->state == OCC_STATE_PREPARING || occ->state == OCC_STATE_WAITING_BATCH ||
+      occ->state == OCC_STATE_READY_TO_SEND || occ->state == OCC_STATE_DISTRIBUTING ||
+      occ->state == OCC_STATE_COMPLETED) {
+    ESP_LOGW(TAG, "Anti-Double-Dosing: Occ %s already in active/done state %d; enqueue_preparation REJECTED!",
+             occ->occurrence_id, (int)occ->state);
+    return ESP_ERR_INVALID_STATE;
+  }
+
+  /* Anti-double-dosing Gate 4: A FERTIGATION occurrence with paired MIXING schedule must NEVER prepare */
+  runtime_schedule_t *occ_rs = find_schedule_by_id(occ->schedule_id);
+  if (occ_rs && strcmp(occ_rs->action, "FERTIGATION") == 0) {
+    for (size_t j = 0; j < s_today_occurrence_count; j++) {
+      if (strcasecmp(s_today_occurrences[j].gh_id, occ->gh_id) == 0) {
+        runtime_schedule_t *jrs = find_schedule_by_id(s_today_occurrences[j].schedule_id);
+        if (jrs && strcmp(jrs->action, "MIXING") == 0) {
+          ESP_LOGW(TAG, "Anti-Double-Dosing: Occ %s is FERTIGATION paired with MIXING; enqueue_preparation REJECTED!",
+                   occ->occurrence_id);
+          return ESP_ERR_INVALID_STATE;
+        }
+      }
+    }
   }
 
   dosing_queue_entry_t *q = &s_dosing_queue[s_dosing_queue_count++];
@@ -2882,6 +2920,27 @@ static void try_enqueue_pending_preparations(time_t now) {
         }
         continue;
       }
+      /* Anti-double-dosing: A FERTIGATION occurrence paired with a MIXING schedule must NEVER prepare */
+      runtime_schedule_t *rs = find_schedule_by_id(occ->schedule_id);
+      if (rs && strcmp(rs->action, "FERTIGATION") == 0) {
+        bool has_mix = false;
+        for (size_t j = 0; j < s_today_occurrence_count; j++) {
+          if (strcasecmp(s_today_occurrences[j].gh_id, occ->gh_id) == 0) {
+            runtime_schedule_t *jrs = find_schedule_by_id(s_today_occurrences[j].schedule_id);
+            if (jrs && strcmp(jrs->action, "MIXING") == 0) {
+              has_mix = true;
+              break;
+            }
+          }
+        }
+        if (has_mix) {
+          if (is_gh_occupied(occ->gh_id)) {
+            occ->state = OCC_STATE_WAITING_BATCH;
+          }
+          continue;
+        }
+      }
+
       if (!is_gh_occupied(occ->gh_id)) {
         esp_err_t err = enqueue_preparation(occ);
         if (err == ESP_OK) {
@@ -2896,11 +2955,9 @@ static void try_enqueue_pending_preparations(time_t now) {
   }
 }
 
-/* Owner spec: if (jadwal tiba) { execute mixing protocol() }
- * When a FERTIGATION occurrence's scheduled time has arrived and it is still
- * PENDING (not yet mixed), force the mixing preparation through the Global
- * Dosing Queue. This bypasses stale blockers (FAULTED batch, old READY slot)
- * but NEVER interrupts an actively mixing/distributing batch.
+/* Owner spec: When scheduled fertigation arrives, trigger distribution if batch is ready.
+ * Anti-Double-Dosing Invariant: This function NEVER calls enqueue_preparation().
+ * If batch is still preparing, occurrence is held in OCC_STATE_WAITING_BATCH.
  */
 static void force_due_fertigation_trigger(time_t now) {
   for (size_t i = 0; i < s_today_occurrence_count; i++) {
@@ -2909,34 +2966,8 @@ static void force_due_fertigation_trigger(time_t now) {
       continue;
     if ((int64_t)now < occ->scheduled_timestamp)
       continue;
-    fertigation_state_t f_st = fertigation_mgr_get_state();
-    bool active_physical = (f_st != FERT_STATE_IDLE && f_st != FERT_STATE_COMPLETE &&
-                            f_st != FERT_STATE_FAULTED && f_st != FERT_STATE_ABORTED);
-    if (active_physical) {
-      char q_id[48] = {0}, o_id[48] = {0}, b_id[48] = {0}, tgh[48] = {0};
-      fertigation_mgr_get_correlation(q_id, sizeof(q_id), o_id, sizeof(o_id),
-                                      b_id, sizeof(b_id), tgh, sizeof(tgh));
-      if (tgh[0] && strcasecmp(tgh, occ->gh_id) == 0)
-        continue;
-    }
-    if (is_gh_in_queue(occ->gh_id))
-      continue;
-    bool has_active = false;
-    for (size_t j = 0; j < s_today_occurrence_count; j++) {
-      if (j == i) continue;
-      if (strcasecmp(s_today_occurrences[j].gh_id, occ->gh_id) == 0) {
-        occurrence_state_t st = s_today_occurrences[j].state;
-        if (st == OCC_STATE_PREPARING || st == OCC_STATE_WAITING_BATCH ||
-            st == OCC_STATE_DISTRIBUTING) {
-          has_active = true;
-          break;
-        }
-      }
-    }
-    if (has_active)
-      continue;
 
-    /* If batch is already ready in slot, distribute it instead of re-enqueueing or purging! */
+    /* If batch is already ready in slot, distribute it! */
     if (fertigation_mgr_is_batch_ready(occ->gh_id, NULL)) {
       ESP_LOGI(TAG, "Due trigger: Batch already ready for GH %s (occ %s) -> triggering distribution",
                occ->gh_id, occ->occurrence_id);
@@ -2947,12 +2978,11 @@ static void force_due_fertigation_trigger(time_t now) {
       continue;
     }
 
-    esp_err_t err = enqueue_preparation(occ);
-    if (err == ESP_OK) {
-      ESP_LOGI(TAG, "Due trigger: jadwal tiba -> mixing enqueued for GH %s (occ %s)",
+    /* Anti-double-dosing: Hold in WAITING_BATCH if greenhouse is busy */
+    if (is_gh_occupied(occ->gh_id)) {
+      occ->state = OCC_STATE_WAITING_BATCH;
+      ESP_LOGI(TAG, "Due trigger: GH %s actively preparing/delivering; holding occ %s in WAITING_BATCH",
                occ->gh_id, occ->occurrence_id);
-    } else {
-      ESP_LOGW(TAG, "Due trigger: enqueue failed for GH %s (err %d)", occ->gh_id, (int)err);
     }
   }
 }
