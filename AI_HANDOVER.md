@@ -1,7 +1,7 @@
 # AI HANDOVER - SP-FERT-MIXING-ACCURACY-REALTIME-049 (latest)
 
 ## Status
-COMPLETE & HARDWARE-FLASH-VERIFIED.
+COMPLETE & HARDWARE-FLASH-VERIFIED (`791fb87`).
 1. **Penyelarasan Nilai Target Dosis Nyata (Eliminasi Fallback Fiktif 150 mL)**:
    - `fertigation_mgr_get_active_snapshot()` di firmware ESP32 kini secara lengkap men-serialize `channels[]` (`requestedMl`, `targetVolumeMl`), `dosingAml`, `dosingBml`, serta live 1-second `mixingPool` langsung ke respons `GET /api/v1/fertigation/status`.
    - `resolveDosingTargets()` dan binding props di `FertigationQueueDashboard.tsx` memprioritaskan data live target dari kontroler, sehingga nilai konfigurasi operator (seperti 2000 mL) tampil persis dan tidak lagi jatuh ke fallback resep standar 150 mL.

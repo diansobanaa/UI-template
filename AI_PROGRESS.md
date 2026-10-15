@@ -1,5 +1,6 @@
 ## SP-FERT-MIXING-ACCURACY-REALTIME-049
 - **Date**: 2026-10-15
+- **Commit**: `791fb87`
 - **Status**: `COMPLETE & HARDWARE-FLASH-VERIFIED`
 - **Objective**: Execute operator directives on mixing cycle projection accuracy: (1) Fix dosing volumes showing generic 150 mL fallback ("tempelan") instead of user-configured targets (e.g. 2000 mL), (2) Eliminate post-mix agitation phase (0s) as solution is already homogenously mixed during concurrent agitation during filling, (3) Fix modal timer resetting to 0 when closed and reopened by serializing persistent `runtimeSec` from ESP32, and (4) Correct critical path & bottleneck determination (Air Baku is bottleneck when $T_{air} \ge T_{dosing}$, Dosing is bottleneck when $T_{dosing} > T_{air}$).
 - **Completed Work**:
