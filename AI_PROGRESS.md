@@ -1,3 +1,41 @@
+## SP-FERTIGATION-MIXING-UNIFIED-LOG-040
+- **Date**: 2026-10-15
+- **Status**: `COMPLETE & BUILD-VERIFIED`
+- **Objective**: Implement a unified Fertigation & Mixing Log container (`FertigationMixingLogContainer.tsx`) in 1 container, integrated into `FertigationQueueDashboard.tsx` for both scoped and complex views, with detailed failure diagnostic reasoning (`resolveFertigationError`) explicitly explaining the reason for any mixing or fertigate failure.
+- **Completed Work**:
+  - `src/lib/fertigationErrorMap.ts`:
+    - Enriched `ERROR_DEFINITIONS` with missing codes: `LEVEL_SENSOR_UNAVAILABLE`, `DELIVERY_FAULT`, `BATCH_FAILED`, `SKIPPED_BY_OPERATOR`, `MISSED_AWAITING_DECISION`, `MEMORY_ALLOC_FAILED`, `COMMAND_FAILED`, `FERTIGATION_STOPPED_MANUAL`.
+    - Added comprehensive alias mapping (`CODE_ALIASES`) for firmware error variants (`MIXING_RAW_WATER_NO_FLOW`, `MIXING_RAW_WATER_TIMEOUT`, `MIXING_DOSING_TIMEOUT`, `MIXING_DOSING_ERROR`, `MIXING_CALIBRATION_MISSING`, `MIXING_ACTUATOR_ERROR`, `MIXING_EMERGENCY_STOP`, `FLOW_FAULT`, `DELIVERY_FLOW_SENSOR_NOT_VALID`, `ABORTED`, `CANCELLED`).
+  - `src/components/fertigation/FertigationMixingLogContainer.tsx`:
+    - Created unified container with Double-Bezel architecture (`rounded-[2rem]` shell with concentric inner core `rounded-[calc(2rem-0.375rem)]`).
+    - Integrated multi-category filter tabs: **Semua**, **Mixing (Peracikan)** with `Beaker` icon, **Fertigasi (Penyaluran)** with `Droplets` icon, and **Gagal & Kendala** with `AlertTriangle` rose glowing badge.
+    - Added responsive search bar and greenhouse selector.
+    - Implemented rich operational rows with type badges (`MIXING` vs `FERTIGATION`), timestamps, formula name, water volume, and dosing breakdown.
+    - Implemented high-visibility **Failure Diagnostic Box** for failed/faulted/aborted runs displaying:
+      - Prominent Diagnostic Title (e.g. *"Aliran Air Baku Tidak Mengalir"*).
+      - Machine Error Code tag (`KODE: RAW_WATER_NO_FLOW`).
+      - Full operational explanation of root cause.
+      - Affected hardware component badge (e.g. `pump_submersible`, `pump_dosing_a`, `float_lower`, `pump_dist`).
+      - Actionable operator resolution guide and direct calibration CTA button when applicable.
+    - Implemented multi-source log hydration merging `liveStatus.todaySchedule`, `liveStatus.activeDeliveries`, ESP32 system events (`GET /api/v1/events`), and persistent localStorage cache (`agrotech_fertigation_mixing_logs_v1`).
+  - `src/components/fertigation/FertigationQueueDashboard.tsx`:
+    - Integrated `<FertigationMixingLogContainer>` into both the single greenhouse scoped view and the complex full overview view.
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`:
+    - Added Section 46 documenting the Unified Fertigation & Mixing Log Container and Failure Diagnostic Reasoning Architecture.
+- **Verification Evidence**:
+  - TypeScript type check (`npx tsc --noEmit`): PASS (0 errors).
+  - Production build (`npm run build` / `tsc -b && vite build`): PASS (1781 modules transformed, built in 21.40s, `dist/index.html` generated with 0 errors).
+  - Dev server HTTP check: PASS (HTTP 200 OK on `http://localhost:5173/`).
+- **Changed Files**:
+  - `src/lib/fertigationErrorMap.ts`
+  - `src/components/fertigation/FertigationMixingLogContainer.tsx`
+  - `src/components/fertigation/FertigationQueueDashboard.tsx`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Production ready.
+
 ## SP-GREENHOUSE-FERTIGATION-DETAIL-OVERHAUL-039
 - **Date**: 2026-10-14
 - **Status**: `COMPLETE & BUILD-VERIFIED`

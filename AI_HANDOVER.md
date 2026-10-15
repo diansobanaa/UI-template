@@ -1,7 +1,48 @@
-# AI HANDOVER - SP-GREENHOUSE-FERTIGATION-DETAIL-OVERHAUL-039 (latest)
+# AI HANDOVER - SP-FERTIGATION-MIXING-UNIFIED-LOG-040 (latest)
 
 ## Status
 COMPLETE & BUILD-VERIFIED.
+1. **Unified Fertigation & Mixing Log Container (`FertigationMixingLogContainer.tsx`)**:
+   - Implemented a unified, comprehensive audit and operational log container combining both **Mixing (Peracikan Nutrisi)** and **Fertigasi (Penyaluran ke Tanaman)** operations inside **1 container**.
+   - Built with Double-Bezel nested architecture (`rounded-[2rem]` shell with concentric inner core `rounded-[calc(2rem-0.375rem)]`) and deep OLED black/navy ethereal styling.
+2. **Explicit Failure Reason Diagnostics ("jika gagal mixing atau fertigate berikan alasan gagalnya")**:
+   - Whenever a mixing or fertigate run fails, aborts, or encounters a safety trip (`FAILED`, `ABORTED`, `FAULTED`), the container displays a prominent **Failure Diagnostic Box** with rose/amber glowing borders:
+     - **Judul Diagnostik**: Human-friendly Indonesian failure title (e.g. *"Aliran Air Baku Tidak Mengalir"*, *"Pompa Dosing Belum Dikalibrasi"*, *"Waktu Penyaluran Pupuk Habis"*, *"Sensor Pelampung Bawah Tidak Terbaca"*, *"Tombol Darurat (E-Stop) Aktif"*).
+     - **Kode Kesalahan**: Exact machine error code from firmware (`RAW_WATER_NO_FLOW`, `DOSING_PUMP_NOT_CALIBRATED`, `DELIVERY_TIMEOUT`, `LEVEL_SENSOR_UNAVAILABLE`, `EMERGENCY_STOP_ACTIVE`, dll.).
+     - **Akar Masalah**: Operational explanation detailing exactly what happened physically on hardware.
+     - **Komponen Bermasalah**: Badge identifying affected component (`pump_submersible`, `pump_dosing_a`, `float_lower`, `pump_dist`).
+     - **Rekomendasi Tindakan & CTA**: Operator resolution guide with direct action button (e.g. `[Kalibrasi Sekarang]` navigating to calibration).
+3. **Multi-Source Hydration & Real-Time Sync**:
+   - Hydrates dynamically from:
+     - `liveStatus.todaySchedule` (occurrences)
+     - `liveStatus.activeDeliveries` (delivery slots)
+     - ESP32 system events (`GET /api/v1/events` streaming `BATCH_FAILED`, `MIXING_COMPLETED`, `FERTIGATION_DELIVERED`, `DELIVERY_FAULT`, `DELIVERY_TIMEOUT`, etc.)
+     - LocalStorage persistent audit store (`agrotech_fertigation_mixing_logs_v1`) preserving logs across browser refreshes.
+4. **Interactive Filters**:
+   - Quick segment pills: **Semua Log**, **Mixing (Peracikan)** with Beaker icon, **Fertigasi (Penyaluran)** with Droplets icon, and **Gagal & Kendala** with glowing red/rose counter badge.
+   - Text search filtering by recipe name, batch ID, greenhouse, or failure message.
+   - Multi-Greenhouse selector (`Semua GH`, `GH-01`, etc.).
+5. **Dashboard Integration**:
+   - Embedded `<FertigationMixingLogContainer>` into `FertigationQueueDashboard.tsx` for both the scoped single greenhouse view and the complex full overview view.
+6. **Documentation**:
+   - Added Section 46 canonical documentation in `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`.
+7. **Verification**:
+   - Type check (`npx tsc --noEmit`): PASS (0 errors).
+   - Production bundle build (`npm run build` / `tsc -b && vite build`): PASS (1781 modules transformed in 21.40s, 0 errors).
+   - HTTP dev server response: PASS (HTTP 200 OK on `http://localhost:5173/`).
+
+## Changes
+- `src/lib/fertigationErrorMap.ts`
+- `src/components/fertigation/FertigationMixingLogContainer.tsx`
+- `src/components/fertigation/FertigationQueueDashboard.tsx`
+- `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+- `AI_PROGRESS.md`
+- `AI_HANDOVER.md`
+
+---
+
+# AI HANDOVER - SP-GREENHOUSE-FERTIGATION-DETAIL-OVERHAUL-039
+
 1. **Container Overhaul**:
    - Overhauled the "Operasi Fertigasi & Nutrisi" container (`GreenhouseFertigationDetail.tsx`) into a high-end visual design masterpiece (`/high-end-visual-design`) using Double-Bezel nested architecture, Button-in-Button interactive pills, Ethereal Glass surfaces, and an Asymmetrical Bento layout.
 2. **Fixed Inoperative Features & Physical Hardware Alignment**:

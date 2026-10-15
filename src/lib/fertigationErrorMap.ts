@@ -201,6 +201,86 @@ const ERROR_DEFINITIONS: Record<string, ErrorDefinition> = {
     actionLabel: "Sinkronkan Antrean",
     severity: "error",
   },
+  LEVEL_SENSOR_UNAVAILABLE: {
+    title: "Sensor Pelampung Bawah Tidak Terbaca",
+    description: (comp) =>
+      `Sensor pelampung level tangki (${comp || "float_lower"}) tidak terdeteksi atau tidak valid pada pin GPIO kontroler.`,
+    actionType: "CHECK_EQUIPMENT",
+    actionLabel: "Periksa Sensor Pelampung",
+    severity: "error",
+  },
+  DELIVERY_FAULT: {
+    title: "Penyaluran Fertigasi Terhenti",
+    description: (comp) =>
+      `Proses penyaluran pupuk ke tanaman (${comp || "pompa distribusi"}) mengalami interupsi atau kendala keamanan aktuator.`,
+    actionType: "CHECK_EQUIPMENT",
+    actionLabel: "Periksa Pompa Distribusi",
+    severity: "error",
+  },
+  BATCH_FAILED: {
+    title: "Peracikan Batch Gagal",
+    description: (comp) =>
+      `Proses peracikan nutrisi pada unit central terhenti karena kendala operasional (${comp || "aktuator/sensor"}).`,
+    actionType: "GENERAL",
+    actionLabel: "Periksa Kontroler",
+    severity: "error",
+  },
+  SKIPPED_BY_OPERATOR: {
+    title: "Dilewati oleh Operator",
+    description: () =>
+      "Jadwal peracikan/fertigasi ini dilewati secara manual atas keputusan operator.",
+    actionType: "GENERAL",
+    actionLabel: "Informasi",
+    severity: "info",
+  },
+  MISSED_AWAITING_DECISION: {
+    title: "Jadwal Terlewat (Menunggu Keputusan)",
+    description: () =>
+      "Waktu pelaksanaan jadwal terlewat saat kontroler tidak aktif/offline. Menunggu keputusan operator: Lanjutkan atau Lewati.",
+    actionType: "GENERAL",
+    actionLabel: "Buat Keputusan",
+    severity: "warning",
+  },
+  MEMORY_ALLOC_FAILED: {
+    title: "Memori Kontroler Penuh",
+    description: () =>
+      "Kontroler ESP32 kekurangan alokasi memori internal untuk memproses perintah peracikan baru.",
+    actionType: "GENERAL",
+    actionLabel: "Restart Kontroler",
+    severity: "error",
+  },
+  COMMAND_FAILED: {
+    title: "Eksekusi Perintah Gagal",
+    description: () =>
+      "Perintah eksekusi peracikan ditolak atau gagal dijalankan oleh subsistem ESP32.",
+    actionType: "GENERAL",
+    actionLabel: "Coba Lagi",
+    severity: "error",
+  },
+  FERTIGATION_STOPPED_MANUAL: {
+    title: "Dibatalkan Manual oleh Operator",
+    description: () =>
+      "Operasi fertigasi / mixing dihentikan secara sengaja melalui tombol darurat atau tombol batal operator.",
+    actionType: "GENERAL",
+    actionLabel: "Mulai Ulang Jika Diperlukan",
+    severity: "warning",
+  },
+};
+
+const CODE_ALIASES: Record<string, string> = {
+  MIXING_RAW_WATER_NO_FLOW: "RAW_WATER_NO_FLOW",
+  MIXING_RAW_WATER_TIMEOUT: "RAW_WATER_FILL_TIMEOUT",
+  MIXING_DOSING_TIMEOUT: "DOSING_RUNTIME_EXCEEDED",
+  MIXING_DOSING_ERROR: "DOSING_RUNTIME_EXCEEDED",
+  MIXING_CALIBRATION_MISSING: "DOSING_PUMP_NOT_CALIBRATED",
+  MIXING_ACTUATOR_ERROR: "MIXING_PUMP_FAULT",
+  MIXING_EMERGENCY_STOP: "EMERGENCY_STOP_ACTIVE",
+  EMERGENCY_STOP: "EMERGENCY_STOP_ACTIVE",
+  FLOW_FAULT: "DELIVERY_NO_FLOW",
+  DELIVERY_FLOW_SENSOR_NOT_VALID: "FLOW_SENSOR_NOT_CALIBRATED",
+  ABORTED: "FERTIGATION_STOPPED_MANUAL",
+  ABORT: "FERTIGATION_STOPPED_MANUAL",
+  CANCELLED: "FERTIGATION_STOPPED_MANUAL",
 };
 
 /**
@@ -211,7 +291,8 @@ export function resolveFertigationError(
   componentId?: string | null,
   fallbackMessage?: string | null
 ): FertigationErrorInfo {
-  const code = (errorCode || "").trim().toUpperCase();
+  const raw = (errorCode || "").trim().toUpperCase();
+  const code = CODE_ALIASES[raw] || raw;
   const def = ERROR_DEFINITIONS[code];
 
   if (def) {

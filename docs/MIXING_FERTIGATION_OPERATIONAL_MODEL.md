@@ -1970,3 +1970,47 @@ Sebelum perombakan ini, container `GreenhouseFertigationDetail` (`src/components
    - Saat ada batch aktif untuk greenhouse ini, container menampilkan 3 tahapan nyata yang sedang diproses controller ESP32 lengkap dengan animasi micro-activity.
 5. **Modal Konfirmasi Jeda Cepat (Quick Pause Confirm):**
    - Dialog konfirmasi aman menjelaskan status `Safe OFF` seluruh pompa sebelum operator mengeksekusi penjedaan.
+
+---
+
+## 46. Container Terpadu Log & Riwayat Fertigasi & Mixing dengan Diagnostik Alasan Gagal (SP-FERTIGATION-MIXING-UNIFIED-LOG-040)
+
+### 46.1 Latar Belakang & Kebutuhan Pengguna
+Sebelum implementasi ini, catatan audit historis untuk peracikan nutrisi (mixing) dan penyaluran nutrisi ke tanaman (fertigasi) tersebar atau belum disajikan dalam satu container terpadu yang komprehensif. Saat terjadi kegagalan hardware atau interupsi pada kontroler ESP32, operator kesulitan mengidentifikasi alasan spesifik kegagalan tersebut tanpa memeriksa log mentah terminal serial.
+
+Pengguna menginstruksikan:
+> *"tambahkan log fertigasi dan mixing dalam 1 container. jika gagal mixing atau fertigate berikan alasan gagalnya"*
+
+### 46.2 Arsitektur Container Terpadu (`FertigationMixingLogContainer.tsx`)
+1. **Unifikasi dalam 1 Container Utuh:**
+   - Menghubungkan log proses **Mixing** (pengisian air baku toren, injeksi dosis nutrisi A & B, homogenisasi larutan) dan log proses **Fertigasi** (penyaluran cairan dari tangki batch ke dripper tanaman via pompa distribusi).
+   - Ditempatkan secara konsisten pada antarmuka detail per-greenhouse (`/greenhouse/[ghId]`) dan antarmuka sentral kompleks (`/fertigation`) melalui `FertigationQueueDashboard.tsx`.
+2. **Double-Bezel Agency Styling (`/high-end-visual-design`):**
+   - **Outer Bezel:** `rounded-[2rem] border border-slate-800/80 bg-gradient-to-b from-[#0b1624] via-[#091320] to-[#060e18] p-1.5 shadow-[0_20px_50px_rgba(0,0,0,0.4)]`.
+   - **Inner Core:** `rounded-[calc(2rem-0.375rem)] border border-slate-800/60 bg-[#08121e]/90 p-5 md:p-6 space-y-5`.
+3. **Filter Interaktif Multi-Kategori:**
+   - **Semua Log:** Menampilkan seluruh siklus operasional mixing dan fertigasi secara kronologis (terbaru di atas).
+   - **Mixing (Peracikan):** Filter khusus proses kimiawi peracikan tangki (`Beaker` cyan icon).
+   - **Fertigasi (Penyaluran):** Filter khusus proses irigasi distribusi pupuk ke tanaman (`Droplets` emerald icon).
+   - **Gagal & Kendala:** Filter khusus insiden/kegagalan dengan pill merah bersinar (`AlertTriangle` rose icon & counter).
+   - **Filter Multi-Greenhouse & Pencarian:** Pencarian teks bebas (berdasarkan resep, kode kendala, atau ID batch) dan tombol pill selector greenhouse.
+
+### 46.3 Diagnostik & Penjelasan Eksplisit Alasan Kegagalan
+Ketika status operasi berstatus `FAILED`, `ABORTED`, `FAULTED`, atau `ERROR`, container secara otomatis merender **Kartu Diagnostik Kegagalan Bersekat** (Failure Diagnostic Box) dengan aksen rose/amber bersinar yang merinci:
+1. **Judul Kegagalan Ramah Operator (Diagnostic Title):**
+   - Contoh: *"Aliran Air Baku Tidak Mengalir"*, *"Pompa Dosing Belum Dikalibrasi"*, *"Waktu Penyaluran Pupuk Habis"*, *"Sensor Pelampung Bawah Tidak Terbaca"*, atau *"Tombol Darurat (E-Stop) Aktif"*.
+2. **Kode Kesalahan Mesin (Machine Error Code):**
+   - Menampilkan kode resmi firmware ESP32: `RAW_WATER_NO_FLOW`, `DOSING_PUMP_NOT_CALIBRATED`, `RAW_WATER_FILL_TIMEOUT`, `DOSING_RUNTIME_EXCEEDED`, `DELIVERY_NO_FLOW`, `DELIVERY_TIMEOUT`, `LEVEL_SENSOR_UNAVAILABLE`, `EMERGENCY_STOP_ACTIVE`, `DISPATCH_REJECTED`, dll.
+3. **Uraian Akar Masalah Operasional (Operational Explanation):**
+   - Menjelaskan kondisi fisik yang terdeteksi, misalnya: *"Pompa pengisi air baku aktif namun sensor alir membaca 0 L/menit. Pastikan toren air baku terisi dan kran terbuka."*
+4. **Identifikasi Komponen Hardware Terkait (Affected Component Badge):**
+   - Menyebutkan aktuator atau sensor spesifik yang memicu insiden (misal: `pump_submersible`, `pump_dosing_a`, `float_lower`, `pump_dist`).
+5. **Rekomendasi Tindakan Cepat (Actionable Operator Guide):**
+   - Memberikan tombol aksi langsung (seperti `[Kalibrasi Sekarang]` yang membuka `/calibration?componentId=...`) atau panduan instruksi mekanis di lapangan.
+
+### 46.4 Agregasi Data Multi-Sumber & Ketahanan Persistensi
+Container mengumpulkan data secara hibrida dan real-time:
+1. **Authoritative ESP32 Today Occurrences (`liveStatus.todaySchedule`):** Siklus peracikan terjadwal dan manual hari ini yang berstatus selesai atau gagal.
+2. **Authoritative ESP32 Delivery Slots (`liveStatus.activeDeliveries`):** Slot penyaluran aktif, selesai, atau bermasalah (`state: DELIVERY_SLOT_FAULTED`, `fault`).
+3. **ESP32 System Events Audit Trail (`GET /api/v1/events`):** Event resmi kontroler (`BATCH_FAILED`, `MIXING_COMPLETED`, `FERTIGATION_DELIVERED`, `DELIVERY_FAULT`, `DELIVERY_TIMEOUT`, `FLOW_FAULT`, dll.).
+4. **LocalStorage Persistent Audit Store (`agrotech_fertigation_mixing_logs_v1`):** Menjamin seluruh riwayat batch dan catatan kegagalan tetap tersimpan saat operator me-refresh halaman browser.

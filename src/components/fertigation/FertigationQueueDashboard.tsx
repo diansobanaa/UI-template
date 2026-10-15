@@ -50,6 +50,7 @@ import { GreenhouseFertigationDetail } from "./GreenhouseFertigationDetail";
 import { FertigationScheduleManager } from "./FertigationScheduleManager";
 import { FertigationTransferTable } from "./FertigationTransferTable";
 import { MixingCycleAnalysisModal } from "./MixingCycleAnalysisModal";
+import { FertigationMixingLogContainer } from "./FertigationMixingLogContainer";
 
 interface FertigationQueueDashboardProps {
   queue?: FertigationSchedule[];
@@ -1529,6 +1530,16 @@ function FertigationQueueDashboardComponent({
             isActionLoading={actionInProgress !== null}
           />
 
+          {/* Log & Riwayat Fertigasi & Mixing (1 Container Terpadu) */}
+          <FertigationMixingLogContainer
+            complexId={effectiveComplexId}
+            complexName={complex?.code || effectiveComplexId || "complex-01"}
+            selectedGhId={gh.id}
+            greenhouses={[gh]}
+            todaySchedule={liveStatus?.todaySchedule || []}
+            activeDeliveries={liveStatus?.activeDeliveries || []}
+          />
+
           {/* Reusable Timing & Cycle Analysis Modal */}
           <MixingCycleAnalysisModal
             open={cycleAnalysisModalOpen}
@@ -1716,6 +1727,15 @@ function FertigationQueueDashboardComponent({
           complexName={complex?.code || effectiveComplexId || "complex-01"}
           onToggleSchedule={handleToggleSchedule}
           isActionLoading={actionInProgress !== null}
+        />
+
+        {/* Log & Riwayat Fertigasi & Mixing (1 Container Terpadu) */}
+        <FertigationMixingLogContainer
+          complexId={effectiveComplexId}
+          complexName={complex?.code || effectiveComplexId || "complex-01"}
+          greenhouses={ghs}
+          todaySchedule={liveStatus?.todaySchedule || []}
+          activeDeliveries={liveStatus?.activeDeliveries || []}
         />
 
         {/* Reusable Timing & Cycle Analysis Modal */}
