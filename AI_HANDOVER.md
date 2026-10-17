@@ -1,7 +1,7 @@
 # AI HANDOVER - SP-SCHEDULE-MIXING-AUTONOMOUS-FIX-057 (latest)
 
 ## Status
-COMPLETE & HARDWARE-FLASH-VERIFIED.
+COMPLETE & HARDWARE-FLASH-VERIFIED (`c2af7e2`).
 1. **Analisis Akar Masalah & Penyelesaian**:
    - **Boot Hang / Port 80 Connection Refused**:
      - *Penyebab*: `scan_today_runs_from_storage()` di `fertigation_mgr_init()` melakukan `fopen()` sinkron pada `/sdcard/fertigation_runs.jsonl` sebelum inisialisasi SPI tuntas, menggantung `main_task` dan mencegah `http_server_start()`.

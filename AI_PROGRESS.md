@@ -1,6 +1,6 @@
 ## SP-SCHEDULE-MIXING-AUTONOMOUS-FIX-057
 - **Date**: 2026-10-17
-- **Commit**: `PENDING`
+- **Commit**: `c2af7e2`
 - **Status**: `COMPLETE & HARDWARE-FLASH-VERIFIED`
 - **Objective**: Eradicate boot freeze on shared SPI/SDIO, eradicate NVS zombie schedule resurrection, remove Gate 4 and circular wait blocking autonomous fertigation schedule mixing, decouple TANK_LOW safety fault latch, map pump_mixing to ACTUATOR_MIXING_PUMP (GPIO 40), and verify live execution of physical mixing when scheduled time arrives.
 - **Completed Work**:
