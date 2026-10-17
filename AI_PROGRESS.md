@@ -1,6 +1,6 @@
 ## SP-SCHEDULER-DIRECT-PROTOCOL-MIXING-059
 - **Date**: 2026-10-17
-- **Commit**: `PENDING`
+- **Commit**: `3725d1d`
 - **Status**: `COMPLETE & HARDWARE-FLASH-VERIFIED`
 - **Objective**: Implement simple, direct execution of `protocol_mixing()` when mixing time arrives via `scheduler_reconcile_mixing_schedule()`, identical to how fan schedule activates `actuator_hal_request_component()`, completely bypassing complex multi-stage queue and recovery deadlock logic.
 - **Completed Work**:
