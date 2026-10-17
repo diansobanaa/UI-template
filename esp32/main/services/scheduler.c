@@ -1849,6 +1849,49 @@ esp_err_t scheduler_clear_compiled(void) {
   return err;
 }
 
+esp_err_t scheduler_clear_all_intents_and_compiled(void) {
+  if (!s_mutex)
+    return ESP_ERR_INVALID_STATE;
+  if (xSemaphoreTake(s_mutex, portMAX_DELAY) != pdTRUE)
+    return ESP_FAIL;
+
+  /* 1. Unlink schedule intents from SPIFFS */
+  (void)unlink(SPIFFS_SCHEDULE_INTENTS_FILE);
+
+  /* 2. Clear markers from SPIFFS and NVS */
+  (void)unlink(SPIFFS_SCHEDULE_MARKERS_FILE);
+  (void)unlink(SPIFFS_SCHEDULE_MARKERS_TMP_FILE);
+  nvs_handle_t handle;
+  if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle) == ESP_OK) {
+    (void)nvs_erase_key(handle, NVS_KEY_COMPILED);
+    (void)nvs_erase_key(handle, NVS_KEY_MARKERS);
+    (void)nvs_erase_key(handle, "sched_intents");
+    (void)nvs_commit(handle);
+    nvs_close(handle);
+  }
+
+  /* 3. Reset all RAM runtime structures */
+  memset(s_runtime, 0, sizeof(s_runtime));
+  s_runtime_count = 0;
+  memset(s_resource_locks, 0, sizeof(s_resource_locks));
+  memset(s_markers, 0, sizeof(s_markers));
+  memset(s_today_occurrences, 0, sizeof(s_today_occurrences));
+  s_today_occurrence_count = 0;
+  memset(s_dosing_queue, 0, sizeof(s_dosing_queue));
+  s_dosing_queue_count = 0;
+  s_daily_trigger_completed_yday = -1;
+  s_daily_trigger_completed_year = -1;
+
+  /* 4. Discard any in-flight or prepared batch in fertigation_mgr */
+  (void)fertigation_mgr_cancel_batch();
+  (void)fertigation_mgr_discard();
+  (void)fertigation_mgr_acknowledge_delivery(NULL, NULL);
+
+  xSemaphoreGive(s_mutex);
+  ESP_LOGI(TAG, "All schedule intents, compiled schedules, today occurrences, and queues cleared!");
+  return ESP_OK;
+}
+
 static scheduler_resource_lock_t *find_resource_lock(const char *resource_id) {
   if (!resource_id || !resource_id[0])
     return NULL;
@@ -2373,12 +2416,11 @@ static bool is_gh_occupied(const char *gh_id) {
     return true;
   }
 
-  /* 2. Today's occurrences active lifecycle states check */
+  /* 2. Today's occurrences active lifecycle states check: only actively preparing or distributing occupies hardware */
   for (size_t i = 0; i < s_today_occurrence_count; i++) {
     if (strcasecmp(s_today_occurrences[i].gh_id, gh_id) == 0) {
       occurrence_state_t st = s_today_occurrences[i].state;
-      if (st == OCC_STATE_PREPARING || st == OCC_STATE_WAITING_BATCH ||
-          st == OCC_STATE_READY_TO_SEND || st == OCC_STATE_DISTRIBUTING) {
+      if (st == OCC_STATE_PREPARING || st == OCC_STATE_DISTRIBUTING) {
         return true;
       }
     }
@@ -2405,10 +2447,10 @@ static bool is_gh_occupied(const char *gh_id) {
     }
   }
 
-  /* 5. Active runtime schedule or recovery hold check */
+  /* 5. Active runtime schedule */
   for (size_t i = 0; i < s_runtime_count; i++) {
     if (strcasecmp(s_runtime[i].gh_id, gh_id) == 0) {
-      if (s_runtime[i].running || s_runtime[i].marker_state == MARKER_RECOVERY_HOLD) {
+      if (s_runtime[i].running) {
         return true;
       }
     }
@@ -2439,27 +2481,12 @@ static esp_err_t enqueue_preparation(today_occurrence_t *occ) {
   }
 
   /* Anti-double-dosing Gate 3: Occurrence must not already be in an active/done state */
-  if (occ->state == OCC_STATE_PREPARING || occ->state == OCC_STATE_WAITING_BATCH ||
+  if (occ->state == OCC_STATE_PREPARING ||
       occ->state == OCC_STATE_READY_TO_SEND || occ->state == OCC_STATE_DISTRIBUTING ||
       occ->state == OCC_STATE_COMPLETED) {
     ESP_LOGW(TAG, "Anti-Double-Dosing: Occ %s already in active/done state %d; enqueue_preparation REJECTED!",
              occ->occurrence_id, (int)occ->state);
     return ESP_ERR_INVALID_STATE;
-  }
-
-  /* Anti-double-dosing Gate 4: A FERTIGATION occurrence with paired MIXING schedule must NEVER prepare */
-  runtime_schedule_t *occ_rs = find_schedule_by_id(occ->schedule_id);
-  if (occ_rs && strcmp(occ_rs->action, "FERTIGATION") == 0) {
-    for (size_t j = 0; j < s_today_occurrence_count; j++) {
-      if (strcasecmp(s_today_occurrences[j].gh_id, occ->gh_id) == 0) {
-        runtime_schedule_t *jrs = find_schedule_by_id(s_today_occurrences[j].schedule_id);
-        if (jrs && strcmp(jrs->action, "MIXING") == 0) {
-          ESP_LOGW(TAG, "Anti-Double-Dosing: Occ %s is FERTIGATION paired with MIXING; enqueue_preparation REJECTED!",
-                   occ->occurrence_id);
-          return ESP_ERR_INVALID_STATE;
-        }
-      }
-    }
   }
 
   dosing_queue_entry_t *q = &s_dosing_queue[s_dosing_queue_count++];
@@ -2908,40 +2935,41 @@ static void try_enqueue_pending_preparations(time_t now) {
   }
   for (size_t i = 0; i < s_today_occurrence_count; i++) {
     today_occurrence_t *occ = &s_today_occurrences[i];
-    if (occ->state == OCC_STATE_PENDING) {
+    if (occ->state == OCC_STATE_PENDING || occ->state == OCC_STATE_WAITING_BATCH) {
       if ((int64_t)now < occ->scheduled_timestamp) {
         continue;
       }
+      runtime_schedule_t *rs = find_schedule_by_id(occ->schedule_id);
+      if (!rs) continue;
+
       if (fertigation_mgr_is_batch_ready(occ->gh_id, NULL)) {
-        esp_err_t err = fertigation_mgr_trigger_distribution(occ->gh_id, occ->occurrence_id);
-        if (err == ESP_OK) {
-          occ->state = OCC_STATE_DISTRIBUTING;
-          ESP_LOGI(TAG, "JIT: Batch already ready for GH %s -> distributing immediately", occ->gh_id);
+        if (strcmp(rs->action, "FERTIGATION") == 0) {
+          esp_err_t err = fertigation_mgr_trigger_distribution(occ->gh_id, occ->occurrence_id);
+          if (err == ESP_OK) {
+            occ->state = OCC_STATE_DISTRIBUTING;
+            ESP_LOGI(TAG, "JIT: Batch already ready for GH %s -> distributing immediately", occ->gh_id);
+          }
         }
         continue;
       }
-      /* Anti-double-dosing: A FERTIGATION occurrence paired with a MIXING schedule must NEVER prepare */
-      runtime_schedule_t *rs = find_schedule_by_id(occ->schedule_id);
-      if (rs && strcmp(rs->action, "FERTIGATION") == 0) {
-        bool has_mix = false;
+
+      /* If a batch is already actively being prepared for this GH, wait for it */
+      if (strcmp(rs->action, "FERTIGATION") == 0) {
+        bool is_preparing = false;
         for (size_t j = 0; j < s_today_occurrence_count; j++) {
-          if (strcasecmp(s_today_occurrences[j].gh_id, occ->gh_id) == 0) {
-            runtime_schedule_t *jrs = find_schedule_by_id(s_today_occurrences[j].schedule_id);
-            if (jrs && strcmp(jrs->action, "MIXING") == 0) {
-              has_mix = true;
-              break;
-            }
+          if (strcasecmp(s_today_occurrences[j].gh_id, occ->gh_id) == 0 &&
+              s_today_occurrences[j].state == OCC_STATE_PREPARING) {
+            is_preparing = true;
+            break;
           }
         }
-        if (has_mix) {
-          if (is_gh_occupied(occ->gh_id)) {
-            occ->state = OCC_STATE_WAITING_BATCH;
-          }
+        if (is_preparing) {
+          occ->state = OCC_STATE_WAITING_BATCH;
           continue;
         }
       }
 
-      if (!is_gh_occupied(occ->gh_id)) {
+      if (!is_gh_occupied(occ->gh_id) && !is_gh_in_queue(occ->gh_id)) {
         esp_err_t err = enqueue_preparation(occ);
         if (err == ESP_OK) {
           ESP_LOGI(TAG, "JIT Mixing: Preparation enqueued for GH %s: occurrence %s (sched timestamp %lld)",
@@ -2955,39 +2983,29 @@ static void try_enqueue_pending_preparations(time_t now) {
   }
 }
 
-/* Owner spec: When scheduled fertigation arrives, trigger distribution if batch is ready.
- * Anti-Double-Dosing Invariant: This function NEVER calls enqueue_preparation().
- * If batch is still preparing, occurrence is held in OCC_STATE_WAITING_BATCH.
- */
 static void force_due_fertigation_trigger(time_t now) {
-  for (size_t i = 0; i < s_today_occurrence_count; i++) {
-    today_occurrence_t *occ = &s_today_occurrences[i];
-    if (occ->state != OCC_STATE_PENDING)
-      continue;
-    if ((int64_t)now < occ->scheduled_timestamp)
-      continue;
-
-    /* If batch is already ready in slot, distribute it! */
-    if (fertigation_mgr_is_batch_ready(occ->gh_id, NULL)) {
-      ESP_LOGI(TAG, "Due trigger: Batch already ready for GH %s (occ %s) -> triggering distribution",
-               occ->gh_id, occ->occurrence_id);
-      esp_err_t err = fertigation_mgr_trigger_distribution(occ->gh_id, occ->occurrence_id);
-      if (err == ESP_OK) {
-        occ->state = OCC_STATE_DISTRIBUTING;
-      }
-      continue;
-    }
-
-    /* Anti-double-dosing: Hold in WAITING_BATCH if greenhouse is busy */
-    if (is_gh_occupied(occ->gh_id)) {
-      occ->state = OCC_STATE_WAITING_BATCH;
-      ESP_LOGI(TAG, "Due trigger: GH %s actively preparing/delivering; holding occ %s in WAITING_BATCH",
-               occ->gh_id, occ->occurrence_id);
-    }
-  }
+  (void)now;
 }
 
 static void rebuild_dosing_queue_on_boot(time_t now) {
+  /* On boot, if any occurrence was stuck in PREPARING or WAITING_BATCH but queue was lost in RAM, reset to PENDING */
+  for (size_t i = 0; i < s_today_occurrence_count; i++) {
+    if (s_today_occurrences[i].state == OCC_STATE_PREPARING ||
+        s_today_occurrences[i].state == OCC_STATE_WAITING_BATCH) {
+      bool in_q = false;
+      for (size_t q = 0; q < s_dosing_queue_count; q++) {
+        if (strcmp(s_dosing_queue[q].occurrence_id, s_today_occurrences[i].occurrence_id) == 0) {
+          in_q = true;
+          break;
+        }
+      }
+      if (!in_q) {
+        s_today_occurrences[i].state = OCC_STATE_PENDING;
+        s_today_occurrences[i].queue_id[0] = '\0';
+        s_today_occurrences[i].batch_id[0] = '\0';
+      }
+    }
+  }
   try_enqueue_pending_preparations(now);
 }
 
@@ -3006,20 +3024,10 @@ static void process_dosing_queue(time_t now) {
                         NULL);
     for (size_t i = 0; i < s_today_occurrence_count; i++) {
       if (strcmp(s_today_occurrences[i].occurrence_id, head->occurrence_id) == 0) {
-        if ((int64_t)now < s_today_occurrences[i].scheduled_timestamp) {
-          /* Future schedule! Do not fail permanently; reset to PENDING so it can be retried */
-          s_today_occurrences[i].state = OCC_STATE_PENDING;
-          s_today_occurrences[i].queue_id[0] = '\0';
-          s_today_occurrences[i].batch_id[0] = '\0';
-          s_today_occurrences[i].error_code[0] = '\0';
-          s_today_occurrences[i].affected_component_id[0] = '\0';
-          ESP_LOGW(TAG, "Queue head failed early for future occurrence %s; resetting to PENDING",
-                   s_today_occurrences[i].occurrence_id);
-        } else {
-          s_today_occurrences[i].state = OCC_STATE_FAILED;
-          copy_string(s_today_occurrences[i].error_code, sizeof(s_today_occurrences[i].error_code), head->error_code);
-          copy_string(s_today_occurrences[i].affected_component_id, sizeof(s_today_occurrences[i].affected_component_id), head->affected_component_id);
-        }
+        s_today_occurrences[i].state = OCC_STATE_FAILED;
+        copy_string(s_today_occurrences[i].error_code, sizeof(s_today_occurrences[i].error_code),
+                    head->error_code[0] ? head->error_code : "DISPATCH_FAILED");
+        copy_string(s_today_occurrences[i].affected_component_id, sizeof(s_today_occurrences[i].affected_component_id), head->affected_component_id);
         break;
       }
     }
@@ -3393,23 +3401,17 @@ static void evaluate_today_occurrences(time_t now) {
                      occ->occurrence_id, occ->gh_id);
           }
         }
-      } else if (occ->state == OCC_STATE_PREPARING) {
-        occ->state = OCC_STATE_WAITING_BATCH;
-        ESP_LOGI(TAG, "Occurrence %s scheduled time arrived while still preparing -> WAITING_BATCH",
-                 occ->occurrence_id);
       } else if (occ->state == OCC_STATE_PENDING) {
-        /* Check if batch is already ready in tank or actively being prepared */
-        if (fertigation_mgr_is_batch_ready(occ->gh_id, NULL)) {
-          esp_err_t err = fertigation_mgr_trigger_distribution(occ->gh_id, occ->occurrence_id);
-          if (err == ESP_OK) {
-            occ->state = OCC_STATE_DISTRIBUTING;
-            ESP_LOGI(TAG, "Occurrence %s due and batch ready; triggered distribution for GH %s",
-                     occ->occurrence_id, occ->gh_id);
+        runtime_schedule_t *rs = find_schedule_by_id(occ->schedule_id);
+        if (rs && strcmp(rs->action, "FERTIGATION") == 0) {
+          if (fertigation_mgr_is_batch_ready(occ->gh_id, NULL)) {
+            esp_err_t err = fertigation_mgr_trigger_distribution(occ->gh_id, occ->occurrence_id);
+            if (err == ESP_OK) {
+              occ->state = OCC_STATE_DISTRIBUTING;
+              ESP_LOGI(TAG, "Occurrence %s due and batch ready; triggered distribution for GH %s",
+                       occ->occurrence_id, occ->gh_id);
+            }
           }
-        } else if (is_gh_occupied(occ->gh_id)) {
-          occ->state = OCC_STATE_WAITING_BATCH;
-          ESP_LOGI(TAG, "Occurrence %s scheduled time arrived while GH %s is preparing batch -> WAITING_BATCH",
-                   occ->occurrence_id, occ->gh_id);
         }
       }
     }

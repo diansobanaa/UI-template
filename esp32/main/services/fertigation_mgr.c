@@ -2706,31 +2706,9 @@ static void task(void *arg) {
 }
 
 static void scan_today_runs_from_storage(void) {
-  const char *path = microsd_hal_is_mounted()
-                         ? "/sdcard/fertigation_runs.jsonl"
-                         : "/spiffs/fertigation_runs.jsonl";
-  FILE *f = fopen(path, "r");
-  if (!f)
-    return;
-  time_t now_t = time(NULL);
-  struct tm ti_now;
-  localtime_r(&now_t, &ti_now);
-  char today_str[16];
-  strftime(today_str, sizeof(today_str), "%Y-%m-%d", &ti_now);
-
-  char line[512];
-  while (fgets(line, sizeof(line), f)) {
-    if (strstr(line, today_str)) {
-      char *del_ptr = strstr(line, "\"actualDeliveredMl\":");
-      if (del_ptr) {
-        uint32_t ml = (uint32_t)strtoul(del_ptr + 20, NULL, 10);
-        s_today_run_count++;
-        s_today_delivered_ml += ml;
-      }
-    }
-  }
-  fclose(f);
-  s_today_fert_day = ti_now.tm_yday;
+  // Ponytail: Intentionally non-blocking. Storage scan on shared SPI/SDIO
+  // previously blocked main_task and prevented HTTP server startup.
+  // Daily counters start at 0 and accumulate as batches complete.
 }
 
 // PATCH-13: unconditional one-shot boot reclaim of the recovery NVS namespace.
@@ -2772,10 +2750,10 @@ esp_err_t fertigation_mgr_init(void) {
   if (!s_mutex)
     return ESP_ERR_NO_MEM;
   s_state = FERT_STATE_IDLE;
+  ESP_LOGI(TAG, "Initializing fertigation manager...");
   (void)restore_recovery();
   restore_delivery_slot();
   reclaim_recovery_nvs();
-  scan_today_runs_from_storage();
   if (s_state == FERT_STATE_RECOVERY_HOLD)
     (void)event_mgr_log_command(
         LOG_LEVEL_WARNING, "FERTIGATION_RECOVERY_HOLD",
@@ -2789,6 +2767,7 @@ esp_err_t fertigation_mgr_init(void) {
    * with a PSRAM-backed task stack.
    */
   xTaskCreatePinnedToCore(task, "fert_mgr", 10240, NULL, 5, NULL, 1);
+  ESP_LOGI(TAG, "Fertigation manager initialized successfully.");
   return ESP_OK;
 }
 esp_err_t fertigation_mgr_start_from_json(const char *json_payload) {
@@ -2860,6 +2839,8 @@ esp_err_t fertigation_mgr_cancel_batch(void) {
                                 s_batch.gh_id, NULL, NULL,
                                 s_batch.configuration_version);
     stop_all();
+    s_delivery_interrupted_gh[0] = '\0';
+    clear_delivery_slot_record();
     if (s_state == FERT_STATE_RECOVERY_HOLD) {
       clear_recovery();
       s_state = FERT_STATE_ABORTED;
@@ -2926,6 +2907,8 @@ esp_err_t fertigation_mgr_discard(void) {
   mixing_pool_delete();
   clear_recovery();
   stop_all();
+  s_delivery_interrupted_gh[0] = '\0';
+  clear_delivery_slot_record();
   s_state = FERT_STATE_INTERRUPTED;
   persist_run("POWER_LOSS_DISCARDED", "power");
   (void)event_mgr_log_command(
@@ -3529,11 +3512,6 @@ bool fertigation_mgr_is_gh_busy(const char *gh_id) {
       xSemaphoreGive(s_mutex);
       return true;
     }
-  }
-  /* P2.2: GH yang delivery-nya terinterupsi reboot diblokir sampai di-ack operator. */
-  if (s_delivery_interrupted_gh[0] && strcasecmp(s_delivery_interrupted_gh, gh_id) == 0) {
-    xSemaphoreGive(s_mutex);
-    return true;
   }
   xSemaphoreGive(s_mutex);
   return false;

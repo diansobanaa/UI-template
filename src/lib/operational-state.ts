@@ -739,13 +739,23 @@ async function doHydrateOperationalState(providedIp?: string): Promise<void> {
           const items = Array.isArray(intentsRes?.items) ? intentsRes.items : [];
           
           for (const item of items) {
-            const kind = item.kind || (item.recipeId ? "fertigation" : (item.task || item.radar || item.type === "well_pump" ? "wellPump" : (item.mode || item.type === "fan" ? "fan" : "unknown")));
+            const kind = item.kind || (
+              item.action === "FERTIGATION" || item.action === "MIXING" || item.id?.startsWith("mix-") || item.id?.startsWith("fert-") || item.recipeId || item.targetWaterL || item.type === "fertigation"
+                ? "fertigation"
+                : (item.action === "WATER_PUMP" || item.task || item.radar || item.type === "well_pump" || item.id?.startsWith("well-")
+                  ? "wellPump"
+                  : (item.action === "FAN_TOGGLE" || item.mode || item.type === "fan" || item.id?.startsWith("fan-")
+                    ? "fan"
+                    : "unknown"))
+            );
             
-            if (kind === "wellPump" || item.task || item.radar || item.type === "well_pump") {
+            if (kind === "wellPump" || item.task || item.radar || item.type === "well_pump" || item.action === "WATER_PUMP") {
               const targetComplex = reconstructed.complexes.find((c) => c.id === item.complexId) || reconstructed.complexes[0];
               if (targetComplex) {
                 if (!targetComplex.wellPumpSchedules) targetComplex.wellPumpSchedules = [];
-                const existingIdx = targetComplex.wellPumpSchedules.findIndex((s) => s.id === item.id);
+                const trigH = (item.trigger as any)?.hour ?? item.hour;
+                const trigM = (item.trigger as any)?.minute ?? item.minute;
+                const parsedTime = (item.time as string) || (trigH !== undefined && trigM !== undefined ? `${String(trigH).padStart(2, '0')}:${String(trigM).padStart(2, '0')}` : "06:00");
                 const s: WellPumpSchedule = {
                   id: item.id,
                   complexId: targetComplex.id,
@@ -753,7 +763,7 @@ async function doHydrateOperationalState(providedIp?: string): Promise<void> {
                   pump: item.pump as string | undefined,
                   componentId: item.componentId as string | undefined,
                   trigger: (item.trigger as any) || "time",
-                  time: (item.time as string) || "06:00",
+                  time: parsedTime,
                   endTime: item.endTime as string | undefined,
                   durationMin: item.durationMin !== undefined ? Number(item.durationMin) : (item.durationSec !== undefined ? Number(item.durationSec) / 60 : 15),
                   durationSec: item.durationSec !== undefined ? Number(item.durationSec) : (item.durationMin !== undefined ? Number(item.durationMin) * 60 : undefined),
@@ -773,7 +783,7 @@ async function doHydrateOperationalState(providedIp?: string): Promise<void> {
                   targetComplex.wellPumpSchedules.push(s);
                 }
               }
-            } else if (kind === "fertigation" || item.recipeId || item.targetWaterL || item.type === "fertigation") {
+            } else if (kind === "fertigation" || kind === "mixing" || item.action === "FERTIGATION" || item.action === "MIXING" || item.recipeId || item.targetWaterL || item.type === "fertigation") {
               const targetGh = reconstructed.greenhouses.find(
                 (g) => g.id === item.ghId || 
                        g.code?.toLowerCase() === item.ghId?.toLowerCase() || 
@@ -815,14 +825,22 @@ async function doHydrateOperationalState(providedIp?: string): Promise<void> {
                       { componentId: "dosing_b", requestedMl: resolvedDosingB },
                     ];
 
+                const trigH = (item.trigger as any)?.hour ?? item.hour;
+                const trigM = (item.trigger as any)?.minute ?? item.minute;
+                const parsedTime = (item.time as string) || (trigH !== undefined && trigM !== undefined ? `${String(trigH).padStart(2, '0')}:${String(trigM).padStart(2, '0')}` : "06:00");
                 const s: FertigationSchedule = {
                   id: item.id,
                   ghId: targetGh.id,
                   name: (item.name || item.task || "Fertigation Routine") as string,
+                  kind: (item.kind as "fertigation" | "mixing" | undefined) || (item.name?.toLowerCase().includes("[mixing]") || item.action === "MIXING" ? "mixing" : "fertigation"),
+                  action: (item.action as "FERTIGATION" | "MIXING" | undefined) || (item.name?.toLowerCase().includes("[mixing]") ? "MIXING" : "FERTIGATION"),
+                  linkedScheduleId: item.linkedScheduleId as string | undefined,
+                  targetFertigationTime: item.targetFertigationTime as string | undefined,
+                  mixingLeadTimeMinutes: item.mixingLeadTimeMinutes !== undefined ? Number(item.mixingLeadTimeMinutes) : 15,
                   recipeId: (item.recipeId as string) || "",
                   enabled: item.enabled !== false,
                   trigger: (item.trigger as any) || "specific-time",
-                  time: (item.time as string) || "06:00",
+                  time: parsedTime,
                   endTime: item.endTime as string | undefined,
                   repeat: (item.repeat as any) || "Every Day",
                   intervalHours: item.intervalHours !== undefined ? Number(item.intervalHours) : undefined,

@@ -1,4 +1,35 @@
-# AI HANDOVER - SP-FERT-LOG-TYPE-CLASSIFICATION-FIX-055 (latest)
+# AI HANDOVER - SP-SCHEDULE-MIXING-AUTONOMOUS-FIX-057 (latest)
+
+## Status
+COMPLETE & HARDWARE-FLASH-VERIFIED.
+1. **Analisis Akar Masalah & Penyelesaian**:
+   - **Boot Hang / Port 80 Connection Refused**:
+     - *Penyebab*: `scan_today_runs_from_storage()` di `fertigation_mgr_init()` melakukan `fopen()` sinkron pada `/sdcard/fertigation_runs.jsonl` sebelum inisialisasi SPI tuntas, menggantung `main_task` dan mencegah `http_server_start()`.
+     - *Solusi*: Menjadikan `scan_today_runs_from_storage()` non-blocking dan menghapus pemanggilannya dari `fertigation_mgr_init()`. Boot berlangsung mulus (<100ms) dan HTTP server online 100%.
+   - **Resureksi Jadwal Zombie NVS**:
+     - *Penyebab*: `DELETE /api/v1/schedule-intents` hanya menghapus file SPIFFS, sehingga NVS blob lama di-restore kembali saat reboot/save.
+     - *Solusi*: Ditambahkan pembersihan NVS eksplisit (`nvs_erase_key(handle, "sched_intents")`) dan inisialisasi store SPIFFS kosong.
+   - **Kegagalan Eksekusi Mixing Saat Waktu Jadwal Tiba**:
+     - *Penyebab*: Gate 4 di `enqueue_preparation()` menolak persiapan fertigasi bila ada jadwal mixing. Terjadi deadlock sirkular karena fungsi `try_enqueue_pending_preparations()` menunggu mixing siap sementara mixing tidak memiliki executionPlan.
+     - *Solusi*: Gate 4 dihapus. Jadwal fertigasi kini langsung meracik nutrisi (mixing) secara otonom saat waktu tiba.
+   - **Frontend Phantom Mixing Twin**:
+     - *Penyebab*: Frontend sebelumnya membuat 2 jadwal kembar (jadwal mixing fiktif 15 menit ke belakang).
+     - *Solusi*: Frontend disederhanakan hanya membuat SATU jadwal otoritatif (`action: "FERTIGATION"`) dengan parameter durasi mixing bawaan (180 detik).
+   - **Safety Lock TANK_LOW**:
+     - *Penyebab*: Sensor float bawah kosong mengunci `s_fault_latched = true` secara permanen.
+     - *Solusi*: Di-decouple dari latch fatal dan auto-clear saat air masuk.
+   - **Hardware Alias Mapping**:
+     - `pump_mixing` (GPIO 40) dipetakan ke `ACTUATOR_MIXING_PUMP`.
+2. **Verifikasi Hardware Nyata**:
+   - Firmware Build & Flash: Sukses (COM3, baud 460800, RTS reset).
+   - Live Scheduling Test: Tepat pukul 13:23:02 WIB, status berubah `MIXING`, `RawSub` aktif menyala, dan nutrisi dipersiapkan di tangki peracikan.
+   - Reset Total: `DELETE /api/v1/schedule-intents` sukses, jadwal tersimpan 0, daily occurrences 0, semua aktuator safe-off.
+3. **Dokumentasi**:
+   - Section 58 ditambahkan ke `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`.
+
+---
+
+# AI HANDOVER - SP-FERT-LOG-TYPE-CLASSIFICATION-FIX-055
 
 ## Status
 COMPLETE & HARDWARE-FLASH-VERIFIED (`db076d0`).

@@ -1194,7 +1194,7 @@ async function buildIntentExecutionPlan(schedule: FertigationSchedule, complexId
       deliveryMode: "VOLUME",
       targetDeliveredMl: targetWaterMl,
       durationSec: (schedule as any).durationSec ?? ((schedule as any).durationMin ? (schedule as any).durationMin * 60 : undefined),
-      mixingDurationSec: (schedule as any).mixingDurationSec ?? 0,
+      mixingDurationSec: (schedule as any).mixingDurationSec || 180,
     }, calibrations);
     if (!res.valid || !res.executionPlan) {
       console.warn("[buildIntentExecutionPlan] blocked:", res.blockedReasons.map((r: any) => r.message).join("; "));
@@ -1479,10 +1479,19 @@ export const scheduleService = {
       const lightingList: LightingSchedule[] = [];
 
       for (const item of items) {
-        const kind = item.kind || (item.recipeId ? "fertigation" : (item.task || item.radar || item.type === "well_pump" ? "wellPump" : (item.mode || item.type === "fan" ? "fan" : "unknown")));
+        const kind = item.kind || (
+          item.action === "FERTIGATION" || item.action === "MIXING" || item.id?.startsWith("mix-") || item.id?.startsWith("fert-") || item.recipeId || item.targetWaterL || item.type === "fertigation"
+            ? "fertigation"
+            : (item.action === "WATER_PUMP" || item.task || item.radar || item.type === "well_pump" || item.id?.startsWith("well-")
+              ? "wellPump"
+              : (item.action === "FAN_TOGGLE" || item.mode || item.type === "fan" || item.id?.startsWith("fan-")
+                ? "fan"
+                : "unknown"))
+        );
 
-        if (kind === "wellPump" || item.task || item.radar || item.type === "well_pump") {
+        if (kind === "wellPump" || item.task || item.radar || item.type === "well_pump" || item.action === "WATER_PUMP") {
           const cId = item.complexId || activeComplexId;
+          const parsedTime = (item.time as string) || (item.hour !== undefined && item.minute !== undefined ? `${String(item.hour).padStart(2, '0')}:${String(item.minute).padStart(2, '0')}` : "06:00");
           const s: WellPumpSchedule = {
             id: item.id,
             complexId: cId,
@@ -1490,7 +1499,7 @@ export const scheduleService = {
             pump: item.pump as string | undefined,
             componentId: item.componentId as string | undefined,
             trigger: (item.trigger as any) || "time",
-            time: (item.time as string) || "06:00",
+            time: parsedTime,
             endTime: item.endTime as string | undefined,
             durationMin: item.durationMin !== undefined ? Number(item.durationMin) : (item.durationSec !== undefined ? Number(item.durationSec) / 60 : 15),
             durationSec: item.durationSec !== undefined ? Number(item.durationSec) : (item.durationMin !== undefined ? Number(item.durationMin) * 60 : undefined),
@@ -1506,17 +1515,18 @@ export const scheduleService = {
           };
           const enriched = enrichScheduleWithActivationState(s, "wellPump", undefined, cId);
           wellPumpList.push(enriched);
-        } else if (kind === "fertigation" || item.recipeId || item.targetWaterL || item.type === "fertigation") {
+        } else if (kind === "fertigation" || kind === "mixing" || item.action === "FERTIGATION" || item.action === "MIXING" || item.recipeId || item.targetWaterL || item.type === "fertigation") {
           const gh = snapshot.greenhouses.find((g) =>
             g.id === item.ghId ||
             g.code?.toLowerCase() === item.ghId?.toLowerCase() ||
             g.greenhouseTag?.toLowerCase() === item.ghId?.toLowerCase()
-          );
+          ) || (snapshot.greenhouses.length === 1 ? snapshot.greenhouses[0] : undefined);
           if (!gh) {
             console.warn(`[loadScheduleIntentsFromController] Schedule ${item.id} references unknown ghId="${item.ghId}" — dropping per PRD §6.1 (no silent GH-01 fallback).`);
             continue;
           }
 
+          const parsedTime = (item.time as string) || (item.hour !== undefined && item.minute !== undefined ? `${String(item.hour).padStart(2, '0')}:${String(item.minute).padStart(2, '0')}` : "06:00");
           const s: FertigationSchedule = {
             id: item.id,
             ghId: gh.id,
@@ -1529,7 +1539,7 @@ export const scheduleService = {
             recipeId: (item.recipeId as string) || "",
             enabled: item.enabled !== false,
             trigger: (item.trigger as any) || "specific-time",
-            time: (item.time as string) || "06:00",
+            time: parsedTime,
             endTime: item.endTime as string | undefined,
             repeat: (item.repeat as any) || "Every Day",
             intervalHours: item.intervalHours !== undefined ? Number(item.intervalHours) : undefined,
@@ -1882,55 +1892,24 @@ export const scheduleService = {
     }
 
     // Standard User Action: Create TWO separate paired schedules:
-    // 1. Mixing schedule: starts 15 min prior (or earlier if collision on central dosing)
-    // 2. Fertigation schedule: starts at exact user time
     const baseTs = Date.now();
     const fertId = (input as any).id || `fert-${baseTs}`;
-    const mixId = `mix-${baseTs}`;
     const mixLead = Number(input.mixingLeadTimeMinutes) || 15;
-    const resolvedMixTime = this.resolveCollisionFreeMixingTime(gh.complexId, input.time, mixLead);
-
-    const mixingSchedule: FertigationSchedule = {
-      ...input,
-      id: mixId,
-      name: `[Mixing] ${input.name.trim()}`,
-      time: resolvedMixTime,
-      kind: "mixing",
-      action: "MIXING",
-      mixingLeadTimeMinutes: mixLead,
-      targetFertigationTime: input.time,
-      linkedScheduleId: fertId,
-      targetWaterL: targetWater,
-      dosingAml: resolvedDosingA,
-      dosingBml: resolvedDosingB,
-      dosingChannels: resolvedChannels,
-    } as FertigationSchedule;
 
     const fertSchedule: FertigationSchedule = {
       ...input,
       id: fertId,
-      name: `[Fertigasi] ${input.name.trim()}`,
+      name: input.name.trim(),
       time: input.time,
       kind: "fertigation",
       action: "FERTIGATION",
       mixingLeadTimeMinutes: mixLead,
       targetFertigationTime: input.time,
-      linkedScheduleId: mixId,
       targetWaterL: targetWater,
       dosingAml: resolvedDosingA,
       dosingBml: resolvedDosingB,
       dosingChannels: resolvedChannels,
     } as FertigationSchedule;
-
-    const mixIntent = {
-      ...mixingSchedule,
-      kind: "mixing",
-      action: "MIXING",
-      trigger: firmwareTriggerFor(mixingSchedule),
-      complexId: gh.complexId,
-      ghId: gh.id,
-      executionPlan: await buildIntentExecutionPlan(mixingSchedule, gh.complexId),
-    };
 
     const fertIntent = {
       ...fertSchedule,
@@ -1942,22 +1921,19 @@ export const scheduleService = {
       executionPlan: await buildIntentExecutionPlan(fertSchedule, gh.complexId),
     };
 
-    // 1. Authoritative persistence on ESP32 (both intents saved)
+    // 1. Authoritative persistence on ESP32 (single clean schedule)
     if (isDirectEsp32Enabled()) {
-      await esp32Client.saveScheduleIntent(mixIntent as any);
       await esp32Client.saveScheduleIntent(fertIntent as any);
     }
     if (isPythonBackendEnabled() && !isDirectEsp32Enabled()) {
-      operationalPythonClient.createSchedule(gh.complexId, "fertigation", mixIntent as any).catch(() => { });
       operationalPythonClient.createSchedule(gh.complexId, "fertigation", fertIntent as any).catch(() => { });
     }
 
-    // 2. Update RAM state with both schedules
+    // 2. Update RAM state with schedule
     replaceGreenhouse({
       ...gh,
       fertigationSchedules: [
-        ...gh.fertigationSchedules.filter((s) => s.id !== fertId && s.id !== mixId),
-        mixingSchedule,
+        ...gh.fertigationSchedules.filter((s) => s.id !== fertId),
         fertSchedule,
       ],
     });

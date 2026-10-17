@@ -703,7 +703,9 @@ esp_err_t actuator_hal_find_id_by_component_id(const char *component_id, actuato
         *out_id = ACTUATOR_BLOWER_FAN;
         return ESP_OK;
     }
-    if (strcasecmp(component_id, "mixing_pump") == 0 || strcasecmp(component_id, "MIXING_PUMP") == 0) {
+    if (strcasecmp(component_id, "mixing_pump") == 0 || strcasecmp(component_id, "MIXING_PUMP") == 0 ||
+        strcasecmp(component_id, "pump_mixing") == 0 || strcasecmp(component_id, "pump-mixing") == 0 ||
+        strcasecmp(component_id, "mix_pump") == 0) {
         *out_id = ACTUATOR_MIXING_PUMP;
         return ESP_OK;
     }

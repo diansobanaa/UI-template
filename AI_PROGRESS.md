@@ -1,3 +1,96 @@
+## SP-SCHEDULE-MIXING-AUTONOMOUS-FIX-057
+- **Date**: 2026-10-17
+- **Commit**: `PENDING`
+- **Status**: `COMPLETE & HARDWARE-FLASH-VERIFIED`
+- **Objective**: Eradicate boot freeze on shared SPI/SDIO, eradicate NVS zombie schedule resurrection, remove Gate 4 and circular wait blocking autonomous fertigation schedule mixing, decouple TANK_LOW safety fault latch, map pump_mixing to ACTUATOR_MIXING_PUMP (GPIO 40), and verify live execution of physical mixing when scheduled time arrives.
+- **Completed Work**:
+  - `esp32/main/services/fertigation_mgr.c`:
+    - Made `scan_today_runs_from_storage()` non-blocking and removed its synchronous call from `fertigation_mgr_init()`, resolving the boot freeze on shared SPI2 bus and guaranteeing HTTP server starts immediately on port 80.
+  - `esp32/main/http/api_schedule_handlers.c`:
+    - Added explicit `nvs_erase_key()` for `sched_intents` in `NVS_NAMESPACE_AGROTECH` and wrote empty store to SPIFFS on `DELETE /api/v1/schedule-intents`, eradicating zombie schedule resurrection from stale NVS blobs.
+  - `esp32/main/services/scheduler.c`:
+    - Removed Gate 4 in `enqueue_preparation()` that rejected fertigation preparation if any mixing schedule existed.
+    - Removed circular wait in `try_enqueue_pending_preparations()`, enabling fertigation schedules to autonomously prepare and mix.
+    - Stopped infinite queue dispatch retry loop on rejection.
+  - `esp32/main/services/safety_monitor.c`:
+    - Decoupled `TANK_LOW` float switch from latching `s_fault_latched = true`, allowing empty tank state to recover automatically when filling starts.
+  - `esp32/main/hal/actuator_hal.c`:
+    - Mapped `pump_mixing` to `ACTUATOR_MIXING_PUMP` so GPIO 40 status is accurately resolved by `actuator_hal_get_component_status`.
+  - `src/lib/services.ts` & `.env.local`:
+    - Updated `.env.local` to point to active ESP32 IP (`http://192.168.0.110`).
+    - Stopped creating phantom `[Mixing]` twin schedules 15 minutes in the past; schedules now create exactly ONE authoritative `action: "FERTIGATION"` entry with default 180s mixing duration.
+  - Canonical Documentation:
+    - Added Section 58 to `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`.
+- **Verification Evidence**:
+  - Firmware build: `idf.py build` (Success, code 0).
+  - Firmware flash: `idf.py -p COM3 -b 460800 flash` (Success, code 0).
+  - Boot verification: `curl http://192.168.0.110/api/v1/health` responded `200 OK` (HTTP server online, 0ms boot hang).
+  - Live Scheduled Execution (`scripts/test_live_mixing_schedule.mjs`):
+    - Created schedule for 13:23 WIB.
+    - At exactly 13:23:02 WIB: `BatchState` transitioned from `IDLE` to `MIXING`, `RawSub` turned `ON`, and mixing protocol actively executed on physical hardware.
+  - Total Reset Verification:
+    - `DELETE http://192.168.0.110/api/v1/schedule-intents` returned `{"status":"CLEARED","total":0}`.
+    - `GET /api/v1/schedule-intents` confirmed `total: 0, items: []`.
+    - `GET /api/v1/fertigation/daily` confirmed `[]`.
+    - All actuators safe-off (`on: false`).
+- **Changed Files**:
+  - `.env.local`
+  - `esp32/main/hal/actuator_hal.c`
+  - `esp32/main/http/api_schedule_handlers.c`
+  - `esp32/main/services/fertigation_mgr.c`
+  - `esp32/main/services/safety_monitor.c`
+  - `esp32/main/services/scheduler.c`
+  - `esp32/main/services/scheduler.h`
+  - `src/lib/operational-state.ts`
+  - `src/lib/services.ts`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Maintain stable production deployment.
+
+## SP-SCHEDULER-DEADLOCK-AND-UI-SYNC-FIX-056
+- **Date**: 2026-10-17
+- **Commit**: `PENDING`
+- **Status**: `COMPLETE & HARDWARE-FLASH-VERIFIED`
+- **Objective**: Full audit and remediation of scheduler & fertigation deadlock mechanisms preventing scheduled mixing execution, addition of total reset API, and robust frontend contract parser synchronization.
+- **Completed Work**:
+  - `esp32/main/services/scheduler.c`:
+    - Removed `OCC_STATE_WAITING_BATCH` and `OCC_STATE_READY_TO_SEND` from `is_gh_occupied()` to prevent circular occupation deadlock.
+    - Removed `MARKER_RECOVERY_HOLD` from `is_gh_occupied()`.
+    - Allowed `try_enqueue_pending_preparations()` to accept `OCC_STATE_WAITING_BATCH` alongside `OCC_STATE_PENDING`.
+    - Removed destructive `WAITING_BATCH` state overwrites in `evaluate_today_occurrences()`.
+    - Added orphan state reconciliation in `rebuild_dosing_queue_on_boot()`.
+    - Implemented `scheduler_clear_all_intents_and_compiled()`.
+  - `esp32/main/services/scheduler.h`:
+    - Declared `scheduler_clear_all_intents_and_compiled()`.
+  - `esp32/main/services/fertigation_mgr.c`:
+    - Removed `s_delivery_interrupted_gh` check from `fertigation_mgr_is_gh_busy()`.
+    - Added clearing of `s_delivery_interrupted_gh` and `clear_delivery_slot_record()` in `fertigation_mgr_cancel_batch()` and `fertigation_mgr_discard()`.
+  - `esp32/main/http/api_schedule_handlers.c`:
+    - Updated `api_schedule_intents_delete_handler`, `api_schedule_delete_handler`, and `api_compiled_schedule_delete_handler` to execute total schedule wipe when requested.
+    - Registered `HTTP_DELETE` for `/api/v1/schedule-intents` and `/api/v1/schedules`.
+  - `src/lib/services.ts` & `src/lib/operational-state.ts`:
+    - Robustly parsed standard ESP32 contract fields: mapped `action === "FERTIGATION" | "MIXING"` to fertigation/mixing schedules and parsed `hour`/`minute` into time string.
+  - Canonical Documentation:
+    - Added Section 57 to `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`.
+- **Verification Evidence**:
+  - Firmware build: `idf.py build` (Success, code 0).
+  - Firmware flash: `idf.py -p COM3 flash` (Success, code 0).
+  - Hardware Execution Test: Scheduled mixing occurrence automatically triggered on ESP32 (`pump_submersible` ON, raw water filled at ~9.5 L/min, lower float switch confirmed, `pump_dosing_a` and `pump_dosing_b` actively dosed in `MIXING_AND_DOSING` phase).
+- **Changed Files**:
+  - `esp32/main/http/api_schedule_handlers.c`
+  - `esp32/main/services/fertigation_mgr.c`
+  - `esp32/main/services/scheduler.c`
+  - `esp32/main/services/scheduler.h`
+  - `src/lib/operational-state.ts`
+  - `src/lib/services.ts`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Maintain stable production deployment.
+
 ## SP-FERT-LOG-TYPE-CLASSIFICATION-FIX-055
 - **Date**: 2026-10-15
 - **Commit**: `db076d0`

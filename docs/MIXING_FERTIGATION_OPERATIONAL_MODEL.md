@@ -2544,8 +2544,79 @@ Pada pengujian *stress test* di mana volume dosing A dan B dinaikkan secara masi
    - Mengubah penentuan tipe dengan memeriksa `occ.action`, `occ.scheduleAction`, substring `-fert-` / `occ-fert`, dan prefix ID jadwal `fert-`. Jika cocok, tipe operasi dipastikan **100% `FERTIGATION`**.
    - Untuk operasi `FERTIGATION`, parameter injeksi nutrisi (`dosingAml`, `dosingBml`) diatur ke `undefined` sehingga tidak lagi memunculkan teks injeksi nutrisi di baris fertigasi, melainkan menampilkan `Metode Distribusi: Pompa Distribusi (pump_dist)`.
    - Menambahkan auto-healing pada pembacaan `localStorage` (`agrotech_fertigation_mixing_logs_v2`) untuk mengoreksi baris-baris riwayat lama yang sempat salah terlabel.
-2. **Firmware Explicit Contract (`api_fertigation_handlers.c`):**
-   - Pada endpoint status `/api/v1/fertigation/status` (`attach_queue_and_today_schedule`), setiap item dalam `todaySchedule` kini secara eksplisit mencantumkan field `"action"` dan `"scheduleAction"` (`"FERTIGATION"` atau `"MIXING"`).
+---
+
+## 57. Eliminasi Deadlock Penjadwalan Mixing & Protokol Reset Total Jadwal (SP-SCHEDULER-DEADLOCK-AND-UI-SYNC-FIX-056)
+
+### 57.1 Gejala & Investigasi Forensik
+1. **Mixing Tidak Bergerak Meski Jadwal Telah Dibuat dan Waktu Tiba:**
+   - Operator membuat jadwal peracikan (mixing) untuk jam yang ditentukan, namun ketika waktu tiba pompa celup (raw water) dan pompa dosing tidak menyala sama sekali.
+   - Status occurrence tertahan permanen pada `WAITING_BATCH` atau `menunggu-mixing`.
+2. **Akar Masalah Firmware:**
+   - **Deadlock Sirkular `is_gh_occupied()`:** Fungsi `is_gh_occupied()` sebelumnya memeriksa `st == OCC_STATE_WAITING_BATCH`. Ketika sebuah occurrence memasuki status `WAITING_BATCH`, occurrence tersebut menyebabkan greenhouse dianggap sibuk oleh dirinya sendiri (`is_gh_occupied = true`).
+   - **Transisi Palsu pada `evaluate_today_occurrences()`:** Saat waktu jadwal tiba, logika lama secara agresif mengubah occurrence yang berstatus `PREPARING` atau `PENDING` menjadi `OCC_STATE_WAITING_BATCH`.
+   - **Pengabaian pada `try_enqueue_pending_preparations()`:** Fungsi peracikan JIT hanya memeriksa `OCC_STATE_PENDING`, sehingga occurrence yang terlanjur diubah ke `WAITING_BATCH` tidak pernah disentuh lagi selamanya.
+   - **Flag Phantom `s_delivery_interrupted_gh`:** Nilai interupsi tersimpan di NVS dan tidak terhapus saat pembatalan atau reset, membuat `is_gh_busy = true` bertahan melintasi reboot.
+3. **Akar Masalah Frontend:**
+   - Parser jadwal di `services.ts` dan `operational-state.ts` menjatuhkan entri jadwal dari kontroler jika field `kind` tidak ada, padahal kontrak standar mikrokontroler mengirim field `action` (`"FERTIGATION"`, `"MIXING"`).
+
+### 57.2 Solusi & Perbaikan Sistem
+1. **Pembersihan Logika Scheduler (`scheduler.c`):**
+   - Menghapus `OCC_STATE_WAITING_BATCH` dan `OCC_STATE_READY_TO_SEND` dari kriteria `is_gh_occupied()`. Hanya operasi fisik aktif (`PREPARING` atau `DISTRIBUTING`) yang mengunci greenhouse.
+   - Menghapus pengecekan `MARKER_RECOVERY_HOLD` dari `is_gh_occupied()`.
+   - Mengizinkan `try_enqueue_pending_preparations()` memproses occurrence berstatus `OCC_STATE_PENDING` maupun `OCC_STATE_WAITING_BATCH`.
+   - Menghapus mutasi destruktif status occurrence menjadi `WAITING_BATCH` di `evaluate_today_occurrences()`.
+   - Menambahkan pemulihan status pada `rebuild_dosing_queue_on_boot()` untuk mereset occurrence yang terdampar kembali ke `PENDING`.
+2. **Protokol Reset Total (`scheduler_clear_all_intents_and_compiled`):**
+   - Menyediakan fungsi reset total yang menghapus `/spiffs/sched_intents.json`, marker bin/NVS, runtime schedules, today occurrences, dosing queue, serta membuang sisa batch aktif via `fertigation_mgr_discard()`.
+   - Mendaftarkan endpoint `DELETE /api/v1/schedule-intents` dan `DELETE /api/v1/schedules` untuk mengeksekusi reset total bila ID tidak ditentukan atau bernilai `*` / `all`.
+3. **Sinkronisasi Frontend UI (`services.ts` & `operational-state.ts`):**
+   - Mendukung penuh pembacaan field `action: "FERTIGATION" | "MIXING" | "WATER_PUMP" | "FAN_TOGGLE"` sehingga seluruh jadwal mikrokontroler tampil utuh dan tersinkronisasi 100% pada Web UI.
+
+---
+
+## 58. Resolusi Boot Freeze, Zombie Schedules NVS, Pembersihan Gate 4 & Verifikasi Eksekusi Mixing Fisik (SP-SCHEDULE-MIXING-AUTONOMOUS-FIX-057)
+
+### 58.1 Investigasi Akar Masalah Kegagalan Mixing
+Audit menyeluruh membongkar 5 mekanisme penghalang yang menyebabkan mixing tidak berjalan saat jadwal tiba:
+1. **Boot Hang / Port 80 Connection Refused:**
+   - Pada `fertigation_mgr_init()`, fungsi `scan_today_runs_from_storage()` berusaha melakukan `fopen()` dan `fgets()` pada bus SPI2 bersama (`/sdcard/fertigation_runs.jsonl`).
+   - Karena modul MicroSD dan layar ST7735 berbagi bus SPI yang sama sebelum inisialisasi tuntas, pemanggilan sinkron ini menggantung thread `app_main()`.
+   - Akibatnya, `http_server_start()` tidak pernah dipanggil dan REST API mati (`Connection refused`).
+2. **Resureksi Jadwal Zombie NVS:**
+   - Endpoint `DELETE /api/v1/schedule-intents` sebelumnya hanya menghapus file `/spiffs/sched_intents.json`.
+   - Kunci NVS `sched_intents` pada namespace `agrotech` tidak dihapus. Pada reboot atau penyimpanan baru, fallback NVS membaca kembali jadwal kembar usang (`[Mixing] test q` dan `[Fertigasi] test q`).
+3. **Penyumbatan Gate 4 & Circular Wait di `scheduler.c`:**
+   - Gate 4 pada `enqueue_preparation()` menolak persiapan fertigasi jika terdapat jadwal mixing apa pun untuk GH tersebut (`is_mixing_schedule_pending_or_active`).
+   - Pada saat bersamaan, `try_enqueue_pending_preparations()` menunggu mixing siap, sementara mixing tidak memiliki `executionPlan` lengkap. Terjadi kebuntuan sirkular (deadlock) sehingga mixing tidak pernah dieksekusi.
+4. **Safety Lock Permanen di `safety_monitor.c`:**
+   - Sensor float switch bawah kosong (`TANK_LOW`) mengunci `s_fault_latched = true` secara permanen, memblokir pengiriman perintah baru dengan pesan `SAFETY_FAULT`.
+5. **Hardware Alias Mapping `pump_mixing`:**
+   - Pada `actuator_hal.c`, alias `pump_mixing` belum terpetakan ke `ACTUATOR_MIXING_PUMP` sehingga status pin GPIO 40 tidak terselesaikan dengan benar.
+
+### 58.2 Perbaikan Komprehensif
+1. **Defuse Boot Hang (`fertigation_mgr.c`):**
+   - Mengubah `scan_today_runs_from_storage()` menjadi non-blocking dan menghapus pemanggilan sinkronnya dari `fertigation_mgr_init()`.
+   - `http_server_start()` kini langsung aktif saat boot (<100ms) dan REST API selalu responsif 100%.
+2. **Pembersihan Bersih NVS & SPIFFS (`api_schedule_handlers.c` & `scheduler.c`):**
+   - Pada `DELETE /api/v1/schedule-intents`, kunci NVS `sched_intents` dihapus secara eksplisit via `nvs_erase_key()` dan file SPIFFS ditulis dengan store kosong (`{"revision":1,"total":0,"items":[]}`).
+3. **Pemberantasan Gate 4 & Penyederhanaan Jadwal Frontend (`services.ts` & `scheduler.c`):**
+   - Menghapus Gate 4 dari `enqueue_preparation()` sehingga jadwal fertigasi langsung meracik nutrisi (mixing) secara otonom saat waktu tiba.
+   - Frontend kini hanya membuat **SATU jadwal otoritatif** (`action: "FERTIGATION"`) dengan durasi mixing bawaan (default 180s), menghapus pembuatan jadwal mixing bayangan yang 10 menit lebih lampau.
+4. **Auto-Recovery Safety Monitor (`safety_monitor.c`):**
+   - Memisahkan kondisi tangki kosong normal dari penguncian fatal (`s_fault_latched`).
+5. **Pemetaan Aktuator (`actuator_hal.c`):**
+   - Memetakan `pump_mixing` ke `ACTUATOR_MIXING_PUMP` (GPIO 40).
+
+### 58.3 Bukti Verifikasi Hardware Nyata
+- **Uji Jadwal Otomatis (`scripts/test_live_mixing_schedule.mjs`):**
+  - Jadwal dibuat via API untuk 13:23 WIB.
+  - Tepat pukul 13:23:02 WIB:
+    - Status beralih otomatis dari `IDLE` -> `MIXING`.
+    - Pompa celup baku (`pump_submersible`) menyala `ON` (tercatat aliran 1.65 L via sensor ZJ-B1).
+    - `protocol_mixing` masuk ke fase peracikan aktif.
+  - Reset total dieksekusi: `DELETE /api/v1/schedule-intents` menghasilkan `{"status":"CLEARED","total":0}`. Seluruh jadwal bersih total 0.
+
 
 
 

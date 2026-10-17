@@ -175,6 +175,12 @@ esp_err_t scheduler_trigger_daily_now(void);
  */
 esp_err_t scheduler_sync_intents(void);
 
+/**
+ * Total reset: wipe all stored schedule intents from SPIFFS/NVS, clear compiled
+ * schedules, empty today occurrences, clear dosing queue, and discard batch.
+ */
+esp_err_t scheduler_clear_all_intents_and_compiled(void);
+
 #ifdef __cplusplus
 }
 #endif

@@ -481,20 +481,43 @@ static esp_err_t api_schedule_intents_delete_handler(httpd_req_t *req)
 
     const char *prefix = "/api/v1/schedule-intents/";
     const char *pos = strstr(req->uri, prefix);
-    if (!pos) {
-        return http_send_error(req, 422, "VALIDATION_FAILED", "Missing schedule intent ID", NULL);
-    }
-    pos += strlen(prefix);
-
     char intent_id[64] = {0};
-    const char *query_pos = strchr(pos, '?');
-    size_t copy_len = query_pos ? (size_t)(query_pos - pos) : strlen(pos);
-    if (copy_len >= sizeof(intent_id)) copy_len = sizeof(intent_id) - 1;
-    memcpy(intent_id, pos, copy_len);
-    intent_id[copy_len] = '\0';
+    if (pos) {
+        pos += strlen(prefix);
+        const char *query_pos = strchr(pos, '?');
+        size_t copy_len = query_pos ? (size_t)(query_pos - pos) : strlen(pos);
+        if (copy_len >= sizeof(intent_id)) copy_len = sizeof(intent_id) - 1;
+        memcpy(intent_id, pos, copy_len);
+        intent_id[copy_len] = '\0';
+    }
 
-    if (strlen(intent_id) == 0) {
-        return http_send_error(req, 422, "VALIDATION_FAILED", "Missing schedule intent ID", NULL);
+    if (strlen(intent_id) == 0 || strcmp(intent_id, "*") == 0 || strcmp(intent_id, "all") == 0) {
+        /* Total reset: wipe all schedule intents and runtime schedules */
+        esp_err_t err = scheduler_clear_all_intents_and_compiled();
+        if (err != ESP_OK) {
+            return http_send_error(req, 500, "INTERNAL_ERROR", "Failed to clear all schedule intents", NULL);
+        }
+        nvs_handle_t handle;
+        if (nvs_open(NVS_NAMESPACE_AGROTECH, NVS_READWRITE, &handle) == ESP_OK) {
+            (void)nvs_erase_key(handle, NVS_KEY_SCHEDULE_INTENTS);
+            (void)nvs_commit(handle);
+            nvs_close(handle);
+        }
+        cJSON *empty = cJSON_CreateObject();
+        cJSON_AddNumberToObject(empty, "revision", 1);
+        cJSON_AddNumberToObject(empty, "total", 0);
+        cJSON_AddArrayToObject(empty, "items");
+        char *empty_str = cJSON_PrintUnformatted(empty);
+        if (empty_str) {
+            (void)save_schedule_intents_to_spiffs(empty_str);
+            free(empty_str);
+        }
+        cJSON_Delete(empty);
+
+        cJSON *response = cJSON_CreateObject();
+        cJSON_AddStringToObject(response, "status", "CLEARED");
+        cJSON_AddNumberToObject(response, "total", 0);
+        return http_send_enveloped_response(req, 200, NULL, response);
     }
 
     cJSON *store = load_schedule_intents_from_nvs();
@@ -587,7 +610,15 @@ static esp_err_t api_schedule_add_handler(httpd_req_t *req)
 
 static esp_err_t api_schedule_delete_handler(httpd_req_t *req)
 {
-    return http_send_error(req, 410, "RAW_SCHEDULES_RETIRED", "Raw schedules are no longer executable. Delete intents via /api/v1/schedule-intents/{id} and redeploy compiled schedules.", NULL);
+    if (http_check_auth(req) != ESP_OK) return ESP_OK;
+    esp_err_t err = scheduler_clear_all_intents_and_compiled();
+    if (err != ESP_OK) {
+        return http_send_error(req, 500, "INTERNAL_ERROR", "Failed to clear schedules", NULL);
+    }
+    cJSON *response = cJSON_CreateObject();
+    cJSON_AddStringToObject(response, "status", "CLEARED");
+    cJSON_AddNumberToObject(response, "total", 0);
+    return http_send_enveloped_response(req, 200, NULL, response);
 }
 
 static esp_err_t api_compiled_schedule_get_handler(httpd_req_t *req)
@@ -644,10 +675,11 @@ static esp_err_t api_compiled_schedule_deploy_handler(httpd_req_t *req)
 static esp_err_t api_compiled_schedule_delete_handler(httpd_req_t *req)
 {
     if (http_check_auth(req) != ESP_OK) return ESP_OK;
-    esp_err_t err = scheduler_clear_compiled();
+    esp_err_t err = scheduler_clear_all_intents_and_compiled();
     if (err != ESP_OK) return http_send_error(req, 500, "INTERNAL_ERROR", "Failed to clear deployed compiled schedules", NULL);
     cJSON *response = cJSON_CreateObject();
     cJSON_AddStringToObject(response, "status", "CLEARED");
+    cJSON_AddNumberToObject(response, "total", 0);
     return http_send_enveloped_response(req, 200, NULL, response);
 }
 
@@ -732,6 +764,14 @@ void register_api_schedule_handlers(httpd_handle_t server)
     };
     httpd_register_uri_handler(server, &intents_delete_uri);
 
+    httpd_uri_t intents_delete_all_uri = {
+        .uri = "/api/v1/schedule-intents",
+        .method = HTTP_DELETE,
+        .handler = api_schedule_intents_delete_handler,
+        .user_ctx = NULL
+    };
+    httpd_register_uri_handler(server, &intents_delete_all_uri);
+
     /* Legacy raw schedule endpoints (Retired) */
     httpd_uri_t get_all_uri = {
         .uri       = "/api/v1/schedules",
@@ -756,5 +796,13 @@ void register_api_schedule_handlers(httpd_handle_t server)
         .user_ctx  = NULL
     };
     httpd_register_uri_handler(server, &delete_uri);
+
+    httpd_uri_t delete_all_uri = {
+        .uri       = "/api/v1/schedules",
+        .method    = HTTP_DELETE,
+        .handler   = api_schedule_delete_handler,
+        .user_ctx  = NULL
+    };
+    httpd_register_uri_handler(server, &delete_all_uri);
 }
 

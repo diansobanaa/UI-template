@@ -188,9 +188,15 @@ static void safety_set_fault(const char *code, const char *message, bool global_
         copy_out(s_fault_message, sizeof(s_fault_message), message ? message : "Safety fault");
         new_fault = true;
     }
-    s_fault_latched = true;
-    if (maintenance_required) s_maintenance_required = true;
-    s_state = global_estop ? SAFETY_STATE_EMERGENCY_STOP : SAFETY_STATE_FAULT;
+    if (strcmp(fault_code, "TANK_LOW") == 0) {
+        // TANK_LOW is dry-run protection for active distribution pumps, NOT a persistent system lock
+        s_fault_latched = false;
+        s_state = SAFETY_STATE_NORMAL;
+    } else {
+        s_fault_latched = true;
+        if (maintenance_required) s_maintenance_required = true;
+        s_state = global_estop ? SAFETY_STATE_EMERGENCY_STOP : SAFETY_STATE_FAULT;
+    }
     xSemaphoreGive(s_mutex);
 
     if (global_estop) {
@@ -321,6 +327,17 @@ static void safety_monitor_task(void *arg)
                     }
                 } else {
                     (void)alarm_mgr_resolve("TANK_LOW", NULL);
+                    if (xSemaphoreTake(s_mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+                        if (strcmp(s_fault_code, "TANK_LOW") == 0) {
+                            s_fault_latched = false;
+                            s_fault_code[0] = '\0';
+                            s_fault_message[0] = '\0';
+                            if (s_state == SAFETY_STATE_FAULT) {
+                                s_state = SAFETY_STATE_NORMAL;
+                            }
+                        }
+                        xSemaphoreGive(s_mutex);
+                    }
                 }
 
                 const bool sensors_fresh = sensor_snapshot_fresh(&sensors);
