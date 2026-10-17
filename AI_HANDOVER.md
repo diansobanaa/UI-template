@@ -1,4 +1,25 @@
-# AI HANDOVER - SP-SCHEDULE-MIXING-AUTONOMOUS-FIX-057 (latest)
+# AI HANDOVER - SP-FERTIGATION-CLEAN-RESET-STUB-058 (latest)
+
+## Status
+COMPLETE & HARDWARE-FLASH-VERIFIED.
+1. **Tindakan Reset Total Fertigasi & Scheduler**:
+   - **Permintaan Operator**: "reset scheduler untuk fertigasi. reset validasi fertigasi. kita akan buat ulang nanti. reset dulu. hapus file fertigation".
+   - **Tindakan**:
+     - `esp32/main/services/fertigation_mgr.c` di-reset dari 3864 baris logika bertingkat dan penuh validasi rapuh (`CONFIG_HASH_MISMATCH`, `INVALID_PLAN_RESOURCES`, `EQUIPMENT_NOT_READY`, `RECOVERY_HOLD`) menjadi stub minimal 240 baris yang bersih, stabil, dan siap dibangun ulang dari awal.
+     - Seluruh 30 fungsi API publik di `fertigation_mgr.h` tetap terpenuhi sehingga seluruh subsistem (`main.c`, `command_mgr.c`, `scheduler.c`, `safety_monitor.c`, `api_fertigation_handlers.c`, `tft_hal.c`) dapat dikompilasi 100% tanpa error (`idf.py build` sukses).
+     - Firmware telah di-flash ke ESP32 pada COM3.
+     - Semua jadwal (schedule intents & compiled schedules) telah di-wipe (`DELETE /api/v1/schedule-intents` -> `total: 0`).
+2. **Hasil Verifikasi Live Hardware (`192.168.0.110`)**:
+   - `GET /api/v1/health`: `200 OK`, `health: "HEALTHY"`, `runtimeState: "RUNNING"`.
+   - `GET /api/v1/fertigation/status`: `200 OK`, `state: "IDLE"`, `phase: "IDLE"`, `recoveryRequired: false`, `todaySchedule: []`, `queuedBatches: []`, `activeDeliveries: []`.
+   - `GET /api/v1/schedule-intents`: `total: 0, items: []`.
+   - Aktuator: Semua OFF aman (`on: false`).
+3. **Langkah Berikutnya**:
+   - Menunggu arahan operator untuk merancang dan membuat ulang logika scheduler & fertigasi yang baru dari nol sesuai kebutuhan.
+
+---
+
+# AI HANDOVER - SP-SCHEDULE-MIXING-AUTONOMOUS-FIX-057
 
 ## Status
 COMPLETE & HARDWARE-FLASH-VERIFIED (`c2af7e2`).

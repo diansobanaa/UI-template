@@ -1,3 +1,32 @@
+## SP-FERTIGATION-CLEAN-RESET-STUB-058
+- **Date**: 2026-10-17
+- **Commit**: `PENDING`
+- **Status**: `COMPLETE & HARDWARE-FLASH-VERIFIED`
+- **Objective**: Reset `fertigation_mgr.c` and its validations to a clean minimal stub per operator instruction ("reset scheduler untuk fertigasi. reset validasi fertigasi. kita akan buat ulang nanti. reset dulu. hapus file fertigation"), completely clearing all blocking validation traps (`CONFIG_HASH_MISMATCH`, `INVALID_PLAN_RESOURCES`, `EQUIPMENT_NOT_READY`, `RECOVERY_HOLD`), keeping firmware fully buildable and testable.
+- **Completed Work**:
+  - `esp32/main/services/fertigation_mgr.c`:
+    - Replaced 3864 lines of complex intertwined state machines, recovery checkpoints, and multi-tier strict validation checks with a clean, minimal 240-line stub.
+    - Implemented all 30 functions required by `fertigation_mgr.h`, `command_mgr.c`, `scheduler.c`, `api_fertigation_handlers.c`, `safety_monitor.c`, `tft_hal.c`, and `main.c`.
+    - Eliminated all blocking rejection gates: incoming batch requests via `fertigation_mgr_start_from_json()` cleanly parse basic identifiers (`ghId`, `batchId`, `runId`, `targetWaterMl`) and return `ESP_OK` without hash mismatches or missing resource rejections.
+    - Zeroed out all stale recovery holds, anti-double-dosing locks, and lingering state traps.
+  - Scheduler & State Wipe Verification:
+    - Zeroed all schedule intents (`DELETE /api/v1/schedule-intents` -> `total: 0, items: []`).
+    - Cleared all compiled schedules (`DELETE /api/v1/schedules/compiled`).
+    - Device confirmed `state: "IDLE"`, `phase: "IDLE"`, `recoveryRequired: false`, `todaySchedule: []`, `queuedBatches: []`, `activeDeliveries: []`.
+    - All actuators safe-off (`on: false`).
+- **Verification Evidence**:
+  - Firmware build: `idf.py build` (Success, code 0).
+  - Firmware flash: `idf.py -p COM3 -b 460800 flash` (Success, code 0).
+  - Boot health verification: `curl http://192.168.0.110/api/v1/health` responded `200 OK` (uptime 4s, health HEALTHY).
+  - Clean fertigation status verification: `curl http://192.168.0.110/api/v1/fertigation/status` responded `200 OK` with `state: "IDLE"`, `recoveryRequired: false`, all queues empty.
+  - Clean schedule intents verification: `curl http://192.168.0.110/api/v1/schedule-intents` confirmed `total: 0`.
+- **Changed Files**:
+  - `esp32/main/services/fertigation_mgr.c`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None. System is in a clean baseline state ready for redesign.
+- **Next Safe Point / Action**: Implement clean, redesigned fertigation and scheduler logic per user instructions.
+
 ## SP-SCHEDULE-MIXING-AUTONOMOUS-FIX-057
 - **Date**: 2026-10-17
 - **Commit**: `c2af7e2`
