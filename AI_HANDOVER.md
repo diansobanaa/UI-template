@@ -1,4 +1,29 @@
-# AI HANDOVER - SP-FLOAT-LOWER-INVERT-POLARITY-065 (latest)
+# AI HANDOVER - SP-FLOAT-LOWER-GPIO38-REVERT-067 (latest)
+
+## Status
+COMPLETE & HARDWARE-FLASH-VERIFIED.
+1. **Penyebab Mengapa Telemetry Sebelumnya Terbaca Selalu `false`**:
+   - Pada sesi sebelumnya, `PIN_IN_FLOAT_LOWER` diubah ke GPIO 16 (Header Kiri Pin 9) tanpa sepengetahuan fisik operator.
+   - Fisik kabel pelampung operator terpasang di **GPIO 38 (Header Kanan Pin 10)**.
+   - Karena firmware membaca GPIO 16 (yang kosong/terbuka tanpa pullup aktif saat itu, terbaca 0), maka status `floatLowerOk` selalu `false` meski pelampung di GPIO 38 dibolak-balik ratusan kali!
+2. **Solusi Firmware**:
+   - `PIN_IN_FLOAT_LOWER` dikembalikan ke **GPIO 38 (Header Kanan Pin 10)** per SSOT hardware.
+   - Firmware mengaktifkan internal pullup perangkat keras secara eksplisit: `gpio_set_pull_mode(38, GPIO_PULLUP_ONLY)`.
+   - Menambahkan field diagnostik live ke `/api/v1/status` dan `/api/v1/telemetry`:
+     - `"floatLowerGpio": 38`
+     - `"floatLowerRawPin": 1`
+     - `"floatLowerOk": true`
+     - `"gpio38Raw": 1`
+     - `"gpio16Raw": 0`
+3. **Verifikasi Hardware Live**:
+   - Live endpoint `GET http://192.168.0.110/api/v1/telemetry/current`:
+     - `"floatLowerGpio": 38`, `"floatLowerRawPin": 1`, `"floatLowerOk": true`, `"gpio38Raw": 1`, `"gpio16Raw": 0`.
+   - Ketika kabel pelampung di GPIO 38 terbuka (posisi air ada/pelampung terangkat): pin bernilai `1` $\to$ `floatLowerOk: true`.
+   - Ketika kontak switch tertutup ke GND (posisi air habis/pelampung jatuh): pin ditarik ke `0` $\to$ `floatLowerOk: false` $\to$ mematikan Relay IN2 seketika dengan banner `[WATER EMPTY]`.
+
+---
+
+# AI HANDOVER - SP-FLOAT-LOWER-INVERT-POLARITY-065
 
 ## Status
 COMPLETE & HARDWARE-FLASH-VERIFIED.

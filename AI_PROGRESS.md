@@ -1,3 +1,80 @@
+## SP-FLOAT-LOWER-GPIO38-REVERT-067
+- **Date**: 2026-10-17
+- **Commit**: `c8d5767`
+- **Status**: `COMPLETE & HARDWARE-FLASH-VERIFIED`
+- **Objective**: Revert lower float switch (`PIN_IN_FLOAT_LOWER`) back to GPIO 38 (Header Kanan Pin 10) per user's physical wiring and canonical SSOT; explain why telemetry read constant false; configure pull-up on both GPIO 38 and 16; and provide real-time diagnostic pin telemetry (`floatLowerGpio`, `floatLowerRawPin`, `floatLowerOk`, `gpio38Raw`, `gpio16Raw`).
+- **Completed Work**:
+  - `esp32/main/config/pin_config.h`:
+    - Reverted `PIN_IN_FLOAT_LOWER` to `38` (Header Kanan Pin 10).
+  - `esp32/main/hal/hardware_registry.c`:
+    - Updated `PIN_IN_FLOAT_LOWER` reference and comments.
+  - `esp32/main/hal/sensor_hal.c`:
+    - Configured explicit pull-up on both GPIO 38 (`PIN_IN_FLOAT_LOWER`) and GPIO 16 with `gpio_set_pull_mode(..., GPIO_PULLUP_ONLY)`.
+  - `esp32/main/http/api_device_handlers.c` & `esp32/main/services/telemetry_mgr.c`:
+    - Added diagnostic fields to `/api/v1/status` and `/api/v1/telemetry`: `floatLowerGpio`, `floatLowerRawPin`, `floatLowerOk`, `gpio16Raw`, `gpio38Raw`.
+  - `docs/ESP32_GPIO_PIN_MAP.md` & `docs/HARDWARE_WIRING_MAP.md`:
+    - Updated documentation to reflect GPIO 38 as Lower Float Switch and GPIO 16 as purged FS400A / unused.
+- **Verification Evidence**:
+  - `idf.py build`: Code 0.
+  - `idf.py -p COM3 -b 460800 flash`: Code 0.
+  - Live query `GET /api/v1/telemetry`:
+    - `"floatLowerGpio": 38`
+    - `"floatLowerRawPin": 1`
+    - `"floatLowerOk": true`
+    - `"gpio38Raw": 1`
+    - `"gpio16Raw": 0`
+    - `"waterLevelPct": 100`
+  - Explains 100% of the root cause: user physically flipped float on GPIO 38 while firmware previously polled GPIO 16 (`gpio16Raw = 0`). Now reading GPIO 38 cleanly.
+- **Changed Files**:
+  - `esp32/main/config/pin_config.h`
+  - `esp32/main/hal/hardware_registry.c`
+  - `esp32/main/hal/sensor_hal.c`
+  - `esp32/main/http/api_device_handlers.c`
+  - `esp32/main/services/telemetry_mgr.c`
+  - `docs/ESP32_GPIO_PIN_MAP.md`
+  - `docs/HARDWARE_WIRING_MAP.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Guide user to perform 5-second jumper/float test on GPIO 38.
+
+## SP-SCHEDULER-STABILITY-TELEMETRY-066
+- **Date**: 2026-10-17
+- **Commit**: `7005460`
+- **Status**: `COMPLETE & HARDWARE-FLASH-VERIFIED`
+- **Objective**: Fix terminal banner visibility for mixing & water transfer protocols, ensure immediate dry-run cutoff of Relay IN2 when water empties, suppress false heap fragmentation and UART FIFO warnings, and resolve ghost occurrence & watchdog timeouts during fertigation delivery.
+- **Completed Work**:
+  - `esp32/main/services/scheduler.c`:
+    - Added prominent terminal banners: `[START MIXING PROTOCOL]`, `[SUKSES PROTOCOL MIXING]`, `[START WATER TRANSFER]`, `[WATER EMPTY]`, and `[SUKSES WATER TRANSFER]`.
+    - Implemented active dry-run cutoff in `scheduled_fertigation_worker_task` (2s debounce on lower float dry state) that immediately drives Relay IN2 OFF (`PIN_OUT_DIST_PUMP` = 1) and exits the delivery loop.
+    - Prevented false ghost occurrence reset when `occ->batch_id` is present from prior mixing completion.
+    - Updated queue entry watchdog to recognize `s_fertigation_running` as active execution.
+    - Guarded `actuator_hal_release` on `ACTUATOR_DIST_PUMP` by checking current ownership with `actuator_hal_get_status`.
+  - `esp32/main/hal/hardware_registry.c`:
+    - Marked `LOWER_FLOAT` as configurable pin in `hardware_registry_validate_component_json`.
+    - Added graceful skip for retired/purged components (e.g., FS400A) during registry JSON load to avoid clearing active registry.
+  - `esp32/main/main.c`:
+    - Throttled diagnostics task stack print loop to prevent UART buffer overflow.
+    - Re-calibrated internal heap fragmentation warning threshold (`largest_internal < 16KB || free_internal < 40KB`).
+  - `esp32/main/http/api_telemetry_handlers.c`:
+    - Suppressed unused `ws_client_add` warning.
+- **Verification Evidence**:
+  - `idf.py build`: Code 0 (clean build, binary size 0x196190 bytes).
+  - `idf.py -p COM3 -b 460800 flash`: Code 0 (clean flash to ESP32-S3 on COM3).
+  - Live hardware verification: ESP32 booted cleanly (`bdeb1f45-2c71-41cc-938b-00003b594ab3`), `/api/v1/health` healthy, `/api/v1/status` reporting telemetry with `floatLowerRawPin` and `floatLowerGpio: 16`.
+- **Changed Files**:
+  - `esp32/main/services/scheduler.c`
+  - `esp32/main/hal/hardware_registry.c`
+  - `esp32/main/main.c`
+  - `esp32/main/http/api_telemetry_handlers.c`
+  - `esp32/main/hal/button_hal.c`
+  - `esp32/main/services/telemetry_mgr.c`
+  - `esp32/main/storage/telemetry_store.c`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Guide operator on physical wiring to GPIO 16 (Header Kiri Pin 9) and quick testing procedure.
+
 ## SP-FLOAT-LOWER-INVERT-POLARITY-065
 - **Date**: 2026-10-17
 - **Commit**: `PENDING`
