@@ -1,4 +1,30 @@
-# AI HANDOVER - SP-MISSED-DECISION-CONTAINER-RESTORE-070 (latest)
+# AI HANDOVER - SP-MIXING-POWERLOSS-DECISION-RESUME-071 (latest)
+
+## Status
+COMPLETE & BUILD-VERIFIED.
+
+1. **Resolusi Bug Interupsi Mixing / Power Loss ("Pilih Lanjutkan Tapi Sistem Menganggap Menolak")**:
+   - **Akar Masalah 1 (Blind Rejection RECOVERY_HOLD)**: Di `scheduler_decide_occurrence()`, terdapat kode `if (m_idx >= 0 && s_markers[m_idx].state == MARKER_RECOVERY_HOLD) return ESP_ERR_INVALID_STATE;` yang mengembalikan kode error `RECOVERY_HOLD` (HTTP 409 Conflict). Akibatnya, saat operator memilih "Lanjutkan" pada jadwal yang terinterupsi saat peracikan, request ditolak dan tidak pernah dieksekusi.
+   - **Akar Masalah 2 (Overwritten Marker Jadi SKIPPED_BY_OPERATOR)**: Saat reboot atau refresh lewat dari batas waktu aktif (`now > active_end_time`), jadwal yang sedang berjalan (`MARKER_RUNNING` / `MARKER_RECOVERY_HOLD`) ditandai `known_unstarted = false` dan langsung dipaksa menjadi `MARKER_SKIPPED` dengan error code `SCHEDULE_MISSED_STALE`. Pada refresh berikutnya, marker `MARKER_SKIPPED` ini otomatis memicu status `SKIPPED_BY_OPERATOR`, seolah-olah operator telah menolak/melewati jadwal padahal belum memilih.
+   - **Akar Masalah 3 (Tidak Ada Update Marker Saat Resume)**: Di `scheduler_resume_mixing_from_pool()`, status marker `s_runtime[s].marker_state` tidak diperbarui menjadi `MARKER_RUNNING`, sehingga siklus berikutnya menganggap jadwal kedaluwarsa.
+   - **Akar Masalah 4 (Banner Recovery Lingering di UI)**: Snapshot `fertigation_mgr_get_active_snapshot()` dan UI `FertigationQueueDashboard.tsx` tidak mengecek apakah peracikan sedang berjalan aktif, sehingga banner pemulihan terus muncul meski proses sudah berjalan.
+
+2. **Perbaikan yang Diterapkan**:
+   - `scheduler_decide_occurrence()`: Menginspeksi checkpoint pool (`mixing_pool_load`). Jika checkpoint pool aktif ditemukan untuk greenhouse/batch terkait, sistem langsung memanggil `scheduler_resume_mixing_from_pool(&pool)`, memperbarui status occurrence ke `OCC_STATE_PREPARING`, dan runtime marker ke `MARKER_RUNNING`. Jika tidak ada pool, late run di-enqueue secara bersih.
+   - Bersihkan Checkpoint saat Tolak/Lewati: Jika operator memilih `!do_continue` (Tolak/Lewati), file `mixing_pool` dihapus bersih (`mixing_pool_delete()`), alarm `RAW_WATER_EMPTY` di-resolve, dan marker ditandai permanen `MARKER_SKIPPED` (`SKIPPED_BY_OPERATOR`).
+   - `api_fertigation_handlers.c`: Menerima keyword `"tolak"` dan `"batal"` sebagai sinonim `"skip"` / `"lewati"`.
+   - `materialize_today_schedule()`: Jadwal peracikan/fertigasi yang terinterupsi atau kedaluwarsa dipertahankan dalam `OCC_STATE_AWAITING_DECISION` (`MISSED_AWAITING_DECISION`), tidak lagi dipaksa menjadi `SCHEDULE_MISSED_STALE` / `MARKER_SKIPPED`.
+   - `rebuild_dosing_queue_on_boot()`: Jika occurrence dalam `PREPARING` dan checkpoint `mixing_pool` tersimpan, statusnya ditahan di `OCC_STATE_AWAITING_DECISION` agar tidak di-dosing ulang secara buta.
+   - UI & Snapshots: `recoveryRequired` dilaporkan `false` dan banner disembunyikan begitu proses peracikan atau penyaluran berjalan aktif.
+
+3. **Verifikasi**:
+   - `npm run build`: Berhasil 100% tanpa error TypeScript/Vite (`✓ built in 31.44s`).
+   - `scripts/build_esp32.ps1`: Firmware ESP32 berhasil dikompilasi dengan Ninja & GCC 14 (`agrotech_esp32.bin binary size 0x1983d0 bytes`).
+   - `scripts/test_missed_schedule_decision.mjs`: 14/14 test case lolos (`14 passed, 0 failed`).
+
+---
+
+# AI HANDOVER - SP-MISSED-DECISION-CONTAINER-RESTORE-070
 
 ## Status
 COMPLETE & BUILD-VERIFIED.

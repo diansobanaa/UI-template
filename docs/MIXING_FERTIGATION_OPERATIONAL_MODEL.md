@@ -1667,19 +1667,22 @@ The canonical mixing engine (`protocol_mixing.c`) maintains a dedicated binary c
 Upon microcontroller reboot:
 1. **Actuator Safe-OFF Invariant:** All GPIOs and PCA9685 channels are initialized to strict OFF (relays open, MOSFETs 0% duty).
 2. **Checkpoint Detection:** Bootloader and service initialization inspect `mixing_pool_load()`. If a valid pool exists:
-   - For real fertigation: `fertigation_mgr` halts in `FERT_STATE_RECOVERY_HOLD` with `recoveryRequired: true`.
+   - For real fertigation: `fertigation_mgr` halts in `FERT_STATE_RECOVERY_HOLD` with `recoveryRequired: true`. The associated occurrence transitions to `OCC_STATE_AWAITING_DECISION` with marker `MARKER_MISSED` or `MARKER_RECOVERY_HOLD`.
    - For test mixing: `calibration_mgr` reports status `RECOVERY_HOLD` with `recoveryRequired: true`.
-3. **Operator Actions:**
-   - **Lanjutkan (Safe Resume):**
-     - Endpoint: `POST /api/v1/fertigation/resume` or `POST /api/v1/calibration/test-mixing/resume`.
-     - Firmware re-launches `protocol_mixing()` with `mix_cfg.resume_from_pool = true`.
+3. **Operator Actions (One-Shot Decision):**
+   - **Lanjutkan (Safe Resume / Continue):**
+     - Endpoints: `POST /api/v1/fertigation/resume`, `POST /api/v1/calibration/test-mixing/resume`, or `POST /api/v1/schedule-occurrences/decision` with `{"decision": "continue" | "lanjutkan"}`.
+     - Firmware re-launches `protocol_mixing()` with `mix_cfg.resume_from_pool = true` via `scheduler_resume_mixing_from_pool(&pool)`.
+     - Schedule runtime marker transitions to `MARKER_RUNNING` and occurrence transitions to `OCC_STATE_PREPARING`.
+     - While mixing is actively resuming, `recoveryRequired` is reported as `false` and the UI recovery banner is dismissed.
      - Remainder Math:
        - Raw water remainder: `target_raw_water_ml - pool.actual_raw_water_ml`. ISR pulse counter continues from zero, accumulating `target_pulses - actual_pulses`.
        - Dosing channels: Any channel marked `completed == true` is skipped entirely (runtime = 0 ms). Incomplete channels execute strictly for `expected_runtime_ms - observed_runtime_ms`.
        - Post-mix: Runs for `post_mix_duration_sec * 1000 - post_mix_elapsed_ms`.
-   - **Batalkan & Hapus (Discard):**
-     - Endpoint: `POST /api/v1/fertigation/discard` or `POST /api/v1/calibration/test-mixing/discard`.
-     - Deletes the pool file (`mixing_pool_delete()`), resets controller state to `IDLE`, and marks affected schedules as interrupted by power loss (`FERT_STATE_INTERRUPTED`).
+     - When mixing finishes, the occurrence advances to `READY_TO_SEND` and catch-up Water Transfer triggers automatically if the scheduled delivery time has arrived or elapsed.
+   - **Tolak / Lewati (Discard / Skip):**
+     - Endpoints: `POST /api/v1/fertigation/discard`, `POST /api/v1/calibration/test-mixing/discard`, or `POST /api/v1/schedule-occurrences/decision` with `{"decision": "skip" | "tolak" | "lewati"}`.
+     - Deletes the pool file (`mixing_pool_delete()`), resolves alarms (`alarm_mgr_resolve("RAW_WATER_EMPTY")`), marks the occurrence as `OCC_STATE_FAILED` (`SKIPPED_BY_OPERATOR`) with permanent `MARKER_SKIPPED`, and resets controller state to `IDLE` without performing physical actuator actions.
 
 ## 38.4 Real Mixing & Test Mixing Parity
 As mandated by user operational directives:

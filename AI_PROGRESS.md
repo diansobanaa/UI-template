@@ -1,3 +1,36 @@
+## SP-MIXING-POWERLOSS-DECISION-RESUME-071
+- **Date**: 2026-10-18
+- **Commit**: `fafdd3e`
+- **Status**: `COMPLETE & BUILD-VERIFIED`
+- **Objective**: Fix power loss / interruption decision handling in protocol mixing so that choosing "Lanjutkan" (Continue) actually resumes mixing from checkpoint pool instead of being rejected or marked as skipped:
+  1. Fix `scheduler_decide_occurrence()`: Replace blind rejection on `MARKER_RECOVERY_HOLD` (HTTP 409) with checkpoint inspection (`mixing_pool_load`). If an active checkpoint pool exists, automatically resume mixing via `scheduler_resume_mixing_from_pool(&pool)` and advance marker and occurrence to `MARKER_RUNNING` / `OCC_STATE_PREPARING`. If no checkpoint pool exists, guard against blind re-dosing of uncertain batches.
+  2. Clean up checkpoint pool on operator skip/reject: When `!do_continue` (Tolak/Skip), cleanly delete `mixing_pool` (`mixing_pool_delete()`) and resolve dry-run alarms.
+  3. Support `"tolak"` and `"batal"` alongside `"skip"` and `"lewati"` in `api_fertigation_handlers.c`.
+  4. Fix `materialize_today_schedule()` in `scheduler.c`: Prevent interrupted schedules with active checkpoint pool or recovery hold from being marked as `SCHEDULE_MISSED_STALE` and overwritten to `MARKER_SKIPPED` / `SKIPPED_BY_OPERATOR`. Hold them in `OCC_STATE_AWAITING_DECISION` so the operator has the one-shot choice.
+  5. Fix `rebuild_dosing_queue_on_boot()`: If an occurrence was in `PREPARING` and an active `mixing_pool` exists on boot, hold in `OCC_STATE_AWAITING_DECISION` instead of resetting blindly to `PENDING`.
+  6. Fix `scheduler_resume_mixing_from_pool()`: Update `s_runtime[s].marker_state = MARKER_RUNNING` and persist via `marker_update()`.
+  7. Fix `fertigation_mgr_get_active_snapshot()` & UI `FertigationQueueDashboard.tsx`: Set `recoveryRequired = false` and hide recovery banner when mixing or delivering is actively in progress.
+- **Completed Work**:
+  - `esp32/main/services/scheduler.c`: Refined `scheduler_decide_occurrence()`, `materialize_today_schedule()`, `rebuild_dosing_queue_on_boot()`, and `scheduler_resume_mixing_from_pool()`.
+  - `esp32/main/services/fertigation_mgr.c`: Evaluated `rec_req` only when not mixing or delivering.
+  - `esp32/main/http/api_fertigation_handlers.c`: Added support for `"tolak"` and `"batal"`.
+  - `src/components/fertigation/FertigationQueueDashboard.tsx`: Guarded `isRecoveryRequired` with `!isMixingOrDelivering`.
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`: Updated Section 38.3 with the unified one-shot decision and checkpoint resume protocol.
+- **Verification Evidence**:
+  - `npm run build`: Succeeded with code 0 (`✓ built in 31.44s`, `dist/index.html 1,586.36 kB`).
+  - `scripts/build_esp32.ps1`: ESP32 firmware compiled successfully with 0 errors (`agrotech_esp32.bin binary size 0x1983d0 bytes`).
+  - `scripts/test_missed_schedule_decision.mjs`: All 14 test assertions passed with 0 failures (`14 passed, 0 failed`).
+- **Changed Files**:
+  - `esp32/main/services/scheduler.c`
+  - `esp32/main/services/fertigation_mgr.c`
+  - `esp32/main/http/api_fertigation_handlers.c`
+  - `src/components/fertigation/FertigationQueueDashboard.tsx`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Commit safe point and answer user.
+
 ## SP-MISSED-DECISION-CONTAINER-RESTORE-070
 - **Date**: 2026-10-17
 - **Commit**: `3bf065d`

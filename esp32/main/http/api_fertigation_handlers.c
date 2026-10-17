@@ -372,7 +372,8 @@ static esp_err_t occurrence_decision_handler(httpd_req_t *req){
     if (decision) {
         if (strcasecmp(decision, "continue") == 0 || strcasecmp(decision, "lanjutkan") == 0) {
             do_continue = true; dec_valid = true;
-        } else if (strcasecmp(decision, "skip") == 0 || strcasecmp(decision, "lewati") == 0) {
+        } else if (strcasecmp(decision, "skip") == 0 || strcasecmp(decision, "lewati") == 0 ||
+                   strcasecmp(decision, "tolak") == 0 || strcasecmp(decision, "batal") == 0) {
             do_continue = false; dec_valid = true;
         }
     }

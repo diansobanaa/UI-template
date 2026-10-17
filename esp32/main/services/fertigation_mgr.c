@@ -173,7 +173,7 @@ esp_err_t fertigation_mgr_get_active_snapshot(cJSON **out_json) {
 
     bool is_mix = scheduler_is_mixing_running();
     bool is_fert = scheduler_is_fertigation_running();
-    bool rec_req = fertigation_mgr_is_recovery_required();
+    bool rec_req = !is_mix && !is_fert && fertigation_mgr_is_recovery_required();
 
     const char *st_str = is_mix ? "MIXING" : (is_fert ? "DELIVERING" : (rec_req ? "RECOVERY_HOLD" : "IDLE"));
     cJSON_AddStringToObject(root, "state", st_str);

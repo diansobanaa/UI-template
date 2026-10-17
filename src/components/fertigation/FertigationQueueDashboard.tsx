@@ -1360,12 +1360,25 @@ function FertigationQueueDashboardComponent({
     }
   };
 
+  const isMixingOrDelivering =
+    fwState === "FILLING" ||
+    fwState === "PRECHECK" ||
+    fwState === "DOSING" ||
+    fwState === "FINAL_MIXING" ||
+    fwState === "MIXING" ||
+    fwState === "DELIVERING" ||
+    liveStatus?.state === "MIXING" ||
+    liveStatus?.state === "FERT_STATE_MIXING" ||
+    liveStatus?.state === "DELIVERING" ||
+    liveStatus?.state === "FERT_STATE_DELIVERING";
+
   const isRecoveryRequired = Boolean(
-    liveStatus?.recoveryRequired ||
-    fwState === "RECOVERY_HOLD" ||
-    liveStatus?.state === "FERT_STATE_RECOVERY_HOLD" ||
-    liveStatus?.state === "RECOVERY_HOLD" ||
-    liveStatus?.recoveryPool?.isActive
+    (liveStatus?.recoveryRequired ||
+      fwState === "RECOVERY_HOLD" ||
+      liveStatus?.state === "FERT_STATE_RECOVERY_HOLD" ||
+      liveStatus?.state === "RECOVERY_HOLD" ||
+      liveStatus?.recoveryPool?.isActive) &&
+      !isMixingOrDelivering
   );
   const recoveryPool = liveStatus?.recoveryPool;
 
