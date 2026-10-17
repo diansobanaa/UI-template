@@ -1,4 +1,5 @@
 #include "services/fertigation_mgr.h"
+#include "services/scheduler.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -144,6 +145,7 @@ esp_err_t fertigation_mgr_get_status(fertigation_runtime_snapshot_t *out) {
 }
 
 fertigation_state_t fertigation_mgr_get_state(void) {
+    if (scheduler_is_mixing_running()) return FERT_STATE_MIXING;
     return s_state;
 }
 
@@ -152,8 +154,9 @@ esp_err_t fertigation_mgr_get_active_snapshot(cJSON **out_json) {
     cJSON *root = cJSON_CreateObject();
     if (!root) return ESP_ERR_NO_MEM;
 
-    cJSON_AddStringToObject(root, "state", "IDLE");
-    cJSON_AddStringToObject(root, "phase", "IDLE");
+    bool is_mix = scheduler_is_mixing_running();
+    cJSON_AddStringToObject(root, "state", is_mix ? "MIXING" : "IDLE");
+    cJSON_AddStringToObject(root, "phase", is_mix ? "MIXING" : "IDLE");
     cJSON_AddBoolToObject(root, "recoveryRequired", false);
     cJSON_AddNumberToObject(root, "runtimeSec", 0);
     cJSON_AddNumberToObject(root, "elapsedSec", 0);
@@ -231,6 +234,7 @@ esp_err_t fertigation_mgr_get_queue_summary(fertigation_queue_summary_t *out_sum
 
 mixing_tank_state_t fertigation_mgr_get_mixing_tank_state(const char *gh_id) {
     (void)gh_id;
+    if (scheduler_is_mixing_running()) return MIXING_TANK_FILLING;
     return MIXING_TANK_EMPTY;
 }
 

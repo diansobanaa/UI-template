@@ -90,6 +90,16 @@ esp_err_t scheduler_reconcile_fan_schedule(time_t now);
 esp_err_t scheduler_reconcile_lighting_schedule(time_t now);
 
 /**
+ * @brief Reconcile Fertigation/Mixing schedules and trigger protocol_mixing when mixing time arrives.
+ */
+esp_err_t scheduler_reconcile_mixing_schedule(time_t now);
+
+/**
+ * @brief Check if scheduled protocol_mixing is currently executing.
+ */
+bool scheduler_is_mixing_running(void);
+
+/**
  * @brief Schedule one-shot deferred lazy_start recovery after boot is complete.
  */
 esp_err_t scheduler_schedule_lazy_start(void);

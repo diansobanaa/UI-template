@@ -1,4 +1,28 @@
-# AI HANDOVER - SP-FERTIGATION-CLEAN-RESET-STUB-058 (latest)
+# AI HANDOVER - SP-SCHEDULER-DIRECT-PROTOCOL-MIXING-059 (latest)
+
+## Status
+COMPLETE & HARDWARE-FLASH-VERIFIED.
+1. **Implementasi Pemanggilan Langsung protocol_mixing**:
+   - **Permintaan Operator**: "simple saja. lakukan itu juga untuk mixing. panggil protocol_mixing() saat waktu mixing tiba. itu saja dulu".
+   - **Penerapan**:
+     - Ditambahkan fungsi `scheduler_reconcile_mixing_schedule(time_t now)` di `esp32/main/services/scheduler.c` yang dievaluasi setiap detik oleh `scheduler_task`.
+     - Ketika waktu jam sekarang mencocokkan waktu jadwal fertigasi/mixing (`rs->action == "FERTIGATION" || "MIXING"`):
+       - Mempersiapkan konfigurasi `mixing_protocol_config_t` (volume air baku, dosing A/B, durasi mixing).
+       - Memunculkan worker task background FreeRTOS (`scheduled_mixing_worker_task`) dengan stack 8KB di Core 1.
+       - Worker task langsung memanggil `protocol_mixing(&cfg)` secara mandiri.
+       - Aktuator air baku (`pump_submersible`), sensor flow (`sensor_flow_raw`), dosing A & B (`pump_dosing_a`, `pump_dosing_b`), dan mixing pump (`pump_mixing`) dikendalikan secara presisi dengan perlindungan safety terintegrasi.
+     - Dihubungkan ke `fertigation_mgr.c`: `fertigation_mgr_get_state()` dan `/api/v1/fertigation/status` otomatis membaca status `MIXING` ketika task sedang berjalan dan otomatis kembali ke `IDLE` setelah selesai.
+2. **Hasil Verifikasi Live Hardware (`192.168.0.110`)**:
+   - Firmware dikompilasi sukses (`idf.py build` code 0).
+   - Firmware diflash ke ESP32 pada COM3 sukses (`idf.py flash` code 0).
+   - Health check `GET /api/v1/health` berstatus `200 OK`, `HEALTHY`.
+   - Fertigation status `GET /api/v1/fertigation/status` berstatus `200 OK`, `IDLE`.
+3. **Langkah Berikutnya**:
+   - Menunggu arahan operator untuk pengujian atau penyesuaian parameter mixing berikutnya.
+
+---
+
+# AI HANDOVER - SP-FERTIGATION-CLEAN-RESET-STUB-058
 
 ## Status
 COMPLETE & HARDWARE-FLASH-VERIFIED.

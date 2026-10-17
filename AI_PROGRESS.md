@@ -1,3 +1,32 @@
+## SP-SCHEDULER-DIRECT-PROTOCOL-MIXING-059
+- **Date**: 2026-10-17
+- **Commit**: `PENDING`
+- **Status**: `COMPLETE & HARDWARE-FLASH-VERIFIED`
+- **Objective**: Implement simple, direct execution of `protocol_mixing()` when mixing time arrives via `scheduler_reconcile_mixing_schedule()`, identical to how fan schedule activates `actuator_hal_request_component()`, completely bypassing complex multi-stage queue and recovery deadlock logic.
+- **Completed Work**:
+  - `esp32/main/services/scheduler.c` & `esp32/main/services/scheduler.h`:
+    - Added `scheduler_reconcile_mixing_schedule(time_t now)` called every second in `scheduler_evaluate_at()`.
+    - Evaluates when current time hits a scheduled fertigation or mixing window.
+    - Directly synthesizes `mixing_protocol_config_t` from schedule parameters (target water mL, dosing A/B mL, post-mixing duration, pump components).
+    - Spawns background worker task `scheduled_mixing_worker_task` (8KB stack on Core 1) to invoke `protocol_mixing(&cfg)` directly.
+    - Added safety abort hook `scheduled_mixing_abort_check` linked to emergency stop and safety monitor.
+    - Added `scheduler_is_mixing_running()` query.
+  - `esp32/main/services/fertigation_mgr.c`:
+    - Linked `fertigation_mgr_get_state()`, `fertigation_mgr_get_active_snapshot()`, and `fertigation_mgr_get_mixing_tank_state()` to `scheduler_is_mixing_running()`, so UI immediately shows `state: "MIXING"`, `phase: "MIXING"` during execution and auto-clears to `IDLE` upon completion.
+- **Verification Evidence**:
+  - Firmware build: `idf.py build` (Success, code 0).
+  - Firmware flash: `idf.py -p COM3 -b 460800 flash` (Success, code 0).
+  - ESP32 health verification: `curl http://192.168.0.110/api/v1/health` responded `200 OK` (health HEALTHY).
+  - Fertigation status verification: `curl http://192.168.0.110/api/v1/fertigation/status` responded `200 OK`.
+- **Changed Files**:
+  - `esp32/main/services/scheduler.h`
+  - `esp32/main/services/scheduler.c`
+  - `esp32/main/services/fertigation_mgr.c`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Await operator instructions for testing or further custom flow implementation.
+
 ## SP-FERTIGATION-CLEAN-RESET-STUB-058
 - **Date**: 2026-10-17
 - **Commit**: `0692fd4`
