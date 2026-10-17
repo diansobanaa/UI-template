@@ -1,6 +1,6 @@
 ## SP-FLOW-FS400A-PURGE-061
 - **Date**: 2026-10-17
-- **Commit**: `PENDING`
+- **Commit**: `f4c37b3`
 - **Status**: `COMPLETE & HARDWARE-FLASH-VERIFIED`
 - **Objective**: Completely eliminate FS400A delivery flow sensor mechanism, pulse interrupt, and flow watchdog (`FLOW_TIMEOUT`) on distribution pump (`pump_dist`), ensuring water transfer operates strictly and reliably on time/duration without tripping false sensor faults.
 - **Completed Work**:
