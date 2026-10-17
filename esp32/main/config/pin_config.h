@@ -125,7 +125,7 @@ extern "C" {
 /* NOTE: VERIFY FLOAT CONTACT ORIENTATION (NO vs NC) UPON INSTALLATION.       */
 /* ========================================================================== */
 #define PIN_IN_FLOW_RAW_ZJB1        15   /* Raw Water Flow Meter (ZJ-B1, 1-25 L/min, RAW WATER -> MIXING TANK) */
-#define PIN_IN_FLOW_FERT_FS400A     16   /* Fertigation Delivery Flow Meter (FS400A G1", canonical F=4.8*Q; physical calibration required) */
+#define PIN_IN_FLOW_FERT_FS400A     -1   /* Purged FS400A flow meter (ex-GPIO 16 freed for Lower Float Switch) */
 /* Backward compatibility aliases (OBSOLETE: YF-B1 replaced by ZJ-B1) */
 #define PIN_IN_FLOW_YFB1            PIN_IN_FLOW_RAW_ZJB1
 #define PIN_IN_FLOW_FS400A          PIN_IN_FLOW_FERT_FS400A
@@ -135,7 +135,7 @@ extern "C" {
  * owned EXCLUSIVELY by DHT22 — Button 4 / Network Change Mode is disabled
  * (see PIN_BTN_RESERVED = -1 below). Driver gracefully no-ops when pin < 0. */
 #define PIN_IN_DHT22                41   /* DHT22 / AM2302 Ambient Temp & Humidity Sensor (Single-Wire Data Pin) */
-#define PIN_IN_FLOAT_LOWER          38   /* Digital Lower Float Switch (Safety Interlock) */
+#define PIN_IN_FLOAT_LOWER          16   /* Digital Lower Float Switch (Safety Interlock) moved from GPIO 38 to clean GPIO 16 */
 #define PIN_IN_TAMPER_LOOP          47   /* Anti-Theft Pump Security Loop */
 
 #define FLOAT_LEVEL_DRY             1    /* 1 = Dry / Min Tank Stop Point (Trip / Open Circuit / Pulled High) */

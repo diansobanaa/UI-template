@@ -908,10 +908,10 @@ static esp_err_t find_by_id_internal(const char *component_id, hw_component_info
         strncpy(out_info->name, "Flow Meter FS400A", sizeof(out_info->name) - 1);
         strncpy(out_info->role, "FLOW_FERT", sizeof(out_info->role) - 1);
         strncpy(out_info->supported_type_id, "flow-meter-fs400a", sizeof(out_info->supported_type_id) - 1);
-        out_info->lifecycle_state = HW_LIFECYCLE_COMMISSIONED;
-        out_info->deployment_status = HW_DEPLOYMENT_APPLIED;
+        out_info->lifecycle_state = HW_LIFECYCLE_REMOVED;
+        out_info->deployment_status = HW_DEPLOYMENT_UNKNOWN;
         out_info->wiring.interface = HW_INTERFACE_GPIO;
-        out_info->wiring.gpio = PIN_IN_FLOW_FERT_FS400A; // GPIO 16
+        out_info->wiring.gpio = -1; // FS400A purged, GPIO 16 reassigned to float_lower
         strncpy(out_info->wiring.polarity, "ACTIVE_HIGH", sizeof(out_info->wiring.polarity) - 1);
         out_info->safety_params.valid = true;
         return ESP_OK;
@@ -943,7 +943,7 @@ static esp_err_t find_by_id_internal(const char *component_id, hw_component_info
         out_info->lifecycle_state = HW_LIFECYCLE_COMMISSIONED;
         out_info->deployment_status = HW_DEPLOYMENT_APPLIED;
         out_info->wiring.interface = HW_INTERFACE_GPIO;
-        out_info->wiring.gpio = PIN_IN_FLOAT_LOWER; // GPIO 38
+        out_info->wiring.gpio = PIN_IN_FLOAT_LOWER; // GPIO 16
         strncpy(out_info->wiring.polarity, "ACTIVE_LOW", sizeof(out_info->wiring.polarity) - 1);
         out_info->safety_params.valid = true;
         return ESP_OK;

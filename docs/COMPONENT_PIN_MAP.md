@@ -150,7 +150,7 @@ This document specifies the exact mapping from the physical pins of each discret
 
 | Component | Physical Pin | Pin Function / Operational Role | ESP32 GPIO / Power Rail | Interface | Direction | Active Level | Status |
 |:---|:---:|:---|:---|:---:|:---:|:---:|:---:|
-| **Lower Float** | Terminal A | Reed Switch Contact A (Safety Interlock) | **ESP32 GPIO 38** (Right-10) | Dry Contact In | Input | Low=DRY, High=OK | **VERIFIED SAFE** |
+| **Lower Float** | Terminal A | Reed Switch Contact A (Safety Interlock) | **ESP32 GPIO 16** (Left-9) | Dry Contact In | Input | Open=1 (DRY/Trip), Closed to GND=0 (OK) | **VERIFIED SAFE (CLEAN GPIO)** |
 | **Lower Float** | Terminal B | Reed Switch Contact B | **ESP32 GND** | Ground Return | Ground | 0V Reference | **VERIFIED SAFE** |
 | **Button 1 (MODE)** | Terminal 1 | **TFT Display Screen Switch** (Cycles Screens)| **ESP32 GPIO 0** (Right-14) | Tactile Switch | Input | Active-LOW (0=Push) | **ACCEPTABLE CAVEAT** |
 | **Button 1 (MODE)** | Terminal 2 | Ground Return | **ESP32 GND** | Ground Return | Ground | 0V Reference | **VERIFIED** |

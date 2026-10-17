@@ -1,4 +1,25 @@
-# AI HANDOVER - SP-FLOAT-LOWER-ACTIVE-LOW-POLARITY-063 (latest)
+# AI HANDOVER - SP-FLOAT-LOWER-GPIO16-MIGRATION-064 (latest)
+
+## Status
+COMPLETE & HARDWARE-FLASH-VERIFIED.
+1. **Migrasi Pin Pelampung Bawah ke GPIO 16 (Header Kiri Pin 9)**:
+   - **Akar Masalah di GPIO 38**: Pada board ESP32-S3-DevKitC-1 v1.1+, GPIO 38 tersambung secara paralel ke DIN dari lampu WS2812 RGB onboard yang memiliki sirkuit pulldown internal kuat. Beban internal ini menyebabkan GPIO 38 selalu drop ke level 0V meskipun internal pullup diaktifkan dan kabel pelampung dicabut.
+   - **Solusi**: Memindahkan pin pelampung bawah (`PIN_IN_FLOAT_LOWER`) ke **GPIO 16** (Header Kiri Pin 9), yang sebelumnya digunakan untuk sensor flow FS400A yang telah dibersihkan secara total. GPIO 16 adalah pin input bersih tanpa beban onboard, sehingga internal pull-up bekerja sempurna menahan tegangan pada 3.3V (HIGH) saat terbuka.
+   - **Logika Level**:
+     - Switch Terbuka / Air Habis / Kabel Lepas: Ditarik ke HIGH oleh pull-up $\to$ `rawPin = 1` $\to$ `floatLowerOk = false` (DRY / Air Habis).
+     - Switch Tertutup / Air Cukup / Tersambung ke GND: Ditarik ke LOW oleh GND $\to$ `rawPin = 0` $\to$ `floatLowerOk = true` (OK / Air Penuh).
+2. **Verifikasi Hardware Live**:
+   - `idf.py build` (Code 0).
+   - `idf.py -p COM3 -b 460800 flash` (Code 0).
+   - `curl http://192.168.0.110/api/v1/status`:
+     - `"floatLowerOk": false`
+     - `"floatLowerRawPin": 1`
+     - `"floatLowerGpio": 16`
+   - Sukses 100%! Internal pullup pada GPIO 16 terverifikasi bekerja sempurna (membaca `1` saat kabel lepas).
+
+---
+
+# AI HANDOVER - SP-FLOAT-LOWER-ACTIVE-LOW-POLARITY-063
 
 ## Status
 COMPLETE & HARDWARE-FLASH-VERIFIED.

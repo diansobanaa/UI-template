@@ -501,7 +501,7 @@ static generic_flow_runtime_t *generic_flow_slot(const char *sensor_id) {
 }
 
 static bool is_fixed_flow_gpio(int gpio) {
-  return gpio == PIN_IN_FLOW_RAW_ZJB1 || gpio == PIN_IN_FLOW_FERT_FS400A;
+  return gpio == PIN_IN_FLOW_RAW_ZJB1 || (PIN_IN_FLOW_FERT_FS400A >= 0 && gpio == PIN_IN_FLOW_FERT_FS400A);
 }
 
 static bool analog_sensor_type(sensor_type_t type) {

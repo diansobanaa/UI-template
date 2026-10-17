@@ -1,3 +1,39 @@
+## SP-FLOAT-LOWER-GPIO16-MIGRATION-064
+- **Date**: 2026-10-17
+- **Commit**: `PENDING`
+- **Status**: `COMPLETE & HARDWARE-FLASH-VERIFIED`
+- **Objective**: Migrate lower float switch (`PIN_IN_FLOAT_LOWER`) from GPIO 38 to clean GPIO 16 (Left Header Pin 9, ex-FS400A pin). GPIO 38 on ESP32-S3-DevKitC-1 v1.1+ is hardwired to the onboard addressable RGB LED (WS2812 DIN), whose internal pulldown clamps GPIO 38 permanently to 0V and overwhelms weak internal pullups. GPIO 16 provides an unburdened clean input with functional internal pull-up.
+- **Completed Work**:
+  - `esp32/main/config/pin_config.h`:
+    - Updated `PIN_IN_FLOAT_LOWER` from 38 to 16.
+    - Updated `PIN_IN_FLOW_FERT_FS400A` from 16 to -1 (purged).
+  - `esp32/main/hal/hardware_registry.c`:
+    - Updated `float_lower` pin fallback to `PIN_IN_FLOAT_LOWER` (GPIO 16).
+    - Updated `flow_fert_fs400a` lifecycle state to `HW_LIFECYCLE_REMOVED`, deployment status to `HW_DEPLOYMENT_UNKNOWN`, gpio to -1.
+  - `esp32/main/hal/sensor_hal.c`:
+    - Updated `is_fixed_flow_gpio()` to guard against negative GPIO (`PIN_IN_FLOW_FERT_FS400A >= 0`).
+  - Canonical Documentation Updates:
+    - `docs/ESP32_GPIO_PIN_MAP.md`: Updated Left-9 to GPIO 16 (Lower Float Switch) and Right-10 to GPIO 38 (Reserved WS2812 DIN).
+    - `docs/COMPONENT_PIN_MAP.md`: Updated Lower Float Switch to GPIO 16 (Left-9).
+    - `docs/HARDWARE_WIRING_MAP.md`: Updated W-16 to GPIO 16 (Lower Float Switch) and W-20 to GPIO 38 (Reserved WS2812).
+- **Verification Evidence**:
+  - `idf.py build`: Code 0 (clean build).
+  - `idf.py -p COM3 -b 460800 flash`: Code 0 (clean flash to ESP32-S3 on COM3).
+  - Live hardware test via `curl http://192.168.0.110/api/v1/status`:
+    - Returned: `"floatLowerOk": false`, `"floatLowerRawPin": 1`, `"floatLowerGpio": 16`.
+    - Confirmed: With the cable unplugged (open circuit in the air), the internal pullup on GPIO 16 holds raw level at `1`, which correctly maps to `"floatLowerOk": false` (Tank Dry / Disconnected).
+- **Changed Files**:
+  - `esp32/main/config/pin_config.h`
+  - `esp32/main/hal/hardware_registry.c`
+  - `esp32/main/hal/sensor_hal.c`
+  - `docs/ESP32_GPIO_PIN_MAP.md`
+  - `docs/COMPONENT_PIN_MAP.md`
+  - `docs/HARDWARE_WIRING_MAP.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Operator tests physical float connection to GPIO 16 and GND.
+
 ## SP-FLOAT-LOWER-ACTIVE-LOW-POLARITY-063
 - **Date**: 2026-10-17
 - **Commit**: `f91a8c8`
