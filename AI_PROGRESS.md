@@ -1,6 +1,34 @@
-## SP-FLOAT-LOWER-GPIO16-MIGRATION-064
+## SP-FLOAT-LOWER-INVERT-POLARITY-065
 - **Date**: 2026-10-17
 - **Commit**: `PENDING`
+- **Status**: `COMPLETE & HARDWARE-FLASH-VERIFIED`
+- **Objective**: Invert lower float switch reading logic in firmware (`FLOAT_LEVEL_OK` = 1, `FLOAT_LEVEL_DRY` = 0) per operator request ("membalikan porosnya"). This accommodates float switches where water presence keeps the contact open (pulled HIGH to 1), and water exhaustion causes the float to drop and contact GND (level 0), eliminating the need for physical float ring disassembly in the tank.
+- **Completed Work**:
+  - `esp32/main/config/pin_config.h`:
+    - Updated `FLOAT_LEVEL_DRY` to `0` (closed to GND / float down).
+    - Updated `FLOAT_LEVEL_OK` to `1` (open / pulled HIGH / float up).
+  - Canonical Documentation Updates:
+    - `docs/ESP32_GPIO_PIN_MAP.md`: Updated line 33 to document `1=OK, 0=DRY`.
+    - `docs/COMPONENT_PIN_MAP.md`: Updated lines 153 & 166 to document `1=OK, 0=DRY` and interlock blocked when pin = 0.
+- **Verification Evidence**:
+  - `idf.py build`: Code 0 (clean build).
+  - `idf.py -p COM3 -b 460800 flash`: Code 0 (clean flash to ESP32-S3 on COM3).
+  - Live hardware test via `curl http://192.168.0.110/api/v1/status`:
+    - Returned: `"floatLowerOk": false`, `"floatLowerRawPin": 0`, `"floatLowerGpio": 16`.
+    - Confirmed: When pin 16 is grounded (level 0), `floatLowerOk` is now `false` (DRY/Empty).
+    - When pin 16 is open/unconnected (level 1), `floatLowerOk` is `true` (Water OK).
+- **Changed Files**:
+  - `esp32/main/config/pin_config.h`
+  - `docs/ESP32_GPIO_PIN_MAP.md`
+  - `docs/COMPONENT_PIN_MAP.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Inform operator that the float polarity inversion is live and verified on ESP32 hardware.
+
+## SP-FLOAT-LOWER-GPIO16-MIGRATION-064
+- **Date**: 2026-10-17
+- **Commit**: `717b8ff`
 - **Status**: `COMPLETE & HARDWARE-FLASH-VERIFIED`
 - **Objective**: Migrate lower float switch (`PIN_IN_FLOAT_LOWER`) from GPIO 38 to clean GPIO 16 (Left Header Pin 9, ex-FS400A pin). GPIO 38 on ESP32-S3-DevKitC-1 v1.1+ is hardwired to the onboard addressable RGB LED (WS2812 DIN), whose internal pulldown clamps GPIO 38 permanently to 0V and overwhelms weak internal pullups. GPIO 16 provides an unburdened clean input with functional internal pull-up.
 - **Completed Work**:

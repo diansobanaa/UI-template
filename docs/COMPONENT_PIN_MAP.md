@@ -150,7 +150,7 @@ This document specifies the exact mapping from the physical pins of each discret
 
 | Component | Physical Pin | Pin Function / Operational Role | ESP32 GPIO / Power Rail | Interface | Direction | Active Level | Status |
 |:---|:---:|:---|:---|:---:|:---:|:---:|:---:|
-| **Lower Float** | Terminal A | Reed Switch Contact A (Safety Interlock) | **ESP32 GPIO 16** (Left-9) | Dry Contact In | Input | Open=1 (DRY/Trip), Closed to GND=0 (OK) | **VERIFIED SAFE (CLEAN GPIO)** |
+| **Lower Float** | Terminal A | Reed Switch Contact A (Safety Interlock) | **ESP32 GPIO 16** (Left-9) | Dry Contact In | Input | Open/HIGH=1 (OK/Water Present), Closed to GND=0 (DRY/Trip) | **VERIFIED SAFE (CLEAN GPIO)** |
 | **Lower Float** | Terminal B | Reed Switch Contact B | **ESP32 GND** | Ground Return | Ground | 0V Reference | **VERIFIED SAFE** |
 | **Button 1 (MODE)** | Terminal 1 | **TFT Display Screen Switch** (Cycles Screens)| **ESP32 GPIO 0** (Right-14) | Tactile Switch | Input | Active-LOW (0=Push) | **ACCEPTABLE CAVEAT** |
 | **Button 1 (MODE)** | Terminal 2 | Ground Return | **ESP32 GND** | Ground Return | Ground | 0V Reference | **VERIFIED** |
@@ -163,7 +163,7 @@ This document specifies the exact mapping from the physical pins of each discret
 
 *Button Functional Rules:*
 - **Button 1 (GPIO 0):** Advances ST7735 display to the next diagnostic view on each press (Diagnostic $\to$ Sensors $\to$ Actuators $\to$ Network/Time). Disconnected from old Auto/Manual mode toggle.
-- **Button 2 (GPIO 39):** Manual toggle for Deep Well Pump. State 1 (OFF $\to$ ON) starts a non-blocking 5-minute software timer. State 2 (ON $\to$ OFF) shuts down immediately and cancels the timer. If 5 minutes elapses, automatically turns OFF. Strictly blocked if Lower Float is DRY (`PIN_IN_FLOAT_LOWER` = 1) or Emergency Stop is latched.
+- **Button 2 (GPIO 39):** Manual toggle for Deep Well Pump. State 1 (OFF $\to$ ON) starts a non-blocking 5-minute software timer. State 2 (ON $\to$ OFF) shuts down immediately and cancels the timer. If 5 minutes elapses, automatically turns OFF. Strictly blocked if Lower Float is DRY (`PIN_IN_FLOAT_LOWER` = 0) or Emergency Stop is latched.
 - **Button Lighting (GPIO 46):** Manual toggle for Greenhouse Lighting. Configured with internal pull-up (HIGH when open). Pressing momentarily triggers a single toggle event through the central `actuator_hal_request(ACTUATOR_GH_LIGHT)` path. Debounced, held press does not repeatedly toggle.
 - **Button 3 (GPIO 40):** RETIRED. GPIO 40 repurposed for 220V AC Mixing Pump Relay IN4 control. Physical button must be disconnected.
 - **Button 4 (GPIO 41):** Repurposed to DHT22 / AM2302 digital single-wire environmental sensor input (air temp & RH). Physical button disconnected.

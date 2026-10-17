@@ -1,7 +1,24 @@
-# AI HANDOVER - SP-FLOAT-LOWER-GPIO16-MIGRATION-064 (latest)
+# AI HANDOVER - SP-FLOAT-LOWER-INVERT-POLARITY-065 (latest)
 
 ## Status
 COMPLETE & HARDWARE-FLASH-VERIFIED.
+1. **Pembalikan Logika Polaritas Firmware Pelampung Bawah**:
+   - **Permintaan Operator**: Membalik poros / logika firmware agar tidak perlu membongkar cincin pelampung secara fisik di dalam tangki air.
+   - **Logika Baru**:
+     - `FLOAT_LEVEL_OK = 1`: Saat air ada / pelampung mengapung, kontak terbuka, pin 16 ditarik ke 3.3V oleh internal pullup (`rawPin = 1`), firmware membaca `floatLowerOk = true` (AIR CUKUP).
+     - `FLOAT_LEVEL_DRY = 0`: Saat air habis / pelampung turun ke bawah, switch menghubungkan pin 16 ke GND (`rawPin = 0`), firmware membaca `floatLowerOk = false` (AIR HABIS / KERING).
+   - **Proteksi Pompa Aktif**: Ketika tangki habis (`rawPin = 0`), pompa distribusi (Relay IN2 / GPIO 2) otomatis mati seketika dengan banner `[WATER EMPTY]`.
+2. **Verifikasi Hardware Live**:
+   - `idf.py build` (Code 0).
+   - `idf.py -p COM3 -b 460800 flash` (Code 0).
+   - `curl http://192.168.0.110/api/v1/status`:
+     - Saat pin 16 dihubungkan ke GND: `"floatLowerOk": false`, `"floatLowerRawPin": 0`, `"floatLowerGpio": 16`.
+     - Saat pin 16 lepas / terbuka: `"floatLowerOk": true`, `"floatLowerRawPin": 1`, `"floatLowerGpio": 16`.
+   - Terverifikasi 100% langsung di ESP32 fisik.
+
+---
+
+# AI HANDOVER - SP-FLOAT-LOWER-GPIO16-MIGRATION-064
 1. **Migrasi Pin Pelampung Bawah ke GPIO 16 (Header Kiri Pin 9)**:
    - **Akar Masalah di GPIO 38**: Pada board ESP32-S3-DevKitC-1 v1.1+, GPIO 38 tersambung secara paralel ke DIN dari lampu WS2812 RGB onboard yang memiliki sirkuit pulldown internal kuat. Beban internal ini menyebabkan GPIO 38 selalu drop ke level 0V meskipun internal pullup diaktifkan dan kabel pelampung dicabut.
    - **Solusi**: Memindahkan pin pelampung bawah (`PIN_IN_FLOAT_LOWER`) ke **GPIO 16** (Header Kiri Pin 9), yang sebelumnya digunakan untuk sensor flow FS400A yang telah dibersihkan secara total. GPIO 16 adalah pin input bersih tanpa beban onboard, sehingga internal pull-up bekerja sempurna menahan tegangan pada 3.3V (HIGH) saat terbuka.
