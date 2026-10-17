@@ -1,6 +1,21 @@
-# AI HANDOVER - SP-FLOW-FS400A-PURGE-061 (latest)
+# AI HANDOVER - SP-FLOAT-LOWER-DIAGNOSTIC-CUTOFF-062 (latest)
 
 ## Status
+COMPLETE & HARDWARE-FLASH-VERIFIED.
+1. **Diagnosis & Perbaikan Pembacaan Pelampung Bawah (`float_lower`)**:
+   - Pin GPIO: **GPIO 38** (Header Kanan Pin 10, label PCB `38` atau `IO38`).
+   - Pin Pasangan: **GND** (Header Kanan Pin 1 atau Header Kiri Pin 22).
+   - Penguatan Pull-Up: Di `sensor_hal.c`, dipasang `gpio_set_pull_mode(PIN_IN_FLOAT_LOWER, GPIO_PULLUP_ONLY)`, `gpio_pullup_en`, dan `gpio_pulldown_dis`.
+   - Diagnostik Pin Live: Ditambahkan `floatLowerRawPin` dan `floatLowerGpio` pada endpoint `/api/v1/status` dan `/api/v1/telemetry`.
+   - Logging Terminal: Ditambahkan banner log `[START MIXING PROTOCOL]`, `[SUKSES PROTOCOL MIXING]`, `[START WATER TRANSFER]`, `[WATER EMPTY]`, dan `[SUKSES WATER TRANSFER]`.
+   - Cutoff Otomatis Air Habis: Di `scheduler.c`, `scheduled_fertigation_worker_task` memantau `gpio_get_level(PIN_IN_FLOAT_LOWER) == FLOAT_LEVEL_DRY` dengan debounce 2 detik. Saat air habis, Relay IN2 (`pump_dist`) langsung dimatikan seketika.
+2. **Verifikasi**:
+   - Firmware di-build dan di-flash ke ESP32 pada COM3.
+   - Endpoint `/api/v1/status` dan `/api/v1/telemetry` terverifikasi merespon live dengan `floatLowerGpio: 38`, `floatLowerRawPin: 0`, `floatLowerOk: false`.
+
+---
+
+# AI HANDOVER - SP-FLOW-FS400A-PURGE-061
 COMPLETE & HARDWARE-FLASH-VERIFIED.
 1. **Eliminasi Total Mekanisme Sensor Alir FS400A & Watchdog Distribusi**:
    - **Permintaan Operator**: *"hapus mekanisme ini: Jalur Pipa & Sensor FS400A. hapus bersih sama sekali"*.

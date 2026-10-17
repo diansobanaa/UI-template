@@ -4445,9 +4445,12 @@ static bool scheduled_mixing_abort_check(void *ctx) {
 
 static void scheduled_mixing_worker_task(void *pvParameters) {
   mixing_protocol_config_t *cfg = (mixing_protocol_config_t *)pvParameters;
-  ESP_LOGI(TAG, "Scheduled mixing STARTING: batch=%s gh=%s water=%lu mL channels=%u postMix=%lu s",
-           cfg->batch_id, cfg->gh_id, (unsigned long)cfg->raw_water_target_ml,
+  ESP_LOGI(TAG, "========================================================");
+  ESP_LOGI(TAG, "[START MIXING PROTOCOL] Waktu Mixing Tiba -> Memulai protocol_mixing()");
+  ESP_LOGI(TAG, "Batch: %s | Target Air: %lu mL | Channels: %u | PostMix: %lu s",
+           cfg->batch_id, (unsigned long)cfg->raw_water_target_ml,
            (unsigned)cfg->channel_count, (unsigned long)cfg->post_mix_duration_sec);
+  ESP_LOGI(TAG, "========================================================");
 
   s_mixing_running = true;
 
@@ -4471,8 +4474,11 @@ static void scheduled_mixing_worker_task(void *pvParameters) {
   mixing_result_t res = protocol_mixing(cfg);
 
   if (res.status == MIXING_RESULT_SUCCESS) {
-    ESP_LOGI(TAG, "Scheduled mixing COMPLETED: batch=%s, actualWater=%lu mL, totalTime=%lu ms",
+    ESP_LOGI(TAG, "========================================================");
+    ESP_LOGI(TAG, "[SUKSES PROTOCOL MIXING] Peracikan Nutrisi Selesai Tuntas");
+    ESP_LOGI(TAG, "Batch: %s | Air Baku: %lu mL | Total Durasi: %lu ms",
              cfg->batch_id, (unsigned long)res.actual_raw_water_ml, (unsigned long)res.total_runtime_ms);
+    ESP_LOGI(TAG, "========================================================");
 
     if (s_mutex && xSemaphoreTake(s_mutex, pdMS_TO_TICKS(200)) == pdTRUE) {
       if (s_dosing_queue_count > 0) {
@@ -4524,9 +4530,12 @@ bool scheduler_is_fertigation_running(void) {
 
 static void scheduled_fertigation_worker_task(void *pvParameters) {
   fertigation_protocol_config_t *cfg = (fertigation_protocol_config_t *)pvParameters;
-  ESP_LOGI(TAG, "Scheduled fertigation STARTING: batch=%s gh=%s targetWater=%lu mL maxDur=%lu s",
+  ESP_LOGI(TAG, "========================================================");
+  ESP_LOGI(TAG, "[START WATER TRANSFER] Waktu Fertigasi Tiba -> Memulai Penyaluran Air Nutrisi");
+  ESP_LOGI(TAG, "Batch: %s | Target GH: %s | Target Air: %lu mL | Durasi Maks: %lu s",
            cfg->batch_id, cfg->gh_id, (unsigned long)cfg->target_volume_ml,
            (unsigned long)cfg->duration_sec);
+  ESP_LOGI(TAG, "========================================================");
 
   s_fertigation_running = true;
 
@@ -4563,10 +4572,25 @@ static void scheduled_fertigation_worker_task(void *pvParameters) {
 
   uint32_t max_sec = cfg->duration_sec > 0 ? cfg->duration_sec : 600;
   uint32_t elapsed_sec = 0;
+  uint32_t dry_count = 0;
 
   while (elapsed_sec < max_sec) {
     vTaskDelay(pdMS_TO_TICKS(1000));
     elapsed_sec++;
+
+    /* Active Tank Dry-Run Protection: Stop pump immediately when lower float switch indicates dry tank */
+    if (gpio_get_level(PIN_IN_FLOAT_LOWER) == FLOAT_LEVEL_DRY) {
+      dry_count++;
+      if (dry_count >= 2) { /* 2 consecutive seconds to filter water sloshing */
+        ESP_LOGW(TAG, "========================================================");
+        ESP_LOGW(TAG, "[WATER EMPTY] Pelampung Bawah Mendeteksi Air Habis (DRY)");
+        ESP_LOGW(TAG, "Mematikan Pompa Distribusi (Relay IN2 / GPIO 2) Seketika!");
+        ESP_LOGW(TAG, "========================================================");
+        break;
+      }
+    } else {
+      dry_count = 0;
+    }
 
     if (actuator_hal_is_emergency_stopped() || !safety_monitor_allows_commands()) {
       ESP_LOGW(TAG, "Scheduled fertigation interrupted by safety / emergency stop");
@@ -4594,8 +4618,10 @@ static void scheduled_fertigation_worker_task(void *pvParameters) {
     xSemaphoreGive(s_mutex);
   }
 
-  ESP_LOGI(TAG, "Scheduled fertigation COMPLETED: batch=%s elapsed=%lu s",
-           cfg->batch_id, (unsigned long)elapsed_sec);
+  ESP_LOGI(TAG, "========================================================");
+  ESP_LOGI(TAG, "[SUKSES WATER TRANSFER] Penyaluran Air Nutrisi Selesai Tuntas (Durasi: %lu s)", (unsigned long)elapsed_sec);
+  ESP_LOGI(TAG, "Batch: %s | Target GH: %s", cfg->batch_id, cfg->gh_id);
+  ESP_LOGI(TAG, "========================================================");
 
   free(cfg);
   s_fertigation_running = false;

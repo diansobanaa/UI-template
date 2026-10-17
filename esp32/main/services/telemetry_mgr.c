@@ -16,6 +16,8 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "cJSON.h"
+#include "driver/gpio.h"
+#include "config/pin_config.h"
 #include <string.h>
 #include <strings.h>
 #include <time.h>
@@ -349,6 +351,9 @@ static cJSON *build_current_json_from_snap(const char *greenhouse_id, const tele
     if (snap->light_valid) cJSON_AddNumberToObject(values, "lightLux", snap->light_lux);
     else cJSON_AddNullToObject(values, "lightLux");
     cJSON_AddNumberToObject(values, "waterLevelPct", snap->water_level_pct);
+    cJSON_AddBoolToObject(values, "floatLowerOk", snap->float_lower_ok);
+    cJSON_AddNumberToObject(values, "floatLowerRawPin", (double)gpio_get_level(PIN_IN_FLOAT_LOWER));
+    cJSON_AddNumberToObject(values, "floatLowerGpio", (double)PIN_IN_FLOAT_LOWER);
     cJSON_AddNumberToObject(values, "flowRateLpm", snap->flow_rate_lpm);
     cJSON_AddNumberToObject(values, "totalLiters", snap->total_liters);
 

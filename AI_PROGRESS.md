@@ -1,3 +1,35 @@
+## SP-FLOAT-LOWER-DIAGNOSTIC-CUTOFF-062
+- **Date**: 2026-10-17
+- **Commit**: `PENDING`
+- **Status**: `COMPLETE & HARDWARE-FLASH-VERIFIED`
+- **Objective**: Enforce strong GPIO 38 pullup for lower float switch (`float_lower`), add real-time hardware pin diagnostics (`floatLowerRawPin`, `floatLowerGpio`) to both `/api/v1/status` and `/api/v1/telemetry`, add prominent protocol terminal banners, and implement direct active dry-run tank cutoff for Relay IN2 (`pump_dist`).
+- **Completed Work**:
+  - `esp32/main/hal/sensor_hal.c`:
+    - Enforced `gpio_set_direction`, `gpio_set_pull_mode(PIN_IN_FLOAT_LOWER, GPIO_PULLUP_ONLY)`, `gpio_pullup_en`, and `gpio_pulldown_dis` on GPIO 38.
+  - `esp32/main/http/api_device_handlers.c`:
+    - Added `floatLowerRawPin` and `floatLowerGpio` to `sensors` JSON object in `/api/v1/status`.
+    - Included `driver/gpio.h` and `config/pin_config.h`.
+  - `esp32/main/services/telemetry_mgr.c`:
+    - Added `floatLowerOk`, `floatLowerRawPin`, and `floatLowerGpio` to `values` object in `/api/v1/telemetry`.
+    - Included `driver/gpio.h` and `config/pin_config.h`.
+  - `esp32/main/services/scheduler.c`:
+    - Added `[START MIXING PROTOCOL]`, `[SUKSES PROTOCOL MIXING]`, `[START WATER TRANSFER]`, and `[SUKSES WATER TRANSFER]` banner logging.
+    - Inside `scheduled_fertigation_worker_task`, added direct 2-second debounce polling of `gpio_get_level(PIN_IN_FLOAT_LOWER) == FLOAT_LEVEL_DRY` that logs `[WATER EMPTY]` and stops Relay IN2 (`pump_dist`) immediately when water runs dry.
+- **Verification Evidence**:
+  - ESP-IDF build: `idf.py build` (Code 0, clean pass).
+  - ESP-IDF flash: `idf.py -p COM3 -b 460800 flash` (Code 0, clean flash).
+  - REST endpoint check: `curl http://192.168.0.110/api/v1/status` returned live `floatLowerGpio: 38`, `floatLowerRawPin: 0`, `floatLowerOk: false`.
+  - REST endpoint check: `curl http://192.168.0.110/api/v1/telemetry` returned live `floatLowerGpio: 38`, `floatLowerRawPin: 0`, `floatLowerOk: false`.
+- **Changed Files**:
+  - `esp32/main/hal/sensor_hal.c`
+  - `esp32/main/http/api_device_handlers.c`
+  - `esp32/main/services/telemetry_mgr.c`
+  - `esp32/main/services/scheduler.c`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Guide operator on physical float switch jumper test and contact polarity.
+
 ## SP-FLOW-FS400A-PURGE-061
 - **Date**: 2026-10-17
 - **Commit**: `f4c37b3`

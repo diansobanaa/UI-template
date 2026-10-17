@@ -822,6 +822,10 @@ esp_err_t sensor_hal_init(void) {
                               .intr_type = GPIO_INTR_DISABLE,
                               .pin_bit_mask = (1ULL << PIN_IN_FLOAT_LOWER)};
   ESP_ERROR_CHECK(gpio_config(&float_conf));
+  gpio_set_direction(PIN_IN_FLOAT_LOWER, GPIO_MODE_INPUT);
+  gpio_set_pull_mode(PIN_IN_FLOAT_LOWER, GPIO_PULLUP_ONLY);
+  gpio_pullup_en(PIN_IN_FLOAT_LOWER);
+  gpio_pulldown_dis(PIN_IN_FLOAT_LOWER);
 
   /* 3. Configure 1-Wire DS18B20 pin */
   gpio_set_direction(PIN_IN_TEMP_DS18B20, GPIO_MODE_INPUT);
