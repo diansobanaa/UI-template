@@ -177,7 +177,8 @@ esp_err_t hardware_registry_validate_component_json(const cJSON *component, char
         if (strcmp(iface_s, "GPIO") == 0 || strcmp(iface_s, "ANALOG") == 0 || strcmp(iface_s, "ONE_WIRE") == 0) {
             int expected = expected_gpio_for_component(role_s, type_s);
             bool is_configurable = (strcmp(role_s, "ENVIRONMENT_SENSOR") == 0 || strcmp(type_s, "dht22-am2302") == 0 ||
-                                    strcmp(role_s, "ALARM_BUZZER") == 0 || strcmp(type_s, "active-buzzer") == 0);
+                                    strcmp(role_s, "ALARM_BUZZER") == 0 || strcmp(type_s, "active-buzzer") == 0 ||
+                                    strcmp(role_s, "LOWER_FLOAT") == 0 || strcmp(type_s, "lower-float") == 0);
             if (expected >= 0 && g != expected && !is_configurable) {
                 validation_reason(reason, reason_len, "GPIO deviates from canonical HARDWARE_WIRING_MAP.md");
                 return ESP_ERR_INVALID_STATE;
@@ -347,6 +348,12 @@ esp_err_t hardware_registry_load_from_json(const char *json_str)
         char wiring_reason[160] = {0};
         esp_err_t wiring_validation = hardware_registry_validate_component_json(item, wiring_reason, sizeof(wiring_reason));
         if (wiring_validation != ESP_OK) {
+            /* If this is a retired/purged component (such as flow-meter-fs400a with expected GPIO < 0), skip it gracefully */
+            if (expected_gpio_for_component(j_role ? j_role->valuestring : NULL, j_type ? j_type->valuestring : NULL) < 0) {
+                ESP_LOGW(TAG, "Component[%d] ('%s') is retired/unmapped from hardware; skipping from active registry",
+                         i, j_id ? j_id->valuestring : "");
+                continue;
+            }
             ESP_LOGE(TAG, "Component[%d] rejected by canonical hardware pin policy: %s", i, wiring_reason);
             err = wiring_validation;
             goto cleanup;

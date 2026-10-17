@@ -166,6 +166,7 @@ static int s_daily_trigger_completed_year = -1;
 static EXT_RAM_BSS_ATTR dosing_queue_entry_t s_dosing_queue[MAX_DOSING_QUEUE];
 static size_t s_dosing_queue_count = 0;
 static uint32_t s_next_queue_seq = 1;
+static volatile bool s_fertigation_running = false;
 
 static void materialize_today_schedule(time_t now);
 static void try_enqueue_pending_preparations(time_t now);
@@ -2853,7 +2854,8 @@ static void try_enqueue_pending_preparations(time_t now) {
   for (size_t i = 0; i < s_today_occurrence_count; i++) {
     today_occurrence_t *occ = &s_today_occurrences[i];
     if (occ->state == OCC_STATE_READY_TO_SEND) {
-      bool ready = fertigation_mgr_is_batch_ready(occ->gh_id, occ->occurrence_id) ||
+      bool ready = (occ->batch_id[0] != '\0') ||
+                   fertigation_mgr_is_batch_ready(occ->gh_id, occ->occurrence_id) ||
                    fertigation_mgr_is_batch_ready(occ->gh_id, NULL);
       if (!ready) {
         delivery_slot_t dslots[FERT_MAX_DELIVERY_SLOTS];
@@ -3208,9 +3210,10 @@ static void process_dosing_queue(time_t now) {
 
     int64_t now_ms = (int64_t)(esp_timer_get_time() / 1000ULL);
     if (head->state == QUEUE_STATE_DISPATCHED && (now_ms - head->dispatched_at_ms > 15000)) {
-      if (s_mixing_running) {
+      if (s_mixing_running || s_fertigation_running) {
         head->state = QUEUE_STATE_ACTIVE;
-        ESP_LOGI(TAG, "Queue entry %s transitioned to ACTIVE (mixing in progress)", head->queue_id);
+        ESP_LOGI(TAG, "Queue entry %s transitioned to ACTIVE (%s in progress)", head->queue_id,
+                 s_fertigation_running ? "fertigation" : "mixing");
       } else {
         ESP_LOGE(TAG, "Queue entry %s physical start watchdog expired", head->queue_id);
         head->state = QUEUE_STATE_FAILED;
@@ -4521,7 +4524,7 @@ typedef struct {
   uint32_t duration_sec;
 } fertigation_protocol_config_t;
 
-static volatile bool s_fertigation_running = false;
+/* s_fertigation_running declared at file top */
 static TaskHandle_t s_fertigation_task_handle = NULL;
 
 bool scheduler_is_fertigation_running(void) {
@@ -4603,7 +4606,10 @@ static void scheduled_fertigation_worker_task(void *pvParameters) {
   (void)actuator_hal_request_component("pump_dist", false, ACTUATOR_SOURCE_FERTIGATION, "fert_stop");
   (void)actuator_hal_request(ACTUATOR_DIST_PUMP, false, ACTUATOR_SOURCE_FERTIGATION, "fert_stop_fallback");
   (void)actuator_hal_release_component("pump_dist", ACTUATOR_OWNER_FERTIGATION);
-  (void)actuator_hal_release(ACTUATOR_DIST_PUMP, ACTUATOR_OWNER_FERTIGATION);
+  actuator_status_t dist_st;
+  if (actuator_hal_get_status(ACTUATOR_DIST_PUMP, &dist_st) == ESP_OK && dist_st.owner == ACTUATOR_OWNER_FERTIGATION) {
+    (void)actuator_hal_release(ACTUATOR_DIST_PUMP, ACTUATOR_OWNER_FERTIGATION);
+  }
 
   if (s_mutex && xSemaphoreTake(s_mutex, pdMS_TO_TICKS(200)) == pdTRUE) {
     for (size_t i = 0; i < s_today_occurrence_count; i++) {

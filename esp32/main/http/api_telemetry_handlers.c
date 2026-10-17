@@ -117,7 +117,7 @@ static void ws_transfer_complete_cb(esp_err_t err, int socket, void *arg)
     }
 }
 
-static void ws_client_add(int fd)
+static void __attribute__((unused)) ws_client_add(int fd)
 {
     if (!s_ws_mutex || fd < 0) return;
     xSemaphoreTake(s_ws_mutex, portMAX_DELAY);
@@ -314,11 +314,16 @@ static void telemetry_stream_task(void *pvParameters)
          * before any task stack size may be changed. */
         if (++cycle % 6 == 0) {
             UBaseType_t hwm = uxTaskGetStackHighWaterMark(NULL);
-            ESP_LOGW(TAG, "MEM tele_stream_task stack_hwm=%u B free_int=%u largest=%u min_free=%u",
-                     (unsigned)(hwm * sizeof(StackType_t)),
-                     (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
-                     (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
-                     (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
+            uint32_t bytes = (uint32_t)(hwm * sizeof(StackType_t));
+            if (bytes < 256) {
+                ESP_LOGW(TAG, "MEM tele_stream_task stack LOW: hwm=%u B", (unsigned)bytes);
+            } else {
+                ESP_LOGD(TAG, "MEM tele_stream_task stack_hwm=%u B free_int=%u largest=%u min_free=%u",
+                         (unsigned)bytes,
+                         (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                         (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+                         (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
+            }
         }
     }
 }

@@ -431,6 +431,9 @@ static void diagnostics_task(void *arg) {
                    (unsigned)(ts[i].usStackHighWaterMark * sizeof(StackType_t)),
                    esp_ptr_external_ram(ts[i].pxStackBase) ? "PSRAM" : "INT",
                    (unsigned)ts[i].uxCurrentPriority);
+          if ((i + 1) % 4 == 0) {
+            vTaskDelay(pdMS_TO_TICKS(5)); /* Throttle UART to prevent FIFO overrun */
+          }
         }
         heap_caps_free(ts);
       }
@@ -450,11 +453,11 @@ static void diagnostics_task(void *arg) {
              (unsigned)free_psram, (unsigned)min_free,
              integrity ? "OK" : "CORRUPT");
 
-    /* Warn if internal heap fragmentation is severe (>40% fragmentation) */
-    if (free_internal > 0 && largest_internal < (free_internal * 6 / 10)) {
+    /* Warn if internal heap fragmentation is severe: largest block critically small (<16KB) or free internal < 40KB */
+    if (largest_internal < 16384 || free_internal < 40000) {
       ESP_LOGW(
           TAG,
-          "[DIAG] Internal heap fragmented: largest block %u < 60%% of free %u",
+          "[DIAG] Internal heap fragmented: largest block %u (free internal %u)",
           (unsigned)largest_internal, (unsigned)free_internal);
     }
     /* Warn if internal heap is low (<30KB) */

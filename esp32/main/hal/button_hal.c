@@ -38,11 +38,16 @@ static void button_poll_task(void *pvParameters)
         /* HEAP-AUDIT: report stack high-water mark + internal heap watermarks every ~60s (3000 * 20ms) */
         if (++cycle % 3000 == 0) {
             UBaseType_t hwm = uxTaskGetStackHighWaterMark(NULL);
-            ESP_LOGW(TAG, "MEM btn_poll_task stack_hwm=%u B free_int=%u largest=%u min_free=%u",
-                     (unsigned)(hwm * sizeof(StackType_t)),
-                     (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
-                     (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
-                     (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
+            uint32_t bytes = (uint32_t)(hwm * sizeof(StackType_t));
+            if (bytes < 256) {
+                ESP_LOGW(TAG, "MEM btn_poll_task stack LOW: hwm=%u B", (unsigned)bytes);
+            } else {
+                ESP_LOGD(TAG, "MEM btn_poll_task stack_hwm=%u B free_int=%u largest=%u min_free=%u",
+                         (unsigned)bytes,
+                         (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                         (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+                         (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
+            }
         }
     }
 }
