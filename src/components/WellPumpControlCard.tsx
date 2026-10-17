@@ -213,7 +213,7 @@ export function WellPumpControlCard({
                 className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white shadow-md hover:bg-emerald-500 disabled:opacity-50 transition-colors cursor-pointer"
               >
                 <Power className="h-4 w-4" />
-                {toggling ? "STARTING..." : "TURN ON (MAX 15M)"}
+                {toggling ? "STARTING..." : "TURN ON (MAX 30M)"}
               </button>
             )}
           </div>

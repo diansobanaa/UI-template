@@ -2662,6 +2662,28 @@ Berdasarkan instruksi audit menyeluruh terhadap keberadaan pompa pengaduk saat m
    - Default form `postMixDurationSec` menjadi `0` dengan deskripsi `"0s = Nonaktif / Selesai bersamaan dosing"`.
    - Timeline bar dan tabel menampilkan status `"0s (Non-Aktif / Dihapus)"` saat durasi 0 detik, menegaskan bahwa homogenisasi larutan telah tercapai sempurna bersamaan dengan tuntasnya air baku dan nutrisi.
 
+---
+
+## 60. Eliminasi Total Mekanisme Sensor Alir Penyaluran FS400A & Flow Watchdog Distribusi
+
+### 60.1 Latar Belakang & Mandat
+Sensor alir FS400A (GPIO 16) yang sebelumnya dipasang pada jalur distribusi ke tanaman kerap memicu pemutusan paksa (*trip*) terhadap pompa distribusi (`pump_dist` / Relay IN2) akibat ketiadaan denyut pulsa dalam 10 detik (`FLOW_TIMEOUT`). Pada banyak pengujian dan instalasi riil:
+- Pipa distribusi langsung menyalurkan air nutrisi bertekanan ke tanaman berbasis durasi atau volume tangki.
+- Keberadaan watchdog aliran pada FS400A memicu kegagalan palsu saat pipa terisi udara, saat pengujian bangku uji (*bench test*), atau saat sensor belum terpasang.
+- **Mandat:** Hapus mekanisme sensor FS400A dan watchdog alirannya bersih sama sekali. Penyaluran fertigasi beroperasi secara murni berbasis durasi aman.
+
+### 60.2 Tindakan Pembersihan Total
+1. **Firmware Safety Monitor (`esp32/main/services/safety_monitor.c`):**
+   - Menghapus peran `DISTRIBUTION_PUMP`, `DELIVERY_PUMP`, dan `FERTIGATION_PUMP` dari fungsi `role_needs_flow()`.
+   - Menghapus pemantauan denyut pulsa FS400A (`sensors.total_pulses_fert_fs400a`) dari flow watchdog.
+   - Pompa distribusi `pump_dist` kini bebas 100% dari potensi pemutusan paksa `FLOW_TIMEOUT`.
+2. **Sensor HAL (`esp32/main/hal/sensor_hal.c`):**
+   - Menghapus konfigurasi interupsi pulsa pada `PIN_IN_FLOW_FERT_FS400A` (GPIO 16).
+   - Menghapus pendaftaran `gpio_isr_handler_add(PIN_IN_FLOW_FERT_FS400A, ...)` sehingga pin GPIO 16 tidak membebani CPU dengan interrupt palsu atau noise.
+3. **Execution Plan Generator (`src/lib/runtime/execution-plan-generator.js`):**
+   - Menghapus blokir `DELIVERY_FLOW_UNAVAILABLE` sehingga perencana eksekusi tidak lagi menuntut keberadaan sensor alir fertigasi untuk menyetujui jadwal atau batch.
+
+
 
 
 

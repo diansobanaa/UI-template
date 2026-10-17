@@ -308,7 +308,7 @@ static void IRAM_ATTR generic_flow_isr(void *arg) {
 
 static void IRAM_ATTR zjb1_isr_handler(void *arg) { s_pulses_raw_zjb1++; }
 
-static void IRAM_ATTR fs400a_isr_handler(void *arg) { s_pulses_fert_fs400a++; }
+static void IRAM_ATTR __attribute__((unused)) fs400a_isr_handler(void *arg) { s_pulses_fert_fs400a++; }
 
 #define yfb1_isr_handler zjb1_isr_handler
 
@@ -800,19 +800,17 @@ esp_err_t sensor_hal_init(void) {
                 "Operating in degraded mode.");
   return ESP_OK;
 #else
-  /* 1. Configure Pulse Inputs for Flow Meters */
+  /* 1. Configure Pulse Inputs for Raw Flow Meter ZJ-B1 (FS400A delivery flow eliminated) */
   gpio_config_t flow_conf = {.mode = GPIO_MODE_INPUT,
                              .pull_up_en = GPIO_PULLUP_ENABLE,
                              .pull_down_en = GPIO_PULLDOWN_DISABLE,
                              .intr_type = GPIO_INTR_NEGEDGE,
-                             .pin_bit_mask = (1ULL << PIN_IN_FLOW_RAW_ZJB1) |
-                                             (1ULL << PIN_IN_FLOW_FERT_FS400A)};
+                             .pin_bit_mask = (1ULL << PIN_IN_FLOW_RAW_ZJB1)};
   ESP_ERROR_CHECK(gpio_config(&flow_conf));
 
   /* Install ISR service if not already installed */
   gpio_install_isr_service(0);
   gpio_isr_handler_add(PIN_IN_FLOW_RAW_ZJB1, zjb1_isr_handler, NULL);
-  gpio_isr_handler_add(PIN_IN_FLOW_FERT_FS400A, fs400a_isr_handler, NULL);
 
   configure_generic_sensor_inputs();
 

@@ -160,9 +160,7 @@ export function generateFertigationExecutionPlan(configuration, intentOrRequest,
   if (!rawFlow) blockedReasons.push(issue("RAW_FLOW_UNAVAILABLE", "No commissioned/enabled raw flow sensor available."));
   if (!level) blockedReasons.push(issue("LEVEL_SENSOR_UNAVAILABLE", `No commissioned/enabled level sensor assigned to '${ghId}'.`, { ghId }));
   if (!deliveryPump) blockedReasons.push(issue("DELIVERY_PUMP_UNAVAILABLE", `No commissioned/enabled delivery pump assigned to '${ghId}'.`, { ghId }));
-  if (deliveryMode !== "DURATION" && !deliveryFlow) {
-    blockedReasons.push(issue("DELIVERY_FLOW_UNAVAILABLE", `No commissioned/enabled delivery flow sensor assigned to '${ghId}'.`, { ghId }));
-  }
+  // FS400A delivery flow sensor is eliminated per operational mandate. Delivery runs on duration/time.
   if (mixingDurationSec > 0 && !mixingPump) {
     blockedReasons.push(issue("MIXING_PUMP_UNAVAILABLE", `Mixing pump is required for mixingDurationSec > 0 in '${ghId}'.`, { ghId }));
   }

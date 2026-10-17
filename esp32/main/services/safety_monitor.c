@@ -85,10 +85,9 @@ static bool is_valve_role(const hw_component_info_t *component)
 static bool role_needs_flow(const hw_component_info_t *component)
 {
     if (!component) return false;
+    /* FS400A delivery flow watchdog eliminated per user mandate.
+     * Only raw water filling uses flow verification via ZJ-B1. */
     return strcasestr(component->role, "RAW_SUBMERSIBLE") ||
-           strcasestr(component->role, "DISTRIBUTION_PUMP") ||
-           strcasestr(component->role, "DELIVERY_PUMP") ||
-           strcasestr(component->role, "FERTIGATION_PUMP") ||
            strcasestr(component->supported_type_id, "RAW_SUBMERSIBLE");
 }
 
@@ -388,12 +387,7 @@ static void safety_monitor_task(void *arg)
                         }
                         flow_watch_t *watch = flow_watch_find(info.component_id, true);
                         if (!watch) continue;
-                        uint32_t pulses = 0;
-                        if (strcasestr(info.role, "DISTRIBUTION") || strcasestr(info.role, "DELIVERY") || strcasestr(info.role, "FERTIGATION")) {
-                            pulses = sensors.total_pulses_fert_fs400a;
-                        } else {
-                            pulses = sensors.total_pulses_raw_zjb1;
-                        }
+                        uint32_t pulses = sensors.total_pulses_raw_zjb1;
                         if (watch->start_us == 0) {
                             watch->start_us = esp_timer_get_time();
                             watch->baseline_pulses = pulses;

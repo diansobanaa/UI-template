@@ -1,4 +1,23 @@
-# AI HANDOVER - SP-POST-MIX-PURGE-FIRMWARE-UI-060 (latest)
+# AI HANDOVER - SP-FLOW-FS400A-PURGE-061 (latest)
+
+## Status
+COMPLETE & HARDWARE-FLASH-VERIFIED.
+1. **Eliminasi Total Mekanisme Sensor Alir FS400A & Watchdog Distribusi**:
+   - **Permintaan Operator**: *"hapus mekanisme ini: Jalur Pipa & Sensor FS400A. hapus bersih sama sekali"*.
+   - **Tindakan**:
+     - Di `esp32/main/services/safety_monitor.c`: Menghapus peran `DISTRIBUTION_PUMP`, `DELIVERY_PUMP`, dan `FERTIGATION_PUMP` dari `role_needs_flow()`. Pompa distribusi (`pump_dist` / Relay IN2) tidak lagi diawasi oleh flow watchdog sehingga tidak akan pernah mengalami pemutusan paksa `FLOW_TIMEOUT`.
+     - Di `esp32/main/hal/sensor_hal.c`: Menghapus konfigurasi interrupt pulsa GPIO 16 (`PIN_IN_FLOW_FERT_FS400A`) dan mencabut ISR handler.
+     - Di `src/lib/runtime/execution-plan-generator.js`: Menghapus pemeriksaan wajib `DELIVERY_FLOW_UNAVAILABLE`.
+     - Di `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`: Ditambahkan Bab 60.
+2. **Verifikasi**:
+   - `npx tsc --noEmit`: Code 0.
+   - `idf.py build`: Code 0.
+   - `idf.py flash`: Berhasil flash ke ESP32 pada COM3 @ 460800 baud.
+   - `GET /api/v1/health`: `200 OK`, `HEALTHY`, `RUNNING`.
+
+---
+
+# AI HANDOVER - SP-POST-MIX-PURGE-FIRMWARE-UI-060
 
 ## Status
 COMPLETE & HARDWARE-FLASH-VERIFIED.

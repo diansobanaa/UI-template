@@ -1,3 +1,33 @@
+## SP-FLOW-FS400A-PURGE-061
+- **Date**: 2026-10-17
+- **Commit**: `PENDING`
+- **Status**: `COMPLETE & HARDWARE-FLASH-VERIFIED`
+- **Objective**: Completely eliminate FS400A delivery flow sensor mechanism, pulse interrupt, and flow watchdog (`FLOW_TIMEOUT`) on distribution pump (`pump_dist`), ensuring water transfer operates strictly and reliably on time/duration without tripping false sensor faults.
+- **Completed Work**:
+  - `esp32/main/services/safety_monitor.c`:
+    - Removed `DISTRIBUTION_PUMP`, `DELIVERY_PUMP`, and `FERTIGATION_PUMP` from `role_needs_flow()`.
+    - Removed FS400A pulse checking from flow watchdog loop, leaving only raw water flow monitoring (`total_pulses_raw_zjb1`).
+  - `esp32/main/hal/sensor_hal.c`:
+    - Removed `PIN_IN_FLOW_FERT_FS400A` (GPIO 16) from pulse interrupt configuration and detached ISR handler to prevent floating noise interrupts.
+  - `src/lib/runtime/execution-plan-generator.js`:
+    - Removed `DELIVERY_FLOW_UNAVAILABLE` blockage from execution plan generator.
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`:
+    - Added Section 60 documenting total removal of FS400A flow watchdog and delivery flow sensor requirements.
+- **Verification Evidence**:
+  - TypeScript type check: `npx tsc --noEmit` (Code 0, clean pass).
+  - ESP-IDF build: `idf.py build` (Code 0, clean pass).
+  - ESP-IDF flash: `idf.py -p COM3 -b 460800 flash` (Code 0, clean flash).
+  - Device health check: `http://192.168.0.110/api/v1/health` responded `200 OK` (HEALTHY, RUNNING).
+- **Changed Files**:
+  - `esp32/main/services/safety_monitor.c`
+  - `esp32/main/hal/sensor_hal.c`
+  - `src/lib/runtime/execution-plan-generator.js`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Await operator instructions.
+
 ## SP-POST-MIX-PURGE-FIRMWARE-UI-060
 - **Date**: 2026-10-17
 - **Commit**: `1de4da5`

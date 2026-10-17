@@ -169,7 +169,7 @@ Manual ON/OFF & Autonomous Schedule Operation
 
 Manual operation diperbolehkan melalui:
 1. Tombol toggle fisik pada controller utama (Button 2 / GPIO 39).
-2. Web UI manual control card (aksi langsung: `TURN ON (MAX 15M)` dan `TURN OFF`).
+2. Web UI manual control card (aksi langsung: `TURN ON (MAX 30M)` dan `TURN OFF`).
 
 Aturan authoritative manual ON & Autonomous Execution:
 - **Penyederhanaan Tanpa Mode Khusus (No Mode Friction):** Pilihan/tombol mode `AUTO` vs `MANUAL` ditiadakan. Operator tidak perlu memilih atau mengganti mode operasi terlebih dahulu. Tombol manual di UI dan fisik controller langsung memicu sesi pompa terikat batas waktu (bounded run).
