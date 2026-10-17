@@ -24,6 +24,7 @@ import {
   WifiOff,
   Zap,
   Trash2,
+  X,
 } from "lucide-react";
 import { esp32Client } from "@/lib/api/esp32-client";
 import { complexService, fertigationService, greenhouseService, recipeService, scheduleService } from "@/lib/services";
@@ -516,33 +517,34 @@ function FertigationQueueDashboardComponent({
       const sched = allSchedules.find((s) => s.id === schedId);
       const dosingInfo = resolveDosingTargets(sched, gh, 80, o);
 
-      const isAwaitingDecision = o.state === "AWAITING_DECISION" || o.status === "AWAITING_DECISION";
+      const isAwaitingDecision =
+        o.state === "AWAITING_DECISION" ||
+        o.status === "AWAITING_DECISION" ||
+        o.errorCode === "MISSED_AWAITING_DECISION";
       const isFailedOcc = !isAwaitingDecision && (o.state === "FAILED" || o.status === "FAILED" || Boolean(o.errorCode));
 
       if (isAwaitingDecision) {
-        if (!dismissedJobIds.has(occId)) {
-          awaiting.push({
-            id: occId,
-            scheduleId: schedId,
-            ghId: targetGhId,
-            ghCode,
-            ghName,
-            jobTitle: sched?.name || "Jadwal Fertigasi Terlewat",
-            recipeName: dosingInfo.recipeName,
-            targetWaterL: dosingInfo.targetWaterL,
-            targetWaterMl: dosingInfo.targetWaterL * 1000,
-            dosingAml: dosingInfo.dosingAml,
-            dosingBml: dosingInfo.dosingBml,
-            mixingDurationSec: 0,
-            scheduledTimeStr: sched?.time || "Terjadwal",
-            queuePosition: 0,
-            status: "AWAITING_DECISION",
-            statusLabel: "Menunggu Keputusan Operator",
-            steps: [],
-            errorCode: o.errorCode || "MISSED_AWAITING_DECISION",
-            affectedComponent: o.affectedComponent || undefined,
-          });
-        }
+        awaiting.push({
+          id: occId,
+          scheduleId: schedId,
+          ghId: targetGhId,
+          ghCode,
+          ghName,
+          jobTitle: sched?.name || "Jadwal Fertigasi Terlewat",
+          recipeName: dosingInfo.recipeName,
+          targetWaterL: dosingInfo.targetWaterL,
+          targetWaterMl: dosingInfo.targetWaterL * 1000,
+          dosingAml: dosingInfo.dosingAml,
+          dosingBml: dosingInfo.dosingBml,
+          mixingDurationSec: 0,
+          scheduledTimeStr: sched?.time || "Terjadwal",
+          queuePosition: 0,
+          status: "AWAITING_DECISION",
+          statusLabel: "Menunggu Keputusan Operator",
+          steps: [],
+          errorCode: o.errorCode || "MISSED_AWAITING_DECISION",
+          affectedComponent: o.affectedComponent || undefined,
+        });
       } else if (isFailedOcc) {
         if (!dismissedJobIds.has(occId) && !blocked.some((b) => b.scheduleId === schedId)) {
           const isStale = Boolean(o.scheduledTimestamp && (o.scheduledTimestamp * 1000 < Date.now()));
@@ -1338,7 +1340,7 @@ function FertigationQueueDashboardComponent({
     }
   };
 
-  const [primingResult, setPrimingResult] = useState<{ flowDetected: boolean; message: string; deliveredMl: number } | null>(null);
+  const [primingResult, setPrimingResult] = useState<{ flowDetected: boolean; message: string; deliveredMl: number; durationMs?: number } | null>(null);
 
   const handlePrimingTest = async () => {
     setActionInProgress("priming-test");
@@ -1493,7 +1495,7 @@ function FertigationQueueDashboardComponent({
             <p className="font-medium">{primingResult.message}</p>
             {primingResult.flowDetected && (
               <p className="text-[11px] text-emerald-300/80 mt-0.5">
-                Aliran terukur: {primingResult.deliveredMl} mL dalam {primingResult.durationMs / 1000}s.
+                Aliran terukur: {primingResult.deliveredMl} mL dalam {((primingResult.durationMs ?? 5000) / 1000).toFixed(0)}s.
               </p>
             )}
           </div>
@@ -1561,6 +1563,97 @@ function FertigationQueueDashboardComponent({
   };
 
   // -------------------------------------------------------------------------
+  // Missed Schedule Awaiting Operator Decision Banner (P2.3-final)
+  // -------------------------------------------------------------------------
+  const renderAwaitingDecisionBanner = (filterGhId?: string) => {
+    const targetJobs = filterGhId
+      ? awaitingDecisionJobs.filter((j) => !j.ghId || j.ghId === filterGhId)
+      : awaitingDecisionJobs;
+
+    if (targetJobs.length === 0) return null;
+
+    return (
+      <div className="rounded-2xl border-2 border-amber-500/60 bg-gradient-to-br from-amber-950/40 via-[#16120b] to-[#0a0f18] p-5 shadow-[0_12px_40px_rgba(245,158,11,0.18)] space-y-4">
+        <div className="flex items-start gap-3.5">
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-amber-500/20 border border-amber-500/40 text-amber-400 shadow-[0_0_20px_rgba(245,158,11,0.25)]">
+            <Clock className="h-6 w-6 animate-pulse" />
+          </div>
+          <div className="flex-1 min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h3 className="text-sm font-bold tracking-tight text-amber-200">
+                Jadwal Terlewat — Menunggu Keputusan Operator
+              </h3>
+              <span className="rounded-full border border-amber-500/50 bg-amber-500/20 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-300">
+                {targetJobs.length} Jadwal Butuh Konfirmasi
+              </span>
+            </div>
+            <p className="text-xs text-slate-300 mt-1.5 leading-relaxed">
+              Waktu pelaksanaan jadwal terlewat saat kontroler tidak aktif atau offline. Kontroler sengaja tidak mengeksekusi otomatis guna mencegah penyiraman di waktu yang keliru. Pilih <strong className="text-emerald-300">Lanjutkan</strong> untuk menjalankan batch susulan sekarang, atau <strong className="text-slate-300">Lewati</strong> untuk mengabaikan secara aman.
+            </p>
+          </div>
+        </div>
+
+        <div className="space-y-2.5">
+          {targetJobs.map((j) => (
+            <div
+              key={j.id}
+              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-black/50 p-4 backdrop-blur-sm"
+            >
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="rounded-md border border-amber-500/40 bg-amber-500/20 px-2 py-0.5 text-[11px] font-bold text-amber-300">
+                    {j.ghCode} ({j.ghName})
+                  </span>
+                  <span className="text-sm font-semibold text-white">{j.jobTitle}</span>
+                  <span className="rounded bg-amber-950/70 border border-amber-800/60 px-2 py-0.5 text-[10px] font-mono text-amber-300/80">
+                    {j.errorCode || "MISSED_AWAITING_DECISION"}
+                  </span>
+                </div>
+                <div className="mt-1.5 text-xs text-slate-300 flex items-center gap-4 flex-wrap">
+                  <span>Waktu Terjadwal: <strong className="text-amber-300">{j.scheduledTimeStr}</strong></span>
+                  <span>Target Air: <strong className="text-cyan-300">{j.targetWaterL} L</strong></span>
+                  <span>Formula: <strong className="text-slate-200">{j.recipeName}</strong></span>
+                  {j.dosingAml ? <span>Dosing A/B: <strong className="text-slate-300">{j.dosingAml} / {j.dosingBml} ml</strong></span> : null}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => handleOccurrenceDecision(j.id, "continue")}
+                  disabled={actionInProgress !== null}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/50 bg-emerald-600 px-4 py-2 text-xs font-bold text-white shadow-lg shadow-emerald-950/50 transition hover:bg-emerald-500 active:scale-95 disabled:opacity-50"
+                >
+                  {actionInProgress === `decision-${j.id}` ? (
+                    <>
+                      <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                      Memproses...
+                    </>
+                  ) : (
+                    <>
+                      <Play className="h-3.5 w-3.5 fill-current" />
+                      Lanjutkan (Late Run)
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleOccurrenceDecision(j.id, "skip")}
+                  disabled={actionInProgress !== null}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/90 px-3.5 py-2 text-xs font-semibold text-slate-300 transition hover:bg-slate-700 active:scale-95 disabled:opacity-50"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  Lewati (Skip)
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  };
+
+  // -------------------------------------------------------------------------
   // View Routing: Scoped Greenhouse vs Complex Overview
   // -------------------------------------------------------------------------
   if (effectiveGhId) {
@@ -1577,6 +1670,9 @@ function FertigationQueueDashboardComponent({
         <div className={`space-y-6 ${className}`}>
           {/* Power Cut Safe Recovery Notice Banner */}
           {renderRecoveryBanner()}
+
+          {/* Missed Schedule Awaiting Decision Banner */}
+          {renderAwaitingDecisionBanner(effectiveGhId)}
 
           {/* Detail Operasi Greenhouse & Monitoring Batch */}
           <GreenhouseFertigationDetail
@@ -1625,6 +1721,7 @@ function FertigationQueueDashboardComponent({
             greenhouses={[gh]}
             todaySchedule={liveStatus?.todaySchedule || EMPTY_OCCURRENCES_LIST}
             activeDeliveries={liveStatus?.activeDeliveries || EMPTY_DELIVERIES_LIST}
+            onOccurrenceDecision={handleOccurrenceDecision}
           />
 
           {/* Reusable Timing & Cycle Analysis Modal */}
@@ -1723,59 +1820,8 @@ function FertigationQueueDashboardComponent({
         {/* Power Cut Safe Recovery Notice Banner */}
         {renderRecoveryBanner()}
 
-
-        {/* 2b. Jadwal Terlewat — Butuh Keputusan Operator (P2.3-final) */}
-        {awaitingDecisionJobs.length > 0 && (
-          <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-4">
-            <div className="mb-3 flex items-center gap-2">
-              <Clock className="h-4 w-4 text-amber-400" />
-              <h3 className="text-sm font-semibold text-amber-200">
-                Jadwal Terlewat — Butuh Keputusan ({awaitingDecisionJobs.length})
-              </h3>
-            </div>
-            <p className="mb-3 text-xs text-slate-400">
-              Jadwal berikut terlewat (perangkat mati/restart saat jam terjadwal).
-              Tidak ada pencampuran atau distribusi yang berjalan otomatis —
-              pilih <span className="text-emerald-300 font-medium">Lanjutkan</span> untuk
-              menjalankan sebagai late run, atau{" "}
-              <span className="text-slate-300 font-medium">Lewati</span> untuk
-              melewatinya secara permanen.
-            </p>
-            <div className="space-y-2">
-              {awaitingDecisionJobs.map((j) => (
-                <div
-                  key={j.id}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-700 bg-slate-800/60 px-3 py-2.5"
-                >
-                  <div>
-                    <div className="text-sm font-medium text-slate-100">
-                      {j.ghCode} · {j.jobTitle}
-                    </div>
-                    <div className="text-xs text-slate-400">
-                      {j.scheduledTimeStr} · {j.targetWaterL} L · {j.recipeName}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      onClick={() => handleOccurrenceDecision(j.id, "continue")}
-                      disabled={actionInProgress !== null}
-                      className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-medium text-emerald-300 transition hover:bg-emerald-500/25 disabled:opacity-50"
-                    >
-                      Lanjutkan
-                    </button>
-                    <button
-                      onClick={() => handleOccurrenceDecision(j.id, "skip")}
-                      disabled={actionInProgress !== null}
-                      className="rounded-lg border border-slate-600 bg-slate-700/60 px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:bg-slate-700 disabled:opacity-50"
-                    >
-                      Lewati
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
+        {/* Missed Schedule Awaiting Decision Banner */}
+        {renderAwaitingDecisionBanner()}
 
         {/* 3. Independent Greenhouse Mixing Tanks (Section 7) */}
         <GreenhouseMixingTanks
@@ -1803,6 +1849,7 @@ function FertigationQueueDashboardComponent({
           greenhouses={ghs}
           todaySchedule={liveStatus?.todaySchedule || EMPTY_OCCURRENCES_LIST}
           activeDeliveries={liveStatus?.activeDeliveries || EMPTY_DELIVERIES_LIST}
+          onOccurrenceDecision={handleOccurrenceDecision}
         />
 
         {/* Reusable Timing & Cycle Analysis Modal */}

@@ -610,7 +610,7 @@ export interface QueuedBatchItem {
 export interface DosingBatchRuntimeSnapshot {
   batchId: string;
   ghId?: string;
-  runtimeState: 'IDLE' | 'QUEUED' | 'MIXING_RAW_WATER' | 'DOSING' | 'READY' | 'DISTRIBUTING' | 'COMPLETED' | 'FAILED' | 'CANCELLED' | 'EMERGENCY_STOP';
+  runtimeState: 'IDLE' | 'QUEUED' | 'MIXING_RAW_WATER' | 'DOSING' | 'READY' | 'DISTRIBUTING' | 'COMPLETED' | 'FAILED' | 'CANCELLED' | 'EMERGENCY_STOP' | 'PAUSED';
   activeChannel: string;
   rawWaterActualMl: number;
   rawWaterTargetMl: number;

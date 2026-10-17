@@ -1,3 +1,43 @@
+## SP-MISSED-DECISION-CONTAINER-RESTORE-070
+- **Date**: 2026-10-17
+- **Commit**: `3bf065d`
+- **Status**: `COMPLETE & BUILD-VERIFIED`
+- **Objective**: Restore the missing operator decision container for missed schedules (`MISSED_AWAITING_DECISION`) across all UI views and provide inline action buttons directly on the unified log card:
+  - Fix UI bug where `awaitingDecisionJobs` was only rendered in the Complex Overview view and omitted entirely from the scoped Greenhouse Detail view (`/greenhouse/[ghId]`).
+  - Provide dual-placement `renderAwaitingDecisionBanner()` displayed prominently at the top of both the Greenhouse detail view and the Complex overview.
+  - Fix `isAwaitingDecision` check to explicitly match `o.state === "AWAITING_DECISION" || o.status === "AWAITING_DECISION" || o.errorCode === "MISSED_AWAITING_DECISION"`, without being suppressed by `dismissedJobIds`.
+  - Add inline interactive action buttons `[Lanjutkan (Late Run)]` and `[Lewati (Skip)]` directly inside the failure/diagnostic card of `FertigationMixingLogContainer.tsx`.
+  - Fix TypeScript typing discrepancies: add `PAUSED` to `DosingBatchRuntimeSnapshot.runtimeState`, add `durationMs?: number` to `primingResult` type, and align `gpioPinMap.ts` equipment categories.
+- **Completed Work**:
+  - `src/components/fertigation/FertigationQueueDashboard.tsx`:
+    - Added helper `renderAwaitingDecisionBanner(filterGhId?: string)`.
+    - Placed decision banner in `if (effectiveGhId)` (Greenhouse view) and Complex overview.
+    - Added `durationMs?: number` fallback.
+    - Passed `onOccurrenceDecision={handleOccurrenceDecision}` to `FertigationMixingLogContainer`.
+  - `src/components/fertigation/FertigationMixingLogContainer.tsx`:
+    - Added `occurrenceId?: string` and `"AWAITING_DECISION"` to `OperationStatus`.
+    - Added `onOccurrenceDecision` prop and `handleLogDecision`.
+    - Rendered amber `Menunggu Keputusan Operator` badge and actionable `[Lanjutkan (Late Run)]` & `[Lewati (Skip)]` buttons inside the diagnostic box.
+  - `src/lib/types.ts`:
+    - Added `'PAUSED'` to `DosingBatchRuntimeSnapshot.runtimeState`.
+  - `src/lib/data/gpioPinMap.ts`:
+    - Aligned GPIO 38 equipment category to `"LIGHT"` and scope to `"SHARED"`.
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`:
+    - Documented Section 63 detailing the dual-placement decision banner and inline log card actions.
+- **Verification Evidence**:
+  - `npm run build`: Succeeded with code 0 (`✓ built in 20.57s`, `dist/index.html 1,586.18 kB`).
+  - Live ESP32 query confirmed occurrence `occ-fert-1792250599042-1792250640` with `status: "AWAITING_DECISION"` and `errorCode: "MISSED_AWAITING_DECISION"`.
+- **Changed Files**:
+  - `src/components/fertigation/FertigationQueueDashboard.tsx`
+  - `src/components/fertigation/FertigationMixingLogContainer.tsx`
+  - `src/lib/types.ts`
+  - `src/lib/data/gpioPinMap.ts`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Commit safe point and answer user inquiry.
+
 ## SP-DRY-RUN-RECOVERY-CATCHUP-069
 - **Date**: 2026-10-17
 - **Commit**: `8bf9283`

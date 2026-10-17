@@ -18,6 +18,7 @@ import {
   XCircle,
   ExternalLink,
   Trash2,
+  X,
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { useToast } from "@/components/ui/toast";
@@ -30,10 +31,11 @@ import { subscribeOperationalState } from "@/lib/operational-state";
 import type { Greenhouse } from "@/lib/types";
 
 export type OperationType = "MIXING" | "FERTIGATION";
-export type OperationStatus = "COMPLETED" | "FAILED" | "ABORTED" | "RUNNING" | "PAUSED" | "SKIPPED";
+export type OperationStatus = "COMPLETED" | "FAILED" | "ABORTED" | "RUNNING" | "PAUSED" | "SKIPPED" | "AWAITING_DECISION";
 
 export interface FertigationMixingLogItem {
   id: string;
+  occurrenceId?: string;
   timestamp: string;
   timestampMs: number;
   type: OperationType;
@@ -63,6 +65,7 @@ export interface FertigationMixingLogContainerProps {
   todaySchedule?: any[];
   activeDeliveries?: any[];
   className?: string;
+  onOccurrenceDecision?: (occurrenceId: string, decision: "continue" | "skip") => Promise<void>;
 }
 
 const STORAGE_KEY = "agrotech_fertigation_mixing_logs_v2";
@@ -76,10 +79,34 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
   todaySchedule = [],
   activeDeliveries = [],
   className = "",
+  onOccurrenceDecision,
 }) => {
   const navigate = useNavigate();
   const toast = useToast();
   const [resetConfirmOpen, setResetConfirmOpen] = useState<boolean>(false);
+  const [decisionInProgress, setDecisionInProgress] = useState<string | null>(null);
+
+  const handleLogDecision = async (occurrenceId: string, decision: "continue" | "skip") => {
+    setDecisionInProgress(occurrenceId);
+    try {
+      if (onOccurrenceDecision) {
+        await onOccurrenceDecision(occurrenceId, decision);
+      } else {
+        await esp32Client.decideOccurrence(occurrenceId, decision);
+        toast(
+          decision === "continue"
+            ? "Jadwal terlewat dilanjutkan sebagai late run."
+            : "Jadwal terlewat dilewati secara permanen.",
+          decision === "continue" ? "success" : "warning"
+        );
+      }
+      await fetchEsp32Events(true);
+    } catch (err: any) {
+      toast(`Gagal memproses keputusan: ${err?.message || "Kesalahan kontroler"}`, "error");
+    } finally {
+      setDecisionInProgress(null);
+    }
+  };
 
   // Active filter states
   const [filterType, setFilterType] = useState<"ALL" | "MIXING" | "FERTIGATION" | "FAILED">("ALL");
@@ -337,11 +364,11 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
       if (Array.isArray(todaySchedule)) {
         todaySchedule.forEach((occ: any, idx: number) => {
           const occId = occ.occurrenceId || occ.occurrence_id || `occ-${idx}`;
-          const isFailed = occ.state === "FAILED" || occ.status === "FAILED" || Boolean(occ.errorCode);
+          const isAwaiting = occ.state === "AWAITING_DECISION" || occ.status === "AWAITING_DECISION" || occ.errorCode === "MISSED_AWAITING_DECISION";
+          const isFailed = !isAwaiting && (occ.state === "FAILED" || occ.status === "FAILED" || Boolean(occ.errorCode));
           const isDone = occ.state === "COMPLETED" || occ.status === "COMPLETED";
           const isReady = occ.state === "READY_TO_SEND" || occ.status === "READY_TO_SEND";
           const isDistributing = occ.state === "DISTRIBUTING" || occ.status === "DISTRIBUTING";
-          const isAwaiting = occ.state === "AWAITING_DECISION" || occ.status === "AWAITING_DECISION";
 
           // Only record if completed, failed, or awaiting decision
           if (!isFailed && !isDone && !isReady && !isDistributing && !isAwaiting) return;
@@ -357,12 +384,12 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
 
           if (tsMs <= resetCutoff) return;
 
-          const errCode = occ.errorCode || (isFailed ? "DISPATCH_REJECTED" : undefined);
+          const errCode = occ.errorCode || (isAwaiting ? "MISSED_AWAITING_DECISION" : isFailed ? "DISPATCH_REJECTED" : undefined);
           const diag = errCode ? resolveFertigationError(errCode, occ.affectedComponent) : undefined;
 
-          const logStatus: OperationStatus = isFailed
-            ? "FAILED"
-            : isAwaiting
+          const logStatus: OperationStatus = isAwaiting
+            ? "AWAITING_DECISION"
+            : isFailed
             ? "FAILED"
             : isDistributing
             ? "RUNNING"
@@ -386,9 +413,10 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
           const opType: "FERTIGATION" | "MIXING" = isFert ? "FERTIGATION" : isMix ? "MIXING" : "MIXING";
 
           const logId = `sched-${occId}`;
-          if (!existingMap.has(logId) || isFailed || existingMap.get(logId)?.type !== opType) {
+          if (!existingMap.has(logId) || isFailed || isAwaiting || existingMap.get(logId)?.type !== opType) {
             existingMap.set(logId, {
               id: logId,
+              occurrenceId: occId,
               timestamp: new Date(tsMs).toLocaleString("id-ID", {
                 day: "2-digit",
                 month: "short",
@@ -490,7 +518,7 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
     allLogs.forEach((item) => {
       if (item.type === "MIXING") mixingCount++;
       if (item.type === "FERTIGATION") fertCount++;
-      if (item.status === "FAILED" || item.status === "ABORTED") failedCount++;
+      if (item.status === "FAILED" || item.status === "ABORTED" || item.status === "AWAITING_DECISION") failedCount++;
     });
 
     return {
@@ -512,7 +540,7 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
       // 2. Type/status filter
       if (filterType === "MIXING" && item.type !== "MIXING") return false;
       if (filterType === "FERTIGATION" && item.type !== "FERTIGATION") return false;
-      if (filterType === "FAILED" && item.status !== "FAILED" && item.status !== "ABORTED") {
+      if (filterType === "FAILED" && item.status !== "FAILED" && item.status !== "ABORTED" && item.status !== "AWAITING_DECISION") {
         return false;
       }
 
@@ -769,7 +797,13 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
                           Terjeda (Safe Hold)
                         </span>
                       )}
-                      {isFailed && (
+                      {item.status === "AWAITING_DECISION" && (
+                        <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/50 bg-amber-500/20 px-3 py-1 text-xs font-bold text-amber-300 shadow-[0_0_12px_rgba(245,158,11,0.2)]">
+                          <Clock className="h-3.5 w-3.5 text-amber-400 animate-pulse" />
+                          Menunggu Keputusan Operator
+                        </span>
+                      )}
+                      {isFailed && item.status !== "AWAITING_DECISION" && (
                         <span className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/50 bg-rose-500/20 px-3 py-1 text-xs font-bold text-rose-300 shadow-[0_0_12px_rgba(244,63,94,0.2)]">
                           <AlertTriangle className="h-3.5 w-3.5 text-rose-400" />
                           {item.status === "ABORTED" ? "Dibatalkan Operator" : "Gagal / Terganggu"}
@@ -815,16 +849,34 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
                     </div>
                   </div>
 
-                  {/* ================= CRITICAL REQUIREMENT: EXPLICIT FAILURE REASON ================= */}
-                  {isFailed && (
-                    <div className="mt-3.5 rounded-xl border border-rose-500/40 bg-gradient-to-r from-rose-950/40 via-[#180d15] to-[#120a10] p-4 space-y-2.5 shadow-inner">
+                  {/* ================= CRITICAL REQUIREMENT: EXPLICIT FAILURE / DECISION REASON ================= */}
+                  {(isFailed || item.status === "AWAITING_DECISION") && (
+                    <div className={`mt-3.5 rounded-xl border p-4 space-y-2.5 shadow-inner ${
+                      item.status === "AWAITING_DECISION" || item.errorCode === "MISSED_AWAITING_DECISION"
+                        ? "border-amber-500/40 bg-gradient-to-r from-amber-950/40 via-[#18140d] to-[#120f0a]"
+                        : "border-rose-500/40 bg-gradient-to-r from-rose-950/40 via-[#180d15] to-[#120a10]"
+                    }`}>
                       <div className="flex items-start justify-between gap-3 flex-wrap">
                         <div className="flex items-center gap-2">
-                          <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-rose-500/20 text-rose-400">
-                            <AlertTriangle className="h-4 w-4" />
+                          <div className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-lg ${
+                            item.status === "AWAITING_DECISION" || item.errorCode === "MISSED_AWAITING_DECISION"
+                              ? "bg-amber-500/20 text-amber-400"
+                              : "bg-rose-500/20 text-rose-400"
+                          }`}>
+                            {item.status === "AWAITING_DECISION" || item.errorCode === "MISSED_AWAITING_DECISION" ? (
+                              <Clock className="h-4 w-4" />
+                            ) : (
+                              <AlertTriangle className="h-4 w-4" />
+                            )}
                           </div>
-                          <span className="text-xs font-bold uppercase tracking-wider text-rose-300">
-                            Alasan Kegagalan {isMixing ? "Mixing" : "Fertigasi"}:
+                          <span className={`text-xs font-bold uppercase tracking-wider ${
+                            item.status === "AWAITING_DECISION" || item.errorCode === "MISSED_AWAITING_DECISION"
+                              ? "text-amber-300"
+                              : "text-rose-300"
+                          }`}>
+                            {item.status === "AWAITING_DECISION" || item.errorCode === "MISSED_AWAITING_DECISION"
+                              ? "Jadwal Terlewat:"
+                              : `Alasan Kegagalan ${isMixing ? "Mixing" : "Fertigasi"}:`}
                           </span>
                           <span className="text-sm font-bold text-white">
                             {diag?.title || item.failureReason || "Kendala Operasi Fisik"}
@@ -832,19 +884,31 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
                         </div>
 
                         {item.errorCode && (
-                          <span className="rounded-md border border-rose-500/40 bg-rose-500/20 px-2 py-0.5 font-mono text-[10px] font-bold text-rose-200">
+                          <span className={`rounded-md border px-2 py-0.5 font-mono text-[10px] font-bold ${
+                            item.status === "AWAITING_DECISION" || item.errorCode === "MISSED_AWAITING_DECISION"
+                              ? "border-amber-500/40 bg-amber-500/20 text-amber-200"
+                              : "border-rose-500/40 bg-rose-500/20 text-rose-200"
+                          }`}>
                             KODE: {item.errorCode}
                           </span>
                         )}
                       </div>
 
                       {/* Human-friendly operational explanation */}
-                      <p className="text-xs text-rose-200/90 leading-relaxed pl-8">
+                      <p className={`text-xs leading-relaxed pl-8 ${
+                        item.status === "AWAITING_DECISION" || item.errorCode === "MISSED_AWAITING_DECISION"
+                          ? "text-amber-200/90"
+                          : "text-rose-200/90"
+                      }`}>
                         {diag?.description || item.failureReason || "Operasi peracikan atau penyaluran nutrisi terhenti oleh proteksi keselamatan kontroler ESP32."}
                       </p>
 
                       {/* Technical detail & Component tag */}
-                      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-rose-500/20 pt-2 pl-8 text-xs">
+                      <div className={`flex flex-wrap items-center justify-between gap-2 border-t pt-2 pl-8 text-xs ${
+                        item.status === "AWAITING_DECISION" || item.errorCode === "MISSED_AWAITING_DECISION"
+                          ? "border-amber-500/20"
+                          : "border-rose-500/20"
+                      }`}>
                         {item.affectedComponent ? (
                           <div className="flex items-center gap-1.5 text-slate-300">
                             <span className="text-slate-400">Komponen Bermasalah:</span>
@@ -856,7 +920,37 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
                           <div />
                         )}
 
-                        {diag?.actionType === "CALIBRATE_PUMP" || diag?.actionType === "CALIBRATE_FLOW" ? (
+                        {item.status === "AWAITING_DECISION" || item.errorCode === "MISSED_AWAITING_DECISION" ? (
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => handleLogDecision(item.occurrenceId || item.id.replace("sched-", ""), "continue")}
+                              disabled={decisionInProgress !== null}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/50 bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white shadow-md shadow-emerald-950/40 transition hover:bg-emerald-500 active:scale-95 disabled:opacity-50"
+                            >
+                              {decisionInProgress === (item.occurrenceId || item.id.replace("sched-", "")) ? (
+                                <>
+                                  <RefreshCw className="h-3 w-3 animate-spin" />
+                                  Memproses...
+                                </>
+                              ) : (
+                                <>
+                                  <Play className="h-3 w-3 fill-current" />
+                                  Lanjutkan (Late Run)
+                                </>
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleLogDecision(item.occurrenceId || item.id.replace("sched-", ""), "skip")}
+                              disabled={decisionInProgress !== null}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-300 transition hover:bg-slate-700 active:scale-95 disabled:opacity-50"
+                            >
+                              <X className="h-3 w-3" />
+                              Lewati (Skip)
+                            </button>
+                          </div>
+                        ) : diag?.actionType === "CALIBRATE_PUMP" || diag?.actionType === "CALIBRATE_FLOW" ? (
                           <button
                             type="button"
                             onClick={() => navigate(`/calibration?componentId=${encodeURIComponent(item.affectedComponent || "pump_dosing_a")}`)}

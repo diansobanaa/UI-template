@@ -1,4 +1,17 @@
-# AI HANDOVER - SP-DRY-RUN-RECOVERY-CATCHUP-069 (latest)
+# AI HANDOVER - SP-MISSED-DECISION-CONTAINER-RESTORE-070 (latest)
+
+## Status
+COMPLETE & BUILD-VERIFIED.
+
+1. **Restorasi Kontainer Keputusan Jadwal Terlewat (`MISSED_AWAITING_DECISION`)**:
+   - **Akar Masalah UI**: Di `FertigationQueueDashboard.tsx`, kontainer keputusan sebelumnya hanya dirender di Complex Overview view, dan tidak dipasang di dalam blok Scoped Greenhouse Detail (`if (effectiveGhId)`). Akibatnya, saat operator membuka detail greenhouse (`/greenhouse/[ghId]`), kontainer keputusan hilang dari layar.
+   - **Dual-Placement Banner**: Fungsi helper `renderAwaitingDecisionBanner(filterGhId)` kini dipasang di kedua tampilan (Scoped Greenhouse Detail dan Complex Overview).
+   - **Aksi Langsung pada Kartu Log**: Di `FertigationMixingLogContainer.tsx`, kartu kegagalan dengan kode `MISSED_AWAITING_DECISION` kini menampilkan badge amber `Menunggu Keputusan Operator` beserta 2 tombol aksi interaktif langsung di kartu: `[Lanjutkan (Late Run)]` dan `[Lewati (Skip)]`.
+   - **Resolusi Type Build**: Menambahkan `PAUSED` ke union `DosingBatchRuntimeSnapshot.runtimeState`, `durationMs?: number` ke tipe state priming result, dan menyelaraskan pin equipment category pada `gpioPinMap.ts`. `npm run build` berhasil 100% (code 0).
+
+---
+
+# AI HANDOVER - SP-DRY-RUN-RECOVERY-CATCHUP-069
 
 ## Status
 COMPLETE & HARDWARE-FLASH-VERIFIED.

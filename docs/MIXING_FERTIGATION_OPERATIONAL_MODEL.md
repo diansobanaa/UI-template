@@ -2785,6 +2785,35 @@ Untuk memberikan kepastian kepada operator sebelum menekan tombol "Lanjutkan Sis
 3. **Transparansi Visual:**
    - Kontainer pemulihan batch di Web UI menyajikan kalkulasi waktu nyata transparan: *"Jika dilanjutkan sekarang, batch diperkirakan selesai pukul [XX:XX]. Karena jadwal fertigasi pukul [YY:YY] telah terlewat, sistem akan LANGSUNG mengeksekusi penyaluran air (Water Transfer) ke tanaman seketika setelah peracikan tuntas."*
 
+---
+
+## 63. Restorasi Kontainer Keputusan Jadwal Terlewat (MISSED_AWAITING_DECISION) & Aksi Langsung pada Kartu Log Terpadu
+
+### 63.1 Latar Belakang & Akar Masalah Kontainer Tidak Tampil
+Ketika jadwal fertigasi terlewat saat kontroler offline atau mati, firmware ESP32 menandai occurrence dengan status `AWAITING_DECISION` dan kode kesalahan `MISSED_AWAITING_DECISION` (sesuai spesifikasi P2.3-final owner decision, agar kontroler tidak menyiram tanaman otomatis di jam yang salah).
+
+Pada antarmuka Web UI, kartu log terpadu menampilkan diagnostik:
+> *"Alasan Kegagalan Fertigasi: Jadwal Terlewat (Menunggu Keputusan) | KODE: MISSED_AWAITING_DECISION | Rekomendasi Tindakan: Buat Keputusan"*
+
+Namun, kontainer keputusan tidak muncul di layar karena:
+1. **Omission pada Tampilan Greenhouse Detail (`if (effectiveGhId)`):** Di `FertigationQueueDashboard.tsx`, kontainer keputusan sebelumnya hanya dirender pada level Complex Full Overview (di paling bawah komponen). Ketika operator membuka tab/halaman greenhouse per-unit (`/greenhouse/[ghId]`), blok tampilan kembali lebih awal (`if (effectiveGhId) { return (...) }`) di mana kontainer keputusan lupa dipasang.
+2. **Ketiadaan Tombol Aksi Langsung pada Kartu Log (`FertigationMixingLogContainer.tsx`):** Kotak diagnostik log hanya menampilkan label rekomendasi statis tanpa tombol eksekusi fisik.
+3. **Penyaringan Tersembunyi:** Logika filter `isAwaitingDecision` terikat pada `dismissedJobIds`, padahal jadwal yang menunggu keputusan wajib tampil permanen sampai operator menentukan pilihan.
+
+### 63.2 Solusi & Arsitektur Terpadu (Dual-Placement & Inline Actions)
+1. **Banner Keputusan Terpadu di Kedua Tampilan (`renderAwaitingDecisionBanner`):**
+   - Dibuat fungsi helper `renderAwaitingDecisionBanner(filterGhId?: string)` yang merender kartu intervensi amber bersinar:
+     - Di tampilan Greenhouse Detail (`if (effectiveGhId)`), banner muncul tepat di atas status tangki greenhouse.
+     - Di tampilan Complex Overview, banner muncul tepat di atas ringkasan tangki sentral.
+   - Menyediakan tombol aksi cepat:
+     - `[Lanjutkan (Late Run)]`: Menjalankan jadwal yang terlewat sebagai late run ke antrean aktif (`decision: "continue"` via `POST /api/v1/schedule-occurrences/decision`).
+     - `[Lewati (Skip)]`: Menandai jadwal dilewati secara permanen (`decision: "skip"`).
+2. **Aksi Interaktif Langsung pada Kartu Log (`FertigationMixingLogContainer.tsx`):**
+   - Status log dipetakan ke `AWAITING_DECISION` dengan badge amber bersinar `Menunggu Keputusan Operator`.
+   - Kotak diagnostik kegagalan secara otomatis menyajikan dua tombol inline: `[Lanjutkan (Late Run)]` dan `[Lewati (Skip)]`, sehingga operator dapat langsung membuat keputusan dari kartu log tanpa harus mencari banner terpisah.
+   - Panggilan API langsung memperbarui telemetri ESP32 dan me-refresh log secara reaktif.
+
+
 
 
 
