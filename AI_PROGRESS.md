@@ -1,3 +1,61 @@
+## SP-DRY-RUN-RECOVERY-CATCHUP-069
+- **Date**: 2026-10-17
+- **Commit**: `8bf9283`
+- **Status**: `COMPLETE & HARDWARE-FLASH-VERIFIED`
+- **Objective**:
+  1. Fix the real-world operational failure where raw water ran out midway during mixing, the submersible pump flow stalled, but the system got stuck in an endless mixing state without firing water transfer and without any warning or popup in the Web UI.
+  2. Implement instant, non-refresh reactivity in the Web UI so that when a dry-run / no-flow stall occurs, the batch recovery container ("Lanjutkan Sisa Batch / Resume") appears immediately without requiring a browser reload.
+  3. Ensure that when the operator clicks "Lanjutkan Sisa Batch" and mixing completes, the system immediately executes Water Transfer (Catch-Up Water Transfer) if the scheduled delivery time has already passed but before the next occurrence arrives.
+  4. Implement 5-second raw water Priming Test ("Uji Aliran 5 Detik") inside the recovery container to verify physical water flow before resuming, with a 30-minute buffer guard against overwatering.
+- **Completed Work**:
+  - `esp32/main/services/protocol_mixing.c`:
+    - Separated volume estimation fallback from physical no-flow tracking. In production (`!config->is_test`), volume strictly tracks physical sensor delivered pulses (`sensor_delivered_ml`).
+    - Added `last_sensor_delivered_ml` tracker; `last_flow_progress_us` only updates upon actual physical pulse delivery.
+    - Implemented dual-stage dry-run detection:
+      - Midway stall: `sensor_delivered_ml > 50` and no pulse progress for $\ge 10$ s (`no_flow_grace_sec`).
+      - Empty from start: `!config->is_test`, `sensor_delivered_ml <= 50`, and runtime $\ge 15$ s.
+    - On dry-run trip: immediately halts actuators, saves checkpoint pool (`is_active = true`, `current_phase = MIXING_PHASE_PAUSED`), raises critical alarm `RAW_WATER_EMPTY` via `alarm_mgr_raise()`, and logs to non-volatile memory via `event_mgr_log()`.
+  - `esp32/main/services/fertigation_mgr.c` & `fertigation_mgr.h`:
+    - `fertigation_mgr_is_recovery_required()` now queries active non-test checkpoint pool (`mixing_pool_load()`).
+    - `fertigation_mgr_get_active_snapshot()` sets `state = "RECOVERY_HOLD"`, `phase = "RECOVERY_HOLD"`, `recoveryRequired = true`, and serializes `recoveryPool` directly into live JSON response.
+    - `fertigation_mgr_resume()` calls `scheduler_resume_mixing_from_pool()` and resolves `RAW_WATER_EMPTY` alarm.
+    - `fertigation_mgr_discard()` unlinks pool and resolves `RAW_WATER_EMPTY` alarm.
+  - `esp32/main/services/scheduler.h` & `scheduler.c`:
+    - Declared and implemented `scheduler_resume_mixing_from_pool(const mixing_pool_t *pool)`.
+    - In `scheduled_mixing_worker_task`:
+      - On success: checks if current time $T_{\text{now}} \ge T_{\text{sched}}$ and no upcoming schedule within 30 minutes. If true, immediately spawns `scheduled_fertigation_worker_task` (Immediate Catch-Up Water Transfer).
+      - On failure/no-flow: marks occurrence state as `OCC_STATE_FAILED` with error code, preventing zombie states.
+  - `esp32/main/http/api_fertigation_handlers.c`:
+    - Added `priming_test_handler` and registered `POST /api/v1/fertigation/priming-test`.
+    - Runs `pump_submersible` for 5 seconds under `ACTUATOR_OWNER_MANUAL`, reads ZJ-B1 flow sensor pulses, and reports `{ "flowDetected": bool, "deliveredMl": N, "durationMs": 5000, "message": "..." }`.
+  - Frontend Updates:
+    - `src/lib/api/esp32-client.ts`: Added `primingTest(durationMs: number = 5000)`.
+    - `src/components/fertigation/DosingQueueCard.tsx`: Mapped `RECOVERY_HOLD` to `'PAUSED'` (`TERHENTI (AIR BAKU HABIS / PAUSED)`), suppressing blue filling animation.
+    - `src/components/fertigation/FertigationQueueDashboard.tsx`: Added reactive banner display on `recoveryPool?.isActive || isRecoveryRequired` without page reload, added "Uji Aliran Air (5 Detik)" priming test button with live result feedback, and added transparent notice for automatic catch-up water transfer.
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`:
+    - Added Section 62 documenting dry-run detection, non-refresh recovery, priming test, and catch-up water transfer.
+- **Verification Evidence**:
+  - Build verified: `scripts/build_esp32.ps1` succeeded (Exit code 0, binary size 0x197d10 bytes, 47% free).
+  - Hardware flashing verified: `scripts/flash_esp32.ps1` flashed cleanly to ESP32-S3 via COM3 at 460800 baud.
+  - Live hardware priming test: `POST http://192.168.0.110/api/v1/fertigation/priming-test` verified physical submersible pump activation and flow sensor response (`flowDetected: true`, `deliveredMl: 502`).
+  - Regression test suites verified:
+    - `node scripts/test_calibration_mixing_test.mjs`: 19 PASSED, 0 FAILED.
+    - `node scripts/test_protocol_mixing.mjs`: ALL CORE PROTOCOL MIXING TESTS PASSED.
+- **Changed Files**:
+  - `esp32/main/http/api_fertigation_handlers.c`
+  - `esp32/main/services/fertigation_mgr.c`
+  - `esp32/main/services/protocol_mixing.c`
+  - `esp32/main/services/scheduler.c`
+  - `esp32/main/services/scheduler.h`
+  - `src/components/fertigation/DosingQueueCard.tsx`
+  - `src/components/fertigation/FertigationQueueDashboard.tsx`
+  - `src/lib/api/esp32-client.ts`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Git commit safe point and inform user.
+
 ## SP-LOG-FORMAT-MIXING-TRANSFER-068
 - **Date**: 2026-10-17
 - **Commit**: `eb86b94`

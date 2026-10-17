@@ -2727,6 +2727,65 @@ Untuk memastikan operator dapat memantau urutan kejadian secara gamblang melalui
 2. **Pencatatan Run Fertigasi Permanen (`storage_mgr_append_fertigation_run`):**
    Saat protokol water transfer tuntas, ringkasan batch tersimpan dalam format JSONL di `/sdcard/fertigation_runs.jsonl` mencakup `batchId`, `name`, `ghId`, `complexId`, `targetVolumeMl`, `actualDurationSec`, dan timestamp penyelesaian.
 
+---
+
+## 62. Proteksi Dry-Run Aliran Air Baku, Recovery Tanpa Reload, Uji Aliran (Priming Test), dan Eksekusi Susulan Water Transfer (Catch-Up)
+
+### 62.1 Latar Belakang & Akar Masalah Watchdog Terbutakan (Blinded Watchdog)
+Pada insiden lapangan riil, air baku pada toren habis di tengah-tengah proses peracikan nutrisi (mixing). Meskipun pompa celup 12V (`pump_submersible`) tetap berputar, sensor alir ZJ-B1 berhenti menghasilkan denyut pulsa. Namun, sistem mengalami kegagalan deteksi:
+1. **Fallback Estimasi Waktu Membutakan Watchdog:** Di `protocol_mixing.c`, logika sebelumnya mengukur volume sebagai `max(sensor_delivered_ml, time_estimated_ml)`. Akibatnya, meskipun sensor alir berhenti total, `time_estimated_ml` terus bertambah seiring berjalannya waktu. Setiap peningkatan volume semu ini memperbarui timestamp `last_flow_progress_us`, sehingga watchdog `no_flow` tidak pernah terpicu.
+2. **Kondisi Zombie State:** Siklus mixing tidak pernah berhenti atau bertransisi ke selesai/gagal. Sisi Web UI tidak memunculkan peringatan atau popup error, dan protokol penyaluran air (Water Transfer) tidak pernah dieksekusi.
+3. **Keterbatasan Recovery Lama:** Operator harus me-refresh/me-reload browser secara manual untuk melihat kontainer "Lanjutkan Sisa Batch".
+
+### 62.2 Deteksi Dry-Run Fisik Murni & Safe Checkpoint Pool
+1. **Pemisahan Jalur Pengukuran Produksi vs Uji:**
+   - Pada mode produksi (`!config->is_test`), volume air baku yang terkirim dihitung **murni dari denyut sensor pulsa fisik** (`sensor_delivered_ml`). Fallback estimasi waktu dinonaktifkan dari pelacak progres aliran.
+   - Variabel `last_flow_progress_us` hanya diperbarui ketika ada pertambahan pulsa fisik nyata (`sensor_delivered_ml > last_sensor_delivered_ml`).
+2. **Dual-Stage Dry-Run Detection:**
+   - **Kondisi A (Habis di Tengah Jalan):** Jika air sudah sempat mengalir (`sensor_delivered_ml > 50 mL`) namun tidak ada denyut pulsa baru selama ambang toleransi $\ge 10$ detik (`no_flow_grace_sec`), watchdog seketika memicu interupsi dry-run.
+   - **Kondisi B (Kosong Sejak Awal):** Jika pompa telah menyala $\ge 15$ detik namun `sensor_delivered_ml <= 50 mL`, proteksi dry-run langsung terpicu.
+3. **Pemberhentian Aman Seketika (Safe-Halt):**
+   - Matikan dan lepaskan seketika seluruh aktuator: `pump_submersible`, `mixing_pump`, `pump_dosing_a`, `pump_dosing_b`.
+   - Simpan status peracikan ke checkpoint pool (`mixing_pool_save`): `is_active = true`, `current_phase = MIXING_PHASE_PAUSED`, serta sisa mililiter air baku dan sisa runtime dosing yang belum tereksekusi secara presisi (mencegah *double-dosing*).
+   - Naikkan alarm kritis `RAW_WATER_EMPTY` ke `alarm_mgr_raise()` dan catat event ke memori non-volatile melalui `event_mgr_log()`.
+
+### 62.3 Reaktivitas Web UI Tanpa Refresh (Instant Recovery Container)
+1. **Snapshot Terpadu & State `RECOVERY_HOLD`:**
+   - Modul `fertigation_mgr_get_active_snapshot()` memeriksa keberadaan checkpoint pool aktif non-test. Jika terdeteksi, snapshot live mengembalikan status `state: "RECOVERY_HOLD"`, `phase: "RECOVERY_HOLD"`, `recoveryRequired: true`, serta menyertakan payload `recoveryPool` lengkap secara inline.
+2. **Reaktivitas UI Spontan:**
+   - Pada komponen frontend (`FertigationQueueDashboard.tsx`), kondisi `recoveryPool?.isActive || isRecoveryRequired` secara otomatis merender kartu intervensi pemulihan batch tanpa perlu me-reload halaman.
+   - Pada `DosingQueueCard.tsx`, state `RECOVERY_HOLD` dipetakan ke status `PAUSED` bertuliskan *"TERHENTI (AIR BAKU HABIS / PAUSED)"*, sekaligus mematikan animasi cairan biru yang menyesatkan.
+
+### 62.4 Uji Aliran Air Baku 5 Detik (Priming Test Endpoint)
+Untuk memberikan kepastian kepada operator sebelum menekan tombol "Lanjutkan Sisa Batch", sistem menyediakan sarana uji aliran terisolasi:
+1. **Endpoint REST API:** `POST /api/v1/fertigation/priming-test`
+2. **Mekanisme Uji:**
+   - Menyalakan `pump_submersible` selama 5 detik di bawah kepemilikan `ACTUATOR_OWNER_MANUAL`.
+   - Mengukur denyut sensor alir ZJ-B1 selama jendela uji 5 detik.
+   - Mengembalikan laporan JSON:
+     ```json
+     {
+       "success": true,
+       "flowDetected": true,
+       "deliveredMl": 502,
+       "durationMs": 5000,
+       "message": "Priming test selesai: Aliran terdeteksi (502 mL)"
+     }
+     ```
+3. **Integrasi Tombol UI:** Tombol *"Uji Aliran Air (5 Detik)"* disematkan langsung di dalam kartu kontainer pemulihan batch dengan animasi loading interaktif dan feedback visual instan (hijau jika mengalir, merah jika air masih mampet/kosong).
+
+### 62.5 Eksekusi Susulan Water Transfer Otomatis (Catch-Up Delivery)
+1. **Aturan Eksekusi Susulan:**
+   - Ketika operator menekan *"Lanjutkan Sisa Batch"* dan proses peracikan nutrisi berhasil selesai, scheduler mengevaluasi:
+     - Apakah jadwal fertigasi asalnya sudah lewat dari waktu saat ini? ($T_{\text{now}} \ge T_{\text{sched}}$).
+     - Apakah ada jadwal fertigasi berikutnya dalam jarak aman 30 menit ke depan?
+   - Jika waktu jadwal telah terlewat dan tidak ada jadwal lain dalam 30 menit ke depan, sistem **WAJIB LANGSUNG MENGEKSEKUSI WATER TRANSFER** saat itu juga (`scheduled_fertigation_worker_task`).
+2. **Pencegahan Overwatering:**
+   - Jika jarak ke jadwal berikutnya kurang dari 30 menit, transfer susulan ditunda atau digabungkan guna melindungi akar tanaman dari bahaya kelebihan air (*overwatering*).
+3. **Transparansi Visual:**
+   - Kontainer pemulihan batch di Web UI menyajikan kalkulasi waktu nyata transparan: *"Jika dilanjutkan sekarang, batch diperkirakan selesai pukul [XX:XX]. Karena jadwal fertigasi pukul [YY:YY] telah terlewat, sistem akan LANGSUNG mengeksekusi penyaluran air (Water Transfer) ke tanaman seketika setelah peracikan tuntas."*
+
+
 
 
 

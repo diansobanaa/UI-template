@@ -1,5 +1,7 @@
 #include "services/fertigation_mgr.h"
 #include "services/scheduler.h"
+#include "services/protocol_mixing.h"
+#include "services/alarm_mgr.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -111,23 +113,37 @@ esp_err_t fertigation_mgr_pause(void) {
 }
 
 esp_err_t fertigation_mgr_resume(void) {
-    if (!s_mutex) return ESP_ERR_INVALID_STATE;
-    if (xSemaphoreTake(s_mutex, portMAX_DELAY) != pdTRUE) return ESP_FAIL;
-    s_state = FERT_STATE_IDLE;
-    xSemaphoreGive(s_mutex);
-    return ESP_OK;
+    mixing_pool_t pool;
+    if (mixing_pool_load(&pool) != ESP_OK || !pool.is_active || pool.is_test) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    esp_err_t err = scheduler_resume_mixing_from_pool(&pool);
+    if (err == ESP_OK) {
+        (void)alarm_mgr_resolve("RAW_WATER_EMPTY", NULL);
+        if (s_mutex && xSemaphoreTake(s_mutex, portMAX_DELAY) == pdTRUE) {
+            s_state = FERT_STATE_MIXING;
+            xSemaphoreGive(s_mutex);
+        }
+    }
+    return err;
 }
 
 esp_err_t fertigation_mgr_discard(void) {
-    if (!s_mutex) return ESP_ERR_INVALID_STATE;
-    if (xSemaphoreTake(s_mutex, portMAX_DELAY) != pdTRUE) return ESP_FAIL;
-    s_state = FERT_STATE_IDLE;
-    memset(&s_batch, 0, sizeof(s_batch));
-    xSemaphoreGive(s_mutex);
+    (void)mixing_pool_delete();
+    (void)alarm_mgr_resolve("RAW_WATER_EMPTY", NULL);
+    if (s_mutex && xSemaphoreTake(s_mutex, portMAX_DELAY) == pdTRUE) {
+        s_state = FERT_STATE_IDLE;
+        memset(&s_batch, 0, sizeof(s_batch));
+        xSemaphoreGive(s_mutex);
+    }
     return ESP_OK;
 }
 
 bool fertigation_mgr_is_recovery_required(void) {
+    mixing_pool_t pool;
+    if (mixing_pool_load(&pool) == ESP_OK && pool.is_active && !pool.is_test) {
+        return true;
+    }
     return false;
 }
 
@@ -157,10 +173,12 @@ esp_err_t fertigation_mgr_get_active_snapshot(cJSON **out_json) {
 
     bool is_mix = scheduler_is_mixing_running();
     bool is_fert = scheduler_is_fertigation_running();
-    const char *st_str = is_mix ? "MIXING" : (is_fert ? "DELIVERING" : "IDLE");
+    bool rec_req = fertigation_mgr_is_recovery_required();
+
+    const char *st_str = is_mix ? "MIXING" : (is_fert ? "DELIVERING" : (rec_req ? "RECOVERY_HOLD" : "IDLE"));
     cJSON_AddStringToObject(root, "state", st_str);
     cJSON_AddStringToObject(root, "phase", st_str);
-    cJSON_AddBoolToObject(root, "recoveryRequired", false);
+    cJSON_AddBoolToObject(root, "recoveryRequired", rec_req);
     cJSON_AddNumberToObject(root, "runtimeSec", 0);
     cJSON_AddNumberToObject(root, "elapsedSec", 0);
     cJSON_AddStringToObject(root, "runId", s_batch.run_id);
@@ -173,6 +191,13 @@ esp_err_t fertigation_mgr_get_active_snapshot(cJSON **out_json) {
     cJSON_AddArrayToObject(root, "todaySchedule");
     cJSON_AddArrayToObject(root, "queuedBatches");
     cJSON_AddArrayToObject(root, "activeDeliveries");
+
+    if (rec_req) {
+        cJSON *pool_json = NULL;
+        if (mixing_pool_get_status_json(&pool_json) == ESP_OK && pool_json) {
+            cJSON_AddItemToObject(root, "recoveryPool", pool_json);
+        }
+    }
 
     *out_json = root;
     return ESP_OK;

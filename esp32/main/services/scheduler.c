@@ -5066,6 +5066,17 @@ static bool scheduled_mixing_abort_check(void *ctx) {
          !safety_monitor_allows_commands();
 }
 
+typedef struct {
+  char batch_id[48];
+  char gh_id[32];
+  char complex_id[32];
+  char schedule_name[64];
+  uint32_t target_volume_ml;
+  uint32_t duration_sec;
+} fertigation_protocol_config_t;
+
+static void scheduled_fertigation_worker_task(void *pvParameters);
+
 static void scheduled_mixing_worker_task(void *pvParameters) {
   mixing_protocol_config_t *cfg = (mixing_protocol_config_t *)pvParameters;
   const char *mix_name = cfg->schedule_name[0] ? cfg->schedule_name : cfg->batch_id;
@@ -5131,6 +5142,10 @@ static void scheduled_mixing_worker_task(void *pvParameters) {
     snprintf(fin_msg, sizeof(fin_msg), "Mixing %s Finished", mix_name);
     (void)event_mgr_log(LOG_LEVEL_INFO, "MIXING", "MIXING_FINISHED", fin_msg, NULL);
 
+    time_t now = time(NULL);
+    bool do_catch_up = false;
+    fertigation_protocol_config_t *catch_up_cfg = NULL;
+
     if (s_mutex && xSemaphoreTake(s_mutex, pdMS_TO_TICKS(200)) == pdTRUE) {
       if (s_dosing_queue_count > 0) {
         s_dosing_queue[0].state = QUEUE_STATE_COMPLETED;
@@ -5151,14 +5166,68 @@ static void scheduled_mixing_worker_task(void *pvParameters) {
           ESP_LOGI(TAG,
                    "Occurrence %s advanced to READY_TO_SEND (mixing finished)",
                    s_today_occurrences[i].occurrence_id);
+
+          // Catch-Up Check: if scheduled delivery time has already arrived or passed
+          if (local_clock_valid(now) && s_today_occurrences[i].scheduled_timestamp > 0 &&
+              now >= s_today_occurrences[i].scheduled_timestamp) {
+            // Buffer guard: ensure no other occurrence within 30 minutes
+            bool too_close = false;
+            for (size_t j = 0; j < s_today_occurrence_count; j++) {
+              if (j != i && strcasecmp(s_today_occurrences[j].gh_id, cfg->gh_id) == 0 &&
+                  s_today_occurrences[j].scheduled_timestamp > now) {
+                if ((s_today_occurrences[j].scheduled_timestamp - now) < 1800) {
+                  too_close = true;
+                  break;
+                }
+              }
+            }
+            if (!too_close && !s_fertigation_running) {
+              do_catch_up = true;
+              catch_up_cfg = calloc(1, sizeof(fertigation_protocol_config_t));
+              if (catch_up_cfg) {
+                copy_string(catch_up_cfg->batch_id, sizeof(catch_up_cfg->batch_id), cfg->batch_id);
+                copy_string(catch_up_cfg->gh_id, sizeof(catch_up_cfg->gh_id), cfg->gh_id);
+                copy_string(catch_up_cfg->complex_id, sizeof(catch_up_cfg->complex_id), cfg->complex_id);
+                copy_string(catch_up_cfg->schedule_name, sizeof(catch_up_cfg->schedule_name), mix_name);
+                catch_up_cfg->target_volume_ml = cfg->raw_water_target_ml > 0 ? cfg->raw_water_target_ml : 80000;
+                catch_up_cfg->duration_sec = 600;
+              }
+            }
+          }
           break;
         }
       }
       xSemaphoreGive(s_mutex);
     }
+
+    if (do_catch_up && catch_up_cfg) {
+      ESP_LOGI(TAG, "Catch-up execution: Fertigation delivery time has arrived/passed. Triggering immediate Water Transfer for %s!", mix_name);
+      BaseType_t ret = xTaskCreatePinnedToCore(
+          scheduled_fertigation_worker_task, "catchup_fert",
+          12288, catch_up_cfg, 5,
+          &s_fertigation_task_handle, 1);
+      if (ret != pdPASS) {
+        free(catch_up_cfg);
+      }
+    }
   } else {
     ESP_LOGW(TAG, "Scheduled mixing ended with status %s: %s",
              mixing_status_to_string(res.status), res.message);
+    if (s_mutex && xSemaphoreTake(s_mutex, pdMS_TO_TICKS(200)) == pdTRUE) {
+      for (size_t i = 0; i < s_today_occurrence_count; i++) {
+        if (strcasecmp(s_today_occurrences[i].gh_id, cfg->gh_id) == 0 &&
+            (s_today_occurrences[i].state == OCC_STATE_PREPARING ||
+             s_today_occurrences[i].state == OCC_STATE_PENDING ||
+             s_today_occurrences[i].state == OCC_STATE_WAITING_BATCH)) {
+          s_today_occurrences[i].state = OCC_STATE_FAILED;
+          copy_string(s_today_occurrences[i].error_code,
+                      sizeof(s_today_occurrences[i].error_code),
+                      mixing_status_to_string(res.status));
+          break;
+        }
+      }
+      xSemaphoreGive(s_mutex);
+    }
   }
 
   free(cfg);
@@ -5167,14 +5236,66 @@ static void scheduled_mixing_worker_task(void *pvParameters) {
   vTaskDelete(NULL);
 }
 
-typedef struct {
-  char batch_id[48];
-  char gh_id[32];
-  char complex_id[32];
-  char schedule_name[64];
-  uint32_t target_volume_ml;
-  uint32_t duration_sec;
-} fertigation_protocol_config_t;
+esp_err_t scheduler_resume_mixing_from_pool(const mixing_pool_t *pool) {
+  if (!pool || !pool->is_active) return ESP_ERR_INVALID_ARG;
+  if (s_mixing_running) return ESP_ERR_INVALID_STATE;
+
+  mixing_protocol_config_t *cfg = calloc(1, sizeof(mixing_protocol_config_t));
+  if (!cfg) return ESP_ERR_NO_MEM;
+
+  cfg->raw_water_target_ml = pool->target_raw_water_ml;
+  cfg->threshold_percent = pool->threshold_percent;
+  cfg->post_mix_duration_sec = pool->post_mix_duration_sec;
+  copy_string(cfg->raw_water_component_id, sizeof(cfg->raw_water_component_id), pool->raw_water_component_id);
+  copy_string(cfg->raw_flow_sensor_id, sizeof(cfg->raw_flow_sensor_id), pool->raw_flow_sensor_id);
+  copy_string(cfg->mixing_pump_id, sizeof(cfg->mixing_pump_id), pool->mixing_pump_id);
+  copy_string(cfg->batch_id, sizeof(cfg->batch_id), pool->batch_id);
+  copy_string(cfg->gh_id, sizeof(cfg->gh_id), pool->gh_id);
+  copy_string(cfg->complex_id, sizeof(cfg->complex_id), pool->complex_id);
+  copy_string(cfg->schedule_name, sizeof(cfg->schedule_name), pool->batch_id);
+
+  if (s_mutex && xSemaphoreTake(s_mutex, pdMS_TO_TICKS(100)) == pdTRUE) {
+    for (size_t i = 0; i < s_today_occurrence_count; i++) {
+      if (strcasecmp(s_today_occurrences[i].gh_id, pool->gh_id) == 0) {
+        for (size_t s = 0; s < s_runtime_count; s++) {
+          if (strcmp(s_runtime[s].schedule_id, s_today_occurrences[i].schedule_id) == 0) {
+            if (s_runtime[s].schedule_name[0]) {
+              copy_string(cfg->schedule_name, sizeof(cfg->schedule_name), s_runtime[s].schedule_name);
+            }
+            snprintf(cfg->fertigation_time_str, sizeof(cfg->fertigation_time_str), "%02d:%02d",
+                     s_runtime[s].hour, s_runtime[s].minute);
+            break;
+          }
+        }
+        s_today_occurrences[i].state = OCC_STATE_PREPARING;
+        s_today_occurrences[i].error_code[0] = '\0';
+        break;
+      }
+    }
+    xSemaphoreGive(s_mutex);
+  }
+
+  cfg->channel_count = pool->channel_count;
+  for (uint32_t i = 0; i < pool->channel_count && i < MAX_MIXING_DOSING_CHANNELS; i++) {
+    copy_string(cfg->channels[i].component_id, sizeof(cfg->channels[i].component_id), pool->channels[i].component_id);
+    cfg->channels[i].target_volume_ml = pool->channels[i].target_volume_ml;
+  }
+  cfg->is_test = pool->is_test;
+  cfg->resume_from_pool = true;
+  cfg->abort_check = scheduled_mixing_abort_check;
+
+  s_mixing_running = true;
+  BaseType_t ret = xTaskCreatePinnedToCore(
+      scheduled_mixing_worker_task, "sched_mix_res",
+      12288, cfg, 5,
+      &s_mixing_task_handle, 1);
+  if (ret != pdPASS) {
+    s_mixing_running = false;
+    free(cfg);
+    return ESP_FAIL;
+  }
+  return ESP_OK;
+}
 
 bool scheduler_is_fertigation_running(void) { return s_fertigation_running; }
 

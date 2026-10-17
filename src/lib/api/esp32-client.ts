@@ -687,6 +687,10 @@ export class Esp32Client {
     return this.postEnveloped<any>("/api/v1/fertigation/discard", {});
   }
 
+  async primingTest(durationMs: number = 5000): Promise<any> {
+    return this.postEnveloped<any>("/api/v1/fertigation/priming-test", { durationMs });
+  }
+
   /**
    * LAYER-B: Trigger distribution for a batch that has reached MIX_READY.
    * Maps to firmware: fertigation_mgr_trigger_distribution(gh_id, occurrence_id)

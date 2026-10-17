@@ -6,6 +6,7 @@
 #include <time.h>
 #include "esp_err.h"
 #include "services/command_mgr.h"
+#include "services/protocol_mixing.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -192,6 +193,7 @@ esp_err_t scheduler_sync_intents(void);
 esp_err_t scheduler_clear_all_intents_and_compiled(void);
 bool scheduler_is_mixing_running(void);
 bool scheduler_is_fertigation_running(void);
+esp_err_t scheduler_resume_mixing_from_pool(const mixing_pool_t *pool);
 
 #ifdef __cplusplus
 }

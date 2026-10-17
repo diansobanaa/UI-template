@@ -1338,11 +1338,32 @@ function FertigationQueueDashboardComponent({
     }
   };
 
+  const [primingResult, setPrimingResult] = useState<{ flowDetected: boolean; message: string; deliveredMl: number } | null>(null);
+
+  const handlePrimingTest = async () => {
+    setActionInProgress("priming-test");
+    setPrimingResult(null);
+    try {
+      const res = await esp32Client.primingTest(5000);
+      setPrimingResult(res);
+      if (res?.flowDetected) {
+        toast(`Uji aliran sukses: Air mengalir (${res.deliveredMl} mL)`, "success");
+      } else {
+        toast(res?.message || "Tidak ada aliran terdeteksi!", "error");
+      }
+    } catch (err: any) {
+      toast(`Gagal uji aliran: ${err?.message || "Kesalahan kontroler"}`, "error");
+    } finally {
+      setActionInProgress(null);
+    }
+  };
+
   const isRecoveryRequired = Boolean(
     liveStatus?.recoveryRequired ||
     fwState === "RECOVERY_HOLD" ||
     liveStatus?.state === "FERT_STATE_RECOVERY_HOLD" ||
-    liveStatus?.state === "RECOVERY_HOLD"
+    liveStatus?.state === "RECOVERY_HOLD" ||
+    liveStatus?.recoveryPool?.isActive
   );
   const recoveryPool = liveStatus?.recoveryPool;
 
@@ -1364,18 +1385,26 @@ function FertigationQueueDashboardComponent({
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
               <h3 className="text-sm font-bold tracking-tight text-amber-200">
-                Interupsi Daya Terdeteksi: Batch Mixing Terhenti (Power Loss Safe Hold)
+                Batch Mixing Terhenti (Air Baku Habis / Interupsi - Safe Hold)
               </h3>
               <span className="rounded-full border border-amber-500/50 bg-amber-500/20 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-300">
                 Aktuator OFF & Aman
               </span>
             </div>
             <p className="text-xs text-slate-300 mt-1.5 leading-relaxed">
-              ESP32 mendeteksi siklus fertigasi terputus akibat pemadaman listrik di tengah proses mixing.
-              Checkpoint tersimpan di penyimpanan non-volatile. Seluruh pompa tertahan mati (Safe OFF) menunggu konfirmasi operator.
-              Lanjutkan sisa air & nutrisi secara akurat, atau batalkan batch ini.
+              ESP32 mendeteksi proses peracikan terhenti (aliran air baku habis di tengah jalan atau interupsi sistem).
+              Seluruh pompa tertahan mati (Safe OFF) untuk melindungi pompa submersible dari kerusakan dry-run.
+              Checkpoint tersimpan di memori non-volatile. Uji aliran pompa, lanjutkan sisa takaran tanpa overdosis, atau batalkan batch ini.
             </p>
           </div>
+        </div>
+
+        {/* Catch-Up Water Transfer Transparent Notice */}
+        <div className="rounded-xl border border-sky-500/30 bg-sky-950/40 p-3 text-xs text-sky-200 flex items-center gap-2.5">
+          <Clock className="h-4 w-4 shrink-0 text-sky-400" />
+          <span>
+            <strong>Penyaluran Otomatis (Catch-Up):</strong> Begitu sisa batch selesai dilanjutkan, sistem akan langsung mengeksekusi Penyaluran Air Nutrisi (Water Transfer) ke Greenhouse jika waktu jadwal telah terlewat dan belum masuk jadwal berikutnya.
+          </span>
         </div>
 
         {recoveryPool && (
@@ -1455,7 +1484,41 @@ function FertigationQueueDashboardComponent({
           </div>
         )}
 
+        {primingResult && (
+          <div className={`rounded-xl p-3 text-xs border ${
+            primingResult.flowDetected
+              ? "bg-emerald-950/40 border-emerald-500/40 text-emerald-200"
+              : "bg-rose-950/40 border-rose-500/40 text-rose-200"
+          }`}>
+            <p className="font-medium">{primingResult.message}</p>
+            {primingResult.flowDetected && (
+              <p className="text-[11px] text-emerald-300/80 mt-0.5">
+                Aliran terukur: {primingResult.deliveredMl} mL dalam {primingResult.durationMs / 1000}s.
+              </p>
+            )}
+          </div>
+        )}
+
         <div className="flex flex-wrap items-center justify-end gap-2.5 pt-1">
+          <button
+            type="button"
+            disabled={actionInProgress !== null}
+            onClick={handlePrimingTest}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-sky-500/40 bg-sky-500/10 px-3.5 py-2 text-xs font-semibold text-sky-300 transition hover:bg-sky-500/20 active:scale-95 disabled:opacity-50"
+            title="Nyalakan pompa submersible selama 5 detik untuk memastikan air mengalir"
+          >
+            {actionInProgress === "priming-test" ? (
+              <>
+                <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                Menguji Pompa (5s)...
+              </>
+            ) : (
+              <>
+                <Droplets className="h-3.5 w-3.5" />
+                Uji Aliran Air (5 Detik)
+              </>
+            )}
+          </button>
           <button
             type="button"
             disabled={actionInProgress !== null}

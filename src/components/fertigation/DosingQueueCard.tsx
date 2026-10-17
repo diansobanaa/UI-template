@@ -37,18 +37,20 @@ export const DosingQueueCard: React.FC<DosingQueueCardProps> = ({ currentGhId, c
       const data = await esp32Client.getFertigationStatus();
       if (data && isMountedRef.current) {
         // Map raw or enriched response to authoritative DosingBatchRuntimeSnapshot
+        const isRec = Boolean(data.recoveryRequired || data.state === 'RECOVERY_HOLD' || data.state === 'FERT_STATE_RECOVERY_HOLD');
         const normalized: DosingBatchRuntimeSnapshot = {
           batchId: data.batchId || data.runId || 'IDLE',
           ghId: data.ghId || 'gh-a',
-          runtimeState: data.runtimeState || (
+          runtimeState: isRec ? 'PAUSED' : (data.runtimeState || (
             data.state === 'FERT_STATE_MIXING' ? 'MIXING' :
             data.state === 'FERT_STATE_RECOVERY_HOLD' ? 'PAUSED' :
+            data.state === 'RECOVERY_HOLD' ? 'PAUSED' :
             data.state === 'FERT_STATE_PRECHECK' ? 'MIXING' :
             data.state === 'FERT_STATE_COMPLETE' ? 'COMPLETED' :
             data.state === 'FERT_STATE_FAULTED' ? 'FAILED' :
             data.state === 'FERT_STATE_ABORTED' ? 'CANCELLED' :
             data.state === 'FERT_STATE_INTERRUPTED' ? 'PAUSED' : 'IDLE'
-          ),
+          )),
           activeChannel: data.activeChannel || '',
           rawWaterActualMl: data.rawWaterActualMl ?? data.actualWaterMl ?? 0,
           rawWaterTargetMl: data.rawWaterTargetMl ?? data.targetWaterMl ?? 20000,
@@ -140,6 +142,8 @@ export const DosingQueueCard: React.FC<DosingQueueCardProps> = ({ currentGhId, c
     switch (snapshot?.runtimeState) {
       case 'MIXING_RAW_WATER':
         return { label: 'PENGISIAN AIR BAKU', color: 'bg-blue-500/20 text-blue-400 border-blue-500/30 animate-pulse' };
+      case 'PAUSED':
+        return { label: 'TERHENTI (AIR BAKU HABIS / PAUSED)', color: 'bg-amber-500/20 text-amber-300 border-amber-500/40' };
       case 'DOSING':
         return { label: `DOSING AKTIF [CH ${snapshot.activeChannel || 'A'}]`, color: 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30 animate-pulse' };
       case 'READY':

@@ -1,4 +1,33 @@
-# AI HANDOVER - SP-LOG-FORMAT-MIXING-TRANSFER-068 (latest)
+# AI HANDOVER - SP-DRY-RUN-RECOVERY-CATCHUP-069 (latest)
+
+## Status
+COMPLETE & HARDWARE-FLASH-VERIFIED.
+
+1. **Deteksi Dry-Run Fisik Murni & Eliminasi Blinded Watchdog**:
+   - Di `protocol_mixing.c`, logika kalkulasi volume telah dipisahkan. Pada mode produksi (`!config->is_test`), pelacakan kemajuan aliran air baku hanya bertambah jika denyut pulsa sensor fisik ZJ-B1 bertambah (`sensor_delivered_ml > last_sensor_delivered_ml`).
+   - Dual-stage dry-run check:
+     - Jika air sempat mengalir (`sensor_delivered_ml > 50`) tapi macet selama $\ge 10$ detik (`no_flow_grace_sec`).
+     - Jika kosong sejak awal (`sensor_delivered_ml <= 50`) dan runtime sudah $\ge 15$ detik.
+   - Seketika mematikan seluruh pompa, menyimpan checkpoint pool `is_active = true, current_phase = MIXING_PHASE_PAUSED`, menaikkan alarm `RAW_WATER_EMPTY` ke `alarm_mgr_raise()`, dan mencatat ke memori flash via `event_mgr_log()`.
+
+2. **Reaktivitas Web UI Tanpa Refresh (Instant Recovery Container)**:
+   - `fertigation_mgr_get_active_snapshot()` menyuntikkan `state: "RECOVERY_HOLD"`, `phase: "RECOVERY_HOLD"`, `recoveryRequired: true`, dan objek `recoveryPool` lengkap langsung ke response live JSON.
+   - Frontend `FertigationQueueDashboard.tsx` langsung merender banner dan kontainer recovery ("Lanjutkan Sisa Batch") tanpa mengharuskan pengguna memuat ulang / me-refresh browser.
+   - `DosingQueueCard.tsx` memetakan `RECOVERY_HOLD` ke `PAUSED` bertuliskan *"TERHENTI (AIR BAKU HABIS / PAUSED)"* dan mematikan animasi cairan biru.
+
+3. **Uji Aliran Air Baku 5 Detik (Priming Test Endpoint)**:
+   - Endpoint `POST /api/v1/fertigation/priming-test` disediakan di ESP32.
+   - Tombol *"Uji Aliran Air (5 Detik)"* disematkan di dalam kontainer recovery Web UI.
+   - Menyalakan `pump_submersible` selama 5 detik, membaca sensor aliran, dan memberikan respon instan apakah air benar-benar mengalir (sudah terverifikasi live di hardware: `flowDetected: true, deliveredMl: 502`).
+
+4. **Eksekusi Susulan Water Transfer Otomatis (Catch-Up Delivery)**:
+   - Di `scheduler.c`, ketika operator menekan *"Lanjutkan Sisa Batch"* dan proses peracikan berhasil diselesaikan:
+     - Jika waktu jadwal fertigasi telah lewat ($T_{\text{now}} \ge T_{\text{sched}}$) dan jadwal berikutnya masih berjarak $\ge 30$ menit (buffer anti overwatering), sistem otomatis langsung mengeksekusi `scheduled_fertigation_worker_task` (Water Transfer).
+   - Tampilan UI memberikan kalkulasi waktu nyata yang transparan menginformasikan penyaluran susulan instan tersebut.
+
+---
+
+# AI HANDOVER - SP-LOG-FORMAT-MIXING-TRANSFER-068
 
 ## Status
 COMPLETE & HARDWARE-FLASH-VERIFIED.

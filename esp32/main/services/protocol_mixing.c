@@ -1,5 +1,6 @@
 #include "services/protocol_mixing.h"
 #include "services/event_mgr.h"
+#include "services/alarm_mgr.h"
 #include "hal/actuator_hal.h"
 #include "hal/sensor_hal.h"
 #include "services/calibration_mgr.h"
@@ -759,7 +760,7 @@ mixing_result_t protocol_mixing(const mixing_protocol_config_t *config)
     int64_t raw_water_start_us = protocol_start_us;
     int64_t mixing_start_us = 0;
     int64_t last_flow_progress_us = raw_water_start_us;
-    uint32_t last_flow_volume_ml = prev_delivered_ml;
+    uint32_t last_sensor_delivered_ml = 0;
     int64_t last_pool_sync_us = protocol_start_us;
 
     // If resuming and threshold was already reached: start mixing pump and incomplete dosing pumps immediately
@@ -837,7 +838,7 @@ mixing_result_t protocol_mixing(const mixing_protocol_config_t *config)
             break;
         }
 
-        // B. Flow sensor measurement (with seamless time-based estimation fallback for bench/dry testing)
+        // B. Flow sensor measurement (Prioritize physical pulses; time estimation fallback only in test mode)
         sensor_readings_t curr_readings;
         bool sensor_ok = (sensor_hal_get_readings(&curr_readings) == ESP_OK);
         uint32_t current_sensor_ml = sensor_ok ? curr_readings.total_ml_raw_zjb1 : 0;
@@ -850,32 +851,72 @@ mixing_result_t protocol_mixing(const mixing_protocol_config_t *config)
             time_estimated_ml = prev_delivered_ml + (uint32_t)(elapsed_sec * raw_rate_ml_sec);
         }
 
-        /* Use sensor pulses if active and delivering; otherwise fallback to time-based volume progression smoothly */
-        uint32_t actual_raw_water_ml = (sensor_delivered_ml > time_estimated_ml)
-                                       ? sensor_delivered_ml : time_estimated_ml;
+        /* In operational production (!config->is_test), volume strictly adheres to physical sensor delivered pulses.
+         * Only test/calibration mode allows time-based simulation fallback when no flow sensor is wired. */
+        uint32_t actual_raw_water_ml = prev_delivered_ml + sensor_delivered_ml;
+        if (config->is_test && time_estimated_ml > actual_raw_water_ml) {
+            actual_raw_water_ml = time_estimated_ml;
+        }
         result.actual_raw_water_ml = actual_raw_water_ml;
 
-        // Update flow progress tracker
-        if (actual_raw_water_ml > last_flow_volume_ml) {
-            last_flow_volume_ml = actual_raw_water_ml;
+        // Update flow progress tracker strictly on physical sensor pulse increase
+        if (sensor_delivered_ml > last_sensor_delivered_ml) {
+            last_sensor_delivered_ml = sensor_delivered_ml;
             last_flow_progress_us = now_us;
         }
 
-        // C. Progress-based No-Flow protection while raw water pump is active
+        // C. Progress-based No-Flow & Dry-Run protection while raw water pump is active
         if (raw_water_running && actual_raw_water_ml < config->raw_water_target_ml) {
             uint32_t sec_since_progress = (uint32_t)((now_us - last_flow_progress_us) / 1000000LL);
-            /* Only trip NO_FLOW if flow meter was actively delivering pulses and then stalled */
-            if (sensor_delivered_ml > 0 && sec_since_progress >= no_flow_grace_sec) {
+            uint32_t raw_elapsed_sec = (uint32_t)((now_us - raw_water_start_us) / 1000000LL);
+
+            bool stalled_midway = (sensor_delivered_ml > 50 && sec_since_progress >= no_flow_grace_sec);
+            bool no_flow_from_start = (!config->is_test && sensor_delivered_ml <= 50 && raw_elapsed_sec >= 15);
+
+            if (stalled_midway || no_flow_from_start) {
                 result.status = MIXING_RESULT_RAW_WATER_NO_FLOW;
                 result.error_code = mixing_status_to_string(result.status);
                 result.current_phase = MIXING_PHASE_ERROR;
                 result.final_phase = MIXING_PHASE_ERROR;
-                snprintf(result.message, sizeof(result.message),
-                         "NO FLOW detected: Flow progress stalled for %u s (at %u/%u mL).",
-                         (unsigned)sec_since_progress, (unsigned)actual_raw_water_ml,
-                         (unsigned)config->raw_water_target_ml);
+                if (stalled_midway) {
+                    snprintf(result.message, sizeof(result.message),
+                             "NO FLOW: Aliran air terhenti di tengah peracikan selama %u s (terisi %u/%u mL).",
+                             (unsigned)sec_since_progress, (unsigned)actual_raw_water_ml,
+                             (unsigned)config->raw_water_target_ml);
+                } else {
+                    snprintf(result.message, sizeof(result.message),
+                             "NO FLOW: Air baku kosong dari awal, tidak ada aliran dalam %u s.",
+                             (unsigned)raw_elapsed_sec);
+                }
                 ESP_LOGE(TAG, "%s", result.message);
+
+                // Checkpoint pool save with PAUSED status for safe operator resume without double dosing
+                pool.sequence++;
+                pool.timestamp_ms = now_us / 1000LL;
+                pool.actual_raw_water_ml = result.actual_raw_water_ml;
+                pool.threshold_reached = threshold_reached;
+                pool.raw_water_completed = false;
+                pool.current_phase = (uint8_t)MIXING_PHASE_PAUSED;
+                for (uint32_t c = 0; c < config->channel_count; ++c) {
+                    pool.channels[c].observed_runtime_ms = exec_channels[c].observed_runtime_ms;
+                    pool.channels[c].completed = exec_channels[c].completed;
+                }
+                pool.post_mix_elapsed_ms = result.post_mix_actual_runtime_ms;
+                pool.post_mix_completed = post_mix_done;
+                pool.is_active = true;
+                (void)mixing_pool_save(&pool);
+
+                // Turn OFF all actuators immediately to protect pump from dry running
                 stop_job_scoped_actuators(&job_actuators);
+
+                // Raise critical alarm and log
+                (void)alarm_mgr_raise(ALARM_PRIO_CRITICAL, "RAW_WATER_EMPTY",
+                                     "Air baku habis atau pompa submersible tidak mengalirkan air.",
+                                     raw_pump_id, config->gh_id);
+                if (!config->is_test) {
+                    (void)event_mgr_log(LOG_LEVEL_ERROR, "SAFETY", "RAW_WATER_EMPTY",
+                                       result.message, raw_pump_id);
+                }
                 break;
             }
         }
@@ -893,7 +934,32 @@ mixing_result_t protocol_mixing(const mixing_protocol_config_t *config)
                      (unsigned)raw_elapsed_ms, (unsigned)max_raw_runtime_ms,
                      (unsigned)actual_raw_water_ml, (unsigned)config->raw_water_target_ml);
             ESP_LOGE(TAG, "%s", result.message);
+
+            // Save checkpoint before stopping
+            pool.sequence++;
+            pool.timestamp_ms = now_us / 1000LL;
+            pool.actual_raw_water_ml = result.actual_raw_water_ml;
+            pool.threshold_reached = threshold_reached;
+            pool.raw_water_completed = false;
+            pool.current_phase = (uint8_t)MIXING_PHASE_PAUSED;
+            for (uint32_t c = 0; c < config->channel_count; ++c) {
+                pool.channels[c].observed_runtime_ms = exec_channels[c].observed_runtime_ms;
+                pool.channels[c].completed = exec_channels[c].completed;
+            }
+            pool.post_mix_elapsed_ms = result.post_mix_actual_runtime_ms;
+            pool.post_mix_completed = post_mix_done;
+            pool.is_active = true;
+            (void)mixing_pool_save(&pool);
+
             stop_job_scoped_actuators(&job_actuators);
+
+            (void)alarm_mgr_raise(ALARM_PRIO_CRITICAL, "RAW_WATER_EMPTY",
+                                 "Timeout pengisian air baku: volume tidak tercapai.",
+                                 raw_pump_id, config->gh_id);
+            if (!config->is_test) {
+                (void)event_mgr_log(LOG_LEVEL_ERROR, "SAFETY", "RAW_WATER_TIMEOUT",
+                                   result.message, raw_pump_id);
+            }
             break;
         }
 

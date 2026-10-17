@@ -4,6 +4,8 @@
 #include "services/scheduler.h"
 #include "storage/storage_mgr.h"
 #include "services/safety_monitor.h"
+#include "hal/sensor_hal.h"
+#include "hal/actuator_hal.h"
 #include "cJSON.h"
 #include <string.h>
 #include <stdlib.h>
@@ -270,6 +272,55 @@ static esp_err_t discard_handler(httpd_req_t *req){
     cJSON *o = cJSON_CreateObject();
     cJSON_AddStringToObject(o, "status", "DISCARDED");
     cJSON_AddStringToObject(o, "state", "IDLE");
+    return http_send_enveloped_response(req, 200, NULL, o);
+}
+
+static esp_err_t priming_test_handler(httpd_req_t *req) {
+    if (http_check_auth(req) != ESP_OK) return ESP_OK;
+    if (scheduler_is_mixing_running()) {
+        http_send_error(req, 409, "MIXING_IN_PROGRESS", "Tidak dapat menjalankan uji aliran saat proses peracikan aktif.", NULL);
+        return ESP_FAIL;
+    }
+
+    uint32_t duration_ms = 5000;
+    cJSON *body = NULL;
+    if (http_parse_json_body(req, &body) == ESP_OK && body) {
+        cJSON *dur = cJSON_GetObjectItem(body, "durationMs");
+        if (dur && cJSON_IsNumber(dur) && dur->valueint >= 1000 && dur->valueint <= 15000) {
+            duration_ms = (uint32_t)dur->valueint;
+        }
+        cJSON_Delete(body);
+    }
+
+    sensor_readings_t start_readings = {0};
+    (void)sensor_hal_get_readings(&start_readings);
+    uint32_t start_flow_ml = start_readings.total_ml_raw_zjb1;
+
+    esp_err_t acq_err = actuator_hal_acquire_component("pump_submersible", ACTUATOR_OWNER_MANUAL);
+    if (acq_err != ESP_OK) {
+        (void)actuator_hal_acquire(ACTUATOR_RAW_SUBMERSIBLE, ACTUATOR_OWNER_MANUAL);
+    }
+    (void)actuator_hal_set_by_component_id("pump_submersible", true);
+
+    vTaskDelay(pdMS_TO_TICKS(duration_ms));
+
+    (void)actuator_hal_set_by_component_id("pump_submersible", false);
+    (void)actuator_hal_release_component("pump_submersible", ACTUATOR_OWNER_MANUAL);
+    (void)actuator_hal_release(ACTUATOR_RAW_SUBMERSIBLE, ACTUATOR_OWNER_MANUAL);
+
+    sensor_readings_t end_readings = {0};
+    (void)sensor_hal_get_readings(&end_readings);
+    uint32_t end_flow_ml = end_readings.total_ml_raw_zjb1;
+    uint32_t delivered_ml = (end_flow_ml >= start_flow_ml) ? (end_flow_ml - start_flow_ml) : 0;
+    bool flow_detected = (delivered_ml > 50);
+
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddBoolToObject(o, "flowDetected", flow_detected);
+    cJSON_AddNumberToObject(o, "deliveredMl", delivered_ml);
+    cJSON_AddNumberToObject(o, "durationMs", duration_ms);
+    cJSON_AddStringToObject(o, "message", flow_detected
+                            ? "Aliran air terdeteksi normal. Pipa terisi dan siap dilanjutkan."
+                            : "PERINGATAN: Tidak ada aliran air terdeteksi! Periksa tandon air baku & pipa hisap pompa.");
     return http_send_enveloped_response(req, 200, NULL, o);
 }
 
@@ -714,6 +765,7 @@ void register_api_fertigation_handlers(httpd_handle_t server){
     httpd_uri_t pse={.uri="/api/v1/fertigation/pause",.method=HTTP_POST,.handler=pause_handler,.user_ctx=NULL};httpd_register_uri_handler(server,&pse);
     httpd_uri_t res={.uri="/api/v1/fertigation/resume",.method=HTTP_POST,.handler=resume_handler,.user_ctx=NULL};httpd_register_uri_handler(server,&res);
     httpd_uri_t disc={.uri="/api/v1/fertigation/discard",.method=HTTP_POST,.handler=discard_handler,.user_ctx=NULL};httpd_register_uri_handler(server,&disc);
+    httpd_uri_t ptest={.uri="/api/v1/fertigation/priming-test",.method=HTTP_POST,.handler=priming_test_handler,.user_ctx=NULL};httpd_register_uri_handler(server,&ptest);
     httpd_uri_t dack={.uri="/api/v1/fertigation/delivery/ack",.method=HTTP_POST,.handler=delivery_ack_handler,.user_ctx=NULL};httpd_register_uri_handler(server,&dack);
     httpd_uri_t odec={.uri="/api/v1/schedule-occurrences/decision",.method=HTTP_POST,.handler=occurrence_decision_handler,.user_ctx=NULL};httpd_register_uri_handler(server,&odec);
     httpd_uri_t daily={.uri="/api/v1/fertigation/daily",.method=HTTP_GET,.handler=fertigation_daily_handler,.user_ctx=NULL};httpd_register_uri_handler(server,&daily);
