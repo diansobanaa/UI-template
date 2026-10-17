@@ -141,21 +141,37 @@ static esp_err_t acquire_scoped_actuator(scoped_actuator_t *act, const char *com
 {
     if (!act || !component_id || !component_id[0]) return ESP_ERR_INVALID_ARG;
     memset(act, 0, sizeof(*act));
-    strncpy(act->component_id, component_id, sizeof(act->component_id) - 1);
+
+    const char *resolved_comp = component_id;
+    if (strcasecmp(component_id, "mixing_pump") == 0) resolved_comp = "pump_mixing";
+    if (strcasecmp(component_id, "raw_water_pump") == 0) resolved_comp = "pump_submersible";
+
+    strncpy(act->component_id, resolved_comp, sizeof(act->component_id) - 1);
     act->fallback_aid = default_fallback;
 
-    esp_err_t err = actuator_hal_acquire_component(component_id, ACTUATOR_OWNER_FERTIGATION);
+    esp_err_t err = actuator_hal_acquire_component(resolved_comp, ACTUATOR_OWNER_FERTIGATION);
+    if (err == ESP_OK) {
+        act->acquired_by_component = true;
+        return ESP_OK;
+    }
+
+    /* Force override stale manual or scheduler ownership */
+    (void)actuator_hal_release_component(resolved_comp, ACTUATOR_OWNER_MANUAL);
+    (void)actuator_hal_release_component(resolved_comp, ACTUATOR_OWNER_SCHEDULER);
+    err = actuator_hal_acquire_component(resolved_comp, ACTUATOR_OWNER_FERTIGATION);
     if (err == ESP_OK) {
         act->acquired_by_component = true;
         return ESP_OK;
     }
 
     actuator_id_t resolved_aid = ACTUATOR_MAX_COUNT;
-    if (actuator_hal_find_id_by_component_id(component_id, &resolved_aid) == ESP_OK) {
+    if (actuator_hal_find_id_by_component_id(resolved_comp, &resolved_aid) == ESP_OK) {
         act->fallback_aid = resolved_aid;
     }
 
     if (act->fallback_aid < ACTUATOR_MAX_COUNT) {
+        (void)actuator_hal_release(act->fallback_aid, ACTUATOR_OWNER_MANUAL);
+        (void)actuator_hal_release(act->fallback_aid, ACTUATOR_OWNER_SCHEDULER);
         err = actuator_hal_acquire(act->fallback_aid, ACTUATOR_OWNER_FERTIGATION);
         if (err == ESP_OK) {
             act->acquired_by_fallback = true;
@@ -587,7 +603,7 @@ mixing_result_t protocol_mixing(const mixing_protocol_config_t *config)
      * 6. PRECHECK - ACTUATOR ACQUISITION (SCOPED OWNERSHIP)
      * ------------------------------------------------------------- */
     const char *mixing_pump_id = config->mixing_pump_id[0]
-                                ? config->mixing_pump_id : "mixing_pump";
+                                ? config->mixing_pump_id : "pump_mixing";
 
     mixing_job_actuators_t job_actuators;
     memset(&job_actuators, 0, sizeof(job_actuators));

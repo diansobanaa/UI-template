@@ -1194,7 +1194,7 @@ async function buildIntentExecutionPlan(schedule: FertigationSchedule, complexId
       deliveryMode: "VOLUME",
       targetDeliveredMl: targetWaterMl,
       durationSec: (schedule as any).durationSec ?? ((schedule as any).durationMin ? (schedule as any).durationMin * 60 : undefined),
-      mixingDurationSec: (schedule as any).mixingDurationSec || 180,
+      mixingDurationSec: (schedule as any).mixingDurationSec ?? 0,
     }, calibrations);
     if (!res.valid || !res.executionPlan) {
       console.warn("[buildIntentExecutionPlan] blocked:", res.blockedReasons.map((r: any) => r.message).join("; "));
@@ -2985,7 +2985,7 @@ export const calibrationService = {
       rawWaterTargetMl: 20000,
       rawWaterActualMl: 10000,
       thresholdPercent: 20,
-      postMixDurationSec: 30,
+      postMixDurationSec: 0,
       totalRuntimeMs: 0,
       errorCode: null,
       message: "Test resumed (simulated)",

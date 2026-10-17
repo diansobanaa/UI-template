@@ -1,4 +1,30 @@
-# AI HANDOVER - SP-SCHEDULER-DIRECT-PROTOCOL-MIXING-059 (latest)
+# AI HANDOVER - SP-POST-MIX-PURGE-FIRMWARE-UI-060 (latest)
+
+## Status
+COMPLETE & HARDWARE-FLASH-VERIFIED.
+1. **Audit & Eliminasi Total Pompa Aduk Pasca-Mixing (0s Post-Mix)**:
+   - **Latar Belakang & Permintaan**: Operator menanyakan *"audit kode. cek apakah pompa aduk saat mixing selesai sudah dihapus total? jika belum hapus total hingga ke web ui nya"*. Pada pengujian sebelumnya, Relay IN4 (`pump_mixing`, GPIO 40) tampak menyala/berputar selama 180 detik setelah dosing dan air baku tuntas.
+   - **Hasil Audit**:
+     - Di `esp32/main/services/scheduler.c`: baris 4648 (`cfg->post_mix_duration_sec = 180`) dan baris 1263 (`mix_sec = 180.0`) masih memaksakan fallback 180s.
+     - Di `src/components/fertigation/FertigationQueueDashboard.tsx`: baris 536, 562, 589 memiliki `mixingDurationSec: 180`, dan baris 693-698 memiliki Step 3 eksplisit `"Pengadukan Akhir"` (180s).
+     - Di `src/lib/services.ts`: baris 1197 memiliki fallback 180s dan mock memiliki 30s.
+     - Di `src/components/calibration/TestMixingModal.tsx`: form input default bernilai 30s dan grafik Gantt bar merender post-mix tanpa syarat.
+   - **Tindakan Pembersihan Total**:
+     - Firmware `scheduler.c`: `cfg->post_mix_duration_sec = 0;` dan fallback `mix_sec = 0.0`.
+     - Firmware `protocol_mixing.c`: Saat `!raw_water_running && all_dosing_done`, mixer langsung dimatikan seketika (`gpio_set_level(PIN_OUT_MIXING_PUMP, 1)` = OFF) dan transisi langsung ke `SUCCESS`.
+     - Web UI: Dihapus seluruh fallback 180s/30s. Step 3 "Pengadukan Akhir" dihilangkan saat durasi 0s (proses mixing standar hanya 2 langkah: Air Baku & Dosing/Mixing Simultan yang selesai seketika).
+     - Seluruh modal (`TestMixingModal`, `MixingCycleAnalysisModal`) merender status `"0s (Non-Aktif / Dihapus)"`.
+2. **Hasil Verifikasi**:
+   - `npx tsc --noEmit`: Code 0 (clean).
+   - `idf.py build`: Code 0 (clean).
+   - `idf.py flash`: Berhasil flash ke ESP32 pada COM3 @ 460800 baud.
+   - `http://192.168.0.110/api/v1/health`: `200 OK`, `HEALTHY`.
+3. **Langkah Berikutnya**:
+   - Memberikan laporan audit lengkap kepada operator.
+
+---
+
+# AI HANDOVER - SP-SCHEDULER-DIRECT-PROTOCOL-MIXING-059
 
 ## Status
 COMPLETE & HARDWARE-FLASH-VERIFIED.

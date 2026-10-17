@@ -146,6 +146,7 @@ esp_err_t fertigation_mgr_get_status(fertigation_runtime_snapshot_t *out) {
 
 fertigation_state_t fertigation_mgr_get_state(void) {
     if (scheduler_is_mixing_running()) return FERT_STATE_MIXING;
+    if (scheduler_is_fertigation_running()) return FERT_STATE_DELIVERING;
     return s_state;
 }
 
@@ -155,8 +156,10 @@ esp_err_t fertigation_mgr_get_active_snapshot(cJSON **out_json) {
     if (!root) return ESP_ERR_NO_MEM;
 
     bool is_mix = scheduler_is_mixing_running();
-    cJSON_AddStringToObject(root, "state", is_mix ? "MIXING" : "IDLE");
-    cJSON_AddStringToObject(root, "phase", is_mix ? "MIXING" : "IDLE");
+    bool is_fert = scheduler_is_fertigation_running();
+    const char *st_str = is_mix ? "MIXING" : (is_fert ? "DELIVERING" : "IDLE");
+    cJSON_AddStringToObject(root, "state", st_str);
+    cJSON_AddStringToObject(root, "phase", st_str);
     cJSON_AddBoolToObject(root, "recoveryRequired", false);
     cJSON_AddNumberToObject(root, "runtimeSec", 0);
     cJSON_AddNumberToObject(root, "elapsedSec", 0);

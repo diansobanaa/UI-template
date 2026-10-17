@@ -600,12 +600,20 @@ export function MixingCycleAnalysisModal({
                     <td className="py-2 px-3 text-slate-500 font-mono">—</td>
                     <td className="py-2 px-3 font-mono">{timingAnalysis.postMixStartTimeSec.toFixed(1)}s</td>
                     <td className="py-2 px-3 font-mono font-bold text-indigo-400">
-                      {timingAnalysis.postMixDurationSec.toFixed(1)}s
+                      {timingAnalysis.postMixDurationSec > 0
+                        ? `${timingAnalysis.postMixDurationSec.toFixed(1)}s`
+                        : "0.0s (Non-Aktif)"}
                     </td>
-                    <td className="py-2 px-3 font-mono">{timingAnalysis.postMixEndTimeSec.toFixed(1)}s</td>
+                    <td className="py-2 px-3 font-mono">
+                      {timingAnalysis.postMixDurationSec > 0 ? `${timingAnalysis.postMixEndTimeSec.toFixed(1)}s` : "—"}
+                    </td>
                     <td className="py-2 px-3">
-                      <span className="inline-flex text-[10px] font-semibold text-indigo-300 bg-indigo-950/60 border border-indigo-800/60 px-1.5 py-0.5 rounded">
-                        Agitasi Akhir
+                      <span className={`inline-flex text-[10px] font-semibold px-1.5 py-0.5 rounded border ${
+                        timingAnalysis.postMixDurationSec > 0
+                          ? "text-indigo-300 bg-indigo-950/60 border-indigo-800/60"
+                          : "text-slate-400 bg-slate-800/60 border-slate-700/60"
+                      }`}>
+                        {timingAnalysis.postMixDurationSec > 0 ? "Agitasi Akhir" : "Dihapus"}
                       </span>
                     </td>
                   </tr>

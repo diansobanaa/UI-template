@@ -69,7 +69,7 @@ export function TestMixingModal({
   // Form parameters (Default 20,000 ml = 20 Liter as standard mixing tank test)
   const [rawWaterTargetMl, setRawWaterTargetMl] = useState<number>(20000);
   const [thresholdPercent, setThresholdPercent] = useState<number>(20);
-  const [postMixDurationSec, setPostMixDurationSec] = useState<number>(30);
+  const [postMixDurationSec, setPostMixDurationSec] = useState<number>(0);
 
   // Dynamic Dosing Channels selection & volumes
   const dosingPumps = devices.filter((d) => d.category === "dosing-pump");
@@ -728,7 +728,7 @@ export function TestMixingModal({
                     onChange={(e) => setPostMixDurationSec(Number(e.target.value))}
                     className="mt-1"
                   />
-                  <p className="mt-1 text-[11px] text-slate-400">Agitasi pasca-isi & dosing</p>
+                  <p className="mt-1 text-[11px] text-slate-400">0s = Nonaktif / Selesai bersamaan dosing</p>
                 </div>
               </div>
 
@@ -1047,27 +1047,39 @@ export function TestMixingModal({
                   </div>
 
                   {/* 4. Post-Mix Duration Bar */}
-                  <div>
-                    <div className="flex justify-between text-[11px] text-slate-600 mb-1">
-                      <span className="font-semibold text-indigo-800">
-                        4. Post-Mix Agitasi Akhir
-                      </span>
-                      <span className="font-mono text-[10px]">
-                        {timingAnalysis.postMixStartTimeSec.toFixed(1)}s → {timingAnalysis.postMixEndTimeSec.toFixed(1)}s ({timingAnalysis.postMixDurationSec}s)
-                      </span>
-                    </div>
-                    <div className="relative h-4 w-full rounded-md bg-slate-200/80 overflow-hidden">
-                      <div
-                        className="absolute top-0 bottom-0 bg-indigo-500 rounded-md transition-all duration-300 flex items-center px-1.5 text-[9px] font-bold text-white overflow-hidden text-ellipsis whitespace-nowrap shadow-sm"
-                        style={{
-                          left: `${(timingAnalysis.postMixStartTimeSec / Math.max(1, timingAnalysis.totalTheoreticalTimeSec)) * 100}%`,
-                          width: `${Math.max(2, (timingAnalysis.postMixDurationSec / Math.max(1, timingAnalysis.totalTheoreticalTimeSec)) * 100)}%`,
-                        }}
-                      >
-                        Post-Mix ({timingAnalysis.postMixDurationSec}s)
+                  {timingAnalysis.postMixDurationSec > 0 ? (
+                    <div>
+                      <div className="flex justify-between text-[11px] text-slate-600 mb-1">
+                        <span className="font-semibold text-indigo-800">
+                          4. Post-Mix Agitasi Akhir
+                        </span>
+                        <span className="font-mono text-[10px]">
+                          {timingAnalysis.postMixStartTimeSec.toFixed(1)}s → {timingAnalysis.postMixEndTimeSec.toFixed(1)}s ({timingAnalysis.postMixDurationSec}s)
+                        </span>
+                      </div>
+                      <div className="relative h-4 w-full rounded-md bg-slate-200/80 overflow-hidden">
+                        <div
+                          className="absolute top-0 bottom-0 bg-indigo-500 rounded-md transition-all duration-300 flex items-center px-1.5 text-[9px] font-bold text-white overflow-hidden text-ellipsis whitespace-nowrap shadow-sm"
+                          style={{
+                            left: `${(timingAnalysis.postMixStartTimeSec / Math.max(1, timingAnalysis.totalTheoreticalTimeSec)) * 100}%`,
+                            width: `${Math.max(2, (timingAnalysis.postMixDurationSec / Math.max(1, timingAnalysis.totalTheoreticalTimeSec)) * 100)}%`,
+                          }}
+                        >
+                          Post-Mix ({timingAnalysis.postMixDurationSec}s)
+                        </div>
                       </div>
                     </div>
-                  </div>
+                  ) : (
+                    <div className="flex items-center justify-between text-[11px] text-slate-500 py-1.5 px-3 rounded-md bg-slate-100 border border-slate-200 font-mono">
+                      <span className="flex items-center gap-1.5">
+                        <span className="h-1.5 w-1.5 rounded-full bg-slate-400" />
+                        4. Post-Mix Agitasi Akhir: <strong className="text-slate-700">0s (Non-Aktif / Dihapus)</strong>
+                      </span>
+                      <span className="text-[10px] text-emerald-600 font-sans">
+                        Selesai seketika saat air baku &amp; nutrisi tuntas
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 {/* Timeline Markers */}
@@ -1178,12 +1190,20 @@ export function TestMixingModal({
                         <td className="py-2 px-3 text-slate-400 font-mono">—</td>
                         <td className="py-2 px-3 font-mono">{timingAnalysis.postMixStartTimeSec.toFixed(1)}s</td>
                         <td className="py-2 px-3 font-mono font-bold text-indigo-700">
-                          {timingAnalysis.postMixDurationSec.toFixed(1)}s
+                          {timingAnalysis.postMixDurationSec > 0
+                            ? `${timingAnalysis.postMixDurationSec.toFixed(1)}s`
+                            : "0.0s (Non-Aktif)"}
                         </td>
-                        <td className="py-2 px-3 font-mono">{timingAnalysis.postMixEndTimeSec.toFixed(1)}s</td>
+                        <td className="py-2 px-3 font-mono">
+                          {timingAnalysis.postMixDurationSec > 0 ? `${timingAnalysis.postMixEndTimeSec.toFixed(1)}s` : "—"}
+                        </td>
                         <td className="py-2 px-3">
-                          <span className="inline-flex text-[10px] font-semibold text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded">
-                            Agitasi Akhir
+                          <span className={`inline-flex text-[10px] font-semibold px-1.5 py-0.5 rounded ${
+                            timingAnalysis.postMixDurationSec > 0
+                              ? "text-indigo-700 bg-indigo-50"
+                              : "text-slate-500 bg-slate-100"
+                          }`}>
+                            {timingAnalysis.postMixDurationSec > 0 ? "Agitasi Akhir" : "Dihapus"}
                           </span>
                         </td>
                       </tr>

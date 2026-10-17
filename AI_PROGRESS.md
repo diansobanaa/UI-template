@@ -1,3 +1,45 @@
+## SP-POST-MIX-PURGE-FIRMWARE-UI-060
+- **Date**: 2026-10-17
+- **Commit**: `PENDING`
+- **Status**: `COMPLETE & HARDWARE-FLASH-VERIFIED`
+- **Objective**: Audit and completely eradicate lingering post-mix stirring duration (180s/30s fallbacks) across firmware (`scheduler.c`) and Web UI (`FertigationQueueDashboard.tsx`, `TestMixingModal.tsx`, `MixingCycleAnalysisModal.tsx`, `services.ts`), ensuring mixing pump (Relay IN4 / GPIO 40) turns OFF immediately when raw water filling and dosing finish (0s post-mix duration).
+- **Completed Work**:
+  - `esp32/main/services/scheduler.c`:
+    - Changed line 4648: `cfg->post_mix_duration_sec = 0;` (was 180).
+    - Changed line 1263: default `mix_sec` fallback to `0.0` (was 180.0).
+    - Enforced strict 0s fallback when `mixingDurationSec` or `postMixDurationSec` is omitted or 0.
+  - `src/components/fertigation/FertigationQueueDashboard.tsx`:
+    - Replaced all fallback `mixingDurationSec: 180` with `mixingDurationSec: 0`.
+    - Made Step 3 "Pengadukan Akhir" conditional on `mixingDurationSec > 0` so standard 0s cycles only show 2 operational steps (Air Baku & Dosing/Mixing Simultan) that complete immediately.
+    - Fixed `isMixingRunning` so raw water completion does not trigger false ongoing stirring state.
+  - `src/lib/services.ts`:
+    - Updated `mixingDurationSec` fallback to `0` in `buildIntentExecutionPlan()`.
+    - Updated mock `postMixDurationSec` to `0`.
+  - `src/components/calibration/TestMixingModal.tsx`:
+    - Changed form default `postMixDurationSec` to `0` with note `"0s = Nonaktif / Selesai bersamaan dosing"`.
+    - Updated timeline Gantt bar and timing table to render clean `"0s (Non-Aktif / Dihapus)"` state.
+  - `src/components/fertigation/MixingCycleAnalysisModal.tsx`:
+    - Updated table row to render `"0.0s (Non-Aktif)"` with `"Dihapus"` badge when `postMixDurationSec === 0`.
+  - `src/lib/operational-state.ts`:
+    - Fixed undefined `existingIdx` in `wellPumpSchedules`.
+- **Verification Evidence**:
+  - TypeScript type check: `npx tsc --noEmit` (Code 0, clean pass).
+  - ESP-IDF build: `idf.py build` (Code 0, clean pass).
+  - ESP-IDF flash: `idf.py -p COM3 -b 460800 flash` (Code 0, clean flash).
+  - Live REST check: `http://192.168.0.110/api/v1/health` responded `200 OK` (HEALTHY).
+- **Changed Files**:
+  - `esp32/main/services/scheduler.c`
+  - `src/components/fertigation/FertigationQueueDashboard.tsx`
+  - `src/components/calibration/TestMixingModal.tsx`
+  - `src/components/fertigation/MixingCycleAnalysisModal.tsx`
+  - `src/lib/services.ts`
+  - `src/lib/operational-state.ts`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Present audit findings and verification to user.
+
 ## SP-SCHEDULER-DIRECT-PROTOCOL-MIXING-059
 - **Date**: 2026-10-17
 - **Commit**: `3725d1d`

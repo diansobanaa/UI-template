@@ -753,6 +753,7 @@ async function doHydrateOperationalState(providedIp?: string): Promise<void> {
               const targetComplex = reconstructed.complexes.find((c) => c.id === item.complexId) || reconstructed.complexes[0];
               if (targetComplex) {
                 if (!targetComplex.wellPumpSchedules) targetComplex.wellPumpSchedules = [];
+                const existingIdx = targetComplex.wellPumpSchedules.findIndex((s) => s.id === item.id);
                 const trigH = (item.trigger as any)?.hour ?? item.hour;
                 const trigM = (item.trigger as any)?.minute ?? item.minute;
                 const parsedTime = (item.time as string) || (trigH !== undefined && trigM !== undefined ? `${String(trigH).padStart(2, '0')}:${String(trigM).padStart(2, '0')}` : "06:00");

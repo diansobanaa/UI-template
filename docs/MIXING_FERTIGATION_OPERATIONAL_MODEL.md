@@ -2617,6 +2617,52 @@ Audit menyeluruh membongkar 5 mekanisme penghalang yang menyebabkan mixing tidak
     - `protocol_mixing` masuk ke fase peracikan aktif.
   - Reset total dieksekusi: `DELETE /api/v1/schedule-intents` menghasilkan `{"status":"CLEARED","total":0}`. Seluruh jadwal bersih total 0.
 
+---
+
+## 59. Audit Menyeluruh & Pembersihan Total Pompa Aduk Pasca-Mixing (Eliminasi Post-Mix Agitation Hingga Web UI)
+
+### 59.1 Hasil Audit Sistem
+Berdasarkan instruksi audit menyeluruh terhadap keberadaan pompa pengaduk saat mixing selesai (*post-mix agitation*), ditemukan bahwa meskipun firmware `protocol_mixing.c` telah mendukung durasi 0 detik, **masih terdapat nilai default 180 detik dan 30 detik yang tertinggal di layer eksekutor firmware dan Web UI**:
+
+1. **`esp32/main/services/scheduler.c`:**
+   - Baris 4648: `cfg->post_mix_duration_sec = 180;` pada direct mixing executor. Ketika schedule dispatch tidak menyertakan durasi secara eksplisit, firmware memaksakan pengadukan 180 detik (3 menit) setelah air dan dosing selesai.
+   - Baris 1263: `double mix_sec = (md_item && ...) ? md_item->valuedouble : 180.0;` pada penyusunan execution plan default.
+   - Dampak Fisik: Relay IN4 (`pump_mixing`, GPIO 40) tetap menyala berputar selama 3 menit setelah pengisian air baku dan injeksi pupuk selesai, menahan transisi ke tahap fertigasi.
+
+2. **`src/components/fertigation/FertigationQueueDashboard.tsx`:**
+   - Baris 536, 562, 589: `mixingDurationSec: 180` pada status antrean peracikan.
+   - Baris 693–698: Terdapat Step 3 eksplisit `"Pengadukan Akhir"` (`Homogenisasi larutan di tangki (${liveStatus.mixingDurationSec || 180}s)`) dengan rincian `"Mixer Sirkulasi Aktif"`.
+   - Baris 664: Logika `isMixingRunning` masih menyertakan `|| rawWaterDone`, membuat mixer tampak aktif di UI saat air baku selesai.
+
+3. **`src/lib/services.ts`:**
+   - Baris 1197: `mixingDurationSec: (schedule as any).mixingDurationSec || 180` pada `buildIntentExecutionPlan()`.
+   - Baris 2988: `postMixDurationSec: 30` pada mock testing.
+
+4. **`src/components/calibration/TestMixingModal.tsx`:**
+   - Baris 72: `useState<number>(30)` pada default input form uji peracikan.
+   - Baris 1050–1070: Gantt chart bar yang secara tanpa syarat merender `4. Post-Mix Agitasi Akhir`.
+
+### 59.2 Tindakan Pembersihan Total (Total Purge)
+1. **Firmware ESP32 (`scheduler.c`):**
+   - Mengubah baris 4648: `cfg->post_mix_duration_sec = 0;` (default peracikan langsung selesai seketika saat air dan dosing tuntas).
+   - Mengubah baris 1263: Fallback `mix_sec` menjadi `0.0`.
+   - Memastikan `cfg->post_mix_duration_sec` strictly bernilai 0 bila parameter tidak disediakan.
+   - Dalam `protocol_mixing.c`, begitu `!raw_water_running && all_dosing_done`, aktuator `job_actuators.mixing_pump` langsung dimatikan seketika (`gpio_set_level(PIN_OUT_MIXING_PUMP, 1)` = Relay OFF) dan siklus bertransisi ke `SUCCESS`.
+
+2. **Web UI (`FertigationQueueDashboard.tsx`):**
+   - Menghapus fallback 180s, default murni `mixingDurationSec: 0`.
+   - Mengondisikan Step 3: Hanya dirender bila `mixingDurationSec > 0`. Pada operasi standar (0s), proses peracikan hanya memiliki 2 langkah: Langkah 1 Persiapan Air Baku dan Langkah 2 Peracikan & Pengadukan Simultan. Begitu langkah 2 selesai, seluruh peracikan selesai tuntas.
+   - Memperbaiki `isMixingRunning` agar tidak menyala palsu karena `rawWaterDone`.
+
+3. **Web UI (`services.ts`):**
+   - Mengubah `mixingDurationSec: (schedule as any).mixingDurationSec ?? 0` (menghapus fallback 180s).
+   - Mengubah mock `postMixDurationSec` menjadi `0`.
+
+4. **Web UI Form & Modal (`TestMixingModal.tsx` & `MixingCycleAnalysisModal.tsx`):**
+   - Default form `postMixDurationSec` menjadi `0` dengan deskripsi `"0s = Nonaktif / Selesai bersamaan dosing"`.
+   - Timeline bar dan tabel menampilkan status `"0s (Non-Aktif / Dihapus)"` saat durasi 0 detik, menegaskan bahwa homogenisasi larutan telah tercapai sempurna bersamaan dengan tuntasnya air baku dan nutrisi.
+
+
 
 
 

@@ -533,7 +533,7 @@ function FertigationQueueDashboardComponent({
             targetWaterMl: dosingInfo.targetWaterL * 1000,
             dosingAml: dosingInfo.dosingAml,
             dosingBml: dosingInfo.dosingBml,
-            mixingDurationSec: 180,
+            mixingDurationSec: 0,
             scheduledTimeStr: sched?.time || "Terjadwal",
             queuePosition: 0,
             status: "AWAITING_DECISION",
@@ -559,7 +559,7 @@ function FertigationQueueDashboardComponent({
             targetWaterMl: dosingInfo.targetWaterL * 1000,
             dosingAml: dosingInfo.dosingAml,
             dosingBml: dosingInfo.dosingBml,
-            mixingDurationSec: 180,
+            mixingDurationSec: 0,
             scheduledTimeStr: sched?.time || "Terjadwal",
             queuePosition: 0,
             status: "FAILED",
@@ -586,7 +586,7 @@ function FertigationQueueDashboardComponent({
           targetWaterMl: dosingInfo.targetWaterL * 1000,
           dosingAml: dosingInfo.dosingAml,
           dosingBml: dosingInfo.dosingBml,
-          mixingDurationSec: 180,
+          mixingDurationSec: 0,
           scheduledTimeStr: sched?.time || "Siap Diracik",
           queuePosition: living.length + 1,
           status: "PENDING_FIFO",
@@ -661,7 +661,7 @@ function FertigationQueueDashboardComponent({
         mixPhase === "SUCCESS";
       const isMixingRunning =
         fwState === "FINAL_MIXING" ||
-        (fwState === "MIXING" && (mixPhase === "POST_MIX" || rawWaterDone));
+        (fwState === "MIXING" && mixPhase === "POST_MIX");
 
       const threshPct = liveStatus.thresholdPercent || 20;
 
@@ -689,13 +689,17 @@ function FertigationQueueDashboardComponent({
           status: isDosingDone ? "COMPLETED" : isDosingRunning ? "RUNNING" : "WAITING",
           details: isDosingRunning ? "DP-A & DP-B Aktif Simultan" : undefined,
         },
-        {
-          stepNumber: 3,
-          name: "Pengadukan Akhir",
-          description: `Homogenisasi larutan di tangki (${liveStatus.mixingDurationSec || 180}s)`,
-          status: isMixingDone ? "COMPLETED" : isMixingRunning ? "RUNNING" : "WAITING",
-          details: isMixingRunning ? "Mixer Sirkulasi Aktif" : undefined,
-        },
+        ...((liveStatus.mixingDurationSec && liveStatus.mixingDurationSec > 0)
+          ? [
+              {
+                stepNumber: 3,
+                name: "Pengadukan Akhir",
+                description: `Homogenisasi larutan di tangki (${liveStatus.mixingDurationSec}s)`,
+                status: isMixingDone ? "COMPLETED" : isMixingRunning ? "RUNNING" : "WAITING",
+                details: isMixingRunning ? "Mixer Sirkulasi Aktif" : undefined,
+              } as OperationalStep,
+            ]
+          : []),
       ];
 
       return {
@@ -710,7 +714,7 @@ function FertigationQueueDashboardComponent({
         targetWaterMl: targetWaterL * 1000,
         dosingAml: chA,
         dosingBml: chB,
-        mixingDurationSec: liveStatus.mixingDurationSec || 180,
+        mixingDurationSec: liveStatus.mixingDurationSec || 0,
         scheduledTimeStr: sched?.time || "Sekarang",
         queuePosition: 0,
         status: "ACTIVE",

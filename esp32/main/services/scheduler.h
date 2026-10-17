@@ -190,6 +190,8 @@ esp_err_t scheduler_sync_intents(void);
  * schedules, empty today occurrences, clear dosing queue, and discard batch.
  */
 esp_err_t scheduler_clear_all_intents_and_compiled(void);
+bool scheduler_is_mixing_running(void);
+bool scheduler_is_fertigation_running(void);
 
 #ifdef __cplusplus
 }

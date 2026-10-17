@@ -1,5 +1,8 @@
 import serial
 import time
+import sys
+
+sys.stdout.reconfigure(encoding='utf-8')
 
 s = serial.Serial()
 s.port = 'COM3'
