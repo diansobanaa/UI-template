@@ -1,6 +1,6 @@
 ## SP-POST-MIX-PURGE-FIRMWARE-UI-060
 - **Date**: 2026-10-17
-- **Commit**: `PENDING`
+- **Commit**: `1de4da5`
 - **Status**: `COMPLETE & HARDWARE-FLASH-VERIFIED`
 - **Objective**: Audit and completely eradicate lingering post-mix stirring duration (180s/30s fallbacks) across firmware (`scheduler.c`) and Web UI (`FertigationQueueDashboard.tsx`, `TestMixingModal.tsx`, `MixingCycleAnalysisModal.tsx`, `services.ts`), ensuring mixing pump (Relay IN4 / GPIO 40) turns OFF immediately when raw water filling and dosing finish (0s post-mix duration).
 - **Completed Work**:
