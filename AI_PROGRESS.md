@@ -1,3 +1,73 @@
+## SP-LOG-FORMAT-MIXING-TRANSFER-068
+- **Date**: 2026-10-17
+- **Commit**: `eb86b94`
+- **Status**: `COMPLETE & HARDWARE-FLASH-VERIFIED`
+- **Objective**: Standardize terminal logs and persistent memory logs for both Mixing and Water Transfer protocols to match the exact format requested by the user:
+  - Mixing:
+    - `Start Mixing [nama Fertigasi]`
+    - `Water [xx] Dosing A [xx] Dosing B [xx]`
+    - `treshold [xx], For water transfer on : [xx:xx]`
+    - `start raw pumps`
+    - `start dosing a`
+    - `start dosing b`
+    - `start mixing pump`
+    - `stops raw pumps for [xx] second target [xx] ml`
+    - `stop dosing a for [xx] second target [xx] ml`
+    - `stop dosing b for [xx] second target [xx] ml`
+    - `Mixing [nama fertigation] Finished`
+  - Water Transfer:
+    - `Start Water Transfer [nama Fertigasi]`
+    - `Target Water [xx] to Greenhouse [ghId]`
+    - `start distribution pump`
+    - `stop distribution pump for [xx] second target [xx] ml`
+    - `Water Transfer [nama Fertigasi] Finished`
+  - Ensure all operational events are recorded to non-volatile memory via `event_mgr_log` (RAM ring buffer -> MicroSD `/sdcard/events.log` / SPIFFS fallback) and `storage_mgr_append_fertigation_run` (`/sdcard/fertigation_runs.jsonl`).
+- **Completed Work**:
+  - `esp32/main/services/protocol_mixing.h`:
+    - Extended `mixing_protocol_config_t` with `char schedule_name[64];` and `char fertigation_time_str[16];`.
+  - `esp32/main/services/protocol_mixing.c`:
+    - Included `services/event_mgr.h`.
+    - Added `contains_case_insensitive` helper for robust pump channel naming.
+    - Added `start raw pumps` log and event on raw water pump startup.
+    - Added `start dosing a`, `start dosing b`, and `start mixing pump` logs and events when threshold volume is reached.
+    - Added `stops raw pumps for %u second target %lu ml` log and event when raw water target is reached.
+    - Added `stop dosing a for %u second target %lu ml` and `stop dosing b for %u second target %lu ml` logs and events when dosing channels complete.
+  - `esp32/main/services/scheduler.c`:
+    - Added `char schedule_name[64];` to `runtime_schedule_t`.
+    - Extracted human-readable name in `parse_runtime_schedule` from payload / execution plan.
+    - Declared `s_fertigation_running` and `s_fertigation_task_handle` at file scope near `s_mixing_running`.
+    - Updated `scheduled_mixing_worker_task` to print and log:
+      - `Start Mixing [name]`
+      - `Water [xx] Dosing A [xx] Dosing B [xx]`
+      - `treshold [xx], For water transfer on : [xx:xx]`
+      - `Mixing [name] Finished`
+    - Updated `scheduled_fertigation_worker_task` to print and log:
+      - `Start Water Transfer [name]`
+      - `Target Water [xx] to Greenhouse [gh_id]`
+      - `start distribution pump`
+      - `stop distribution pump for [xx] second target [xx] ml`
+      - `Water Transfer [name] Finished`
+    - Appended completed fertigation runs to `/sdcard/fertigation_runs.jsonl` via `storage_mgr_append_fertigation_run`.
+    - Passed `schedule_name` and `fertigation_time_str` when spawning workers in `scheduler_reconcile_mixing_schedule`.
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`:
+    - Added Section 61 documenting the standardized terminal and persistent memory logging protocol.
+- **Verification Evidence**:
+  - Build verified: `scripts/build_esp32.ps1` succeeded (Exit code 0).
+  - Hardware flashing verified: `scripts/flash_esp32.ps1` succeeded on COM3 (Exit code 0).
+  - Live execution verified: `node scripts/test_live_mixing_schedule.mjs` passed with live ESP32 schedule trigger, physical raw water pump activation, and clean stop.
+  - Regression test suites verified:
+    - `node scripts/test_calibration_mixing_test.mjs`: 19 PASSED, 0 FAILED.
+    - `node scripts/test_protocol_mixing.mjs`: ALL CORE PROTOCOL MIXING TESTS PASSED.
+- **Changed Files**:
+  - `esp32/main/services/protocol_mixing.h`
+  - `esp32/main/services/protocol_mixing.c`
+  - `esp32/main/services/scheduler.c`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Git commit safe point and inform user.
+
 ## SP-DIAG-SCHED-REGISTRY-AUDIT-067
 - **Date**: 2026-10-17
 - **Commit**: `70a930f`

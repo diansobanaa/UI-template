@@ -1,4 +1,40 @@
-# AI HANDOVER - SP-DIAG-SCHED-REGISTRY-AUDIT-067 (latest)
+# AI HANDOVER - SP-LOG-FORMAT-MIXING-TRANSFER-068 (latest)
+
+## Status
+COMPLETE & HARDWARE-FLASH-VERIFIED.
+
+1. **Standardisasi Log Terminal & Log Memori Protokol Mixing & Water Transfer**:
+   - **Format Log Terminal Standar**:
+     - **Mixing**:
+       - `Start Mixing [nama Fertigasi]`
+       - `Water [xx] Dosing A [xx] Dosing B [xx]`
+       - `treshold [xx], For water transfer on : [xx:xx]`
+       - `start raw pumps`
+       - `start dosing a`
+       - `start dosing b`
+       - `start mixing pump`
+       - `stops raw pumps for [xx] second target [xx] ml`
+       - `stop dosing a for [xx] second target [xx] ml`
+       - `stop dosing b for [xx] second target [xx] ml`
+       - `Mixing [nama fertigation] Finished`
+     - **Water Transfer**:
+       - `Start Water Transfer [nama Fertigasi]`
+       - `Target Water [xx] to Greenhouse [ghId]`
+       - `start distribution pump`
+       - `stop distribution pump for [xx] second target [xx] ml`
+       - `Water Transfer [nama Fertigasi] Finished`
+   - **Penyimpanan Permanen ke Memori (SD Card & SPIFFS)**:
+     - Setiap baris log di atas secara otomatis dikirimkan ke ring buffer RAM via `event_mgr_log(LOG_LEVEL_INFO, ...)` dan di-flush secara asinkron ke MicroSD `/sdcard/events.log` (atau fallback SPIFFS) oleh `tele_persist_task`.
+     - Ringkasan run fertigasi selesai disimpan permanen ke `/sdcard/fertigation_runs.jsonl` menggunakan `storage_mgr_append_fertigation_run()`.
+   - **Verifikasi Hardware Nyata**:
+     - Firmware dikompilasi sukses (`Project build complete`).
+     - Di-flash ke board ESP32-S3 via COM3 (`460800 baud`) sukses.
+     - Live schedule execution test (`scripts/test_live_mixing_schedule.mjs`) berhasil memicu eksekusi peracikan langsung pada jam 22:24 WIB di hardware nyata.
+     - 19 test regresi kalibrasi & mixing core lolos (100% PASS).
+
+---
+
+# AI HANDOVER - SP-DIAG-SCHED-REGISTRY-AUDIT-067
 
 ## Status
 COMPLETE & CODE-VERIFIED.

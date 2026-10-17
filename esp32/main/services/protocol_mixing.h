@@ -141,6 +141,8 @@ typedef struct {
     char complex_id[40];
     char gh_id[40];
     char recipe_id[40];
+    char schedule_name[64];                /**< Fertigation/schedule name for logging */
+    char fertigation_time_str[16];         /**< Scheduled transfer time string, e.g. "06:00" */
 } mixing_protocol_config_t;
 
 /** Result metrics for an individual dosing channel. */

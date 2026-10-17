@@ -1,4 +1,5 @@
 #include "services/protocol_mixing.h"
+#include "services/event_mgr.h"
 #include "hal/actuator_hal.h"
 #include "hal/sensor_hal.h"
 #include "services/calibration_mgr.h"
@@ -8,12 +9,24 @@
 #include "freertos/task.h"
 #include <math.h>
 #include <string.h>
+#include <strings.h>
 #include <stdio.h>
 #include <unistd.h>
 #include "esp_rom_crc.h"
 #include "hal/microsd_hal.h"
 
 static const char *TAG = "MIXING_CORE";
+
+static bool contains_case_insensitive(const char *haystack, const char *needle) {
+    if (!haystack || !needle) return false;
+    size_t hlen = strlen(haystack);
+    size_t nlen = strlen(needle);
+    if (nlen > hlen) return false;
+    for (size_t i = 0; i <= hlen - nlen; i++) {
+        if (strncasecmp(&haystack[i], needle, nlen) == 0) return true;
+    }
+    return false;
+}
 
 #define DEFAULT_NO_FLOW_GRACE_SEC       15
 #define DEFAULT_POLL_INTERVAL_MS        100
@@ -734,6 +747,10 @@ mixing_result_t protocol_mixing(const mixing_protocol_config_t *config)
         }
         raw_water_running = true;
         result.current_phase = MIXING_PHASE_RAW_WATER_FILL;
+        ESP_LOGI(TAG, "start raw pumps");
+        if (!config->is_test) {
+            (void)event_mgr_log(LOG_LEVEL_INFO, "MIXING", "START_RAW_PUMPS", "start raw pumps", raw_pump_id);
+        }
     }
 
     sync_live_result(config, &result);
@@ -887,20 +904,6 @@ mixing_result_t protocol_mixing(const mixing_protocol_config_t *config)
             mixing_start_us = now_us;
             mixing_running = true;
 
-            ESP_LOGI(TAG, "Threshold reached (%u mL >= %u mL). Starting mixing pump and %u dosing channel(s). RAW WATER REMAINS ACTIVE.",
-                     (unsigned)actual_raw_water_ml, (unsigned)threshold_volume_ml, (unsigned)config->channel_count);
-
-            // Start mixing pump
-            if (set_scoped_actuator_state(&job_actuators.mixing_pump, true) != ESP_OK) {
-                result.status = MIXING_RESULT_ACTUATOR_ERROR;
-                result.error_code = mixing_status_to_string(result.status);
-                result.current_phase = MIXING_PHASE_ERROR;
-                result.final_phase = MIXING_PHASE_ERROR;
-                snprintf(result.message, sizeof(result.message), "Failed to start mixing pump '%s'.", mixing_pump_id);
-                stop_job_scoped_actuators(&job_actuators);
-                break;
-            }
-
             // Start all dosing channels simultaneously
             uint32_t now_ms = (uint32_t)(now_us / 1000LL);
             bool dosing_start_failed = false;
@@ -916,11 +919,41 @@ mixing_result_t protocol_mixing(const mixing_protocol_config_t *config)
                     dosing_start_failed = true;
                     break;
                 }
+                char ch_label[64];
+                if (contains_case_insensitive(exec_channels[i].component_id, "dosing_a") || strcasecmp(exec_channels[i].component_id, "dosingA") == 0) {
+                    snprintf(ch_label, sizeof(ch_label), "dosing a");
+                } else if (contains_case_insensitive(exec_channels[i].component_id, "dosing_b") || strcasecmp(exec_channels[i].component_id, "dosingB") == 0) {
+                    snprintf(ch_label, sizeof(ch_label), "dosing b");
+                } else {
+                    snprintf(ch_label, sizeof(ch_label), "%s", exec_channels[i].component_id);
+                }
+                ESP_LOGI(TAG, "start %s", ch_label);
+                if (!config->is_test) {
+                    char d_start_msg[80];
+                    snprintf(d_start_msg, sizeof(d_start_msg), "start %s", ch_label);
+                    (void)event_mgr_log(LOG_LEVEL_INFO, "MIXING", "START_DOSING", d_start_msg, exec_channels[i].component_id);
+                }
             }
             if (dosing_start_failed) {
                 stop_job_scoped_actuators(&job_actuators);
                 break;
             }
+
+            // Start mixing pump
+            if (set_scoped_actuator_state(&job_actuators.mixing_pump, true) != ESP_OK) {
+                result.status = MIXING_RESULT_ACTUATOR_ERROR;
+                result.error_code = mixing_status_to_string(result.status);
+                result.current_phase = MIXING_PHASE_ERROR;
+                result.final_phase = MIXING_PHASE_ERROR;
+                snprintf(result.message, sizeof(result.message), "Failed to start mixing pump '%s'.", mixing_pump_id);
+                stop_job_scoped_actuators(&job_actuators);
+                break;
+            }
+            ESP_LOGI(TAG, "start mixing pump");
+            if (!config->is_test) {
+                (void)event_mgr_log(LOG_LEVEL_INFO, "MIXING", "START_MIXING_PUMP", "start mixing pump", mixing_pump_id);
+            }
+
             result.current_phase = MIXING_PHASE_MIXING_AND_DOSING;
         }
 
@@ -943,8 +976,16 @@ mixing_result_t protocol_mixing(const mixing_protocol_config_t *config)
             release_scoped_actuator(&job_actuators.raw_water);
             result.raw_water_actual_runtime_ms = (uint32_t)((now_us - raw_water_start_us) / 1000LL);
             result.current_phase = MIXING_PHASE_RAW_WATER_COMPLETE;
-            ESP_LOGI(TAG, "Raw water target reached: %u mL in %u ms. Raw water pump OFF.",
-                     (unsigned)actual_raw_water_ml, (unsigned)result.raw_water_actual_runtime_ms);
+
+            uint32_t raw_duration_sec = (uint32_t)((now_us - raw_water_start_us) / 1000000LL);
+            ESP_LOGI(TAG, "stops raw pumps for %u second target %lu mL",
+                     (unsigned)raw_duration_sec, (unsigned long)config->raw_water_target_ml);
+            if (!config->is_test) {
+                char r_stop_msg[80];
+                snprintf(r_stop_msg, sizeof(r_stop_msg), "stops raw pumps for %u second target %lu mL",
+                         (unsigned)raw_duration_sec, (unsigned long)config->raw_water_target_ml);
+                (void)event_mgr_log(LOG_LEVEL_INFO, "MIXING", "STOP_RAW_PUMPS", r_stop_msg, raw_pump_id);
+            }
         }
 
         // G. Dosing channels supervision & immediate OFF failure handling
@@ -968,9 +1009,24 @@ mixing_result_t protocol_mixing(const mixing_protocol_config_t *config)
                             exec_channels[i].observed_runtime_ms = exec_channels[i].expected_runtime_ms;
                             result.channels[i].actual_runtime_ms = exec_channels[i].observed_runtime_ms;
                             result.channels[i].completed = true;
-                            ESP_LOGI(TAG, "Dosing channel '%s' completed target (%u mL, %u ms).",
-                                     exec_channels[i].component_id, (unsigned)exec_channels[i].target_volume_ml,
-                                     (unsigned)exec_channels[i].observed_runtime_ms);
+
+                            char ch_label[64];
+                            if (contains_case_insensitive(exec_channels[i].component_id, "dosing_a") || strcasecmp(exec_channels[i].component_id, "dosingA") == 0) {
+                                snprintf(ch_label, sizeof(ch_label), "dosing a");
+                            } else if (contains_case_insensitive(exec_channels[i].component_id, "dosing_b") || strcasecmp(exec_channels[i].component_id, "dosingB") == 0) {
+                                snprintf(ch_label, sizeof(ch_label), "dosing b");
+                            } else {
+                                snprintf(ch_label, sizeof(ch_label), "%s", exec_channels[i].component_id);
+                            }
+                            uint32_t dosing_dur_sec = (exec_channels[i].observed_runtime_ms + 999) / 1000;
+                            ESP_LOGI(TAG, "stop %s for %u second target %lu mL",
+                                     ch_label, (unsigned)dosing_dur_sec, (unsigned long)exec_channels[i].target_volume_ml);
+                            if (!config->is_test) {
+                                char d_stop_msg[128];
+                                snprintf(d_stop_msg, sizeof(d_stop_msg), "stop %s for %u second target %lu mL",
+                                         ch_label, (unsigned)dosing_dur_sec, (unsigned long)exec_channels[i].target_volume_ml);
+                                (void)event_mgr_log(LOG_LEVEL_INFO, "MIXING", "STOP_DOSING", d_stop_msg, exec_channels[i].component_id);
+                            }
                         } else {
                             // Section 9: OFF command failed! Do NOT wait for 1.5x timeout. Immediate ACTUATOR_ERROR!
                             result.status = MIXING_RESULT_ACTUATOR_ERROR;

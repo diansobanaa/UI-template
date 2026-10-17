@@ -42,6 +42,8 @@ static const char *TAG = "SCHEDULER";
 
 static volatile bool s_mixing_running = false;
 static TaskHandle_t s_mixing_task_handle = NULL;
+static volatile bool s_fertigation_running = false;
+static TaskHandle_t s_fertigation_task_handle = NULL;
 
 #define MAX_COMPILED_SCHEDULES 32
 #define MAX_RUNTIME_COMPONENTS 16
@@ -96,6 +98,7 @@ typedef struct {
   uint32_t configuration_version;
   char compiled_id[72];
   char schedule_id[40];
+  char schedule_name[64];
   char owner_id[40];
   char complex_id[40];
   char gh_id[40];
@@ -189,6 +192,17 @@ static void copy_string(char *dst, size_t dst_size, const char *src) {
     return;
   strncpy(dst, src, dst_size - 1);
   dst[dst_size - 1] = '\0';
+}
+
+static bool contains_case_insensitive(const char *haystack, const char *needle) {
+  if (!haystack || !needle) return false;
+  size_t hlen = strlen(haystack);
+  size_t nlen = strlen(needle);
+  if (nlen > hlen) return false;
+  for (size_t i = 0; i <= hlen - nlen; i++) {
+    if (strncasecmp(&haystack[i], needle, nlen) == 0) return true;
+  }
+  return false;
 }
 
 static uint32_t stable_hash(const char *text) {
@@ -314,6 +328,10 @@ static bool parse_runtime_schedule(cJSON *item, runtime_schedule_t *out) {
 
   copy_string(out->compiled_id, sizeof(out->compiled_id), compiled_id);
   copy_string(out->schedule_id, sizeof(out->schedule_id), schedule_id);
+  const char *s_name = json_string(item, "name");
+  if (!s_name) s_name = json_string(item, "scheduleName");
+  if (!s_name) s_name = json_string(item, "title");
+  copy_string(out->schedule_name, sizeof(out->schedule_name), s_name ? s_name : schedule_id);
   copy_string(out->owner_id, sizeof(out->owner_id),
               owner_id ? owner_id : schedule_id);
   copy_string(out->complex_id, sizeof(out->complex_id), complex_id);
@@ -382,6 +400,12 @@ static bool parse_runtime_schedule(cJSON *item, runtime_schedule_t *out) {
     if (!ep && cJSON_IsObject(cJSON_GetObjectItem(item, "parameters"))) {
       ep = cJSON_GetObjectItem(cJSON_GetObjectItem(item, "parameters"),
                                "executionPlan");
+    }
+    if (ep && (out->schedule_name[0] == '\0' || strcmp(out->schedule_name, schedule_id) == 0)) {
+      const char *ep_name = json_string(ep, "name");
+      if (ep_name && ep_name[0]) {
+        copy_string(out->schedule_name, sizeof(out->schedule_name), ep_name);
+      }
     }
     if (!ep || !cJSON_IsObject(ep))
       return false;
@@ -5044,15 +5068,39 @@ static bool scheduled_mixing_abort_check(void *ctx) {
 
 static void scheduled_mixing_worker_task(void *pvParameters) {
   mixing_protocol_config_t *cfg = (mixing_protocol_config_t *)pvParameters;
-  ESP_LOGI(TAG, "========================================================");
-  ESP_LOGI(
-      TAG,
-      "[START MIXING PROTOCOL] Waktu Mixing Tiba -> Memulai protocol_mixing()");
-  ESP_LOGI(
-      TAG, "Batch: %s | Target Air: %lu mL | Channels: %u | PostMix: %lu s",
-      cfg->batch_id, (unsigned long)cfg->raw_water_target_ml,
-      (unsigned)cfg->channel_count, (unsigned long)cfg->post_mix_duration_sec);
-  ESP_LOGI(TAG, "========================================================");
+  const char *mix_name = cfg->schedule_name[0] ? cfg->schedule_name : cfg->batch_id;
+
+  uint32_t dosing_a_ml = 0;
+  uint32_t dosing_b_ml = 0;
+  for (uint32_t i = 0; i < cfg->channel_count; i++) {
+    if (contains_case_insensitive(cfg->channels[i].component_id, "dosing_a") ||
+        strcasecmp(cfg->channels[i].component_id, "dosingA") == 0) {
+      dosing_a_ml = cfg->channels[i].target_volume_ml;
+    } else if (contains_case_insensitive(cfg->channels[i].component_id, "dosing_b") ||
+               strcasecmp(cfg->channels[i].component_id, "dosingB") == 0) {
+      dosing_b_ml = cfg->channels[i].target_volume_ml;
+    }
+  }
+  if (dosing_a_ml == 0 && cfg->channel_count > 0) dosing_a_ml = cfg->channels[0].target_volume_ml;
+  if (dosing_b_ml == 0 && cfg->channel_count > 1) dosing_b_ml = cfg->channels[1].target_volume_ml;
+
+  ESP_LOGI(TAG, "Start Mixing %s", mix_name);
+  ESP_LOGI(TAG, "Water %lu Dosing A %lu Dosing B %lu",
+           (unsigned long)cfg->raw_water_target_ml,
+           (unsigned long)dosing_a_ml,
+           (unsigned long)dosing_b_ml);
+  ESP_LOGI(TAG, "treshold %u, For water transfer on : %s",
+           (unsigned)cfg->threshold_percent,
+           cfg->fertigation_time_str[0] ? cfg->fertigation_time_str : "xx:xx");
+
+  char mem_msg[256];
+  snprintf(mem_msg, sizeof(mem_msg),
+           "Start Mixing %s (Water %lu Dosing A %lu Dosing B %lu, threshold %u, transfer %s)",
+           mix_name, (unsigned long)cfg->raw_water_target_ml,
+           (unsigned long)dosing_a_ml, (unsigned long)dosing_b_ml,
+           (unsigned)cfg->threshold_percent,
+           cfg->fertigation_time_str[0] ? cfg->fertigation_time_str : "xx:xx");
+  (void)event_mgr_log(LOG_LEVEL_INFO, "MIXING", "START_MIXING", mem_msg, NULL);
 
   s_mixing_running = true;
 
@@ -5077,12 +5125,11 @@ static void scheduled_mixing_worker_task(void *pvParameters) {
   mixing_result_t res = protocol_mixing(cfg);
 
   if (res.status == MIXING_RESULT_SUCCESS) {
-    ESP_LOGI(TAG, "========================================================");
-    ESP_LOGI(TAG, "[SUKSES PROTOCOL MIXING] Peracikan Nutrisi Selesai Tuntas");
-    ESP_LOGI(TAG, "Batch: %s | Air Baku: %lu mL | Total Durasi: %lu ms",
-             cfg->batch_id, (unsigned long)res.actual_raw_water_ml,
-             (unsigned long)res.total_runtime_ms);
-    ESP_LOGI(TAG, "========================================================");
+    ESP_LOGI(TAG, "Mixing %s Finished", mix_name);
+
+    char fin_msg[128];
+    snprintf(fin_msg, sizeof(fin_msg), "Mixing %s Finished", mix_name);
+    (void)event_mgr_log(LOG_LEVEL_INFO, "MIXING", "MIXING_FINISHED", fin_msg, NULL);
 
     if (s_mutex && xSemaphoreTake(s_mutex, pdMS_TO_TICKS(200)) == pdTRUE) {
       if (s_dosing_queue_count > 0) {
@@ -5124,27 +5171,28 @@ typedef struct {
   char batch_id[48];
   char gh_id[32];
   char complex_id[32];
+  char schedule_name[64];
   uint32_t target_volume_ml;
   uint32_t duration_sec;
 } fertigation_protocol_config_t;
-
-static volatile bool s_fertigation_running = false;
-static TaskHandle_t s_fertigation_task_handle = NULL;
 
 bool scheduler_is_fertigation_running(void) { return s_fertigation_running; }
 
 static void scheduled_fertigation_worker_task(void *pvParameters) {
   fertigation_protocol_config_t *cfg =
       (fertigation_protocol_config_t *)pvParameters;
-  ESP_LOGI(TAG, "========================================================");
-  ESP_LOGI(TAG, "[START WATER TRANSFER] Waktu Fertigasi Tiba -> Memulai "
-                "Penyaluran Air Nutrisi");
-  ESP_LOGI(
-      TAG,
-      "Batch: %s | Target GH: %s | Target Air: %lu mL | Durasi Maks: %lu s",
-      cfg->batch_id, cfg->gh_id, (unsigned long)cfg->target_volume_ml,
-      (unsigned long)cfg->duration_sec);
-  ESP_LOGI(TAG, "========================================================");
+  const char *fert_name = cfg->schedule_name[0] ? cfg->schedule_name : cfg->batch_id;
+
+  ESP_LOGI(TAG, "Start Water Transfer %s", fert_name);
+  ESP_LOGI(TAG, "Target Water %lu to Greenhouse %s",
+           (unsigned long)cfg->target_volume_ml, cfg->gh_id);
+  ESP_LOGI(TAG, "start distribution pump");
+
+  char wt_start_msg[256];
+  snprintf(wt_start_msg, sizeof(wt_start_msg), "Start Water Transfer %s (Target Water %lu to Greenhouse %s)",
+           fert_name, (unsigned long)cfg->target_volume_ml, cfg->gh_id);
+  (void)event_mgr_log(LOG_LEVEL_INFO, "WATER_TRANSFER", "START_WATER_TRANSFER", wt_start_msg, NULL);
+  (void)event_mgr_log(LOG_LEVEL_INFO, "WATER_TRANSFER", "START_DIST_PUMP", "start distribution pump", "pump_dist");
 
   s_fertigation_running = true;
 
@@ -5228,6 +5276,14 @@ static void scheduled_fertigation_worker_task(void *pvParameters) {
     (void)actuator_hal_release(ACTUATOR_DIST_PUMP, ACTUATOR_OWNER_FERTIGATION);
   }
 
+  ESP_LOGI(TAG, "stop distribution pump for %lu second target %lu ml",
+           (unsigned long)elapsed_sec, (unsigned long)cfg->target_volume_ml);
+
+  char dist_stop_msg[128];
+  snprintf(dist_stop_msg, sizeof(dist_stop_msg), "stop distribution pump for %lu second target %lu ml",
+           (unsigned long)elapsed_sec, (unsigned long)cfg->target_volume_ml);
+  (void)event_mgr_log(LOG_LEVEL_INFO, "WATER_TRANSFER", "STOP_DIST_PUMP", dist_stop_msg, "pump_dist");
+
   if (s_mutex && xSemaphoreTake(s_mutex, pdMS_TO_TICKS(200)) == pdTRUE) {
     for (size_t i = 0; i < s_today_occurrence_count; i++) {
       if (strcasecmp(s_today_occurrences[i].gh_id, cfg->gh_id) == 0 &&
@@ -5244,13 +5300,30 @@ static void scheduled_fertigation_worker_task(void *pvParameters) {
     xSemaphoreGive(s_mutex);
   }
 
-  ESP_LOGI(TAG, "========================================================");
-  ESP_LOGI(TAG,
-           "[SUKSES WATER TRANSFER] Penyaluran Air Nutrisi Selesai Tuntas "
-           "(Durasi: %lu s)",
-           (unsigned long)elapsed_sec);
-  ESP_LOGI(TAG, "Batch: %s | Target GH: %s", cfg->batch_id, cfg->gh_id);
-  ESP_LOGI(TAG, "========================================================");
+  ESP_LOGI(TAG, "Water Transfer %s Finished", fert_name);
+
+  char fin_msg[128];
+  snprintf(fin_msg, sizeof(fin_msg), "Water Transfer %s Finished", fert_name);
+  (void)event_mgr_log(LOG_LEVEL_INFO, "WATER_TRANSFER", "WATER_TRANSFER_FINISHED", fin_msg, NULL);
+
+  /* Append durable fertigation run to MicroSD / SPIFFS fallback */
+  cJSON *run_obj = cJSON_CreateObject();
+  if (run_obj) {
+    cJSON_AddStringToObject(run_obj, "batchId", cfg->batch_id);
+    cJSON_AddStringToObject(run_obj, "name", fert_name);
+    cJSON_AddStringToObject(run_obj, "ghId", cfg->gh_id);
+    cJSON_AddStringToObject(run_obj, "complexId", cfg->complex_id);
+    cJSON_AddNumberToObject(run_obj, "targetVolumeMl", cfg->target_volume_ml);
+    cJSON_AddNumberToObject(run_obj, "actualDurationSec", elapsed_sec);
+    cJSON_AddStringToObject(run_obj, "status", "SUCCESS");
+    cJSON_AddNumberToObject(run_obj, "completedAt", (double)time(NULL));
+    char *run_str = cJSON_PrintUnformatted(run_obj);
+    if (run_str) {
+      (void)storage_mgr_append_fertigation_run(run_str);
+      free(run_str);
+    }
+    cJSON_Delete(run_obj);
+  }
 
   free(cfg);
   s_fertigation_running = false;
@@ -5331,6 +5404,10 @@ esp_err_t scheduler_reconcile_mixing_schedule(time_t now) {
                     sizeof(cfg->gh_id) - 1);
             strncpy(cfg->complex_id, rs->complex_id,
                     sizeof(cfg->complex_id) - 1);
+            copy_string(cfg->schedule_name, sizeof(cfg->schedule_name),
+                        rs->schedule_name[0] ? rs->schedule_name : rs->schedule_id);
+            snprintf(cfg->fertigation_time_str, sizeof(cfg->fertigation_time_str),
+                     "%02d:%02d", rs->hour, rs->minute);
             cfg->abort_check = scheduled_mixing_abort_check;
 
             if (rs->fertigation_payload_json[0]) {
@@ -5341,6 +5418,19 @@ esp_err_t scheduler_reconcile_mixing_schedule(time_t now) {
                   plan = cJSON_GetObjectItem(root, "parameters");
                 if (!plan)
                   plan = root;
+
+                cJSON *sname = cJSON_GetObjectItem(plan, "name");
+                if (!sname) sname = cJSON_GetObjectItem(root, "name");
+                if (!sname) sname = cJSON_GetObjectItem(plan, "recipeName");
+                if (sname && cJSON_IsString(sname) && sname->valuestring[0]) {
+                  copy_string(cfg->schedule_name, sizeof(cfg->schedule_name), sname->valuestring);
+                }
+
+                cJSON *thr = cJSON_GetObjectItem(plan, "thresholdPercent");
+                if (!thr) thr = cJSON_GetObjectItem(root, "thresholdPercent");
+                if (thr && cJSON_IsNumber(thr) && thr->valueint > 0 && thr->valueint <= 100) {
+                  cfg->threshold_percent = (uint8_t)thr->valueint;
+                }
 
                 cJSON *tw = cJSON_GetObjectItem(plan, "targetWaterMl");
                 if (!tw)
@@ -5431,6 +5521,8 @@ esp_err_t scheduler_reconcile_mixing_schedule(time_t now) {
                     sizeof(fcfg->gh_id) - 1);
             strncpy(fcfg->complex_id, rs->complex_id,
                     sizeof(fcfg->complex_id) - 1);
+            copy_string(fcfg->schedule_name, sizeof(fcfg->schedule_name),
+                        rs->schedule_name[0] ? rs->schedule_name : rs->schedule_id);
             fcfg->target_volume_ml = 80000;
             fcfg->duration_sec = 600; /* 10 minutes default */
 
@@ -5442,6 +5534,13 @@ esp_err_t scheduler_reconcile_mixing_schedule(time_t now) {
                   plan = cJSON_GetObjectItem(root, "parameters");
                 if (!plan)
                   plan = root;
+
+                cJSON *sname = cJSON_GetObjectItem(plan, "name");
+                if (!sname) sname = cJSON_GetObjectItem(root, "name");
+                if (sname && cJSON_IsString(sname) && sname->valuestring[0]) {
+                  copy_string(fcfg->schedule_name, sizeof(fcfg->schedule_name), sname->valuestring);
+                }
+
                 cJSON *tw = cJSON_GetObjectItem(plan, "targetWaterMl");
                 if (tw && cJSON_IsNumber(tw) && tw->valuedouble > 0)
                   fcfg->target_volume_ml = (uint32_t)tw->valuedouble;

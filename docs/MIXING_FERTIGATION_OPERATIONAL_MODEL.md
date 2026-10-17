@@ -2683,6 +2683,51 @@ Sensor alir FS400A (GPIO 16) yang sebelumnya dipasang pada jalur distribusi ke t
 3. **Execution Plan Generator (`src/lib/runtime/execution-plan-generator.js`):**
    - Menghapus blokir `DELIVERY_FLOW_UNAVAILABLE` sehingga perencana eksekusi tidak lagi menuntut keberadaan sensor alir fertigasi untuk menyetujui jadwal atau batch.
 
+---
+
+## 61. Standardisasi Log Terminal & Log Memori Protokol Mixing & Water Transfer
+
+### 61.1 Latar Belakang & Mandat
+Untuk memastikan operator dapat memantau urutan kejadian secara gamblang melalui monitor terminal serial serta memastikan riwayat tersimpan secara permanen pada memori perangkat (MicroSD `/sdcard/events.log` dan fallback SPIFFS `/spiffs/events.log` serta ringkasan run `/sdcard/fertigation_runs.jsonl`), firmware menetapkan format log standar yang seragam untuk protokol **Mixing** dan **Water Transfer**.
+
+### 61.2 Format Log Terminal Standar
+
+#### A. Protokol Mixing:
+1. Mulai:
+   - `Start Mixing [nama Fertigasi]`
+   - `Water [xx] Dosing A [xx] Dosing B [xx]`
+   - `treshold [xx], For water transfer on : [xx:xx]`
+2. Saat pompa air baku menyala:
+   - `start raw pumps`
+3. Saat ambang batas (threshold) tercapai:
+   - `start dosing a`
+   - `start dosing b`
+   - `start mixing pump`
+4. Saat target volume air baku tercapai:
+   - `stops raw pumps for [xx] second target [xx] ml`
+5. Saat masing-masing pompa dosing selesai:
+   - `stop dosing a for [xx] second target [xx] ml`
+   - `stop dosing b for [xx] second target [xx] ml`
+6. Saat seluruh mixing tuntas:
+   - `Mixing [nama Fertigasi] Finished`
+
+#### B. Protokol Water Transfer (Penyaluran):
+1. Mulai:
+   - `Start Water Transfer [nama Fertigasi]`
+   - `Target Water [xx] to Greenhouse [gh_id]`
+   - `start distribution pump`
+2. Saat penyaluran selesai / pompa distribusi berhenti:
+   - `stop distribution pump for [xx] second target [xx] ml`
+3. Saat seluruh proses transfer air nutrisi tuntas:
+   - `Water Transfer [nama Fertigasi] Finished`
+
+### 61.3 Mekanisme Penyimpanan ke Memori
+1. **Ring Buffer RAM & Persistensi Storage (`event_mgr_log`):**
+   Setiap langkah log di atas dicatat ke dalam ring buffer RAM (256 slot) dan secara asinkron di-flush oleh task `tele_persist_task` ke kartu MicroSD (`/sdcard/events.log`) atau SPIFFS fallback tanpa memblokir thread eksekusi real-time.
+2. **Pencatatan Run Fertigasi Permanen (`storage_mgr_append_fertigation_run`):**
+   Saat protokol water transfer tuntas, ringkasan batch tersimpan dalam format JSONL di `/sdcard/fertigation_runs.jsonl` mencakup `batchId`, `name`, `ghId`, `complexId`, `targetVolumeMl`, `actualDurationSec`, dan timestamp penyelesaian.
+
+
 
 
 
