@@ -1,6 +1,6 @@
 ## SP-FLOAT-LOWER-ACTIVE-LOW-POLARITY-063
 - **Date**: 2026-10-17
-- **Commit**: `PENDING`
+- **Commit**: `f91a8c8`
 - **Status**: `COMPLETE & HARDWARE-FLASH-VERIFIED`
 - **Objective**: Fix inverted lower float switch polarity in firmware (`FLOAT_LEVEL_OK` = 0 / closed to GND, `FLOAT_LEVEL_DRY` = 1 / open to GND via pullup) so that shorting/bypassing GPIO 38 to GND correctly reads `floatLowerOk = true`, and opening the circuit when water is empty correctly reads `floatLowerOk = false` and shuts off pump.
 - **Completed Work**:
