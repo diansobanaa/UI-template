@@ -3302,7 +3302,19 @@ static void try_enqueue_pending_preparations(time_t now) {
       if (!rs)
         continue;
 
-      if (fertigation_mgr_is_batch_ready(occ->gh_id, NULL)) {
+      bool batch_ready = fertigation_mgr_is_batch_ready(occ->gh_id, NULL);
+      if (!batch_ready) {
+        for (size_t k = 0; k < s_today_occurrence_count; k++) {
+          if (strcasecmp(s_today_occurrences[k].gh_id, occ->gh_id) == 0 &&
+              s_today_occurrences[k].state == OCC_STATE_READY_TO_SEND &&
+              s_today_occurrences[k].batch_id[0] != '\0') {
+            batch_ready = true;
+            break;
+          }
+        }
+      }
+
+      if (batch_ready) {
         if (strcmp(rs->action, "FERTIGATION") == 0) {
           esp_err_t err = fertigation_mgr_trigger_distribution(
               occ->gh_id, occ->occurrence_id);
@@ -3548,6 +3560,10 @@ static void process_dosing_queue(time_t now) {
             head->dispatched_at_ms = (int64_t)(esp_timer_get_time() / 1000ULL);
             ESP_LOGI(TAG, "Global Dosing Queue HEAD %s dispatched (cmd: %s)",
                      head->queue_id, head->command_id);
+            if (s_mixing_running || s_fertigation_running) {
+              head->state = QUEUE_STATE_ACTIVE;
+              ESP_LOGI(TAG, "Queue entry %s transitioned to ACTIVE immediately", head->queue_id);
+            }
           } else {
             ESP_LOGE(TAG, "Global Dosing Queue HEAD %s dispatch rejected: %d",
                      head->queue_id, err);
@@ -3577,14 +3593,14 @@ static void process_dosing_queue(time_t now) {
     }
   } else if (head->state == QUEUE_STATE_DISPATCHED) {
     if (fert_st == FERT_STATE_PRECHECK || fert_st == FERT_STATE_MIXING ||
-        s_mixing_running) {
+        fert_st == FERT_STATE_DELIVERING || s_mixing_running || s_fertigation_running) {
       char q_id[48] = {0}, occ_id[48] = {0}, b_id[48] = {0}, gh[48] = {0};
       fertigation_mgr_get_correlation(q_id, sizeof(q_id), occ_id,
                                       sizeof(occ_id), b_id, sizeof(b_id), gh,
                                       sizeof(gh));
       head->state = QUEUE_STATE_ACTIVE;
       ESP_LOGI(TAG,
-               "Queue entry %s confirmed ACTIVE by physical mixing execution",
+               "Queue entry %s confirmed ACTIVE by physical execution",
                head->queue_id);
     }
 
@@ -5261,6 +5277,15 @@ static void scheduled_mixing_worker_task(void *pvParameters) {
     ESP_LOGW(TAG, "Scheduled mixing ended with status %s: %s",
              mixing_status_to_string(res.status), res.message);
     if (s_mutex && xSemaphoreTake(s_mutex, pdMS_TO_TICKS(200)) == pdTRUE) {
+      if (s_dosing_queue_count > 0) {
+        s_dosing_queue[0].state = QUEUE_STATE_FAILED;
+        copy_string(s_dosing_queue[0].error_code, sizeof(s_dosing_queue[0].error_code),
+                    mixing_status_to_string(res.status));
+        for (size_t i = 1; i < s_dosing_queue_count; i++) {
+          s_dosing_queue[i - 1] = s_dosing_queue[i];
+        }
+        s_dosing_queue_count--;
+      }
       for (size_t i = 0; i < s_today_occurrence_count; i++) {
         if (strcasecmp(s_today_occurrences[i].gh_id, cfg->gh_id) == 0 &&
             (s_today_occurrences[i].state == OCC_STATE_PREPARING ||
@@ -5346,6 +5371,175 @@ esp_err_t scheduler_resume_mixing_from_pool(const mixing_pool_t *pool) {
     return ESP_FAIL;
   }
   return ESP_OK;
+}
+
+esp_err_t scheduler_start_mixing_from_payload(const char *json_payload) {
+  if (!json_payload || !json_payload[0])
+    return ESP_ERR_INVALID_ARG;
+  if (s_mixing_running)
+    return ESP_ERR_INVALID_STATE;
+
+  cJSON *root = cJSON_Parse(json_payload);
+  if (!root)
+    return ESP_ERR_INVALID_ARG;
+
+  mixing_protocol_config_t *cfg = calloc(1, sizeof(mixing_protocol_config_t));
+  if (!cfg) {
+    cJSON_Delete(root);
+    return ESP_ERR_NO_MEM;
+  }
+
+  /* Default mixing parameters */
+  cfg->raw_water_target_ml = 80000;
+  cfg->threshold_percent = 20;
+  cfg->post_mix_duration_sec = 0;
+  cfg->channel_count = 2;
+  strncpy(cfg->channels[0].component_id, "pump_dosing_a",
+          sizeof(cfg->channels[0].component_id) - 1);
+  cfg->channels[0].target_volume_ml = 150;
+  strncpy(cfg->channels[1].component_id, "pump_dosing_b",
+          sizeof(cfg->channels[1].component_id) - 1);
+  cfg->channels[1].target_volume_ml = 150;
+
+  strncpy(cfg->raw_water_component_id, "pump_submersible",
+          sizeof(cfg->raw_water_component_id) - 1);
+  strncpy(cfg->raw_flow_sensor_id, "sensor_flow_raw",
+          sizeof(cfg->raw_flow_sensor_id) - 1);
+  strncpy(cfg->mixing_pump_id, "pump_mixing",
+          sizeof(cfg->mixing_pump_id) - 1);
+  cfg->abort_check = scheduled_mixing_abort_check;
+
+  cJSON *params = cJSON_GetObjectItem(root, "parameters");
+  if (!params || !cJSON_IsObject(params)) params = root;
+
+  const char *gh = NULL;
+  cJSON *v = cJSON_GetObjectItem(root, "targetGhId");
+  if (!v) v = cJSON_GetObjectItem(root, "ghId");
+  if (!v) v = cJSON_GetObjectItem(params, "targetGhId");
+  if (!v) v = cJSON_GetObjectItem(params, "ghId");
+  if (v && cJSON_IsString(v) && v->valuestring[0]) gh = v->valuestring;
+  strncpy(cfg->gh_id, (gh && gh[0]) ? gh : "gh1", sizeof(cfg->gh_id) - 1);
+
+  const char *batch_id = NULL;
+  v = cJSON_GetObjectItem(root, "batchId");
+  if (!v) v = cJSON_GetObjectItem(root, "runId");
+  if (!v) v = cJSON_GetObjectItem(params, "batchId");
+  if (!v) v = cJSON_GetObjectItem(params, "runId");
+  if (v && cJSON_IsString(v) && v->valuestring[0]) batch_id = v->valuestring;
+  if (batch_id && batch_id[0]) {
+    strncpy(cfg->batch_id, batch_id, sizeof(cfg->batch_id) - 1);
+  } else {
+    snprintf(cfg->batch_id, sizeof(cfg->batch_id), "mix-%s-%lld",
+             cfg->gh_id, (long long)time(NULL));
+  }
+
+  const char *sched_id = NULL;
+  v = cJSON_GetObjectItem(root, "scheduleId");
+  if (!v) v = cJSON_GetObjectItem(params, "scheduleId");
+  if (v && cJSON_IsString(v) && v->valuestring[0]) sched_id = v->valuestring;
+
+  if (sched_id) {
+    runtime_schedule_t *rs = find_schedule_by_id(sched_id);
+    if (rs) {
+      copy_string(cfg->complex_id, sizeof(cfg->complex_id), rs->complex_id);
+      copy_string(cfg->schedule_name, sizeof(cfg->schedule_name),
+                  rs->schedule_name[0] ? rs->schedule_name : rs->schedule_id);
+      snprintf(cfg->fertigation_time_str, sizeof(cfg->fertigation_time_str),
+               "%02d:%02d", rs->hour, rs->minute);
+    }
+  }
+
+  cJSON *plan = cJSON_GetObjectItem(root, "executionPlan");
+  if (!plan) plan = cJSON_GetObjectItem(params, "executionPlan");
+  if (!plan) plan = params;
+
+  cJSON *sname = cJSON_GetObjectItem(plan, "name");
+  if (!sname) sname = cJSON_GetObjectItem(root, "name");
+  if (!sname) sname = cJSON_GetObjectItem(plan, "recipeName");
+  if (sname && cJSON_IsString(sname) && sname->valuestring[0]) {
+    copy_string(cfg->schedule_name, sizeof(cfg->schedule_name), sname->valuestring);
+  }
+
+  cJSON *thr = cJSON_GetObjectItem(plan, "thresholdPercent");
+  if (!thr) thr = cJSON_GetObjectItem(root, "thresholdPercent");
+  if (thr && cJSON_IsNumber(thr) && thr->valueint > 0 && thr->valueint <= 100) {
+    cfg->threshold_percent = (uint8_t)thr->valueint;
+  }
+
+  cJSON *tw = cJSON_GetObjectItem(plan, "targetWaterMl");
+  if (!tw) tw = cJSON_GetObjectItem(root, "targetWaterMl");
+  if (tw && cJSON_IsNumber(tw) && tw->valuedouble > 0) {
+    cfg->raw_water_target_ml = (uint32_t)tw->valuedouble;
+  }
+
+  cJSON *pm = cJSON_GetObjectItem(plan, "mixingDurationSec");
+  if (!pm) pm = cJSON_GetObjectItem(plan, "postMixDurationSec");
+  if (!pm) pm = cJSON_GetObjectItem(root, "mixingDurationSec");
+  if (pm && cJSON_IsNumber(pm) && pm->valuedouble > 0) {
+    cfg->post_mix_duration_sec = (uint32_t)pm->valuedouble;
+  } else {
+    cfg->post_mix_duration_sec = 0;
+  }
+
+  cJSON *ch_arr = cJSON_GetObjectItem(plan, "dosingChannels");
+  if (!ch_arr) ch_arr = cJSON_GetObjectItem(root, "dosingChannels");
+  if (ch_arr && cJSON_IsArray(ch_arr)) {
+    int c_cnt = cJSON_GetArraySize(ch_arr);
+    if (c_cnt > 0) {
+      cfg->channel_count = (uint32_t)(c_cnt > MAX_MIXING_DOSING_CHANNELS ? MAX_MIXING_DOSING_CHANNELS : c_cnt);
+      for (int c = 0; c < (int)cfg->channel_count; c++) {
+        cJSON *ch_obj = cJSON_GetArrayItem(ch_arr, c);
+        if (ch_obj && cJSON_IsObject(ch_obj)) {
+          cJSON *cid = cJSON_GetObjectItem(ch_obj, "componentId");
+          cJSON *req = cJSON_GetObjectItem(ch_obj, "requestedMl");
+          if (!req) req = cJSON_GetObjectItem(ch_obj, "targetVolumeMl");
+          if (cid && cJSON_IsString(cid) && cid->valuestring[0]) {
+            strncpy(cfg->channels[c].component_id, cid->valuestring,
+                    sizeof(cfg->channels[c].component_id) - 1);
+          }
+          if (req && cJSON_IsNumber(req) && req->valuedouble > 0) {
+            cfg->channels[c].target_volume_ml = (uint32_t)req->valuedouble;
+          }
+        }
+      }
+    }
+  }
+
+  cJSON_Delete(root);
+
+  s_mixing_running = true;
+  BaseType_t ret = xTaskCreatePinnedToCore(
+      scheduled_mixing_worker_task, "sched_mix", 8192, cfg, 5,
+      &s_mixing_task_handle, 1);
+  if (ret != pdPASS) {
+    ESP_LOGE(TAG, "Failed to spawn scheduled mixing worker task from payload");
+    free(cfg);
+    s_mixing_running = false;
+    return ESP_ERR_NO_MEM;
+  }
+
+  ESP_LOGI(TAG, "Scheduled mixing worker task spawned for batch %s (GH %s)",
+           cfg->batch_id, cfg->gh_id);
+  return ESP_OK;
+}
+
+bool scheduler_is_batch_ready(const char *gh_id) {
+  if (!gh_id || !gh_id[0] || !s_mutex)
+    return false;
+  if (xSemaphoreTake(s_mutex, pdMS_TO_TICKS(50)) != pdTRUE)
+    return false;
+
+  bool ready = false;
+  for (size_t i = 0; i < s_today_occurrence_count; i++) {
+    if (strcasecmp(s_today_occurrences[i].gh_id, gh_id) == 0 &&
+        s_today_occurrences[i].state == OCC_STATE_READY_TO_SEND &&
+        s_today_occurrences[i].batch_id[0] != '\0') {
+      ready = true;
+      break;
+    }
+  }
+  xSemaphoreGive(s_mutex);
+  return ready;
 }
 
 bool scheduler_is_fertigation_running(void) { return s_fertigation_running; }
@@ -5508,6 +5702,99 @@ static void scheduled_fertigation_worker_task(void *pvParameters) {
   s_fertigation_running = false;
   s_fertigation_task_handle = NULL;
   vTaskDelete(NULL);
+}
+
+esp_err_t scheduler_start_fertigation_worker(const char *gh_id, const char *occurrence_id) {
+  if (s_fertigation_running || s_mixing_running) {
+    ESP_LOGW(TAG, "Cannot start fertigation worker: mixing_running=%d, fert_running=%d",
+             s_mixing_running, s_fertigation_running);
+    return ESP_ERR_INVALID_STATE;
+  }
+
+  fertigation_protocol_config_t *fcfg = calloc(1, sizeof(fertigation_protocol_config_t));
+  if (!fcfg) {
+    return ESP_ERR_NO_MEM;
+  }
+
+  const char *target_gh = (gh_id && gh_id[0]) ? gh_id : "gh1";
+  strncpy(fcfg->gh_id, target_gh, sizeof(fcfg->gh_id) - 1);
+  snprintf(fcfg->batch_id, sizeof(fcfg->batch_id), "fert-%s-%lld",
+           fcfg->gh_id, (long long)time(NULL));
+  fcfg->target_volume_ml = 80000;
+  fcfg->duration_sec = 600;
+
+  bool locked = false;
+  if (s_mutex && xSemaphoreGetMutexHolder(s_mutex) != xTaskGetCurrentTaskHandle()) {
+    if (xSemaphoreTake(s_mutex, pdMS_TO_TICKS(100)) == pdTRUE) {
+      locked = true;
+    }
+  }
+
+  for (size_t i = 0; i < s_today_occurrence_count; i++) {
+    bool match = false;
+    if (occurrence_id && occurrence_id[0]) {
+      match = (strcmp(s_today_occurrences[i].occurrence_id, occurrence_id) == 0);
+    } else {
+      match = (strcasecmp(s_today_occurrences[i].gh_id, target_gh) == 0 &&
+               (s_today_occurrences[i].state == OCC_STATE_READY_TO_SEND ||
+                s_today_occurrences[i].state == OCC_STATE_WAITING_BATCH ||
+                s_today_occurrences[i].state == OCC_STATE_PREPARING));
+    }
+    if (match) {
+      if (s_today_occurrences[i].batch_id[0]) {
+        strncpy(fcfg->batch_id, s_today_occurrences[i].batch_id, sizeof(fcfg->batch_id) - 1);
+      }
+      runtime_schedule_t *rs = find_schedule_by_id(s_today_occurrences[i].schedule_id);
+      if (rs) {
+        strncpy(fcfg->complex_id, rs->complex_id, sizeof(fcfg->complex_id) - 1);
+        copy_string(fcfg->schedule_name, sizeof(fcfg->schedule_name),
+                    rs->schedule_name[0] ? rs->schedule_name : rs->schedule_id);
+        if (rs->fertigation_payload_json[0]) {
+          cJSON *root = cJSON_Parse(rs->fertigation_payload_json);
+          if (root) {
+            cJSON *plan = cJSON_GetObjectItem(root, "executionPlan");
+            if (!plan) plan = cJSON_GetObjectItem(root, "parameters");
+            if (!plan) plan = root;
+            cJSON *sname = cJSON_GetObjectItem(plan, "name");
+            if (!sname) sname = cJSON_GetObjectItem(root, "name");
+            if (sname && cJSON_IsString(sname) && sname->valuestring[0]) {
+              copy_string(fcfg->schedule_name, sizeof(fcfg->schedule_name), sname->valuestring);
+            }
+            cJSON *tw = cJSON_GetObjectItem(plan, "targetWaterMl");
+            if (tw && cJSON_IsNumber(tw) && tw->valuedouble > 0)
+              fcfg->target_volume_ml = (uint32_t)tw->valuedouble;
+            cJSON *del = cJSON_GetObjectItem(plan, "delivery");
+            if (del && cJSON_IsObject(del)) {
+              cJSON *dur = cJSON_GetObjectItem(del, "durationSec");
+              if (dur && cJSON_IsNumber(dur) && dur->valuedouble > 0)
+                fcfg->duration_sec = (uint32_t)dur->valuedouble;
+            }
+            cJSON_Delete(root);
+          }
+        }
+      }
+      break;
+    }
+  }
+
+  if (locked) {
+    xSemaphoreGive(s_mutex);
+  }
+
+  s_fertigation_running = true;
+  BaseType_t ret = xTaskCreatePinnedToCore(
+      scheduled_fertigation_worker_task, "sched_fert", 4096, fcfg, 5,
+      &s_fertigation_task_handle, 1);
+  if (ret != pdPASS) {
+    ESP_LOGE(TAG, "Failed to spawn scheduled fertigation worker task");
+    free(fcfg);
+    s_fertigation_running = false;
+    return ESP_ERR_NO_MEM;
+  }
+
+  ESP_LOGI(TAG, "Scheduled fertigation worker task spawned for GH '%s' batch '%s'",
+           fcfg->gh_id, fcfg->batch_id);
+  return ESP_OK;
 }
 
 esp_err_t scheduler_reconcile_mixing_schedule(time_t now) {
@@ -5683,72 +5970,13 @@ esp_err_t scheduler_reconcile_mixing_schedule(time_t now) {
         }
       }
 
-      /* 2. FERTIGATION TRIGGER: When fertigation time arrives -> PROTOCOL
-       * FERTIGASI */
-      if (is_fert && !s_fertigation_running &&
+      /* 2. FERTIGATION TRIGGER: When fertigation time arrives -> PROTOCOL FERTIGASI */
+      if (is_fert && !s_fertigation_running && !s_mixing_running &&
           current_sec_of_day >= target_fert_sec &&
           current_sec_of_day < (target_fert_sec + 60)) {
         if (rs->last_fertigation_timestamp != occ_time) {
           rs->last_fertigation_timestamp = occ_time;
-
-          fertigation_protocol_config_t *fcfg =
-              calloc(1, sizeof(fertigation_protocol_config_t));
-          if (fcfg) {
-            snprintf(fcfg->batch_id, sizeof(fcfg->batch_id), "fert-%s-%lld",
-                     rs->gh_id[0] ? rs->gh_id : "gh1", (long long)occ_time);
-            strncpy(fcfg->gh_id, rs->gh_id[0] ? rs->gh_id : "gh1",
-                    sizeof(fcfg->gh_id) - 1);
-            strncpy(fcfg->complex_id, rs->complex_id,
-                    sizeof(fcfg->complex_id) - 1);
-            copy_string(fcfg->schedule_name, sizeof(fcfg->schedule_name),
-                        rs->schedule_name[0] ? rs->schedule_name : rs->schedule_id);
-            fcfg->target_volume_ml = 80000;
-            fcfg->duration_sec = 600; /* 10 minutes default */
-
-            if (rs->fertigation_payload_json[0]) {
-              cJSON *root = cJSON_Parse(rs->fertigation_payload_json);
-              if (root) {
-                cJSON *plan = cJSON_GetObjectItem(root, "executionPlan");
-                if (!plan)
-                  plan = cJSON_GetObjectItem(root, "parameters");
-                if (!plan)
-                  plan = root;
-
-                cJSON *sname = cJSON_GetObjectItem(plan, "name");
-                if (!sname) sname = cJSON_GetObjectItem(root, "name");
-                if (sname && cJSON_IsString(sname) && sname->valuestring[0]) {
-                  copy_string(fcfg->schedule_name, sizeof(fcfg->schedule_name), sname->valuestring);
-                }
-
-                cJSON *tw = cJSON_GetObjectItem(plan, "targetWaterMl");
-                if (tw && cJSON_IsNumber(tw) && tw->valuedouble > 0)
-                  fcfg->target_volume_ml = (uint32_t)tw->valuedouble;
-                cJSON *del = cJSON_GetObjectItem(plan, "delivery");
-                if (del && cJSON_IsObject(del)) {
-                  cJSON *dur = cJSON_GetObjectItem(del, "durationSec");
-                  if (dur && cJSON_IsNumber(dur) && dur->valuedouble > 0)
-                    fcfg->duration_sec = (uint32_t)dur->valuedouble;
-                }
-                cJSON_Delete(root);
-              }
-            }
-
-            s_fertigation_running = true;
-            BaseType_t ret = xTaskCreatePinnedToCore(
-                scheduled_fertigation_worker_task, "sched_fert", 4096, fcfg, 5,
-                &s_fertigation_task_handle, 1);
-            if (ret != pdPASS) {
-              ESP_LOGE(TAG,
-                       "Failed to spawn scheduled fertigation worker task");
-              free(fcfg);
-              s_fertigation_running = false;
-            } else {
-              ESP_LOGI(TAG,
-                       "Scheduled fertigation worker task spawned for '%s' at "
-                       "%02d:%02d",
-                       rs->schedule_id, rs->hour, rs->minute);
-            }
-          }
+          (void)scheduler_start_fertigation_worker(rs->gh_id[0] ? rs->gh_id : "gh1", NULL);
         }
       }
     }

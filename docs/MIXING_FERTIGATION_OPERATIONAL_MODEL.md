@@ -2816,6 +2816,45 @@ Namun, kontainer keputusan tidak muncul di layar karena:
    - Kotak diagnostik kegagalan secara otomatis menyajikan dua tombol inline: `[Lanjutkan (Late Run)]` dan `[Lewati (Skip)]`, sehingga operator dapat langsung membuat keputusan dari kartu log tanpa harus mencari banner terpisah.
    - Panggilan API langsung memperbarui telemetri ESP32 dan me-refresh log secara reaktif.
 
+---
+
+## 64. Resolusi Watchdog Kedaluwarsa Antrean Dosing (Queue Entry Physical Start Watchdog Expired)
+
+### 64.1 Gejala Masalah & Pesan Kesalahan
+Pada log serial / terminal ESP32 muncul kesalahan fatal:
+```text
+E (345596) SCHEDULER: Queue entry q-0001 physical start watchdog expired
+```
+Dampaknya:
+1. Entri antrean `q-0001` gagal dimulai secara fisik dan dibatalkan.
+2. Status occurrence jadwal fertigasi langsung berubah menjadi `OCC_STATE_FAILED` dengan kode kesalahan `WATCHDOG_TIMEOUT`.
+3. Pompa pengaduk (*mixing pump*), air baku (*raw water*), dan pompa dosing pupuk A/B tidak berjalan.
+
+### 64.2 Akar Masalah (Root Cause)
+1. **Pemisahan Otoritas & Koordinator Tipis (`fertigation_mgr.c`):**
+   - Pada safe-point SP-058 sebelumnya, `fertigation_mgr.c` disederhanakan menjadi koordinator tipis (thin coordinator) agar `scheduler.c` menjadi otoritas tunggal runtime.
+   - Namun, fungsi `fertigation_mgr_start_from_json()` diubah menjadi stub yang hanya mencatat payload JSON dan menetapkan status `FERT_STATE_IDLE` tanpa pernah memicu atau membuat task fisik FreeRTOS apa pun.
+2. **Watchdog Dispatch Antrean Dosing (`process_dosing_queue`):**
+   - Saat jadwal tiba atau late-run disetujui, `try_enqueue_pending_preparations()` mendaftarkan occurrence ke `s_dosing_queue` (`q-0001`).
+   - `process_dosing_queue()` men-dispatch antrean terdepan via `command_mgr_submit` (`CMD_TYPE_FERTIGATION_BATCH`).
+   - Status antrean berubah menjadi `QUEUE_STATE_DISPATCHED`. Watchdog di `process_dosing_queue()` menghitung waktu tunggu hingga 15.000 ms (15 detik) untuk memastikan flag `s_mixing_running` atau status fertigasi aktif.
+   - Karena `fertigation_mgr_start_from_json()` tidak memicu task fisik, status tetap idle selama 15 detik penuh hingga timer watchdog kedaluwarsa (`physical start watchdog expired`).
+3. **Pemeriksaan Batch Siap yang Selalu `false`:**
+   - `fertigation_mgr_is_batch_ready()` mengembalikan `false` secara permanen, sehingga batch yang telah selesai diracik (`OCC_STATE_READY_TO_SEND`) tidak terdeteksi siap untuk disalurkan ke tanaman.
+
+### 64.3 Arsitektur Perbaikan & Solusi Minimalis (Ponytail Rule)
+1. **Penyambungan Dispatch Payload ke Task Worker Nyata:**
+   - Di `scheduler.c`, diimplementasikan `scheduler_start_mixing_from_payload(const char *json_payload)` yang mengekstrak target air baku, rasio dosing pupuk, dan durasi pengadukan, lalu memunculkan task FreeRTOS `scheduled_mixing_worker_task` (Core 1, stack 8192).
+   - Di `fertigation_mgr.c`, `fertigation_mgr_start_from_json()` memanggil `scheduler_start_mixing_from_payload(json_payload)` dan mengubah state koordinator ke `FERT_STATE_MIXING`.
+2. **Konfirmasi Aktif Seketika:**
+   - Di `process_dosing_queue()`, pengecekan konfirmasi aktif diperluas mencakup `s_mixing_running || s_fertigation_running || fert_st == FERT_STATE_MIXING || fert_st == FERT_STATE_DELIVERING`. Begitu worker berjalan, antrean langsung berstatus `QUEUE_STATE_ACTIVE` dan watchdog dinetralkan.
+3. **Penyaluran Fisik & Batch Status Terpadu:**
+   - `fertigation_mgr_is_batch_ready()` mendelegasikan pengecekan ke `scheduler_is_batch_ready(gh_id)` yang membaca apakah ada batch berstatus `OCC_STATE_READY_TO_SEND` dengan `batch_id` valid.
+   - `fertigation_mgr_trigger_distribution()` mendelegasikan ke `scheduler_start_fertigation_worker(gh_id, occurrence_id)` yang memunculkan `scheduled_fertigation_worker_task` lengkap dengan proteksi *dry-run* pelampung bawah (`PIN_IN_FLOAT_LOWER`).
+4. **Pembersihan Antrean saat Terjadi Kesalahan:**
+   - Di `scheduled_mixing_worker_task()`, jika mixing gagal di tengah jalan (`MIXING_RESULT_ABORTED` / `HARDWARE_FAULT`), entri `s_dosing_queue[0]` langsung di-pop dan ditandai `QUEUE_STATE_FAILED` agar antrean tidak macet.
+
+
 
 
 

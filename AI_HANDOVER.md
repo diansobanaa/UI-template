@@ -1,4 +1,25 @@
-# AI HANDOVER - SP-MIXING-POWERLOSS-DECISION-RESUME-071 (latest)
+# AI HANDOVER - SP-QUEUE-WATCHDOG-PHYSICAL-START-072 (latest)
+
+## Status
+COMPLETE & BUILD-VERIFIED.
+
+1. **Resolusi Fatal Error "Queue entry q-0001 physical start watchdog expired"**:
+   - **Akar Masalah**: Pada safe point SP-058, `fertigation_mgr.c` direduksi menjadi koordinator tipis (thin coordinator) agar `scheduler.c` menjadi runtime authority tunggal. Namun, `fertigation_mgr_start_from_json()` hanya mencatat payload JSON dan menetapkan status `FERT_STATE_IDLE` tanpa memicu task FreeRTOS worker. Akibatnya, saat `process_dosing_queue()` men-dispatch entri `q-0001` via `command_mgr_submit(cmd, NULL)`, status antrean tertahan di `QUEUE_STATE_DISPATCHED` selama 15 detik sampai timer watchdog fisik kedaluwarsa (`physical start watchdog expired`) dan memaksa status occurrence menjadi `OCC_STATE_FAILED` (`WATCHDOG_TIMEOUT`). Selain itu, `fertigation_mgr_is_batch_ready()` mengembalikan `false` permanen sehingga batch yang sudah selesai diracik (`OCC_STATE_READY_TO_SEND`) tidak terdeteksi.
+   - **Perbaikan**:
+     1. `scheduler_start_mixing_from_payload()`: Mem-parsing parameter volume air baku, saluran dosing pupuk A/B, dan durasi pengadukan dari JSON payload, lalu memunculkan worker FreeRTOS `scheduled_mixing_worker_task` (Core 1, stack 8192).
+     2. `scheduler_start_fertigation_worker()`: Memunculkan worker FreeRTOS `scheduled_fertigation_worker_task` untuk menyalurkan nutrisi ke greenhouse target melalui `pump_dist` lengkap dengan proteksi *dry-run* pelampung bawah (`PIN_IN_FLOAT_LOWER`).
+     3. `scheduler_is_batch_ready()`: Memeriksa keberadaan occurrence `OCC_STATE_READY_TO_SEND` dengan `batch_id` valid.
+     4. `fertigation_mgr.c`: `fertigation_mgr_start_from_json()` kini memanggil `scheduler_start_mixing_from_payload()` dan mengatur state koordinator ke `FERT_STATE_MIXING`. `fertigation_mgr_is_batch_ready()` dan `fertigation_mgr_trigger_distribution()` didelegasikan langsung ke worker scheduler.
+     5. `process_dosing_queue()`: Mengonfirmasi `head->state = QUEUE_STATE_ACTIVE` seketika saat `s_mixing_running || s_fertigation_running || fert_st == FERT_STATE_MIXING || fert_st == FERT_STATE_DELIVERING`, menetralkan watchdog sebelum kedaluwarsa.
+     6. `scheduled_mixing_worker_task()`: Membersihkan antrean `s_dosing_queue[0]` saat terjadi kegagalan/pembatalan di tengah jalan sehingga antrean tidak macet.
+
+2. **Verifikasi**:
+   - `scripts/build_esp32.ps1`: Firmware ESP32 berhasil dikompilasi 100% tanpa error (`agrotech_esp32.bin binary size 0x198cf0 bytes`).
+   - `scripts/test_missed_schedule_decision.mjs`: 14/14 test lolos (`14 passed, 0 failed`).
+
+---
+
+# AI HANDOVER - SP-MIXING-POWERLOSS-DECISION-RESUME-071
 
 ## Status
 COMPLETE & BUILD-VERIFIED.

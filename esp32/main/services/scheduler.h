@@ -194,6 +194,9 @@ esp_err_t scheduler_clear_all_intents_and_compiled(void);
 bool scheduler_is_mixing_running(void);
 bool scheduler_is_fertigation_running(void);
 esp_err_t scheduler_resume_mixing_from_pool(const mixing_pool_t *pool);
+esp_err_t scheduler_start_mixing_from_payload(const char *json_payload);
+esp_err_t scheduler_start_fertigation_worker(const char *gh_id, const char *occurrence_id);
+bool scheduler_is_batch_ready(const char *gh_id);
 
 #ifdef __cplusplus
 }

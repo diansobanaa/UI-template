@@ -90,12 +90,21 @@ esp_err_t fertigation_mgr_start_from_json(const char *json_payload) {
 
     s_run_start_ms = esp_timer_get_time() / 1000LL;
     s_run_end_ms = s_run_start_ms;
-    s_state = FERT_STATE_IDLE;
+    s_state = FERT_STATE_MIXING;
 
-    ESP_LOGI(TAG, "Fertigation request accepted (reset mode): gh=%s, batch=%s, run=%s",
+    ESP_LOGI(TAG, "Fertigation request accepted, starting mixing: gh=%s, batch=%s, run=%s",
              s_batch.gh_id, s_batch.batch_id, s_batch.run_id);
 
     xSemaphoreGive(s_mutex);
+
+    esp_err_t err = scheduler_start_mixing_from_payload(json_payload);
+    if (err != ESP_OK) {
+        if (s_mutex && xSemaphoreTake(s_mutex, portMAX_DELAY) == pdTRUE) {
+            s_state = FERT_STATE_IDLE;
+            xSemaphoreGive(s_mutex);
+        }
+        return err;
+    }
     return ESP_OK;
 }
 
@@ -163,6 +172,9 @@ esp_err_t fertigation_mgr_get_status(fertigation_runtime_snapshot_t *out) {
 fertigation_state_t fertigation_mgr_get_state(void) {
     if (scheduler_is_mixing_running()) return FERT_STATE_MIXING;
     if (scheduler_is_fertigation_running()) return FERT_STATE_DELIVERING;
+    if (s_state == FERT_STATE_MIXING || s_state == FERT_STATE_DELIVERING) {
+        s_state = FERT_STATE_IDLE;
+    }
     return s_state;
 }
 
@@ -230,15 +242,12 @@ esp_err_t fertigation_mgr_get_correlation(char *out_queue_id, size_t queue_id_le
 }
 
 bool fertigation_mgr_is_batch_ready(const char *gh_id, const char *occurrence_id) {
-    (void)gh_id;
     (void)occurrence_id;
-    return false;
+    return scheduler_is_batch_ready(gh_id);
 }
 
 esp_err_t fertigation_mgr_trigger_distribution(const char *gh_id, const char *occurrence_id) {
-    (void)gh_id;
-    (void)occurrence_id;
-    return ESP_OK;
+    return scheduler_start_fertigation_worker(gh_id, occurrence_id);
 }
 
 esp_err_t fertigation_mgr_get_last_rejection(char *out_code, size_t code_len, char *out_comp, size_t comp_len) {

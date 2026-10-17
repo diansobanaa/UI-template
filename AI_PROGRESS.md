@@ -1,3 +1,36 @@
+## SP-QUEUE-WATCHDOG-PHYSICAL-START-072
+- **Date**: 2026-10-18
+- **Commit**: `49140ab`
+- **Status**: `COMPLETE & BUILD-VERIFIED`
+- **Objective**: Fix fatal error `E (345596) SCHEDULER: Queue entry q-0001 physical start watchdog expired` and restore full physical execution binding between scheduler and fertigation worker:
+  1. Root cause: In safe point SP-058, `fertigation_mgr.c` was reset to a thin coordinator stub where `fertigation_mgr_start_from_json()` set `s_state = FERT_STATE_IDLE` without triggering any FreeRTOS worker task. When an occurrence was dispatched via `command_mgr_submit(cmd, NULL)`, `process_dosing_queue()` stayed in `QUEUE_STATE_DISPATCHED` awaiting physical confirmation until the 15-second watchdog timer expired, marking the occurrence `OCC_STATE_FAILED` with `WATCHDOG_TIMEOUT`.
+  2. Implement `scheduler_start_mixing_from_payload(const char *json_payload)`: Parses target raw water volume, dosing channels, and mixing duration from JSON payload and spawns `scheduled_mixing_worker_task` on Core 1 (stack 8192).
+  3. Implement `scheduler_start_fertigation_worker(const char *gh_id, const char *occurrence_id)`: Safely initializes `fertigation_protocol_config_t` and spawns `scheduled_fertigation_worker_task` for nutrient distribution via `pump_dist` with lower float switch dry-run protection.
+  4. Implement `scheduler_is_batch_ready(const char *gh_id)`: Checks for occurrences in `OCC_STATE_READY_TO_SEND` with a valid batch ID.
+  5. Connect `fertigation_mgr.c`:
+     - `fertigation_mgr_start_from_json()` calls `scheduler_start_mixing_from_payload()` and transitions coordinator state to `FERT_STATE_MIXING`.
+     - `fertigation_mgr_is_batch_ready()` delegates to `scheduler_is_batch_ready()`.
+     - `fertigation_mgr_trigger_distribution()` delegates to `scheduler_start_fertigation_worker()`.
+  6. In `process_dosing_queue()`: Immediate active confirmation when `s_mixing_running || s_fertigation_running || fert_st == FERT_STATE_MIXING || fert_st == FERT_STATE_DELIVERING`, transitioning to `QUEUE_STATE_ACTIVE` and preventing the watchdog from expiring.
+  7. In `scheduled_mixing_worker_task()`: Cleanly pops and marks `s_dosing_queue[0]` as `QUEUE_STATE_FAILED` on abort/failure to avoid queue deadlocks.
+- **Completed Work**:
+  - `esp32/main/services/scheduler.c`: Implemented `scheduler_start_mixing_from_payload()`, `scheduler_start_fertigation_worker()`, `scheduler_is_batch_ready()`, active confirmation check in `process_dosing_queue()`, and queue pop on mixing failure.
+  - `esp32/main/services/scheduler.h`: Declared new scheduler worker functions.
+  - `esp32/main/services/fertigation_mgr.c`: Connected coordination calls to scheduler workers.
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`: Added Section 64 detailing root cause, architecture, and resolution.
+- **Verification Evidence**:
+  - `scripts/build_esp32.ps1`: ESP32 firmware compiled successfully with 0 errors (`agrotech_esp32.bin binary size 0x198cf0 bytes`).
+  - `scripts/test_missed_schedule_decision.mjs`: All 14 test assertions passed (`14 passed, 0 failed`).
+- **Changed Files**:
+  - `esp32/main/services/scheduler.c`
+  - `esp32/main/services/scheduler.h`
+  - `esp32/main/services/fertigation_mgr.c`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Commit safe point and answer user.
+
 ## SP-MIXING-POWERLOSS-DECISION-RESUME-071
 - **Date**: 2026-10-18
 - **Commit**: `fafdd3e`
