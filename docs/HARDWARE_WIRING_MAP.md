@@ -43,11 +43,11 @@
 | **W-13** | **GPIO 13** | Left-19 | MicroSD Card Module | **MICROSD_MISO** | Shared SPI MISO | 3.3V Logic | Master In Slave Out (Data from MicroSD) | Input | Serial Data | Dedicated return line from MicroSD Card Module (EasyWare EP000094). | **UNVERIFIED** |
 | **W-14** | **GPIO 14** | Left-20 | TFT ST7735 Display| **CS** | Dedicated SPI CS | 3.3V Logic | Display Controller Chip Select | Output | Active-LOW (0=Select)| Dedicated CS for Sitronix ST7735 controller. | **VERIFIED** |
 | **W-15** | **GPIO 15** | Left-8 | Flow Sensor ZJ-B1 | **Signal (Yellow)**| Pulse Divider | 3.3V Pulse | Raw Water Transfer Flow Meter (Raw Water → Mixing Tank) | Input | Interrupt Pulse | 5V pulse scaled via 2.2kΩ/3.3kΩ voltage divider to 3.3V. Completion criterion. | **UNVERIFIED (CALIBRATION REQUIRED)** |
-| **W-16** | **GPIO 16** | Left-9 | Lower Float Switch | Terminal A | Dry Contact | 3.3V Logic | **MANDATORY SAFETY DRY-RUN INTERLOCK** | Input | Active-LOW (0=OK, 1=DRY) | Internal pull-up to 3.3V. Dedicated clean safety pin (reassigned from purged FS400A). | **VERIFIED SAFE (SAFETY)**|
+| **W-16** | **GPIO 16** | Left-9 | PURGED: Flow FS400A | N/A | None | 3.3V Logic | Purged Fertigation Flow Meter (Unused / Pull-Up) | Input | Pull-Up | FS400A purged. GPIO 16 pulled up internally. | **UNUSED / PURGED**|
 | **W-17** | **GPIO 17** | Left-10 | DS18B20 Temp Probe| **DAT (Yellow)** | 1-Wire Bus | 3.3V Logic | Nutrient Tank Temperature Data | Bi-directional | Open-Drain | **MANDATORY:** 4.7kΩ pull-up to 3.3V (NOT in series). | **VERIFIED** |
 | **W-18** | **GPIO 18** | Left-11 | MOSFET Module Gate | **TRIG-PWM** (GND to ESP32 GND) | Digital Control | 3.3V Logic | Active Alarm Buzzer Trigger (~30mA) | Output | Active-HIGH (1=ON) | Gate trigger for N-channel MOSFET module switching 5V DC active buzzer (~30mA). Safely isolates ESP32 GPIO from load current. | **VERIFIED SAFE (MOSFET ISOLATED)** |
 | **W-19** | **GPIO 21** | Right-18 | TFT ST7735 Display| **A0 (DC)** | Control Line | 3.3V Logic | Display Command / Data Selector | Output | High=Data, Low=Cmd | Dedicated control line for ST7735. | **VERIFIED** |
-| **W-20** | **GPIO 38** | Right-10 | RESERVED (WS2812) | N/A | Internal PCB | 3.3V Logic | Onboard WS2812 DIN (DevKitC-1 v1.1) | Output / Reserved | N/A | Hardwired to onboard addressable RGB LED. Not usable with weak pull-up. | **RESERVED**|
+| **W-20** | **GPIO 38** | Right-10 | Lower Float Switch | Terminal A | Dry Contact | 3.3V Logic | **MANDATORY SAFETY DRY-RUN INTERLOCK** | Input | Active-LOW (1=OK, 0=DRY) | Internal pull-up to 3.3V. Dedicated clean safety pin. Logika: 1=OK (mengapung/terbuka), 0=DRY (air habis/kontak GND). | **VERIFIED SAFE (SAFETY)**|
 | **W-21** | **GPIO 39** | Right-9 | Manual A Button | Pin 1 | Stranded Wire | 3.3V Logic | Manual Well Pump 5-Min Toggle Switch | Input | Active-LOW (0=Push) | Internal pull-up to 3.3V. State 1: ON + 5-min timer; State 2: Immediate OFF. Dry-run interlocked. | **VERIFIED SAFE** |
 | **W-22** | **GPIO 40** | Right-8 | 4-Ch Relay Board | **IN4 (Relay Ch 4)** | Digital Control | 5V Logic | Mixing Pond Pumps (220V AC Pond Pump) | Output | Active-LOW (0=ON) | Sinks optocoupler cathode. Switched 220V AC load on relay COM4/NO4 for nutrient mixing/circulation. | **VERIFIED SAFE** |
 | **W-23** | **GPIO 41** | Right-7 | Sensor DHT22 / AM2302| **DATA** | Digital Single-Wire | 3.3V–5V Logic | Greenhouse Ambient Temp & Humidity Data | Bi-directional (In) | Single-Wire Bus | Measures ambient temperature (-40°C to +80°C) and RH (0–100%). Non-blocking 3s sample cadence. | **VERIFIED SAFE** |
@@ -143,14 +143,15 @@ ESP32 GND (GND_LV) ────┤ GND   (Pin 6 - Power Ground) │
 
 ---
 
-### 3.4. Water Flow Sensors: ZJ-B1 (Raw Water) & FS400A G1" (Fertigation)
+### 3.4. Water Flow Sensor: ZJ-B1 (Raw Water Transfer Meter)
 > [!WARNING]
-> Hall-effect sensors run on 5V DC. Their pulse output must pass through a resistive voltage divider (2.2kΩ / 3.3kΩ) to protect ESP32 inputs from 5V over-voltage.
+> Hall-effect sensor runs on 5V DC. Its pulse output must pass through a resistive voltage divider (2.2kΩ / 3.3kΩ) to protect ESP32 inputs from 5V over-voltage.
+> Note: FS400A Fertigation Flow Meter on GPIO 16 has been completely purged per operator mandate. GPIO 16 is unused with internal pull-up.
 
 ```text
 5V Rail (from LM2596) ──────────────────────── VCC (Red Wire)
                                                 │
-Sensor Pulse Out (Yellow) ─── [2.2kΩ] ──┬────── GPIO 15 (ZJ-B1 Raw Water) / GPIO 16 (FS400A Fertigation)
+Sensor Pulse Out (Yellow) ─── [2.2kΩ] ──┬────── GPIO 15 (ZJ-B1 Raw Water)
                                         │
                                      [3.3kΩ]
                                         │

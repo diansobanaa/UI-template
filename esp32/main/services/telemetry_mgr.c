@@ -354,6 +354,8 @@ static cJSON *build_current_json_from_snap(const char *greenhouse_id, const tele
     cJSON_AddBoolToObject(values, "floatLowerOk", snap->float_lower_ok);
     cJSON_AddNumberToObject(values, "floatLowerRawPin", (double)gpio_get_level(PIN_IN_FLOAT_LOWER));
     cJSON_AddNumberToObject(values, "floatLowerGpio", (double)PIN_IN_FLOAT_LOWER);
+    cJSON_AddNumberToObject(values, "gpio16Raw", (double)gpio_get_level(16));
+    cJSON_AddNumberToObject(values, "gpio38Raw", (double)gpio_get_level(38));
     cJSON_AddNumberToObject(values, "flowRateLpm", snap->flow_rate_lpm);
     cJSON_AddNumberToObject(values, "totalLiters", snap->total_liters);
 

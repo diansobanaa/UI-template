@@ -135,7 +135,7 @@ extern "C" {
  * owned EXCLUSIVELY by DHT22 — Button 4 / Network Change Mode is disabled
  * (see PIN_BTN_RESERVED = -1 below). Driver gracefully no-ops when pin < 0. */
 #define PIN_IN_DHT22                41   /* DHT22 / AM2302 Ambient Temp & Humidity Sensor (Single-Wire Data Pin) */
-#define PIN_IN_FLOAT_LOWER          16   /* Digital Lower Float Switch (Safety Interlock) moved from GPIO 38 to clean GPIO 16 */
+#define PIN_IN_FLOAT_LOWER          38   /* Digital Lower Float Switch (Safety Interlock) Header Right-10 */
 #define PIN_IN_TAMPER_LOOP          47   /* Anti-Theft Pump Security Loop */
 
 #define FLOAT_LEVEL_DRY             0    /* 0 = Dry / Min Tank Stop Point (Trip / Closed to GND / Float Down) */
