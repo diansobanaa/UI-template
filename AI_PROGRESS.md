@@ -1,6 +1,6 @@
 ## SP-DIAG-SCHED-REGISTRY-AUDIT-067
 - **Date**: 2026-10-17
-- **Commit**: `PENDING`
+- **Commit**: `70a930f`
 - **Status**: `COMPLETE & CODE-VERIFIED`
 - **Objective**: Fix anomalies and errors identified from live terminal log analysis: (1) Graceful demotion of unmapped/purged components in `hardware_registry.c` to prevent single invalid pin from failing the entire active configuration, (2) Update `gpioPinMap.ts` to map GPIO 16 to `float_lower` and reserve GPIO 38, (3) Prevent false positive ghost occurrence resets in `scheduler.c` when mixed batch is present, (4) Transition dosing queue entry to ACTIVE during fertigation water delivery to prevent premature physical start watchdog expiry, (5) Eliminate redundant dist pump release warning in `scheduler.c`, (6) Add pacing to `diagnostics_task` stack dump loop to prevent UART buffer corruption, (7) Calibrate routine MEM audit log levels to INFO unless stack HWM is low (<256 B), (8) Increase DS18B20 CRC retry settling delay to 10ms for relay inductive noise immunity.
 - **Completed Work**:
