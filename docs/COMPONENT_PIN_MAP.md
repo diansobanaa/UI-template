@@ -163,7 +163,7 @@ This document specifies the exact mapping from the physical pins of each discret
 
 *Button Functional Rules:*
 - **Button 1 (GPIO 0):** Advances ST7735 display to the next diagnostic view on each press (Diagnostic $\to$ Sensors $\to$ Actuators $\to$ Network/Time). Disconnected from old Auto/Manual mode toggle.
-- **Button 2 (GPIO 39):** Manual toggle for Deep Well Pump. State 1 (OFF $\to$ ON) starts a non-blocking 5-minute software timer. State 2 (ON $\to$ OFF) shuts down immediately and cancels the timer. If 5 minutes elapses, automatically turns OFF. Strictly blocked if Lower Float is DRY (`PIN_IN_FLOAT_LOWER` = 0) or Emergency Stop is latched.
+- **Button 2 (GPIO 39):** Manual toggle for Deep Well Pump. State 1 (OFF $\to$ ON) starts a non-blocking 5-minute software timer. State 2 (ON $\to$ OFF) shuts down immediately and cancels the timer. If 5 minutes elapses, automatically turns OFF. Strictly blocked if Lower Float is DRY (`PIN_IN_FLOAT_LOWER` = 1) or Emergency Stop is latched.
 - **Button Lighting (GPIO 46):** Manual toggle for Greenhouse Lighting. Configured with internal pull-up (HIGH when open). Pressing momentarily triggers a single toggle event through the central `actuator_hal_request(ACTUATOR_GH_LIGHT)` path. Debounced, held press does not repeatedly toggle.
 - **Button 3 (GPIO 40):** RETIRED. GPIO 40 repurposed for 220V AC Mixing Pump Relay IN4 control. Physical button must be disconnected.
 - **Button 4 (GPIO 41):** Repurposed to DHT22 / AM2302 digital single-wire environmental sensor input (air temp & RH). Physical button disconnected.

@@ -138,8 +138,8 @@ extern "C" {
 #define PIN_IN_FLOAT_LOWER          38   /* Digital Lower Float Switch (Safety Interlock) */
 #define PIN_IN_TAMPER_LOOP          47   /* Anti-Theft Pump Security Loop */
 
-#define FLOAT_LEVEL_DRY             0    /* 0 = Dry / Min Tank Stop Point (Trip) */
-#define FLOAT_LEVEL_OK              1    /* 1 = Water OK / Sufficient Level */
+#define FLOAT_LEVEL_DRY             1    /* 1 = Dry / Min Tank Stop Point (Trip / Open Circuit / Pulled High) */
+#define FLOAT_LEVEL_OK              0    /* 0 = Water OK / Sufficient Level (Closed to GND / Bypassed) */
 #define TAMPER_LOOP_OK              0    /* 0 = Intact (Closed to GND), 1 = Cut (Pulled High) */
 
 /* ========================================================================== */

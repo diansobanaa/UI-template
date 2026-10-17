@@ -1,6 +1,34 @@
-## SP-FLOAT-LOWER-DIAGNOSTIC-CUTOFF-062
+## SP-FLOAT-LOWER-ACTIVE-LOW-POLARITY-063
 - **Date**: 2026-10-17
 - **Commit**: `PENDING`
+- **Status**: `COMPLETE & HARDWARE-FLASH-VERIFIED`
+- **Objective**: Fix inverted lower float switch polarity in firmware (`FLOAT_LEVEL_OK` = 0 / closed to GND, `FLOAT_LEVEL_DRY` = 1 / open to GND via pullup) so that shorting/bypassing GPIO 38 to GND correctly reads `floatLowerOk = true`, and opening the circuit when water is empty correctly reads `floatLowerOk = false` and shuts off pump.
+- **Completed Work**:
+  - `esp32/main/config/pin_config.h`:
+    - Changed `FLOAT_LEVEL_DRY` from 0 to 1.
+    - Changed `FLOAT_LEVEL_OK` from 1 to 0.
+  - `docs/ESP32_GPIO_PIN_MAP.md`:
+    - Updated Lower Float Switch documentation to note DRY is level 1 (open circuit / pulled high).
+  - `docs/COMPONENT_PIN_MAP.md`:
+    - Updated Lower Float Switch documentation to note DRY is level 1 (open circuit / pulled high).
+- **Verification Evidence**:
+  - `idf.py build`: Code 0 (clean).
+  - `idf.py -p COM3 -b 460800 flash`: Code 0 (flashed cleanly to ESP32).
+  - Live hardware test via `curl http://192.168.0.110/api/v1/status`:
+    - Returned: `"floatLowerOk": true`, `"floatLowerRawPin": 0`, `"floatLowerGpio": 38`.
+    - Confirmed: When GPIO 38 is connected/bypassed to GND (raw level 0), `floatLowerOk` is now `true`.
+- **Changed Files**:
+  - `esp32/main/config/pin_config.h`
+  - `docs/ESP32_GPIO_PIN_MAP.md`
+  - `docs/COMPONENT_PIN_MAP.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Inform operator that the firmware fix is live and verified on hardware.
+
+## SP-FLOAT-LOWER-DIAGNOSTIC-CUTOFF-062
+- **Date**: 2026-10-17
+- **Commit**: `c9f9450`
 - **Status**: `COMPLETE & HARDWARE-FLASH-VERIFIED`
 - **Objective**: Enforce strong GPIO 38 pullup for lower float switch (`float_lower`), add real-time hardware pin diagnostics (`floatLowerRawPin`, `floatLowerGpio`) to both `/api/v1/status` and `/api/v1/telemetry`, add prominent protocol terminal banners, and implement direct active dry-run tank cutoff for Relay IN2 (`pump_dist`).
 - **Completed Work**:

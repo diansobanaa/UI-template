@@ -1,4 +1,27 @@
-# AI HANDOVER - SP-FLOAT-LOWER-DIAGNOSTIC-CUTOFF-062 (latest)
+# AI HANDOVER - SP-FLOAT-LOWER-ACTIVE-LOW-POLARITY-063 (latest)
+
+## Status
+COMPLETE & HARDWARE-FLASH-VERIFIED.
+1. **Pembalikan Logika Polaritas Pelampung Bawah (`float_lower`)**:
+   - **Akar Masalah**: Pada `esp32/main/config/pin_config.h`, `FLOAT_LEVEL_OK` awalnya didefinisikan `1` dan `FLOAT_LEVEL_DRY` didefinisikan `0`. Pada rangkaian fisik aktif-rendah (Active-LOW) dengan internal pull-up ESP32, ketika switch pelampung terhubung ke GND (submerged/terapung di air atau di-bypass jumper kabel ke GND), pin membaca level `0`. Akibatnya firmware membacanya sebagai DRY (`false`). Sebaliknya ketika air habis atau kabel terlepas, pin ditarik HIGH ke 3.3V (level `1`) oleh pullup, yang oleh firmware lama justru dianggap OK (`true`), sehingga pompa distribusi tidak mau mati saat air habis.
+   - **Solusi**:
+     - `FLOAT_LEVEL_OK` diubah menjadi `0` (Tersambung ke GND / Level Air Cukup / Bypass).
+     - `FLOAT_LEVEL_DRY` diubah menjadi `1` (Terbuka / Terangkat / Kering / Air Habis).
+   - **Dampak Langsung**:
+     - Bypass jumper ke GND langsung terbaca `"floatLowerOk": true` (Live verified di hardware!).
+     - Saat air habis dan pelampung turun (rangkaian terbuka/HIGH), terdeteksi `"floatLowerOk": false` / DRY, memicu banner `[WATER EMPTY]` dan mematikan Relay IN2 (`pump_dist`) seketika.
+2. **Verifikasi Hardware Live**:
+   - `idf.py build` (Code 0).
+   - `idf.py -p COM3 -b 460800 flash` (Code 0).
+   - `curl http://192.168.0.110/api/v1/status`:
+     - `"floatLowerOk": true`
+     - `"floatLowerRawPin": 0`
+     - `"floatLowerGpio": 38`
+   - Sukses 100%!
+
+---
+
+# AI HANDOVER - SP-FLOAT-LOWER-DIAGNOSTIC-CUTOFF-062
 
 ## Status
 COMPLETE & HARDWARE-FLASH-VERIFIED.
