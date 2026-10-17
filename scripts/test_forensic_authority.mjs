@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 
-const ROOT = path.resolve(new URL('..', import.meta.url).pathname);
+import { fileURLToPath } from 'node:url';
+
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
 function src(rel) { return fs.readFileSync(path.join(ROOT, rel), 'utf8'); }
 function test(id, name, fn) {
   try { fn(); console.log(`[PASS] ${id}: ${name}`); return true; }

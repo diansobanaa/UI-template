@@ -3,9 +3,9 @@
 #include "config/system_config.h"
 #include "esp_attr.h"
 #include "esp_log.h"
+#include "esp_spiffs.h"
 #include "esp_task_wdt.h"
 #include "esp_timer.h"
-#include "esp_spiffs.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -14,27 +14,29 @@
 #include "hal/sensor_hal.h"
 #include "nvs.h"
 #include "nvs_flash.h"
+#include "services/calibration_mgr.h"
 #include "services/command_mgr.h"
 #include "services/event_mgr.h"
-#include "services/safety_monitor.h"
-#include "services/topology_capability.h"
 #include "services/fertigation_mgr.h"
 #include "services/protocol_mixing.h"
-#include "services/calibration_mgr.h"
+#include "services/safety_monitor.h"
+#include "services/topology_capability.h"
 #include "services/well_pump_mgr.h"
 #include "storage/storage_mgr.h"
 #include "utils/psram_task.h"
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/time.h>
 #include <time.h>
-#include <fcntl.h>
 #include <unistd.h>
-#include <sys/stat.h>
 
-#include "driver/gpio.h"
+
 #include "config/pin_config.h"
+#include "driver/gpio.h"
+
 
 static const char *TAG = "SCHEDULER";
 
@@ -134,7 +136,8 @@ typedef struct {
 static EXT_RAM_BSS_ATTR runtime_schedule_t s_runtime[MAX_COMPILED_SCHEDULES];
 static size_t s_runtime_count = 0;
 static EXT_RAM_BSS_ATTR scheduler_marker_t s_markers[MAX_COMPILED_SCHEDULES];
-static EXT_RAM_BSS_ATTR scheduler_marker_t s_staged_markers[MAX_COMPILED_SCHEDULES];
+static EXT_RAM_BSS_ATTR scheduler_marker_t
+    s_staged_markers[MAX_COMPILED_SCHEDULES];
 static scheduler_resource_lock_t s_resource_locks[MAX_RUNTIME_RESOURCES];
 static SemaphoreHandle_t s_mutex = NULL;
 static bool s_initialized = false;
@@ -150,14 +153,16 @@ static volatile bool s_marker_persist_pending = false;
 static portMUX_TYPE s_marker_spinlock = portMUX_INITIALIZER_UNLOCKED;
 static TaskHandle_t s_marker_persist_task_handle = NULL;
 #define MARKER_PERSIST_TASK_STACK 3072
-#define MARKER_PERSIST_TASK_PRIO  2
+#define MARKER_PERSIST_TASK_PRIO 2
 #define MARKER_PERSIST_NOTIFY_BIT 0x01
 
 #define MAX_TODAY_OCCURRENCES 32
 #define MAX_DOSING_QUEUE 8
 
-static EXT_RAM_BSS_ATTR today_occurrence_t s_today_occurrences[MAX_TODAY_OCCURRENCES];
-static EXT_RAM_BSS_ATTR today_occurrence_t s_preserved_occurrences[MAX_TODAY_OCCURRENCES];
+static EXT_RAM_BSS_ATTR today_occurrence_t
+    s_today_occurrences[MAX_TODAY_OCCURRENCES];
+static EXT_RAM_BSS_ATTR today_occurrence_t
+    s_preserved_occurrences[MAX_TODAY_OCCURRENCES];
 static size_t s_today_occurrence_count = 0;
 static int s_today_yday = -1;
 static int s_daily_trigger_completed_yday = -1;
@@ -166,12 +171,12 @@ static int s_daily_trigger_completed_year = -1;
 static EXT_RAM_BSS_ATTR dosing_queue_entry_t s_dosing_queue[MAX_DOSING_QUEUE];
 static size_t s_dosing_queue_count = 0;
 static uint32_t s_next_queue_seq = 1;
-static volatile bool s_fertigation_running = false;
 
 static void materialize_today_schedule(time_t now);
 static void try_enqueue_pending_preparations(time_t now);
 static void rebuild_dosing_queue_on_boot(time_t now);
-static void reconcile_dosing_queue_on_config_change(uint32_t new_config_version);
+static void
+reconcile_dosing_queue_on_config_change(uint32_t new_config_version);
 // RC-1: Forward declaration untuk marker_persist_task (definisi di bawah).
 static void marker_persist_task(void *pvParameters);
 static esp_err_t persist_markers_from_buffer(const scheduler_marker_t *buf);
@@ -268,7 +273,8 @@ static bool resource_is_operational(const char *resource_id) {
   return false;
 }
 
-/* command_mgr + fertigation_mgr parse_payload require {"executionPlan":{...}} */
+/* command_mgr + fertigation_mgr parse_payload require {"executionPlan":{...}}
+ */
 static bool store_fertigation_plan(runtime_schedule_t *out, cJSON *plan) {
   char *s = plan ? cJSON_PrintUnformatted(plan) : NULL;
   if (!s)
@@ -388,7 +394,8 @@ static bool parse_runtime_schedule(cJSON *item, runtime_schedule_t *out) {
     out->duration_sec =
         (int32_t)json_i64(params, "durationSec", out->duration_sec);
     out->raw_water_ml = (int32_t)json_i64(params, "rawWaterVolumeMl", 0);
-    if (strcmp(action, "FERTIGATION") != 0 && strcmp(action, "MIXING") != 0 && out->duration_sec <= 0)
+    if (strcmp(action, "FERTIGATION") != 0 && strcmp(action, "MIXING") != 0 &&
+        out->duration_sec <= 0)
       out->duration_sec = 60;
   }
 
@@ -417,15 +424,18 @@ static bool parse_runtime_schedule(cJSON *item, runtime_schedule_t *out) {
   }
   if (strcasecmp(action, "LIGHTING_ON") == 0 ||
       strcasecmp(action, "LIGHT_ON") == 0 ||
-      (has_lighting_component &&
-       (strcasecmp(action, "LIGHTING_OFF") != 0 && strcasecmp(action, "LIGHT_OFF") != 0))) {
-    ESP_LOGE(TAG, "Scheduled lighting ON is strictly forbidden (action=%s)", action);
+      (has_lighting_component && (strcasecmp(action, "LIGHTING_OFF") != 0 &&
+                                  strcasecmp(action, "LIGHT_OFF") != 0))) {
+    ESP_LOGE(TAG, "Scheduled lighting ON is strictly forbidden (action=%s)",
+             action);
     return false;
   }
 
-  if ((strcasecmp(action, "LIGHTING_OFF") == 0 || strcasecmp(action, "LIGHT_OFF") == 0) &&
+  if ((strcasecmp(action, "LIGHTING_OFF") == 0 ||
+       strcasecmp(action, "LIGHT_OFF") == 0) &&
       out->component_count == 0) {
-    copy_string(out->component_ids[0], sizeof(out->component_ids[0]), "gh_lighting");
+    copy_string(out->component_ids[0], sizeof(out->component_ids[0]),
+                "gh_lighting");
     out->component_count = 1;
   }
 
@@ -477,9 +487,11 @@ static bool parse_runtime_schedule(cJSON *item, runtime_schedule_t *out) {
     }
   }
 
-  if ((strcasecmp(action, "LIGHTING_OFF") == 0 || strcasecmp(action, "LIGHT_OFF") == 0) &&
+  if ((strcasecmp(action, "LIGHTING_OFF") == 0 ||
+       strcasecmp(action, "LIGHT_OFF") == 0) &&
       out->resource_count == 0 && (!resources || !cJSON_IsArray(resources))) {
-    copy_string(out->resources[0].resource_id, sizeof(out->resources[0].resource_id), "LIGHTING_RELAY_CH3");
+    copy_string(out->resources[0].resource_id,
+                sizeof(out->resources[0].resource_id), "LIGHTING_RELAY_CH3");
     out->resources[0].shared = false;
     out->resource_count = 1;
   }
@@ -533,13 +545,14 @@ static void hydrate_runtime_markers(void) {
            (strcmp(s_runtime[i].component_ids[0], "pump_well") == 0 ||
             strcasestr(s_runtime[i].component_ids[0], "fan") != NULL ||
             strcasestr(s_runtime[i].component_ids[0], "blower") != NULL))) {
-        /* Well Pump and Fan/Blower are schedule-window driven; lazy_start reconciles them. */
+        /* Well Pump and Fan/Blower are schedule-window driven; lazy_start
+         * reconciles them. */
         s_runtime[i].marker_state = MARKER_EMPTY;
       } else {
-        /* The command manager cache is RAM-only. After reboot we deliberately do
-         * not replay an unknown in-flight physical command because that could
-         * duplicate a real operation. The occurrence is considered consumed and
-         * placed in a recovery hold until M14 reconciliation. */
+        /* The command manager cache is RAM-only. After reboot we deliberately
+         * do not replay an unknown in-flight physical command because that
+         * could duplicate a real operation. The occurrence is considered
+         * consumed and placed in a recovery hold until M14 reconciliation. */
         s_runtime[i].marker_state = MARKER_RECOVERY_HOLD;
       }
       s_runtime[i].running = false;
@@ -548,14 +561,15 @@ static void hydrate_runtime_markers(void) {
   }
 }
 
-// RC-1 & RC-NVS-BLOAT: Tulis snapshot marker ke SPIFFS (primary) dan scrub dari NVS
-// agar partisi NVS 24KB tidak kehabisan halaman (0x1105).
+// RC-1 & RC-NVS-BLOAT: Tulis snapshot marker ke SPIFFS (primary) dan scrub dari
+// NVS agar partisi NVS 24KB tidak kehabisan halaman (0x1105).
 static esp_err_t persist_markers_from_buffer(const scheduler_marker_t *buf) {
   if (!buf)
     return ESP_ERR_INVALID_ARG;
 
   /* Primary storage: SPIFFS (9MB) to avoid exhausting 24KB NVS */
-  int fd = open(SPIFFS_SCHEDULE_MARKERS_TMP_FILE, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+  int fd = open(SPIFFS_SCHEDULE_MARKERS_TMP_FILE, O_WRONLY | O_CREAT | O_TRUNC,
+                0644);
   if (fd >= 0) {
     size_t to_write = sizeof(scheduler_marker_t) * MAX_COMPILED_SCHEDULES;
     const uint8_t *data = (const uint8_t *)buf;
@@ -563,7 +577,8 @@ static esp_err_t persist_markers_from_buffer(const scheduler_marker_t *buf) {
     bool write_ok = true;
     while (offset < to_write) {
       size_t chunk = to_write - offset;
-      if (chunk > MARKER_PERSIST_CHUNK_BYTES) chunk = MARKER_PERSIST_CHUNK_BYTES;
+      if (chunk > MARKER_PERSIST_CHUNK_BYTES)
+        chunk = MARKER_PERSIST_CHUNK_BYTES;
       ssize_t written = write(fd, data + offset, chunk);
       if (written <= 0) {
         write_ok = false;
@@ -577,14 +592,18 @@ static esp_err_t persist_markers_from_buffer(const scheduler_marker_t *buf) {
        */
       esp_task_wdt_reset();
     }
-    if (write_ok && fsync(fd) != 0) write_ok = false;
+    if (write_ok && fsync(fd) != 0)
+      write_ok = false;
     bool close_ok = close(fd) == 0;
-    if (!close_ok) write_ok = false;
+    if (!close_ok)
+      write_ok = false;
     if (write_ok && offset == to_write) {
       (void)unlink(SPIFFS_SCHEDULE_MARKERS_FILE);
-      if (rename(SPIFFS_SCHEDULE_MARKERS_TMP_FILE, SPIFFS_SCHEDULE_MARKERS_FILE) != 0) {
+      if (rename(SPIFFS_SCHEDULE_MARKERS_TMP_FILE,
+                 SPIFFS_SCHEDULE_MARKERS_FILE) != 0) {
         /* Fallback direct rewrite to primary file */
-        int pfd = open(SPIFFS_SCHEDULE_MARKERS_FILE, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        int pfd = open(SPIFFS_SCHEDULE_MARKERS_FILE,
+                       O_WRONLY | O_CREAT | O_TRUNC, 0644);
         if (pfd >= 0) {
           (void)write(pfd, data, to_write);
           (void)fsync(pfd);
@@ -609,7 +628,8 @@ static esp_err_t persist_markers_from_buffer(const scheduler_marker_t *buf) {
   esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle);
   if (err != ESP_OK)
     return err;
-  err = nvs_set_blob(handle, NVS_KEY_MARKERS, buf, sizeof(scheduler_marker_t) * MAX_COMPILED_SCHEDULES);
+  err = nvs_set_blob(handle, NVS_KEY_MARKERS, buf,
+                     sizeof(scheduler_marker_t) * MAX_COMPILED_SCHEDULES);
   if (err == ESP_ERR_NVS_NOT_ENOUGH_SPACE) {
     /* PATCH-10: NVS is log-structured — overwriting a key needs a free page
      * even when the stale blob could be reclaimed. Erase it first, then retry
@@ -617,7 +637,8 @@ static esp_err_t persist_markers_from_buffer(const scheduler_marker_t *buf) {
     ESP_LOGW(TAG, "NVS full; erasing stale marker blob and retrying once");
     (void)nvs_erase_key(handle, NVS_KEY_MARKERS);
     (void)nvs_commit(handle);
-    err = nvs_set_blob(handle, NVS_KEY_MARKERS, buf, sizeof(scheduler_marker_t) * MAX_COMPILED_SCHEDULES);
+    err = nvs_set_blob(handle, NVS_KEY_MARKERS, buf,
+                       sizeof(scheduler_marker_t) * MAX_COMPILED_SCHEDULES);
   }
   if (err == ESP_OK)
     err = nvs_commit(handle);
@@ -631,7 +652,8 @@ static esp_err_t persist_markers_from_buffer(const scheduler_marker_t *buf) {
 static void log_nvs_partition_stats(const char *reason) {
   nvs_stats_t st;
   if (nvs_get_stats("nvs", &st) == ESP_OK) {
-    ESP_LOGW(TAG, "NVS partition stats (%s): used=%u free=%u total=%u namespaces=%u",
+    ESP_LOGW(TAG,
+             "NVS partition stats (%s): used=%u free=%u total=%u namespaces=%u",
              reason, (unsigned)st.used_entries, (unsigned)st.free_entries,
              (unsigned)st.total_entries, (unsigned)st.namespace_count);
   }
@@ -652,14 +674,15 @@ static void marker_persist_task(void *pvParameters) {
   // 5s bounded wait — feeds WDT even when idle.
   esp_task_wdt_add(NULL);
   // Buffer lokal snapshot
-  static EXT_RAM_BSS_ATTR scheduler_marker_t s_marker_snapshot[MAX_COMPILED_SCHEDULES];
+  static EXT_RAM_BSS_ATTR scheduler_marker_t
+      s_marker_snapshot[MAX_COMPILED_SCHEDULES];
   // PATCH-10: exponential-backoff state for persist retries (D4).
   static uint32_t s_persist_fail_count = 0;
   while (1) {
     esp_task_wdt_reset();
-    // P0-FIX: Bounded wait 5s instead of portMAX_DELAY — feeds WDT even when idle.
-    // PATCH-10: skip the wait when a persist retry is already pending so the
-    // backoff path below retries without an extra 5s stall.
+    // P0-FIX: Bounded wait 5s instead of portMAX_DELAY — feeds WDT even when
+    // idle. PATCH-10: skip the wait when a persist retry is already pending so
+    // the backoff path below retries without an extra 5s stall.
     portENTER_CRITICAL(&s_marker_spinlock);
     bool retry_pending = s_marker_persist_pending;
     portEXIT_CRITICAL(&s_marker_spinlock);
@@ -671,7 +694,8 @@ static void marker_persist_task(void *pvParameters) {
     // satu siklus persist. Jika flag masih setelah snapshot, ulangi.
     for (;;) {
       // Stage 1: Akuisisi s_mutex singkat hanya untuk menyalin s_markers[] ke
-      // buffer lokal. Kritikal section ini hanya berisi memcpy, jadi sangat cepat.
+      // buffer lokal. Kritikal section ini hanya berisi memcpy, jadi sangat
+      // cepat.
       if (s_mutex && xSemaphoreTake(s_mutex, portMAX_DELAY) == pdTRUE) {
         memcpy(s_marker_snapshot, s_markers, sizeof(s_markers));
         xSemaphoreGive(s_mutex);
@@ -697,13 +721,19 @@ static void marker_persist_task(void *pvParameters) {
         if (shift > 3u)
           shift = 3u;
         uint32_t backoff_ms = 5000u << shift;
-        if (persist_err == ESP_ERR_NVS_NOT_ENOUGH_SPACE && s_persist_fail_count == 1u)
+        if (persist_err == ESP_ERR_NVS_NOT_ENOUGH_SPACE &&
+            s_persist_fail_count == 1u)
           log_nvs_partition_stats("marker persist");
         if (s_persist_fail_count == 1u) {
-          ESP_LOGE(TAG, "Marker persistence failed (%s); retaining pending state; retry in %us",
-                   esp_err_to_name(persist_err), (unsigned)(backoff_ms / 1000u));
+          ESP_LOGE(TAG,
+                   "Marker persistence failed (%s); retaining pending state; "
+                   "retry in %us",
+                   esp_err_to_name(persist_err),
+                   (unsigned)(backoff_ms / 1000u));
         } else {
-          ESP_LOGW(TAG, "Marker persistence still failing (%s); attempt %u, next retry in %us",
+          ESP_LOGW(TAG,
+                   "Marker persistence still failing (%s); attempt %u, next "
+                   "retry in %us",
                    esp_err_to_name(persist_err), (unsigned)s_persist_fail_count,
                    (unsigned)(backoff_ms / 1000u));
         }
@@ -716,7 +746,8 @@ static void marker_persist_task(void *pvParameters) {
         while (remaining_ms > 0u) {
           esp_task_wdt_reset();
           uint32_t chunk_ms = remaining_ms > 5000u ? 5000u : remaining_ms;
-          if (xTaskNotifyWait(0x00, 0xFFFFFFFF, NULL, pdMS_TO_TICKS(chunk_ms)) == pdTRUE)
+          if (xTaskNotifyWait(0x00, 0xFFFFFFFF, NULL,
+                              pdMS_TO_TICKS(chunk_ms)) == pdTRUE)
             break; // fresh marker update arrived — retry now
           remaining_ms -= chunk_ms;
         }
@@ -746,7 +777,8 @@ static void load_markers(void) {
     ssize_t n = read(fd, s_markers, expected_len);
     close(fd);
     if ((size_t)n == expected_len) {
-      ESP_LOGI(TAG, "Loaded schedule markers from SPIFFS (%u bytes)", (unsigned)n);
+      ESP_LOGI(TAG, "Loaded schedule markers from SPIFFS (%u bytes)",
+               (unsigned)n);
       return;
     }
     memset(s_markers, 0, sizeof(s_markers));
@@ -759,7 +791,10 @@ static void load_markers(void) {
   size_t length = sizeof(s_markers);
   if (nvs_get_blob(handle, NVS_KEY_MARKERS, s_markers, &length) == ESP_OK &&
       length == sizeof(s_markers)) {
-    ESP_LOGI(TAG, "Loaded legacy schedule markers from NVS (%u bytes), migrating to SPIFFS", (unsigned)length);
+    ESP_LOGI(TAG,
+             "Loaded legacy schedule markers from NVS (%u bytes), migrating to "
+             "SPIFFS",
+             (unsigned)length);
     (void)persist_markers_from_buffer(s_markers);
   } else {
     memset(s_markers, 0, sizeof(s_markers));
@@ -1065,10 +1100,14 @@ typedef struct {
   calibration_record_t dcal;
 } fert_plan_hw_resolution_t;
 
-static bool synthesize_fertigation_plan_from_intent(runtime_schedule_t *rs, cJSON *it, const char *sched_id) {
+static bool synthesize_fertigation_plan_from_intent(runtime_schedule_t *rs,
+                                                    cJSON *it,
+                                                    const char *sched_id) {
   const system_storage_state_t *ss = storage_mgr_get_state();
-  if (!ss || (ss->config_version == 0 && ss->config_crc == 0 && !ss->config_hash[0])) {
-    ESP_LOGW(TAG, "Cannot synthesize plan for '%s': no active configuration", sched_id ? sched_id : "?");
+  if (!ss ||
+      (ss->config_version == 0 && ss->config_crc == 0 && !ss->config_hash[0])) {
+    ESP_LOGW(TAG, "Cannot synthesize plan for '%s': no active configuration",
+             sched_id ? sched_id : "?");
     return false;
   }
 
@@ -1077,14 +1116,17 @@ static bool synthesize_fertigation_plan_from_intent(runtime_schedule_t *rs, cJSO
   if (ss->config_hash[0]) {
     snprintf(active_hash, sizeof(active_hash), "%s", ss->config_hash);
   } else if (ss->config_crc != 0) {
-    snprintf(active_hash, sizeof(active_hash), "%08lx", (unsigned long)ss->config_crc);
+    snprintf(active_hash, sizeof(active_hash), "%08lx",
+             (unsigned long)ss->config_crc);
   }
 
   cJSON *prm = cJSON_GetObjectItem(it, "parameters");
   cJSON *tw_item = cJSON_GetObjectItem(it, "targetWaterL");
-  if (!tw_item && prm) tw_item = cJSON_GetObjectItem(prm, "targetWaterL");
+  if (!tw_item && prm)
+    tw_item = cJSON_GetObjectItem(prm, "targetWaterL");
   cJSON *tw_ml_item = cJSON_GetObjectItem(it, "targetWaterMl");
-  if (!tw_ml_item && prm) tw_ml_item = cJSON_GetObjectItem(prm, "targetWaterMl");
+  if (!tw_ml_item && prm)
+    tw_ml_item = cJSON_GetObjectItem(prm, "targetWaterMl");
 
   double water_ml = 80000.0;
   if (tw_ml_item && cJSON_IsNumber(tw_ml_item)) {
@@ -1092,21 +1134,29 @@ static bool synthesize_fertigation_plan_from_intent(runtime_schedule_t *rs, cJSO
   } else if (tw_item && cJSON_IsNumber(tw_item)) {
     water_ml = tw_item->valuedouble * 1000.0;
   }
-  if (water_ml <= 0.0) water_ml = 80000.0;
+  if (water_ml <= 0.0)
+    water_ml = 80000.0;
 
   cJSON *da_item = cJSON_GetObjectItem(it, "dosingAml");
-  if (!da_item && prm) da_item = cJSON_GetObjectItem(prm, "dosingAml");
+  if (!da_item && prm)
+    da_item = cJSON_GetObjectItem(prm, "dosingAml");
   cJSON *db_item = cJSON_GetObjectItem(it, "dosingBml");
-  if (!db_item && prm) db_item = cJSON_GetObjectItem(prm, "dosingBml");
+  if (!db_item && prm)
+    db_item = cJSON_GetObjectItem(prm, "dosingBml");
 
-  double da_ml = da_item && cJSON_IsNumber(da_item) ? da_item->valuedouble : 150.0;
-  double db_ml = db_item && cJSON_IsNumber(db_item) ? db_item->valuedouble : 150.0;
+  double da_ml =
+      da_item && cJSON_IsNumber(da_item) ? da_item->valuedouble : 150.0;
+  double db_ml =
+      db_item && cJSON_IsNumber(db_item) ? db_item->valuedouble : 150.0;
 
   /* 1. Resolve required hardware components from authoritative registry.
-   * HEAP-ALLOCATION: Allocate temporary resolution buffers on heap to protect task stack. */
+   * HEAP-ALLOCATION: Allocate temporary resolution buffers on heap to protect
+   * task stack. */
   fert_plan_hw_resolution_t *hw = calloc(1, sizeof(fert_plan_hw_resolution_t));
   if (!hw) {
-    ESP_LOGE(TAG, "Cannot synthesize plan for '%s': out of memory for HW resolution", sched_id ? sched_id : "?");
+    ESP_LOGE(TAG,
+             "Cannot synthesize plan for '%s': out of memory for HW resolution",
+             sched_id ? sched_id : "?");
     return false;
   }
 
@@ -1119,15 +1169,19 @@ static bool synthesize_fertigation_plan_from_intent(runtime_schedule_t *rs, cJSO
 
     // Mixing Tank
     if (!hw->mixing_tank.component_id[0] &&
-        (strstr(hw->temp_info.role, "MIXING_TANK") != NULL || strstr(hw->temp_info.supported_type_id, "mixing-tank") != NULL ||
-         strstr(hw->temp_info.role, "TANK") != NULL || strstr(hw->temp_info.component_id, "mix") != NULL)) {
-      if (hw->temp_info.assignment.gh_id[0] == 0 || strcasecmp(hw->temp_info.assignment.gh_id, rs->gh_id) == 0) {
+        (strstr(hw->temp_info.role, "MIXING_TANK") != NULL ||
+         strstr(hw->temp_info.supported_type_id, "mixing-tank") != NULL ||
+         strstr(hw->temp_info.role, "TANK") != NULL ||
+         strstr(hw->temp_info.component_id, "mix") != NULL)) {
+      if (hw->temp_info.assignment.gh_id[0] == 0 ||
+          strcasecmp(hw->temp_info.assignment.gh_id, rs->gh_id) == 0) {
         hw->mixing_tank = hw->temp_info;
       }
     }
 
-    // Raw Water: MUST prioritize pump_submersible / RAW_SUBMERSIBLE for mixing tank filling.
-    // The well pump (pump_well / WELL_PUMP) is a transfer pump to raw storage, NOT mixing raw water!
+    // Raw Water: MUST prioritize pump_submersible / RAW_SUBMERSIBLE for mixing
+    // tank filling. The well pump (pump_well / WELL_PUMP) is a transfer pump to
+    // raw storage, NOT mixing raw water!
     if (strstr(hw->temp_info.role, "RAW_SUBMERSIBLE") != NULL ||
         strstr(hw->temp_info.component_id, "submersible") != NULL ||
         strcmp(hw->temp_info.component_id, "pump_submersible") == 0) {
@@ -1141,48 +1195,60 @@ static bool synthesize_fertigation_plan_from_intent(runtime_schedule_t *rs, cJSO
 
     // Raw Flow
     if (!hw->raw_flow.component_id[0] &&
-        (strstr(hw->temp_info.role, "FLOW") != NULL || strstr(hw->temp_info.supported_type_id, "flow") != NULL) &&
-        (strstr(hw->temp_info.role, "RAW") != NULL || strstr(hw->temp_info.component_id, "raw") != NULL)) {
+        (strstr(hw->temp_info.role, "FLOW") != NULL ||
+         strstr(hw->temp_info.supported_type_id, "flow") != NULL) &&
+        (strstr(hw->temp_info.role, "RAW") != NULL ||
+         strstr(hw->temp_info.component_id, "raw") != NULL)) {
       hw->raw_flow = hw->temp_info;
     }
 
     // Level Sensor
     if (!hw->level_sensor.component_id[0] &&
-        (strstr(hw->temp_info.role, "LEVEL") != NULL || strstr(hw->temp_info.role, "FLOAT") != NULL)) {
-      if (hw->temp_info.assignment.gh_id[0] == 0 || strcasecmp(hw->temp_info.assignment.gh_id, rs->gh_id) == 0) {
+        (strstr(hw->temp_info.role, "LEVEL") != NULL ||
+         strstr(hw->temp_info.role, "FLOAT") != NULL)) {
+      if (hw->temp_info.assignment.gh_id[0] == 0 ||
+          strcasecmp(hw->temp_info.assignment.gh_id, rs->gh_id) == 0) {
         hw->level_sensor = hw->temp_info;
       }
     }
 
     // Delivery Pump
     if (!hw->delivery_pump.component_id[0] &&
-        (strstr(hw->temp_info.role, "DISTRIBUTION_PUMP") != NULL || strstr(hw->temp_info.role, "DELIVERY_PUMP") != NULL ||
+        (strstr(hw->temp_info.role, "DISTRIBUTION_PUMP") != NULL ||
+         strstr(hw->temp_info.role, "DELIVERY_PUMP") != NULL ||
          strstr(hw->temp_info.component_id, "dist") != NULL)) {
-      if (hw->temp_info.assignment.gh_id[0] == 0 || strcasecmp(hw->temp_info.assignment.gh_id, rs->gh_id) == 0) {
+      if (hw->temp_info.assignment.gh_id[0] == 0 ||
+          strcasecmp(hw->temp_info.assignment.gh_id, rs->gh_id) == 0) {
         hw->delivery_pump = hw->temp_info;
       }
     }
 
     // Delivery Flow
     if (!hw->delivery_flow.component_id[0] &&
-        (strstr(hw->temp_info.role, "FLOW") != NULL || strstr(hw->temp_info.supported_type_id, "flow") != NULL) &&
-        (strstr(hw->temp_info.component_id, "dist") != NULL || strstr(hw->temp_info.component_id, "fert") != NULL ||
+        (strstr(hw->temp_info.role, "FLOW") != NULL ||
+         strstr(hw->temp_info.supported_type_id, "flow") != NULL) &&
+        (strstr(hw->temp_info.component_id, "dist") != NULL ||
+         strstr(hw->temp_info.component_id, "fert") != NULL ||
          strcasecmp(hw->temp_info.assignment.gh_id, rs->gh_id) == 0)) {
       hw->delivery_flow = hw->temp_info;
     }
 
     // Mixing Pump
     if (!hw->mixing_pump.component_id[0] &&
-        (strstr(hw->temp_info.role, "MIXING_PUMP") != NULL || strstr(hw->temp_info.component_id, "mix_pump") != NULL ||
+        (strstr(hw->temp_info.role, "MIXING_PUMP") != NULL ||
+         strstr(hw->temp_info.component_id, "mix_pump") != NULL ||
          strstr(hw->temp_info.component_id, "pump_mixing") != NULL)) {
-      if (hw->temp_info.assignment.gh_id[0] == 0 || strcasecmp(hw->temp_info.assignment.gh_id, rs->gh_id) == 0) {
+      if (hw->temp_info.assignment.gh_id[0] == 0 ||
+          strcasecmp(hw->temp_info.assignment.gh_id, rs->gh_id) == 0) {
         hw->mixing_pump = hw->temp_info;
       }
     }
 
     // Pressure Sensor
-    if (!hw->pressure_sensor.component_id[0] && strstr(hw->temp_info.role, "PRESSURE") != NULL) {
-      if (hw->temp_info.assignment.gh_id[0] == 0 || strcasecmp(hw->temp_info.assignment.gh_id, rs->gh_id) == 0) {
+    if (!hw->pressure_sensor.component_id[0] &&
+        strstr(hw->temp_info.role, "PRESSURE") != NULL) {
+      if (hw->temp_info.assignment.gh_id[0] == 0 ||
+          strcasecmp(hw->temp_info.assignment.gh_id, rs->gh_id) == 0) {
         hw->pressure_sensor = hw->temp_info;
       }
     }
@@ -1209,7 +1275,8 @@ static bool synthesize_fertigation_plan_from_intent(runtime_schedule_t *rs, cJSO
       (void)hardware_registry_find_by_id(expected_id, &hw->delivery_pump);
     }
     if (!hw->delivery_pump.component_id[0]) {
-      (void)hardware_registry_find_by_id("pump_distribution", &hw->delivery_pump);
+      (void)hardware_registry_find_by_id("pump_distribution",
+                                         &hw->delivery_pump);
     }
     if (!hw->delivery_pump.component_id[0]) {
       (void)hardware_registry_find_by_id("pump_dist", &hw->delivery_pump);
@@ -1235,15 +1302,22 @@ static bool synthesize_fertigation_plan_from_intent(runtime_schedule_t *rs, cJSO
   }
 
   // Reject execution safely if mandatory hardware components are missing
-  if (!hw->mixing_tank.component_id[0] || !hw->raw_water.component_id[0] || !hw->raw_flow.component_id[0] ||
-      !hw->level_sensor.component_id[0] || !hw->delivery_pump.component_id[0]) {
-    ESP_LOGE(TAG, "Cannot synthesize plan for '%s': missing required hardware components for GH '%s' (tank=%s, rawWater=%s, rawFlow=%s, level=%s, distPump=%s)",
-             sched_id ? sched_id : "?", rs->gh_id[0] ? rs->gh_id : "default",
-             hw->mixing_tank.component_id[0] ? hw->mixing_tank.component_id : "MISSING",
-             hw->raw_water.component_id[0] ? hw->raw_water.component_id : "MISSING",
-             hw->raw_flow.component_id[0] ? hw->raw_flow.component_id : "MISSING",
-             hw->level_sensor.component_id[0] ? hw->level_sensor.component_id : "MISSING",
-             hw->delivery_pump.component_id[0] ? hw->delivery_pump.component_id : "MISSING");
+  if (!hw->mixing_tank.component_id[0] || !hw->raw_water.component_id[0] ||
+      !hw->raw_flow.component_id[0] || !hw->level_sensor.component_id[0] ||
+      !hw->delivery_pump.component_id[0]) {
+    ESP_LOGE(
+        TAG,
+        "Cannot synthesize plan for '%s': missing required hardware components "
+        "for GH '%s' (tank=%s, rawWater=%s, rawFlow=%s, level=%s, distPump=%s)",
+        sched_id ? sched_id : "?", rs->gh_id[0] ? rs->gh_id : "default",
+        hw->mixing_tank.component_id[0] ? hw->mixing_tank.component_id
+                                        : "MISSING",
+        hw->raw_water.component_id[0] ? hw->raw_water.component_id : "MISSING",
+        hw->raw_flow.component_id[0] ? hw->raw_flow.component_id : "MISSING",
+        hw->level_sensor.component_id[0] ? hw->level_sensor.component_id
+                                         : "MISSING",
+        hw->delivery_pump.component_id[0] ? hw->delivery_pump.component_id
+                                          : "MISSING");
     free(hw);
     return false;
   }
@@ -1258,10 +1332,15 @@ static bool synthesize_fertigation_plan_from_intent(runtime_schedule_t *rs, cJSO
   cJSON_AddStringToObject(plan, "configurationHash", active_hash);
   cJSON_AddNumberToObject(plan, "targetWaterMl", water_ml);
 
-  // Phase 6: Post-mixing duration semantics (default to 0s: mixing completes immediately after dosing)
+  // Phase 6: Post-mixing duration semantics (default to 0s: mixing completes
+  // immediately after dosing)
   cJSON *md_item = cJSON_GetObjectItem(it, "mixingDurationSec");
-  if (!md_item && prm) md_item = cJSON_GetObjectItem(prm, "mixingDurationSec");
-  double mix_sec = (md_item && cJSON_IsNumber(md_item) && md_item->valuedouble > 0) ? md_item->valuedouble : 0.0;
+  if (!md_item && prm)
+    md_item = cJSON_GetObjectItem(prm, "mixingDurationSec");
+  double mix_sec =
+      (md_item && cJSON_IsNumber(md_item) && md_item->valuedouble > 0)
+          ? md_item->valuedouble
+          : 0.0;
   cJSON_AddNumberToObject(plan, "mixingDurationSec", mix_sec);
   cJSON_AddNumberToObject(plan, "rawWaterStartThresholdPercent", 20);
 
@@ -1291,32 +1370,42 @@ static bool synthesize_fertigation_plan_from_intent(runtime_schedule_t *rs, cJSO
 
   /* Build components object */
   cJSON *components = cJSON_CreateObject();
-  cJSON_AddStringToObject(components, "mixingTank", hw->mixing_tank.component_id);
+  cJSON_AddStringToObject(components, "mixingTank",
+                          hw->mixing_tank.component_id);
   cJSON_AddStringToObject(components, "rawWater", hw->raw_water.component_id);
   cJSON_AddStringToObject(components, "rawFlow", hw->raw_flow.component_id);
   cJSON_AddStringToObject(components, "level", hw->level_sensor.component_id);
-  cJSON_AddStringToObject(components, "deliveryPump", hw->delivery_pump.component_id);
+  cJSON_AddStringToObject(components, "deliveryPump",
+                          hw->delivery_pump.component_id);
   if (hw->delivery_flow.component_id[0]) {
-    cJSON_AddStringToObject(components, "deliveryFlow", hw->delivery_flow.component_id);
+    cJSON_AddStringToObject(components, "deliveryFlow",
+                            hw->delivery_flow.component_id);
   }
   if (hw->mixing_pump.component_id[0]) {
-    cJSON_AddStringToObject(components, "mixingPump", hw->mixing_pump.component_id);
+    cJSON_AddStringToObject(components, "mixingPump",
+                            hw->mixing_pump.component_id);
   }
   if (hw->pressure_sensor.component_id[0]) {
-    cJSON_AddStringToObject(components, "pressure", hw->pressure_sensor.component_id);
+    cJSON_AddStringToObject(components, "pressure",
+                            hw->pressure_sensor.component_id);
   }
   cJSON_AddItemToObject(plan, "components", components);
 
   /* Build resources array */
   cJSON *resources = cJSON_CreateArray();
   const hw_component_info_t *base_comps[] = {
-    &hw->mixing_tank, &hw->raw_water, &hw->raw_flow, &hw->level_sensor, &hw->delivery_pump,
-    hw->delivery_flow.component_id[0] ? &hw->delivery_flow : NULL,
-    hw->mixing_pump.component_id[0] ? &hw->mixing_pump : NULL,
-    hw->pressure_sensor.component_id[0] ? &hw->pressure_sensor : NULL,
+      &hw->mixing_tank,
+      &hw->raw_water,
+      &hw->raw_flow,
+      &hw->level_sensor,
+      &hw->delivery_pump,
+      hw->delivery_flow.component_id[0] ? &hw->delivery_flow : NULL,
+      hw->mixing_pump.component_id[0] ? &hw->mixing_pump : NULL,
+      hw->pressure_sensor.component_id[0] ? &hw->pressure_sensor : NULL,
   };
   for (size_t b = 0; b < sizeof(base_comps) / sizeof(base_comps[0]); b++) {
-    if (!base_comps[b]) continue;
+    if (!base_comps[b])
+      continue;
     cJSON *r = cJSON_CreateObject();
     cJSON_AddStringToObject(r, "resourceId", base_comps[b]->resource_id);
     cJSON_AddStringToObject(r, "componentId", base_comps[b]->component_id);
@@ -1326,20 +1415,34 @@ static bool synthesize_fertigation_plan_from_intent(runtime_schedule_t *rs, cJSO
   /* Build sensor calibrations */
   cJSON *sensor_cals = cJSON_CreateObject();
   memset(&hw->sensor_desc, 0, sizeof(hw->sensor_desc));
-  if (sensor_hal_get_descriptor(hw->raw_flow.component_id, &hw->sensor_desc) == ESP_OK) {
+  if (sensor_hal_get_descriptor(hw->raw_flow.component_id, &hw->sensor_desc) ==
+      ESP_OK) {
     cJSON *rf = cJSON_CreateObject();
     cJSON_AddStringToObject(rf, "sensorId", hw->raw_flow.component_id);
-    cJSON_AddStringToObject(rf, "calibrationId", hw->sensor_desc.calibration_reference[0] ? hw->sensor_desc.calibration_reference : "CAL-RAW-FLOW-V1");
-    cJSON_AddNumberToObject(rf, "version", hw->sensor_desc.calibration_version > 0 ? hw->sensor_desc.calibration_version : 1);
+    cJSON_AddStringToObject(rf, "calibrationId",
+                            hw->sensor_desc.calibration_reference[0]
+                                ? hw->sensor_desc.calibration_reference
+                                : "CAL-RAW-FLOW-V1");
+    cJSON_AddNumberToObject(rf, "version",
+                            hw->sensor_desc.calibration_version > 0
+                                ? hw->sensor_desc.calibration_version
+                                : 1);
     cJSON_AddItemToObject(sensor_cals, "rawFlow", rf);
   }
   if (hw->delivery_flow.component_id[0]) {
     memset(&hw->sensor_desc, 0, sizeof(hw->sensor_desc));
-    if (sensor_hal_get_descriptor(hw->delivery_flow.component_id, &hw->sensor_desc) == ESP_OK) {
+    if (sensor_hal_get_descriptor(hw->delivery_flow.component_id,
+                                  &hw->sensor_desc) == ESP_OK) {
       cJSON *df = cJSON_CreateObject();
       cJSON_AddStringToObject(df, "sensorId", hw->delivery_flow.component_id);
-      cJSON_AddStringToObject(df, "calibrationId", hw->sensor_desc.calibration_reference[0] ? hw->sensor_desc.calibration_reference : "CAL-DELIVERY-FLOW-V1");
-      cJSON_AddNumberToObject(df, "version", hw->sensor_desc.calibration_version > 0 ? hw->sensor_desc.calibration_version : 1);
+      cJSON_AddStringToObject(df, "calibrationId",
+                              hw->sensor_desc.calibration_reference[0]
+                                  ? hw->sensor_desc.calibration_reference
+                                  : "CAL-DELIVERY-FLOW-V1");
+      cJSON_AddNumberToObject(df, "version",
+                              hw->sensor_desc.calibration_version > 0
+                                  ? hw->sensor_desc.calibration_version
+                                  : 1);
       cJSON_AddItemToObject(sensor_cals, "deliveryFlow", df);
     }
   }
@@ -1347,13 +1450,17 @@ static bool synthesize_fertigation_plan_from_intent(runtime_schedule_t *rs, cJSO
 
   /* Build dosing channels */
   cJSON *channels = cJSON_CreateArray();
-  char dosing_ids[2][32] = { {0}, {0} };
+  char dosing_ids[2][32] = {{0}, {0}};
   int found_dosing = 0;
   for (size_t i = 0; i < total_comps && found_dosing < 2; i++) {
     if (hardware_registry_get_by_index(i, &hw->temp_info) == ESP_OK) {
-      if (strstr(hw->temp_info.role, "DOSING") != NULL || strstr(hw->temp_info.supported_type_id, "DOSING") != NULL || strstr(hw->temp_info.component_id, "dosing") != NULL) {
-        if (hw->temp_info.lifecycle_state == HW_LIFECYCLE_COMMISSIONED || hw->temp_info.lifecycle_state == HW_LIFECYCLE_ENABLED) {
-          copy_string(dosing_ids[found_dosing++], 32, hw->temp_info.component_id);
+      if (strstr(hw->temp_info.role, "DOSING") != NULL ||
+          strstr(hw->temp_info.supported_type_id, "DOSING") != NULL ||
+          strstr(hw->temp_info.component_id, "dosing") != NULL) {
+        if (hw->temp_info.lifecycle_state == HW_LIFECYCLE_COMMISSIONED ||
+            hw->temp_info.lifecycle_state == HW_LIFECYCLE_ENABLED) {
+          copy_string(dosing_ids[found_dosing++], 32,
+                      hw->temp_info.component_id);
         }
       }
     }
@@ -1366,26 +1473,32 @@ static bool synthesize_fertigation_plan_from_intent(runtime_schedule_t *rs, cJSO
   }
 
   cJSON *in_channels = cJSON_GetObjectItem(it, "dosingChannels");
-  if (!in_channels && prm) in_channels = cJSON_GetObjectItem(prm, "dosingChannels");
+  if (!in_channels && prm)
+    in_channels = cJSON_GetObjectItem(prm, "dosingChannels");
 
-  if (in_channels && cJSON_IsArray(in_channels) && cJSON_GetArraySize(in_channels) > 0) {
+  if (in_channels && cJSON_IsArray(in_channels) &&
+      cJSON_GetArraySize(in_channels) > 0) {
     cJSON *ch_item = NULL;
     int idx = 0;
     cJSON_ArrayForEach(ch_item, in_channels) {
       const char *cid = json_string(ch_item, "componentId");
-      if (!cid || !cid[0] || strcmp(cid, "dosing_a") == 0 || strcmp(cid, "dosing_b") == 0) {
+      if (!cid || !cid[0] || strcmp(cid, "dosing_a") == 0 ||
+          strcmp(cid, "dosing_b") == 0) {
         cid = dosing_ids[idx < 2 ? idx : 0];
       }
       cJSON *vol = cJSON_GetObjectItem(ch_item, "requestedMl");
-      if (!vol) vol = cJSON_GetObjectItem(ch_item, "targetVolumeMl");
-      double vml = vol && cJSON_IsNumber(vol) ? vol->valuedouble : (idx == 0 ? da_ml : db_ml);
+      if (!vol)
+        vol = cJSON_GetObjectItem(ch_item, "targetVolumeMl");
+      double vml = vol && cJSON_IsNumber(vol) ? vol->valuedouble
+                                              : (idx == 0 ? da_ml : db_ml);
 
       float rate = 25.0f;
       char cal_id[40] = "CAL-DEFAULT-V1";
       uint32_t cal_ver = 1;
       memset(&hw->dcal, 0, sizeof(hw->dcal));
       if (calibration_mgr_get_record(cid, "DOSING_RATE", &hw->dcal) == ESP_OK &&
-          calibration_mgr_is_usable(&hw->dcal) == ESP_OK && hw->dcal.rate_ml_sec > 0.001f) {
+          calibration_mgr_is_usable(&hw->dcal) == ESP_OK &&
+          hw->dcal.rate_ml_sec > 0.001f) {
         rate = hw->dcal.rate_ml_sec;
         copy_string(cal_id, sizeof(cal_id), hw->dcal.calibration_id);
         cal_ver = hw->dcal.version;
@@ -1400,7 +1513,8 @@ static bool synthesize_fertigation_plan_from_intent(runtime_schedule_t *rs, cJSO
       cJSON_AddItemToArray(channels, new_ch);
 
       // Add resource for dosing channel
-      if (hardware_registry_find_by_id(cid, &hw->temp_info) == ESP_OK && hw->temp_info.resource_id[0]) {
+      if (hardware_registry_find_by_id(cid, &hw->temp_info) == ESP_OK &&
+          hw->temp_info.resource_id[0]) {
         cJSON *r = cJSON_CreateObject();
         cJSON_AddStringToObject(r, "resourceId", hw->temp_info.resource_id);
         cJSON_AddStringToObject(r, "componentId", hw->temp_info.component_id);
@@ -1417,7 +1531,8 @@ static bool synthesize_fertigation_plan_from_intent(runtime_schedule_t *rs, cJSO
       uint32_t cal_ver = 1;
       memset(&hw->dcal, 0, sizeof(hw->dcal));
       if (calibration_mgr_get_record(cid, "DOSING_RATE", &hw->dcal) == ESP_OK &&
-          calibration_mgr_is_usable(&hw->dcal) == ESP_OK && hw->dcal.rate_ml_sec > 0.001f) {
+          calibration_mgr_is_usable(&hw->dcal) == ESP_OK &&
+          hw->dcal.rate_ml_sec > 0.001f) {
         rate = hw->dcal.rate_ml_sec;
         copy_string(cal_id, sizeof(cal_id), hw->dcal.calibration_id);
         cal_ver = hw->dcal.version;
@@ -1431,7 +1546,8 @@ static bool synthesize_fertigation_plan_from_intent(runtime_schedule_t *rs, cJSO
       cJSON_AddNumberToObject(ch, "calibrationVersion", cal_ver);
       cJSON_AddItemToArray(channels, ch);
 
-      if (hardware_registry_find_by_id(cid, &hw->temp_info) == ESP_OK && hw->temp_info.resource_id[0]) {
+      if (hardware_registry_find_by_id(cid, &hw->temp_info) == ESP_OK &&
+          hw->temp_info.resource_id[0]) {
         cJSON *r = cJSON_CreateObject();
         cJSON_AddStringToObject(r, "resourceId", hw->temp_info.resource_id);
         cJSON_AddStringToObject(r, "componentId", hw->temp_info.component_id);
@@ -1446,7 +1562,9 @@ static bool synthesize_fertigation_plan_from_intent(runtime_schedule_t *rs, cJSO
   cJSON_Delete(plan);
   free(hw);
   if (ok) {
-    ESP_LOGI(TAG, "Synthesized fertigation plan for '%s': water=%.1fL, doseA=%.1fml, doseB=%.1fml",
+    ESP_LOGI(TAG,
+             "Synthesized fertigation plan for '%s': water=%.1fL, "
+             "doseA=%.1fml, doseB=%.1fml",
              sched_id ? sched_id : "?", water_ml / 1000.0, da_ml, db_ml);
   }
   return ok;
@@ -1477,7 +1595,8 @@ static esp_err_t sync_intents_locked(void) {
 
   cJSON *root = cJSON_Parse(buf);
   free(buf);
-  if (!root) return ESP_ERR_INVALID_ARG;
+  if (!root)
+    return ESP_ERR_INVALID_ARG;
 
   cJSON *items = cJSON_GetObjectItem(root, "items");
   if (!items || !cJSON_IsArray(items)) {
@@ -1487,9 +1606,11 @@ static esp_err_t sync_intents_locked(void) {
 
   const system_storage_state_t *storage = storage_mgr_get_state();
   const uint32_t cfg_ver = storage ? storage->config_version : 0;
-  const char *default_complex_id = (storage && storage->complex_id[0]) ? storage->complex_id : "complex-01";
+  const char *default_complex_id =
+      (storage && storage->complex_id[0]) ? storage->complex_id : "complex-01";
 
-  runtime_schedule_t *fresh = calloc(MAX_COMPILED_SCHEDULES, sizeof(runtime_schedule_t));
+  runtime_schedule_t *fresh =
+      calloc(MAX_COMPILED_SCHEDULES, sizeof(runtime_schedule_t));
   if (!fresh) {
     cJSON_Delete(root);
     return ESP_ERR_NO_MEM;
@@ -1497,17 +1618,22 @@ static esp_err_t sync_intents_locked(void) {
   size_t fresh_count = 0;
 
   int total_items = cJSON_GetArraySize(items);
-  for (int i = 0; i < total_items && fresh_count < MAX_COMPILED_SCHEDULES; i++) {
+  for (int i = 0; i < total_items && fresh_count < MAX_COMPILED_SCHEDULES;
+       i++) {
     cJSON *it = cJSON_GetArrayItem(items, i);
-    if (!it || !cJSON_IsObject(it)) continue;
+    if (!it || !cJSON_IsObject(it))
+      continue;
 
     cJSON *en_item = cJSON_GetObjectItem(it, "enabled");
     bool enabled = en_item ? cJSON_IsTrue(en_item) : true;
-    if (!enabled) continue;
+    if (!enabled)
+      continue;
 
     const char *sched_id = json_string(it, "id");
-    if (!sched_id || !sched_id[0]) sched_id = json_string(it, "scheduleId");
-    if (!sched_id || !sched_id[0]) continue;
+    if (!sched_id || !sched_id[0])
+      sched_id = json_string(it, "scheduleId");
+    if (!sched_id || !sched_id[0])
+      continue;
 
     runtime_schedule_t *rs = &fresh[fresh_count];
     memset(rs, 0, sizeof(*rs));
@@ -1518,22 +1644,29 @@ static esp_err_t sync_intents_locked(void) {
     copy_string(rs->owner_id, sizeof(rs->owner_id), sched_id);
 
     const char *cid = json_string(it, "complexId");
-    copy_string(rs->complex_id, sizeof(rs->complex_id), (cid && cid[0]) ? cid : default_complex_id);
+    copy_string(rs->complex_id, sizeof(rs->complex_id),
+                (cid && cid[0]) ? cid : default_complex_id);
 
     const char *gh = json_string(it, "ghId");
-    if (gh && gh[0]) copy_string(rs->gh_id, sizeof(rs->gh_id), gh);
+    if (gh && gh[0])
+      copy_string(rs->gh_id, sizeof(rs->gh_id), gh);
 
     const char *act = json_string(it, "action");
     const char *kind = json_string(it, "kind");
     const char *type = json_string(it, "type");
     const char *task = json_string(it, "task");
     const char *comp_id = json_string(it, "componentId");
-    if (!comp_id || !comp_id[0]) comp_id = json_string(it, "pump");
-    if (!comp_id || !comp_id[0]) comp_id = json_string(it, "fan");
-    if (comp_id && (strcmp(comp_id, "wp-main") == 0 || strcasecmp(comp_id, "well_pump") == 0)) {
+    if (!comp_id || !comp_id[0])
+      comp_id = json_string(it, "pump");
+    if (!comp_id || !comp_id[0])
+      comp_id = json_string(it, "fan");
+    if (comp_id && (strcmp(comp_id, "wp-main") == 0 ||
+                    strcasecmp(comp_id, "well_pump") == 0)) {
       comp_id = "pump_well";
-    } else if (comp_id && (strcasecmp(comp_id, "fan-blower") == 0 || strcasecmp(comp_id, "blower_fan") == 0 ||
-                           strcasecmp(comp_id, "blower-fan") == 0 || strcasecmp(comp_id, "blower") == 0 ||
+    } else if (comp_id && (strcasecmp(comp_id, "fan-blower") == 0 ||
+                           strcasecmp(comp_id, "blower_fan") == 0 ||
+                           strcasecmp(comp_id, "blower-fan") == 0 ||
+                           strcasecmp(comp_id, "blower") == 0 ||
                            strcasecmp(comp_id, "fan_blower") == 0)) {
       comp_id = "fan_blower";
     }
@@ -1556,32 +1689,43 @@ static esp_err_t sync_intents_locked(void) {
                  strcasecmp(rs->action, "fan_toggle") == 0) {
         copy_string(rs->action, sizeof(rs->action), "FAN_TOGGLE");
       }
-    } else if ((kind && strcasestr(kind, "mixing")) || (type && strcasestr(type, "mixing"))) {
+    } else if ((kind && strcasestr(kind, "mixing")) ||
+               (type && strcasestr(type, "mixing"))) {
       copy_string(rs->action, sizeof(rs->action), "MIXING");
-    } else if ((kind && strcasestr(kind, "well")) || (type && strcasestr(type, "well")) ||
-               (task && strcasestr(task, "well")) || (comp_id && strcasestr(comp_id, "well"))) {
+    } else if ((kind && strcasestr(kind, "well")) ||
+               (type && strcasestr(type, "well")) ||
+               (task && strcasestr(task, "well")) ||
+               (comp_id && strcasestr(comp_id, "well"))) {
       copy_string(rs->action, sizeof(rs->action), "WATER_PUMP");
-    } else if ((kind && strcasestr(kind, "fan")) || (type && strcasestr(type, "fan")) ||
-               (task && strcasestr(task, "fan")) || (comp_id && strcasestr(comp_id, "fan"))) {
+    } else if ((kind && strcasestr(kind, "fan")) ||
+               (type && strcasestr(type, "fan")) ||
+               (task && strcasestr(task, "fan")) ||
+               (comp_id && strcasestr(comp_id, "fan"))) {
       copy_string(rs->action, sizeof(rs->action), "FAN_TOGGLE");
-    } else if ((kind && strcasestr(kind, "fert")) || (type && strcasestr(type, "fert"))) {
+    } else if ((kind && strcasestr(kind, "fert")) ||
+               (type && strcasestr(type, "fert"))) {
       copy_string(rs->action, sizeof(rs->action), "FERTIGATION");
     } else {
       copy_string(rs->action, sizeof(rs->action), "WATER_PUMP");
     }
 
-    if (strcmp(rs->action, "FERTIGATION") == 0 || strcmp(rs->action, "MIXING") == 0) {
+    if (strcmp(rs->action, "FERTIGATION") == 0 ||
+        strcmp(rs->action, "MIXING") == 0) {
       cJSON *ep = cJSON_GetObjectItem(it, "executionPlan");
       if (!ep || !cJSON_IsObject(ep)) {
         cJSON *prm = cJSON_GetObjectItem(it, "parameters");
         ep = prm ? cJSON_GetObjectItem(prm, "executionPlan") : NULL;
       }
-      bool stored = (ep && cJSON_IsObject(ep) && store_fertigation_plan(rs, ep));
+      bool stored =
+          (ep && cJSON_IsObject(ep) && store_fertigation_plan(rs, ep));
       if (!stored) {
         stored = synthesize_fertigation_plan_from_intent(rs, it, sched_id);
       }
       if (!stored) {
-        ESP_LOGW(TAG, "Fertigation/Mixing intent '%s' could not obtain valid executionPlan; not executable", sched_id);
+        ESP_LOGW(TAG,
+                 "Fertigation/Mixing intent '%s' could not obtain valid "
+                 "executionPlan; not executable",
+                 sched_id);
         continue;
       }
     }
@@ -1590,30 +1734,34 @@ static esp_err_t sync_intents_locked(void) {
       copy_string(rs->component_ids[0], sizeof(rs->component_ids[0]), comp_id);
       rs->component_count = 1;
     } else if (strcmp(rs->action, "WATER_PUMP") == 0) {
-      copy_string(rs->component_ids[0], sizeof(rs->component_ids[0]), "pump_well");
+      copy_string(rs->component_ids[0], sizeof(rs->component_ids[0]),
+                  "pump_well");
       rs->component_count = 1;
     } else if (strcmp(rs->action, "FAN_TOGGLE") == 0) {
-      copy_string(rs->component_ids[0], sizeof(rs->component_ids[0]), "fan_blower");
+      copy_string(rs->component_ids[0], sizeof(rs->component_ids[0]),
+                  "fan_blower");
       rs->component_count = 1;
     }
 
     if (rs->component_count > 0 && rs->resource_count < MAX_RUNTIME_RESOURCES) {
       char comp_temp[32] = {0};
       copy_string(comp_temp, sizeof(comp_temp), rs->component_ids[0]);
-      snprintf(rs->resources[0].resource_id, sizeof(rs->resources[0].resource_id), "res-%.30s", comp_temp);
+      snprintf(rs->resources[0].resource_id,
+               sizeof(rs->resources[0].resource_id), "res-%.30s", comp_temp);
       rs->resources[0].shared = false;
       rs->resource_count = 1;
     }
 
     const char *trig = json_string(it, "trigger");
-    /* FIX 2026-10-14: trigger bisa berupa OBJECT {type:"ONCE"/"INTERVAL"/"DAILY",...}.
-     * json_string() return NULL untuk object, baca type dari dalam object. */
+    /* FIX 2026-10-14: trigger bisa berupa OBJECT
+     * {type:"ONCE"/"INTERVAL"/"DAILY",...}. json_string() return NULL untuk
+     * object, baca type dari dalam object. */
     char trig_type_buf[16] = {0};
     cJSON *trig_obj_check = cJSON_GetObjectItem(it, "trigger");
     if (!trig && trig_obj_check && cJSON_IsObject(trig_obj_check)) {
       const char *tt = json_string(trig_obj_check, "type");
       if (tt && tt[0]) {
-        strncpy(trig_type_buf, tt, sizeof(trig_type_buf)-1);
+        strncpy(trig_type_buf, tt, sizeof(trig_type_buf) - 1);
         trig = trig_type_buf;
       }
     }
@@ -1635,16 +1783,22 @@ static esp_err_t sync_intents_locked(void) {
     if (dur_sec <= 0) {
       double dur_min = 0;
       cJSON *dm = cJSON_GetObjectItem(it, "durationMin");
-      if (dm && cJSON_IsNumber(dm)) dur_min = dm->valuedouble;
-      if (dur_min > 0) dur_sec = (int32_t)(dur_min * 60.0 + 0.5);
+      if (dm && cJSON_IsNumber(dm))
+        dur_min = dm->valuedouble;
+      if (dur_min > 0)
+        dur_sec = (int32_t)(dur_min * 60.0 + 0.5);
     }
-    /* Parse to-time / endTime if explicit stop time is specified (e.g. time: "06:00", to-time: "06:01") */
+    /* Parse to-time / endTime if explicit stop time is specified (e.g. time:
+     * "06:00", to-time: "06:01") */
     const char *to_time = json_string(it, "to-time");
-    if (!to_time || !to_time[0]) to_time = json_string(it, "toTime");
-    if (!to_time || !to_time[0]) to_time = json_string(it, "endTime");
+    if (!to_time || !to_time[0])
+      to_time = json_string(it, "toTime");
+    if (!to_time || !to_time[0])
+      to_time = json_string(it, "endTime");
     if (to_time && to_time[0] && time_str && time_str[0]) {
       unsigned int sh = 0, sm = 0, eh = 0, em = 0;
-      if (sscanf(time_str, "%u:%u", &sh, &sm) == 2 && sscanf(to_time, "%u:%u", &eh, &em) == 2) {
+      if (sscanf(time_str, "%u:%u", &sh, &sm) == 2 &&
+          sscanf(to_time, "%u:%u", &eh, &em) == 2) {
         int start_sec = (sh % 24) * 3600 + (sm % 60) * 60;
         int end_sec = (eh % 24) * 3600 + (em % 60) * 60;
         int diff = end_sec - start_sec;
@@ -1653,29 +1807,46 @@ static esp_err_t sync_intents_locked(void) {
         }
       }
     }
-    if (dur_sec <= 0) dur_sec = 60;
+    if (dur_sec <= 0)
+      dur_sec = 60;
     rs->duration_sec = dur_sec;
 
     /* Parse days of week: support days array, daysOfWeek number/array */
     uint8_t dow_mask = 0;
     cJSON *days_arr = cJSON_GetObjectItem(it, "days");
-    if (!days_arr) days_arr = cJSON_GetObjectItem(it, "daysOfWeek");
-    if (days_arr && cJSON_IsArray(days_arr) && cJSON_GetArraySize(days_arr) > 0) {
+    if (!days_arr)
+      days_arr = cJSON_GetObjectItem(it, "daysOfWeek");
+    if (days_arr && cJSON_IsArray(days_arr) &&
+        cJSON_GetArraySize(days_arr) > 0) {
       int num_days = cJSON_GetArraySize(days_arr);
       for (int d = 0; d < num_days; d++) {
         cJSON *de = cJSON_GetArrayItem(days_arr, d);
         if (de && cJSON_IsString(de) && de->valuestring) {
           const char *ds = de->valuestring;
-          if (strncasecmp(ds, "sun", 3) == 0 || strncasecmp(ds, "min", 3) == 0) dow_mask |= (1 << 0);
-          else if (strncasecmp(ds, "mon", 3) == 0 || strncasecmp(ds, "sen", 3) == 0) dow_mask |= (1 << 1);
-          else if (strncasecmp(ds, "tue", 3) == 0 || strncasecmp(ds, "sel", 3) == 0) dow_mask |= (1 << 2);
-          else if (strncasecmp(ds, "wed", 3) == 0 || strncasecmp(ds, "rab", 3) == 0) dow_mask |= (1 << 3);
-          else if (strncasecmp(ds, "thu", 3) == 0 || strncasecmp(ds, "kam", 3) == 0) dow_mask |= (1 << 4);
-          else if (strncasecmp(ds, "fri", 3) == 0 || strncasecmp(ds, "jum", 3) == 0) dow_mask |= (1 << 5);
-          else if (strncasecmp(ds, "sat", 3) == 0 || strncasecmp(ds, "sab", 3) == 0) dow_mask |= (1 << 6);
+          if (strncasecmp(ds, "sun", 3) == 0 || strncasecmp(ds, "min", 3) == 0)
+            dow_mask |= (1 << 0);
+          else if (strncasecmp(ds, "mon", 3) == 0 ||
+                   strncasecmp(ds, "sen", 3) == 0)
+            dow_mask |= (1 << 1);
+          else if (strncasecmp(ds, "tue", 3) == 0 ||
+                   strncasecmp(ds, "sel", 3) == 0)
+            dow_mask |= (1 << 2);
+          else if (strncasecmp(ds, "wed", 3) == 0 ||
+                   strncasecmp(ds, "rab", 3) == 0)
+            dow_mask |= (1 << 3);
+          else if (strncasecmp(ds, "thu", 3) == 0 ||
+                   strncasecmp(ds, "kam", 3) == 0)
+            dow_mask |= (1 << 4);
+          else if (strncasecmp(ds, "fri", 3) == 0 ||
+                   strncasecmp(ds, "jum", 3) == 0)
+            dow_mask |= (1 << 5);
+          else if (strncasecmp(ds, "sat", 3) == 0 ||
+                   strncasecmp(ds, "sab", 3) == 0)
+            dow_mask |= (1 << 6);
         } else if (de && cJSON_IsNumber(de)) {
           int dn = de->valueint;
-          if (dn >= 0 && dn <= 6) dow_mask |= (1 << dn);
+          if (dn >= 0 && dn <= 6)
+            dow_mask |= (1 << dn);
         }
       }
     } else if (days_arr && cJSON_IsNumber(days_arr)) {
@@ -1687,11 +1858,14 @@ static esp_err_t sync_intents_locked(void) {
       rs->type = SCHED_TYPE_INTERVAL;
       rs->interval_min = json_u32(it, "intervalMin", 0);
       /* FIX 2026-10-14: baca intervalMin dari dalam object trigger bila ada */
-      if (rs->interval_min == 0 && trig_obj_check && cJSON_IsObject(trig_obj_check)) {
+      if (rs->interval_min == 0 && trig_obj_check &&
+          cJSON_IsObject(trig_obj_check)) {
         rs->interval_min = json_u32(trig_obj_check, "intervalMin", 0);
       }
-      if (rs->interval_min == 0) rs->interval_min = 60;
-      if (rs->interval_min == 0) rs->interval_min = 60;
+      if (rs->interval_min == 0)
+        rs->interval_min = 60;
+      if (rs->interval_min == 0)
+        rs->interval_min = 60;
       if (time_str && strchr(time_str, ':')) {
         unsigned int h = 0, m = 0;
         sscanf(time_str, "%u:%u", &h, &m);
@@ -1715,22 +1889,29 @@ static esp_err_t sync_intents_locked(void) {
         rs->minute = (uint8_t)(m % 60);
       } else {
         cJSON *trig_obj = cJSON_GetObjectItem(it, "trigger");
-        rs->hour = (uint8_t)json_u32(it, "hour", trig_obj ? json_u32(trig_obj, "hour", 0) : 0);
-        rs->minute = (uint8_t)json_u32(it, "minute", trig_obj ? json_u32(trig_obj, "minute", 0) : 0);
+        rs->hour = (uint8_t)json_u32(
+            it, "hour", trig_obj ? json_u32(trig_obj, "hour", 0) : 0);
+        rs->minute = (uint8_t)json_u32(
+            it, "minute", trig_obj ? json_u32(trig_obj, "minute", 0) : 0);
       }
     }
 
     const char *mp = json_string(it, "missedPolicy");
-    if (!mp || !mp[0]) mp = json_string(it, "missedRunPolicy");
-    copy_string(rs->missed_policy, sizeof(rs->missed_policy), (mp && strcasecmp(mp, "execute") == 0) ? "EXECUTE" : "SKIP");
+    if (!mp || !mp[0])
+      mp = json_string(it, "missedRunPolicy");
+    copy_string(rs->missed_policy, sizeof(rs->missed_policy),
+                (mp && strcasecmp(mp, "execute") == 0) ? "EXECUTE" : "SKIP");
     rs->recovery_window_sec = json_u32(it, "recoveryWindowSec", 7200);
-    if (rs->recovery_window_sec == 0) rs->recovery_window_sec = 7200;
+    if (rs->recovery_window_sec == 0)
+      rs->recovery_window_sec = 7200;
 
     rs->priority = json_u32(it, "priority", 100);
 
     cJSON *mlt = cJSON_GetObjectItem(it, "mixingLeadTimeMinutes");
-    if (!mlt) mlt = cJSON_GetObjectItem(it, "mixingLeadTimeMin");
-    rs->mixing_lead_time_min = (mlt && cJSON_IsNumber(mlt)) ? (uint16_t)mlt->valueint : 0;
+    if (!mlt)
+      mlt = cJSON_GetObjectItem(it, "mixingLeadTimeMin");
+    rs->mixing_lead_time_min =
+        (mlt && cJSON_IsNumber(mlt)) ? (uint16_t)mlt->valueint : 0;
 
     fresh_count++;
   }
@@ -1738,7 +1919,10 @@ static esp_err_t sync_intents_locked(void) {
   cJSON_Delete(root);
 
   reset_runtime_from_new_set(fresh, fresh_count);
-  ESP_LOGI(TAG, "Synchronized %u schedule intent(s) from SPIFFS into active runtime scheduler", (unsigned)fresh_count);
+  ESP_LOGI(TAG,
+           "Synchronized %u schedule intent(s) from SPIFFS into active runtime "
+           "scheduler",
+           (unsigned)fresh_count);
 
   time_t now = time(NULL);
   if (local_clock_valid(now)) {
@@ -1751,8 +1935,10 @@ static esp_err_t sync_intents_locked(void) {
 }
 
 esp_err_t scheduler_sync_intents(void) {
-  if (!s_mutex) return ESP_ERR_INVALID_STATE;
-  if (xSemaphoreTake(s_mutex, portMAX_DELAY) != pdTRUE) return ESP_FAIL;
+  if (!s_mutex)
+    return ESP_ERR_INVALID_STATE;
+  if (xSemaphoreTake(s_mutex, portMAX_DELAY) != pdTRUE)
+    return ESP_FAIL;
   esp_err_t err = sync_intents_locked();
   xSemaphoreGive(s_mutex);
   return err;
@@ -1770,16 +1956,19 @@ esp_err_t scheduler_get_compiled_json(char *out_buf, size_t max_len,
     if (xSemaphoreTake(s_mutex, pdMS_TO_TICKS(500)) == pdTRUE) {
       cJSON *root = cJSON_CreateObject();
       const system_storage_state_t *storage = storage_mgr_get_state();
-      cJSON_AddNumberToObject(root, "configurationVersion", storage ? storage->config_version : 0);
+      cJSON_AddNumberToObject(root, "configurationVersion",
+                              storage ? storage->config_version : 0);
       cJSON *arr = cJSON_AddArrayToObject(root, "compiled");
       for (size_t i = 0; i < s_runtime_count; i++) {
         runtime_schedule_t *rs = &s_runtime[i];
-        if (!rs->valid) continue;
+        if (!rs->valid)
+          continue;
         cJSON *item = cJSON_CreateObject();
         cJSON_AddStringToObject(item, "scheduleId", rs->schedule_id);
         cJSON_AddStringToObject(item, "compiledId", rs->compiled_id);
         cJSON_AddStringToObject(item, "complexId", rs->complex_id);
-        if (rs->gh_id[0]) cJSON_AddStringToObject(item, "ghId", rs->gh_id);
+        if (rs->gh_id[0])
+          cJSON_AddStringToObject(item, "ghId", rs->gh_id);
         cJSON_AddStringToObject(item, "action", rs->action);
         cJSON_AddNumberToObject(item, "priority", rs->priority);
         cJSON_AddStringToObject(item, "status", "ACTIVE");
@@ -1790,7 +1979,8 @@ esp_err_t scheduler_get_compiled_json(char *out_buf, size_t max_len,
           cJSON_AddNumberToObject(trig, "intervalMin", rs->interval_min);
         } else if (rs->type == SCHED_TYPE_ONCE) {
           cJSON_AddStringToObject(trig, "type", "ONCE");
-          cJSON_AddNumberToObject(trig, "timestamp", (double)rs->once_timestamp);
+          cJSON_AddNumberToObject(trig, "timestamp",
+                                  (double)rs->once_timestamp);
         } else {
           cJSON_AddStringToObject(trig, "type", "DAILY");
           cJSON_AddNumberToObject(trig, "hour", rs->hour);
@@ -1804,7 +1994,8 @@ esp_err_t scheduler_get_compiled_json(char *out_buf, size_t max_len,
         if (rs->component_count > 0) {
           cJSON *comps = cJSON_AddArrayToObject(item, "componentIds");
           for (size_t c = 0; c < rs->component_count; c++) {
-            cJSON_AddItemToArray(comps, cJSON_CreateString(rs->component_ids[c]));
+            cJSON_AddItemToArray(comps,
+                                 cJSON_CreateString(rs->component_ids[c]));
           }
         }
         cJSON_AddItemToArray(arr, item);
@@ -1816,7 +2007,8 @@ esp_err_t scheduler_get_compiled_json(char *out_buf, size_t max_len,
         size_t slen = strlen(printed);
         if (slen < max_len) {
           memcpy(out_buf, printed, slen + 1);
-          if (out_len) *out_len = slen;
+          if (out_len)
+            *out_len = slen;
           free(printed);
           return ESP_OK;
         }
@@ -1857,7 +2049,8 @@ esp_err_t scheduler_clear_compiled(void) {
     s_today_occurrence_count = 0;
     memset(s_dosing_queue, 0, sizeof(s_dosing_queue));
     s_dosing_queue_count = 0;
-    // Resynchronize from authoritative schedule intents so the autonomous controller continues running
+    // Resynchronize from authoritative schedule intents so the autonomous
+    // controller continues running
     (void)sync_intents_locked();
   }
   xSemaphoreGive(s_mutex);
@@ -1903,7 +2096,8 @@ esp_err_t scheduler_clear_all_intents_and_compiled(void) {
   (void)fertigation_mgr_acknowledge_delivery(NULL, NULL);
 
   xSemaphoreGive(s_mutex);
-  ESP_LOGI(TAG, "All schedule intents, compiled schedules, today occurrences, and queues cleared!");
+  ESP_LOGI(TAG, "All schedule intents, compiled schedules, today occurrences, "
+                "and queues cleared!");
   return ESP_OK;
 }
 
@@ -2142,7 +2336,8 @@ static esp_err_t dispatch_runtime_schedule(runtime_schedule_t *sched,
                 sched->component_ids[0]);
   cmd->submitted_at = (int64_t)now;
 
-  if (strcmp(sched->action, "FERTIGATION") == 0 || strcmp(sched->action, "MIXING") == 0) {
+  if (strcmp(sched->action, "FERTIGATION") == 0 ||
+      strcmp(sched->action, "MIXING") == 0) {
     if (!sched->fertigation_payload_json[0]) {
       free(cmd);
       return ESP_ERR_INVALID_ARG;
@@ -2187,7 +2382,8 @@ static esp_err_t dispatch_runtime_schedule(runtime_schedule_t *sched,
     sched->pending = true;
     (void)marker_update(sched, MARKER_PENDING, sched->last_occurrence_timestamp,
                         sched->last_execution_timestamp, NULL);
-    ESP_LOGE(TAG, "Schedule '%s' command_mgr_submit failed: %d", sched->schedule_id, err);
+    ESP_LOGE(TAG, "Schedule '%s' command_mgr_submit failed: %d",
+             sched->schedule_id, err);
     free(cmd);
     return err;
   }
@@ -2208,11 +2404,12 @@ static esp_err_t dispatch_runtime_schedule(runtime_schedule_t *sched,
       sched->component_count > 0 ? sched->component_ids[0] : NULL,
       sched->resource_count > 0 ? sched->resources[0].resource_id : NULL,
       sched->configuration_version);
-  if (strcmp(sched->action, "FERTIGATION") == 0 || strcmp(sched->action, "MIXING") == 0) {
+  if (strcmp(sched->action, "FERTIGATION") == 0 ||
+      strcmp(sched->action, "MIXING") == 0) {
     (void)event_mgr_log_command(
         LOG_LEVEL_INFO, "MIXING_QUEUED",
-        "Fertigation batch queued for execution.",
-        sched->current_command_id, sched->complex_id, sched->gh_id,
+        "Fertigation batch queued for execution.", sched->current_command_id,
+        sched->complex_id, sched->gh_id,
         sched->component_count > 0 ? sched->component_ids[0] : NULL,
         sched->resource_count > 0 ? sched->resources[0].resource_id : NULL,
         sched->configuration_version);
@@ -2256,7 +2453,7 @@ static void refresh_running_state(void) {
       sched->running = false;
       marker_update(sched,
                     receipt->status == CMD_STATUS_COMPLETED ? MARKER_COMPLETE
-                                                           : MARKER_SKIPPED,
+                                                            : MARKER_SKIPPED,
                     sched->last_occurrence_timestamp,
                     sched->last_execution_timestamp, sched->current_command_id);
       changed = true;
@@ -2265,9 +2462,13 @@ static void refresh_running_state(void) {
 
       if (receipt->status != CMD_STATUS_COMPLETED && sched->fallback_enabled &&
           sched->fallback_schedule_id[0]) {
-        /* Anti-double-dosing: Never trigger fallback execution for FERTIGATION or MIXING */
-        if (strcmp(sched->action, "FERTIGATION") == 0 || strcmp(sched->action, "MIXING") == 0) {
-          ESP_LOGW(TAG, "Anti-Double-Dosing: Fallback disabled for %s schedule '%s' to eliminate double dosing",
+        /* Anti-double-dosing: Never trigger fallback execution for FERTIGATION
+         * or MIXING */
+        if (strcmp(sched->action, "FERTIGATION") == 0 ||
+            strcmp(sched->action, "MIXING") == 0) {
+          ESP_LOGW(TAG,
+                   "Anti-Double-Dosing: Fallback disabled for %s schedule '%s' "
+                   "to eliminate double dosing",
                    sched->action, sched->schedule_id);
         } else {
           runtime_schedule_t *fb =
@@ -2288,7 +2489,8 @@ static void refresh_running_state(void) {
                     fb->schedule_id, sched->schedule_id);
               }
             } else {
-              ESP_LOGW(TAG, "Could not acquire locks for fallback schedule '%s'",
+              ESP_LOGW(TAG,
+                       "Could not acquire locks for fallback schedule '%s'",
                        fb->schedule_id);
             }
           }
@@ -2329,7 +2531,8 @@ static int compare_due_slots(const void *a, const void *b) {
 }
 
 static bool is_gh_in_queue(const char *gh_id) {
-  if (!gh_id || !gh_id[0]) return false;
+  if (!gh_id || !gh_id[0])
+    return false;
   for (size_t i = 0; i < s_dosing_queue_count; i++) {
     if (strcasecmp(s_dosing_queue[i].gh_id, gh_id) == 0 &&
         s_dosing_queue[i].state != QUEUE_STATE_COMPLETED &&
@@ -2340,15 +2543,18 @@ static bool is_gh_in_queue(const char *gh_id) {
   return false;
 }
 
-static today_occurrence_t *verify_batch_schedule_origin(const delivery_slot_t *slot) {
-  if (!slot || !slot->occupied) return NULL;
+static today_occurrence_t *
+verify_batch_schedule_origin(const delivery_slot_t *slot) {
+  if (!slot || !slot->occupied)
+    return NULL;
 
   today_occurrence_t *cand = NULL;
 
   /* 1. Direct match by occurrence_id */
   if (slot->occurrence_id[0]) {
     for (size_t i = 0; i < s_today_occurrence_count; i++) {
-      if (strcmp(s_today_occurrences[i].occurrence_id, slot->occurrence_id) == 0 &&
+      if (strcmp(s_today_occurrences[i].occurrence_id, slot->occurrence_id) ==
+              0 &&
           strcasecmp(s_today_occurrences[i].gh_id, slot->gh_id) == 0) {
         cand = &s_today_occurrences[i];
         break;
@@ -2367,7 +2573,8 @@ static today_occurrence_t *verify_batch_schedule_origin(const delivery_slot_t *s
     }
   }
 
-  /* 3. Match by timestamp suffix in batch_id (e.g. batch-gh-muii7dtg-1791961500) */
+  /* 3. Match by timestamp suffix in batch_id (e.g.
+   * batch-gh-muii7dtg-1791961500) */
   if (!cand) {
     int64_t batch_ts = 0;
     const char *dash = strrchr(slot->batch_id, '-');
@@ -2401,19 +2608,24 @@ static today_occurrence_t *verify_batch_schedule_origin(const delivery_slot_t *s
     }
   }
 
-  if (!cand) return NULL;
+  if (!cand)
+    return NULL;
 
-  /* If the candidate is a MIXING occurrence, resolve it to the paired FERTIGATION occurrence */
+  /* If the candidate is a MIXING occurrence, resolve it to the paired
+   * FERTIGATION occurrence */
   runtime_schedule_t *rs = find_schedule_by_id(cand->schedule_id);
   if (rs && strcmp(rs->action, "FERTIGATION") == 0) {
     return cand;
   }
-  /* cand is MIXING: find the corresponding FERTIGATION occurrence for this GH */
+  /* cand is MIXING: find the corresponding FERTIGATION occurrence for this GH
+   */
   for (size_t i = 0; i < s_today_occurrence_count; i++) {
     if (strcasecmp(s_today_occurrences[i].gh_id, slot->gh_id) == 0) {
-      runtime_schedule_t *frs = find_schedule_by_id(s_today_occurrences[i].schedule_id);
+      runtime_schedule_t *frs =
+          find_schedule_by_id(s_today_occurrences[i].schedule_id);
       if (frs && strcmp(frs->action, "FERTIGATION") == 0) {
-        if (s_today_occurrences[i].scheduled_timestamp >= cand->scheduled_timestamp) {
+        if (s_today_occurrences[i].scheduled_timestamp >=
+            cand->scheduled_timestamp) {
           return &s_today_occurrences[i];
         }
       }
@@ -2424,14 +2636,16 @@ static today_occurrence_t *verify_batch_schedule_origin(const delivery_slot_t *s
 }
 
 static bool is_gh_occupied(const char *gh_id) {
-  if (!gh_id || !gh_id[0]) return false;
+  if (!gh_id || !gh_id[0])
+    return false;
 
   /* 1. Global Dosing Queue membership check */
   if (is_gh_in_queue(gh_id)) {
     return true;
   }
 
-  /* 2. Today's occurrences active lifecycle states check: only actively preparing or distributing occupies hardware */
+  /* 2. Today's occurrences active lifecycle states check: only actively
+   * preparing or distributing occupies hardware */
   for (size_t i = 0; i < s_today_occurrence_count; i++) {
     if (strcasecmp(s_today_occurrences[i].gh_id, gh_id) == 0) {
       occurrence_state_t st = s_today_occurrences[i].state;
@@ -2448,7 +2662,8 @@ static bool is_gh_occupied(const char *gh_id) {
   }
 
   /* 4. Physical fertigation manager runtime check */
-  if (fertigation_mgr_is_gh_busy(gh_id) || fertigation_mgr_is_batch_ready(gh_id, NULL)) {
+  if (fertigation_mgr_is_gh_busy(gh_id) ||
+      fertigation_mgr_is_batch_ready(gh_id, NULL)) {
     return true;
   }
   fertigation_state_t f_st = fertigation_mgr_get_state();
@@ -2456,7 +2671,8 @@ static bool is_gh_occupied(const char *gh_id) {
       f_st != FERT_STATE_FAULTED && f_st != FERT_STATE_ABORTED) {
     char q_id[48] = {0}, occ_id[48] = {0}, b_id[48] = {0}, target_gh[48] = {0};
     fertigation_mgr_get_correlation(q_id, sizeof(q_id), occ_id, sizeof(occ_id),
-                                    b_id, sizeof(b_id), target_gh, sizeof(target_gh));
+                                    b_id, sizeof(b_id), target_gh,
+                                    sizeof(target_gh));
     if (strcasecmp(target_gh, gh_id) == 0) {
       return true;
     }
@@ -2475,42 +2691,58 @@ static bool is_gh_occupied(const char *gh_id) {
 }
 
 static esp_err_t enqueue_preparation(today_occurrence_t *occ) {
-  if (!occ) return ESP_ERR_INVALID_ARG;
+  if (!occ)
+    return ESP_ERR_INVALID_ARG;
   if (s_dosing_queue_count >= MAX_DOSING_QUEUE) {
     occ->state = OCC_STATE_PENDING;
     (void)event_mgr_log(LOG_LEVEL_WARNING, "SCHEDULER", "DOSING_QUEUE_FULL",
-                        "Dosing queue capacity reached; occurrence held in OCC_STATE_PENDING backpressure",
+                        "Dosing queue capacity reached; occurrence held in "
+                        "OCC_STATE_PENDING backpressure",
                         occ->gh_id);
     return ESP_ERR_NO_MEM;
   }
-  /* Anti-double-dosing Gate 1: Never prepare if tank already has a ready/distributing batch */
+  /* Anti-double-dosing Gate 1: Never prepare if tank already has a
+   * ready/distributing batch */
   if (fertigation_mgr_is_batch_ready(occ->gh_id, NULL)) {
-    ESP_LOGW(TAG, "Anti-Double-Dosing: GH %s already has prepared batch in tank; enqueue_preparation REJECTED!", occ->gh_id);
+    ESP_LOGW(TAG,
+             "Anti-Double-Dosing: GH %s already has prepared batch in tank; "
+             "enqueue_preparation REJECTED!",
+             occ->gh_id);
     return ESP_ERR_INVALID_STATE;
   }
 
-  /* Anti-double-dosing Gate 2: Never prepare if greenhouse is occupied or already in queue */
+  /* Anti-double-dosing Gate 2: Never prepare if greenhouse is occupied or
+   * already in queue */
   if (is_gh_occupied(occ->gh_id) || is_gh_in_queue(occ->gh_id)) {
-    ESP_LOGW(TAG, "Anti-Double-Dosing: GH %s occupied or already in queue; enqueue_preparation REJECTED!", occ->gh_id);
+    ESP_LOGW(TAG,
+             "Anti-Double-Dosing: GH %s occupied or already in queue; "
+             "enqueue_preparation REJECTED!",
+             occ->gh_id);
     return ESP_ERR_INVALID_STATE;
   }
 
-  /* Anti-double-dosing Gate 3: Occurrence must not already be in an active/done state */
+  /* Anti-double-dosing Gate 3: Occurrence must not already be in an active/done
+   * state */
   if (occ->state == OCC_STATE_PREPARING ||
-      occ->state == OCC_STATE_READY_TO_SEND || occ->state == OCC_STATE_DISTRIBUTING ||
+      occ->state == OCC_STATE_READY_TO_SEND ||
+      occ->state == OCC_STATE_DISTRIBUTING ||
       occ->state == OCC_STATE_COMPLETED) {
-    ESP_LOGW(TAG, "Anti-Double-Dosing: Occ %s already in active/done state %d; enqueue_preparation REJECTED!",
+    ESP_LOGW(TAG,
+             "Anti-Double-Dosing: Occ %s already in active/done state %d; "
+             "enqueue_preparation REJECTED!",
              occ->occurrence_id, (int)occ->state);
     return ESP_ERR_INVALID_STATE;
   }
 
   dosing_queue_entry_t *q = &s_dosing_queue[s_dosing_queue_count++];
   memset(q, 0, sizeof(*q));
-  snprintf(q->queue_id, sizeof(q->queue_id), "q-%04lu", (unsigned long)s_next_queue_seq++);
+  snprintf(q->queue_id, sizeof(q->queue_id), "q-%04lu",
+           (unsigned long)s_next_queue_seq++);
   copy_string(q->occurrence_id, sizeof(q->occurrence_id), occ->occurrence_id);
   copy_string(q->schedule_id, sizeof(q->schedule_id), occ->schedule_id);
   copy_string(q->gh_id, sizeof(q->gh_id), occ->gh_id);
-  snprintf(q->batch_id, sizeof(q->batch_id), "batch-%s-%lld", occ->gh_id, (long long)occ->scheduled_timestamp);
+  snprintf(q->batch_id, sizeof(q->batch_id), "batch-%s-%lld", occ->gh_id,
+           (long long)occ->scheduled_timestamp);
   q->state = QUEUE_STATE_PENDING;
   q->dispatched_at_ms = 0;
   const system_storage_state_t *st = storage_mgr_get_state();
@@ -2520,15 +2752,18 @@ static esp_err_t enqueue_preparation(today_occurrence_t *occ) {
   copy_string(occ->batch_id, sizeof(occ->batch_id), q->batch_id);
   occ->state = OCC_STATE_PREPARING;
 
-  ESP_LOGI(TAG, "Global Dosing Queue registered: queue_id=%s batch=%s gh=%s (count=%u)",
-           q->queue_id, q->batch_id, q->gh_id, (unsigned)s_dosing_queue_count);
-  (void)event_mgr_log(LOG_LEVEL_INFO, "SCHEDULER", "MIXING_QUEUED",
-                      "Fertigation preparation enqueued into Global Dosing Queue",
-                      q->batch_id);
+  ESP_LOGI(
+      TAG,
+      "Global Dosing Queue registered: queue_id=%s batch=%s gh=%s (count=%u)",
+      q->queue_id, q->batch_id, q->gh_id, (unsigned)s_dosing_queue_count);
+  (void)event_mgr_log(
+      LOG_LEVEL_INFO, "SCHEDULER", "MIXING_QUEUED",
+      "Fertigation preparation enqueued into Global Dosing Queue", q->batch_id);
   return ESP_OK;
 }
 
-static void reconcile_dosing_queue_on_config_change(uint32_t new_config_version) {
+static void
+reconcile_dosing_queue_on_config_change(uint32_t new_config_version) {
   size_t i = 0;
   while (i < s_dosing_queue_count) {
     dosing_queue_entry_t *q = &s_dosing_queue[i];
@@ -2538,24 +2773,32 @@ static void reconcile_dosing_queue_on_config_change(uint32_t new_config_version)
     if (f_st != FERT_STATE_IDLE && f_st != FERT_STATE_COMPLETE &&
         f_st != FERT_STATE_FAULTED && f_st != FERT_STATE_ABORTED) {
       char q_id[48] = {0}, occ_id[48] = {0}, b_id[48] = {0}, gh[48] = {0};
-      fertigation_mgr_get_correlation(q_id, sizeof(q_id), occ_id, sizeof(occ_id),
-                                      b_id, sizeof(b_id), gh, sizeof(gh));
-      if (strcmp(q_id, q->queue_id) == 0 || strcmp(occ_id, q->occurrence_id) == 0) {
+      fertigation_mgr_get_correlation(q_id, sizeof(q_id), occ_id,
+                                      sizeof(occ_id), b_id, sizeof(b_id), gh,
+                                      sizeof(gh));
+      if (strcmp(q_id, q->queue_id) == 0 ||
+          strcmp(occ_id, q->occurrence_id) == 0) {
         physically_started = true;
       }
     }
 
     if (physically_started) {
-      ESP_LOGI(TAG, "Config change: Preserving in-flight physical batch %s (gh=%s)", q->batch_id, q->gh_id);
+      ESP_LOGI(TAG,
+               "Config change: Preserving in-flight physical batch %s (gh=%s)",
+               q->batch_id, q->gh_id);
       i++;
     } else {
-      ESP_LOGI(TAG, "Config change: Invalidating unstarted queue entry %s for occurrence %s to re-evaluate under config v%lu",
-               q->queue_id, q->occurrence_id, (unsigned long)new_config_version);
+      ESP_LOGI(TAG,
+               "Config change: Invalidating unstarted queue entry %s for "
+               "occurrence %s to re-evaluate under config v%lu",
+               q->queue_id, q->occurrence_id,
+               (unsigned long)new_config_version);
       char cancel_cmd_id[48];
       snprintf(cancel_cmd_id, sizeof(cancel_cmd_id), "cmd-%.30s", q->queue_id);
       (void)command_mgr_cancel(cancel_cmd_id);
       for (size_t j = 0; j < s_today_occurrence_count; j++) {
-        if (strcmp(s_today_occurrences[j].occurrence_id, q->occurrence_id) == 0) {
+        if (strcmp(s_today_occurrences[j].occurrence_id, q->occurrence_id) ==
+            0) {
           if (s_today_occurrences[j].state == OCC_STATE_PREPARING ||
               s_today_occurrences[j].state == OCC_STATE_WAITING_BATCH) {
             s_today_occurrences[j].state = OCC_STATE_PENDING;
@@ -2584,23 +2827,28 @@ static void materialize_today_schedule(time_t now) {
     today_occurrence_t *occ = &s_today_occurrences[i];
     struct tm occ_tm;
     time_t occ_sec = (time_t)occ->scheduled_timestamp;
-    bool is_prev_day = (localtime_r(&occ_sec, &occ_tm) &&
-                        (occ_tm.tm_yday != tm_now.tm_yday || occ_tm.tm_year != tm_now.tm_year));
+    bool is_prev_day =
+        (localtime_r(&occ_sec, &occ_tm) && (occ_tm.tm_yday != tm_now.tm_yday ||
+                                            occ_tm.tm_year != tm_now.tm_year));
 
     if (is_prev_day) {
       /* Midnight / Day rollover semantics:
-       * Case E: COMPLETED occurrences from yesterday retire and do not occupy new day schedule.
-       * Case D: DELIVERY in progress -> PRESERVE under original identity.
-       * Case C: READY_TO_SEND batch -> PRESERVE under original identity.
-       * Case B: Active physical dosing -> PRESERVE under original identity.
-       * Case A: Queued-but-not-started -> Purge from queue; do not silently become new day occurrence.
+       * Case E: COMPLETED occurrences from yesterday retire and do not occupy
+       * new day schedule. Case D: DELIVERY in progress -> PRESERVE under
+       * original identity. Case C: READY_TO_SEND batch -> PRESERVE under
+       * original identity. Case B: Active physical dosing -> PRESERVE under
+       * original identity. Case A: Queued-but-not-started -> Purge from queue;
+       * do not silently become new day occurrence.
        */
       bool keep_prev = false;
-      if (occ->state == OCC_STATE_DISTRIBUTING || occ->state == OCC_STATE_READY_TO_SEND) {
+      if (occ->state == OCC_STATE_DISTRIBUTING ||
+          occ->state == OCC_STATE_READY_TO_SEND) {
         keep_prev = true;
-      } else if (occ->state == OCC_STATE_PREPARING || occ->state == OCC_STATE_WAITING_BATCH) {
+      } else if (occ->state == OCC_STATE_PREPARING ||
+                 occ->state == OCC_STATE_WAITING_BATCH) {
         for (size_t q = 0; q < s_dosing_queue_count; q++) {
-          if (strcmp(s_dosing_queue[q].occurrence_id, occ->occurrence_id) == 0 &&
+          if (strcmp(s_dosing_queue[q].occurrence_id, occ->occurrence_id) ==
+                  0 &&
               s_dosing_queue[q].state == QUEUE_STATE_ACTIVE) {
             keep_prev = true;
             break;
@@ -2610,8 +2858,9 @@ static void materialize_today_schedule(time_t now) {
         if (f_st != FERT_STATE_IDLE && f_st != FERT_STATE_COMPLETE &&
             f_st != FERT_STATE_FAULTED && f_st != FERT_STATE_ABORTED) {
           char q_id[48] = {0}, occ_id[48] = {0}, b_id[48] = {0}, gh[48] = {0};
-          fertigation_mgr_get_correlation(q_id, sizeof(q_id), occ_id, sizeof(occ_id),
-                                          b_id, sizeof(b_id), gh, sizeof(gh));
+          fertigation_mgr_get_correlation(q_id, sizeof(q_id), occ_id,
+                                          sizeof(occ_id), b_id, sizeof(b_id),
+                                          gh, sizeof(gh));
           if (strcmp(occ_id, occ->occurrence_id) == 0) {
             keep_prev = true;
           }
@@ -2625,7 +2874,8 @@ static void materialize_today_schedule(time_t now) {
       } else {
         /* Purge unstarted queue entry from yesterday */
         for (size_t q = 0; q < s_dosing_queue_count; q++) {
-          if (strcmp(s_dosing_queue[q].occurrence_id, occ->occurrence_id) == 0 &&
+          if (strcmp(s_dosing_queue[q].occurrence_id, occ->occurrence_id) ==
+                  0 &&
               s_dosing_queue[q].state != QUEUE_STATE_ACTIVE) {
             for (size_t k = q + 1; k < s_dosing_queue_count; k++) {
               s_dosing_queue[k - 1] = s_dosing_queue[k];
@@ -2636,7 +2886,8 @@ static void materialize_today_schedule(time_t now) {
         }
       }
     } else {
-      /* Same day: preserve completed, active, distributing, or holding occurrences */
+      /* Same day: preserve completed, active, distributing, or holding
+       * occurrences */
       if (occ->state == OCC_STATE_COMPLETED ||
           occ->state == OCC_STATE_DISTRIBUTING ||
           occ->state == OCC_STATE_READY_TO_SEND ||
@@ -2651,12 +2902,14 @@ static void materialize_today_schedule(time_t now) {
 
   s_today_occurrence_count = preserved_count;
   if (preserved_count > 0) {
-    memcpy(s_today_occurrences, preserved, preserved_count * sizeof(today_occurrence_t));
+    memcpy(s_today_occurrences, preserved,
+           preserved_count * sizeof(today_occurrence_t));
   }
 
   for (size_t i = 0; i < s_runtime_count; i++) {
     runtime_schedule_t *rs = &s_runtime[i];
-    if (!rs->valid || (strcmp(rs->action, "FERTIGATION") != 0 && strcmp(rs->action, "MIXING") != 0))
+    if (!rs->valid || (strcmp(rs->action, "FERTIGATION") != 0 &&
+                       strcmp(rs->action, "MIXING") != 0))
       continue;
 
     time_t occ_time = 0;
@@ -2671,7 +2924,8 @@ static void materialize_today_schedule(time_t now) {
     } else if (rs->type == SCHED_TYPE_ONCE) {
       struct tm once_tm;
       time_t once_sec = (time_t)rs->once_timestamp;
-      if (localtime_r(&once_sec, &once_tm) && once_tm.tm_yday == tm_now.tm_yday &&
+      if (localtime_r(&once_sec, &once_tm) &&
+          once_tm.tm_yday == tm_now.tm_yday &&
           once_tm.tm_year == tm_now.tm_year) {
         occ_time = once_sec;
       } else {
@@ -2703,7 +2957,8 @@ static void materialize_today_schedule(time_t now) {
         }
 
         char occ_id[64];
-        snprintf(occ_id, sizeof(occ_id), "occ-%s-%lld", rs->schedule_id, (long long)t_cur);
+        snprintf(occ_id, sizeof(occ_id), "occ-%s-%lld", rs->schedule_id,
+                 (long long)t_cur);
 
         bool exists = false;
         for (size_t j = 0; j < s_today_occurrence_count; j++) {
@@ -2713,17 +2968,24 @@ static void materialize_today_schedule(time_t now) {
           }
         }
         if (!exists && s_today_occurrence_count < MAX_TODAY_OCCURRENCES) {
-          today_occurrence_t *new_occ = &s_today_occurrences[s_today_occurrence_count++];
+          today_occurrence_t *new_occ =
+              &s_today_occurrences[s_today_occurrence_count++];
           memset(new_occ, 0, sizeof(*new_occ));
-          copy_string(new_occ->occurrence_id, sizeof(new_occ->occurrence_id), occ_id);
-          copy_string(new_occ->schedule_id, sizeof(new_occ->schedule_id), rs->schedule_id);
-          copy_string(new_occ->complex_id, sizeof(new_occ->complex_id), rs->complex_id);
+          copy_string(new_occ->occurrence_id, sizeof(new_occ->occurrence_id),
+                      occ_id);
+          copy_string(new_occ->schedule_id, sizeof(new_occ->schedule_id),
+                      rs->schedule_id);
+          copy_string(new_occ->complex_id, sizeof(new_occ->complex_id),
+                      rs->complex_id);
           copy_string(new_occ->gh_id, sizeof(new_occ->gh_id), rs->gh_id);
           new_occ->scheduled_timestamp = (int64_t)t_cur;
 
           int m_idx = find_marker(rs->compiled_id);
-          int64_t active_duration = rs->duration_sec > 0 ? rs->duration_sec : 3600;
-          if ((strcmp(rs->action, "FERTIGATION") == 0 || strcmp(rs->action, "MIXING") == 0) && active_duration < 1800) {
+          int64_t active_duration =
+              rs->duration_sec > 0 ? rs->duration_sec : 3600;
+          if ((strcmp(rs->action, "FERTIGATION") == 0 ||
+               strcmp(rs->action, "MIXING") == 0) &&
+              active_duration < 1800) {
             active_duration = 1800;
           }
           int64_t active_end_time = (int64_t)t_cur + active_duration;
@@ -2732,7 +2994,8 @@ static void materialize_today_schedule(time_t now) {
             new_occ->state = OCC_STATE_COMPLETED;
           } else if ((int64_t)now > active_end_time) {
             new_occ->state = OCC_STATE_FAILED;
-            copy_string(new_occ->error_code, sizeof(new_occ->error_code), "SCHEDULE_MISSED_STALE");
+            copy_string(new_occ->error_code, sizeof(new_occ->error_code),
+                        "SCHEDULE_MISSED_STALE");
           } else {
             new_occ->state = OCC_STATE_PENDING;
           }
@@ -2748,7 +3011,8 @@ static void materialize_today_schedule(time_t now) {
       continue;
 
     char occ_id[64];
-    snprintf(occ_id, sizeof(occ_id), "occ-%s-%lld", rs->schedule_id, (long long)occ_time);
+    snprintf(occ_id, sizeof(occ_id), "occ-%s-%lld", rs->schedule_id,
+             (long long)occ_time);
 
     bool exists = false;
     for (size_t j = 0; j < s_today_occurrence_count; j++) {
@@ -2761,17 +3025,23 @@ static void materialize_today_schedule(time_t now) {
       continue;
 
     if (s_today_occurrence_count < MAX_TODAY_OCCURRENCES) {
-      today_occurrence_t *new_occ = &s_today_occurrences[s_today_occurrence_count++];
+      today_occurrence_t *new_occ =
+          &s_today_occurrences[s_today_occurrence_count++];
       memset(new_occ, 0, sizeof(*new_occ));
-      copy_string(new_occ->occurrence_id, sizeof(new_occ->occurrence_id), occ_id);
-      copy_string(new_occ->schedule_id, sizeof(new_occ->schedule_id), rs->schedule_id);
-      copy_string(new_occ->complex_id, sizeof(new_occ->complex_id), rs->complex_id);
+      copy_string(new_occ->occurrence_id, sizeof(new_occ->occurrence_id),
+                  occ_id);
+      copy_string(new_occ->schedule_id, sizeof(new_occ->schedule_id),
+                  rs->schedule_id);
+      copy_string(new_occ->complex_id, sizeof(new_occ->complex_id),
+                  rs->complex_id);
       copy_string(new_occ->gh_id, sizeof(new_occ->gh_id), rs->gh_id);
       new_occ->scheduled_timestamp = (int64_t)occ_time;
 
       int m_idx = find_marker(rs->compiled_id);
       int64_t active_duration = rs->duration_sec > 0 ? rs->duration_sec : 3600;
-      if ((strcmp(rs->action, "FERTIGATION") == 0 || strcmp(rs->action, "MIXING") == 0) && active_duration < 1800) {
+      if ((strcmp(rs->action, "FERTIGATION") == 0 ||
+           strcmp(rs->action, "MIXING") == 0) &&
+          active_duration < 1800) {
         active_duration = 1800;
       }
       int64_t active_end_time = (int64_t)occ_time + active_duration;
@@ -2779,14 +3049,18 @@ static void materialize_today_schedule(time_t now) {
           s_markers[m_idx].last_occurrence_timestamp == (int64_t)occ_time) {
         new_occ->state = OCC_STATE_COMPLETED;
       } else if (m_idx >= 0 && s_markers[m_idx].state == MARKER_MISSED &&
-                 s_markers[m_idx].last_occurrence_timestamp == (int64_t)occ_time) {
-        /* P2.3-final: keputusan belum dibuat (survive reboot) -> tetap menunggu. */
+                 s_markers[m_idx].last_occurrence_timestamp ==
+                     (int64_t)occ_time) {
+        /* P2.3-final: keputusan belum dibuat (survive reboot) -> tetap
+         * menunggu. */
         new_occ->state = OCC_STATE_AWAITING_DECISION;
         copy_string(new_occ->error_code, sizeof(new_occ->error_code),
                     "MISSED_AWAITING_DECISION");
       } else if (m_idx >= 0 && s_markers[m_idx].state == MARKER_SKIPPED &&
-                 s_markers[m_idx].last_occurrence_timestamp == (int64_t)occ_time) {
-        /* P2.3-final: operator memilih Lewati -> permanen, tidak materialisasi ulang. */
+                 s_markers[m_idx].last_occurrence_timestamp ==
+                     (int64_t)occ_time) {
+        /* P2.3-final: operator memilih Lewati -> permanen, tidak materialisasi
+         * ulang. */
         new_occ->state = OCC_STATE_FAILED;
         copy_string(new_occ->error_code, sizeof(new_occ->error_code),
                     "SKIPPED_BY_OPERATOR");
@@ -2795,7 +3069,8 @@ static void materialize_today_schedule(time_t now) {
          * jadwal yang terlewat. FERTIGATION yang diketahui belum start
          * masuk AWAITING_DECISION; operator memilih Lanjutkan/Lewati via UI. */
         bool decided = false;
-        if (strcmp(rs->action, "FERTIGATION") == 0 || strcmp(rs->action, "MIXING") == 0) {
+        if (strcmp(rs->action, "FERTIGATION") == 0 ||
+            strcmp(rs->action, "MIXING") == 0) {
           bool known_unstarted = true;
           if (m_idx >= 0 &&
               s_markers[m_idx].last_occurrence_timestamp == (int64_t)occ_time &&
@@ -2814,11 +3089,14 @@ static void materialize_today_schedule(time_t now) {
           }
         }
         if (!decided) {
-          /* Missed schedule after active window elapsed: considered MISSED, do NOT automatically replay. */
+          /* Missed schedule after active window elapsed: considered MISSED, do
+           * NOT automatically replay. */
           new_occ->state = OCC_STATE_FAILED;
-          copy_string(new_occ->error_code, sizeof(new_occ->error_code), "SCHEDULE_MISSED_STALE");
+          copy_string(new_occ->error_code, sizeof(new_occ->error_code),
+                      "SCHEDULE_MISSED_STALE");
           if (m_idx >= 0 && s_markers[m_idx].state != MARKER_COMPLETE) {
-            marker_update(rs, MARKER_SKIPPED, (int64_t)occ_time, now, "Schedule active window expired");
+            marker_update(rs, MARKER_SKIPPED, (int64_t)occ_time, now,
+                          "Schedule active window expired");
           }
         }
       } else {
@@ -2830,10 +3108,13 @@ static void materialize_today_schedule(time_t now) {
   for (size_t i = 0; i < s_today_occurrence_count; i++) {
     for (size_t j = i + 1; j < s_today_occurrence_count; j++) {
       bool swap = false;
-      if (s_today_occurrences[i].scheduled_timestamp > s_today_occurrences[j].scheduled_timestamp) {
+      if (s_today_occurrences[i].scheduled_timestamp >
+          s_today_occurrences[j].scheduled_timestamp) {
         swap = true;
-      } else if (s_today_occurrences[i].scheduled_timestamp == s_today_occurrences[j].scheduled_timestamp) {
-        if (strcmp(s_today_occurrences[i].gh_id, s_today_occurrences[j].gh_id) > 0) {
+      } else if (s_today_occurrences[i].scheduled_timestamp ==
+                 s_today_occurrences[j].scheduled_timestamp) {
+        if (strcmp(s_today_occurrences[i].gh_id, s_today_occurrences[j].gh_id) >
+            0) {
           swap = true;
         }
       }
@@ -2855,15 +3136,18 @@ static void try_enqueue_pending_preparations(time_t now) {
     today_occurrence_t *occ = &s_today_occurrences[i];
     if (occ->state == OCC_STATE_READY_TO_SEND) {
       bool ready = (occ->batch_id[0] != '\0') ||
-                   fertigation_mgr_is_batch_ready(occ->gh_id, occ->occurrence_id) ||
-                   fertigation_mgr_is_batch_ready(occ->gh_id, NULL);
+          fertigation_mgr_is_batch_ready(occ->gh_id, occ->occurrence_id) ||
+          fertigation_mgr_is_batch_ready(occ->gh_id, NULL);
       if (!ready) {
         delivery_slot_t dslots[FERT_MAX_DELIVERY_SLOTS];
         size_t dslot_count = 0;
-        if (fertigation_mgr_get_delivery_slots(dslots, FERT_MAX_DELIVERY_SLOTS, &dslot_count) == ESP_OK) {
+        if (fertigation_mgr_get_delivery_slots(dslots, FERT_MAX_DELIVERY_SLOTS,
+                                               &dslot_count) == ESP_OK) {
           for (size_t s = 0; s < dslot_count; s++) {
-            if (dslots[s].occupied && strcasecmp(dslots[s].gh_id, occ->gh_id) == 0 &&
-                (dslots[s].state == DELIVERY_SLOT_READY_TO_SEND || dslots[s].state == DELIVERY_SLOT_DISTRIBUTING)) {
+            if (dslots[s].occupied &&
+                strcasecmp(dslots[s].gh_id, occ->gh_id) == 0 &&
+                (dslots[s].state == DELIVERY_SLOT_READY_TO_SEND ||
+                 dslots[s].state == DELIVERY_SLOT_DISTRIBUTING)) {
               ready = true;
               break;
             }
@@ -2871,7 +3155,9 @@ static void try_enqueue_pending_preparations(time_t now) {
         }
       }
       if (!ready) {
-        ESP_LOGW(TAG, "Ghost READY_TO_SEND occurrence %s (GH %s) has no delivery slot; reset to PENDING for re-mixing",
+        ESP_LOGW(TAG,
+                 "Ghost READY_TO_SEND occurrence %s (GH %s) has no delivery "
+                 "slot; reset to PENDING for re-mixing",
                  occ->occurrence_id, occ->gh_id);
         occ->state = OCC_STATE_PENDING;
         occ->batch_id[0] = '\0';
@@ -2880,12 +3166,17 @@ static void try_enqueue_pending_preparations(time_t now) {
     }
   }
 
-  /* FIX 2026-10-14: Reconcile future occurrences that were erroneously marked FAILED due to transient dispatch rejection */
+  /* FIX 2026-10-14: Reconcile future occurrences that were erroneously marked
+   * FAILED due to transient dispatch rejection */
   for (size_t i = 0; i < s_today_occurrence_count; i++) {
     today_occurrence_t *occ = &s_today_occurrences[i];
-    if (occ->state == OCC_STATE_FAILED && (int64_t)now < occ->scheduled_timestamp) {
-      ESP_LOGI(TAG, "Reconciling future occurrence %s (sched %lld > %lld) from FAILED to PENDING",
-               occ->occurrence_id, (long long)occ->scheduled_timestamp, (long long)now);
+    if (occ->state == OCC_STATE_FAILED &&
+        (int64_t)now < occ->scheduled_timestamp) {
+      ESP_LOGI(TAG,
+               "Reconciling future occurrence %s (sched %lld > %lld) from "
+               "FAILED to PENDING",
+               occ->occurrence_id, (long long)occ->scheduled_timestamp,
+               (long long)now);
       occ->state = OCC_STATE_PENDING;
       occ->queue_id[0] = '\0';
       occ->batch_id[0] = '\0';
@@ -2894,44 +3185,64 @@ static void try_enqueue_pending_preparations(time_t now) {
     }
   }
 
-  /* 0. Reconcile existing delivery slots per strict origin verification (Rule 1 & Rule 2) */
-  delivery_slot_t *dslots = calloc(FERT_MAX_DELIVERY_SLOTS, sizeof(delivery_slot_t));
+  /* 0. Reconcile existing delivery slots per strict origin verification (Rule 1
+   * & Rule 2) */
+  delivery_slot_t *dslots =
+      calloc(FERT_MAX_DELIVERY_SLOTS, sizeof(delivery_slot_t));
   if (dslots) {
     size_t dslot_count = 0;
-    if (fertigation_mgr_get_delivery_slots(dslots, FERT_MAX_DELIVERY_SLOTS, &dslot_count) == ESP_OK) {
+    if (fertigation_mgr_get_delivery_slots(dslots, FERT_MAX_DELIVERY_SLOTS,
+                                           &dslot_count) == ESP_OK) {
       for (size_t s = 0; s < dslot_count; s++) {
-        if (!dslots[s].occupied || dslots[s].state != DELIVERY_SLOT_READY_TO_SEND)
+        if (!dslots[s].occupied ||
+            dslots[s].state != DELIVERY_SLOT_READY_TO_SEND)
           continue;
 
         today_occurrence_t *occ = verify_batch_schedule_origin(&dslots[s]);
         if (occ) {
           /* Link slot and occurrence if missing */
-          if (!dslots[s].occurrence_id[0] || strcmp(dslots[s].occurrence_id, occ->occurrence_id) != 0) {
-            fertigation_mgr_link_delivery_slot(occ->gh_id, occ->occurrence_id, occ->schedule_id);
+          if (!dslots[s].occurrence_id[0] ||
+              strcmp(dslots[s].occurrence_id, occ->occurrence_id) != 0) {
+            fertigation_mgr_link_delivery_slot(occ->gh_id, occ->occurrence_id,
+                                               occ->schedule_id);
           }
-          if (!occ->batch_id[0] || strcmp(occ->batch_id, dslots[s].batch_id) != 0) {
-            copy_string(occ->batch_id, sizeof(occ->batch_id), dslots[s].batch_id);
+          if (!occ->batch_id[0] ||
+              strcmp(occ->batch_id, dslots[s].batch_id) != 0) {
+            copy_string(occ->batch_id, sizeof(occ->batch_id),
+                        dslots[s].batch_id);
           }
 
           if ((int64_t)now >= occ->scheduled_timestamp) {
-            /* Rule 1: Batch originates from past/due schedule -> immediately distribute */
+            /* Rule 1: Batch originates from past/due schedule -> immediately
+             * distribute */
             if (occ->state != OCC_STATE_DISTRIBUTING) {
-              ESP_LOGI(TAG, "Rule 1: Slot %s for GH %s is from past/due schedule (%lld <= %lld) -> distributing immediately",
-                       dslots[s].batch_id, dslots[s].gh_id, (long long)occ->scheduled_timestamp, (long long)now);
-              esp_err_t err = fertigation_mgr_trigger_distribution(dslots[s].gh_id, occ->occurrence_id);
+              ESP_LOGI(TAG,
+                       "Rule 1: Slot %s for GH %s is from past/due schedule "
+                       "(%lld <= %lld) -> distributing immediately",
+                       dslots[s].batch_id, dslots[s].gh_id,
+                       (long long)occ->scheduled_timestamp, (long long)now);
+              esp_err_t err = fertigation_mgr_trigger_distribution(
+                  dslots[s].gh_id, occ->occurrence_id);
               if (err == ESP_OK) {
                 occ->state = OCC_STATE_DISTRIBUTING;
               }
             }
           } else {
-            /* Rule 2: Batch originates from future premix schedule -> hold in tank until scheduled timestamp */
+            /* Rule 2: Batch originates from future premix schedule -> hold in
+             * tank until scheduled timestamp */
             occ->state = OCC_STATE_READY_TO_SEND;
-            ESP_LOGD(TAG, "Rule 2: Slot %s for GH %s premixed for future schedule (%lld > %lld) -> holding in tank",
-                     dslots[s].batch_id, dslots[s].gh_id, (long long)occ->scheduled_timestamp, (long long)now);
+            ESP_LOGD(TAG,
+                     "Rule 2: Slot %s for GH %s premixed for future schedule "
+                     "(%lld > %lld) -> holding in tank",
+                     dslots[s].batch_id, dslots[s].gh_id,
+                     (long long)occ->scheduled_timestamp, (long long)now);
           }
         } else {
-          /* Unverified origin: DO NOT discard, DO NOT purge, DO NOT distribute! Hold safe in tank per Mandate. */
-          ESP_LOGW(TAG, "Delivery slot %s for GH %s origin UNVERIFIED; holding safely in mixing tank pending operator verification",
+          /* Unverified origin: DO NOT discard, DO NOT purge, DO NOT distribute!
+           * Hold safe in tank per Mandate. */
+          ESP_LOGW(TAG,
+                   "Delivery slot %s for GH %s origin UNVERIFIED; holding "
+                   "safely in mixing tank pending operator verification",
                    dslots[s].batch_id, dslots[s].gh_id);
         }
       }
@@ -2940,7 +3251,8 @@ static void try_enqueue_pending_preparations(time_t now) {
   }
 
   /* Just-In-Time (JIT) Mixing Execution:
-   * Only enqueue batch preparation when the occurrence's scheduled time has arrived.
+   * Only enqueue batch preparation when the occurrence's scheduled time has
+   * arrived.
    */
   const system_storage_state_t *st = storage_mgr_get_state();
   if (st && st->safe_boot_active) {
@@ -2951,25 +3263,32 @@ static void try_enqueue_pending_preparations(time_t now) {
   }
   for (size_t i = 0; i < s_today_occurrence_count; i++) {
     today_occurrence_t *occ = &s_today_occurrences[i];
-    if (occ->state == OCC_STATE_PENDING || occ->state == OCC_STATE_WAITING_BATCH) {
+    if (occ->state == OCC_STATE_PENDING ||
+        occ->state == OCC_STATE_WAITING_BATCH) {
       if ((int64_t)now < occ->scheduled_timestamp) {
         continue;
       }
       runtime_schedule_t *rs = find_schedule_by_id(occ->schedule_id);
-      if (!rs) continue;
+      if (!rs)
+        continue;
 
       if (fertigation_mgr_is_batch_ready(occ->gh_id, NULL)) {
         if (strcmp(rs->action, "FERTIGATION") == 0) {
-          esp_err_t err = fertigation_mgr_trigger_distribution(occ->gh_id, occ->occurrence_id);
+          esp_err_t err = fertigation_mgr_trigger_distribution(
+              occ->gh_id, occ->occurrence_id);
           if (err == ESP_OK) {
             occ->state = OCC_STATE_DISTRIBUTING;
-            ESP_LOGI(TAG, "JIT: Batch already ready for GH %s -> distributing immediately", occ->gh_id);
+            ESP_LOGI(TAG,
+                     "JIT: Batch already ready for GH %s -> distributing "
+                     "immediately",
+                     occ->gh_id);
           }
         }
         continue;
       }
 
-      /* If a batch is already actively being prepared for this GH, wait for it */
+      /* If a batch is already actively being prepared for this GH, wait for it
+       */
       if (strcmp(rs->action, "FERTIGATION") == 0) {
         bool is_preparing = false;
         for (size_t j = 0; j < s_today_occurrence_count; j++) {
@@ -2988,8 +3307,11 @@ static void try_enqueue_pending_preparations(time_t now) {
       if (!is_gh_occupied(occ->gh_id) && !is_gh_in_queue(occ->gh_id)) {
         esp_err_t err = enqueue_preparation(occ);
         if (err == ESP_OK) {
-          ESP_LOGI(TAG, "JIT Mixing: Preparation enqueued for GH %s: occurrence %s (sched timestamp %lld)",
-                   occ->gh_id, occ->occurrence_id, (long long)occ->scheduled_timestamp);
+          ESP_LOGI(TAG,
+                   "JIT Mixing: Preparation enqueued for GH %s: occurrence %s "
+                   "(sched timestamp %lld)",
+                   occ->gh_id, occ->occurrence_id,
+                   (long long)occ->scheduled_timestamp);
         }
         if (s_dosing_queue_count >= MAX_DOSING_QUEUE) {
           break;
@@ -2999,18 +3321,18 @@ static void try_enqueue_pending_preparations(time_t now) {
   }
 }
 
-static void force_due_fertigation_trigger(time_t now) {
-  (void)now;
-}
+static void force_due_fertigation_trigger(time_t now) { (void)now; }
 
 static void rebuild_dosing_queue_on_boot(time_t now) {
-  /* On boot, if any occurrence was stuck in PREPARING or WAITING_BATCH but queue was lost in RAM, reset to PENDING */
+  /* On boot, if any occurrence was stuck in PREPARING or WAITING_BATCH but
+   * queue was lost in RAM, reset to PENDING */
   for (size_t i = 0; i < s_today_occurrence_count; i++) {
     if (s_today_occurrences[i].state == OCC_STATE_PREPARING ||
         s_today_occurrences[i].state == OCC_STATE_WAITING_BATCH) {
       bool in_q = false;
       for (size_t q = 0; q < s_dosing_queue_count; q++) {
-        if (strcmp(s_dosing_queue[q].occurrence_id, s_today_occurrences[i].occurrence_id) == 0) {
+        if (strcmp(s_dosing_queue[q].occurrence_id,
+                   s_today_occurrences[i].occurrence_id) == 0) {
           in_q = true;
           break;
         }
@@ -3033,17 +3355,27 @@ static void process_dosing_queue(time_t now) {
   fertigation_state_t fert_st = fertigation_mgr_get_state();
 
   if (head->state == QUEUE_STATE_FAILED) {
-    ESP_LOGE(TAG, "Queue head %s (GH %s) FAILED (code: %s); removing so next batch can run",
-             head->queue_id, head->gh_id, head->error_code[0] ? head->error_code : "UNKNOWN");
-    (void)event_mgr_log(LOG_LEVEL_ERROR, "SCHEDULER", "DOSING_QUEUE_HEAD_FAILED",
-                        head->error_code[0] ? head->error_code : "Dosing batch could not be dispatched and was removed from the queue",
-                        NULL);
+    ESP_LOGE(TAG,
+             "Queue head %s (GH %s) FAILED (code: %s); removing so next batch "
+             "can run",
+             head->queue_id, head->gh_id,
+             head->error_code[0] ? head->error_code : "UNKNOWN");
+    (void)event_mgr_log(
+        LOG_LEVEL_ERROR, "SCHEDULER", "DOSING_QUEUE_HEAD_FAILED",
+        head->error_code[0] ? head->error_code
+                            : "Dosing batch could not be dispatched and was "
+                              "removed from the queue",
+        NULL);
     for (size_t i = 0; i < s_today_occurrence_count; i++) {
-      if (strcmp(s_today_occurrences[i].occurrence_id, head->occurrence_id) == 0) {
+      if (strcmp(s_today_occurrences[i].occurrence_id, head->occurrence_id) ==
+          0) {
         s_today_occurrences[i].state = OCC_STATE_FAILED;
-        copy_string(s_today_occurrences[i].error_code, sizeof(s_today_occurrences[i].error_code),
+        copy_string(s_today_occurrences[i].error_code,
+                    sizeof(s_today_occurrences[i].error_code),
                     head->error_code[0] ? head->error_code : "DISPATCH_FAILED");
-        copy_string(s_today_occurrences[i].affected_component_id, sizeof(s_today_occurrences[i].affected_component_id), head->affected_component_id);
+        copy_string(s_today_occurrences[i].affected_component_id,
+                    sizeof(s_today_occurrences[i].affected_component_id),
+                    head->affected_component_id);
         break;
       }
     }
@@ -3065,8 +3397,10 @@ static void process_dosing_queue(time_t now) {
         command_item_t *cmd = calloc(1, sizeof(command_item_t));
         if (cmd) {
           snprintf(cmd->command_id, sizeof(cmd->command_id), "cmd-%llu-%.15s",
-                   (unsigned long long)(esp_timer_get_time() / 1000ULL), head->queue_id);
-          copy_string(head->command_id, sizeof(head->command_id), cmd->command_id);
+                   (unsigned long long)(esp_timer_get_time() / 1000ULL),
+                   head->queue_id);
+          copy_string(head->command_id, sizeof(head->command_id),
+                      cmd->command_id);
           cmd->type = CMD_TYPE_FERTIGATION_BATCH;
           cmd->status = CMD_STATUS_PENDING;
           cmd->param_on = true;
@@ -3074,8 +3408,10 @@ static void process_dosing_queue(time_t now) {
           cmd->configuration_version = st ? st->config_version : 0;
           copy_string(cmd->source, sizeof(cmd->source), "SCHEDULER");
           copy_string(cmd->target_complex_id, sizeof(cmd->target_complex_id),
-                      (st && st->complex_id[0]) ? st->complex_id : sched->complex_id);
-          copy_string(cmd->target_gh_id, sizeof(cmd->target_gh_id), head->gh_id);
+                      (st && st->complex_id[0]) ? st->complex_id
+                                                : sched->complex_id);
+          copy_string(cmd->target_gh_id, sizeof(cmd->target_gh_id),
+                      head->gh_id);
           cmd->submitted_at = (int64_t)now;
 
           cJSON *root = cJSON_Parse(sched->fertigation_payload_json);
@@ -3087,31 +3423,48 @@ static void process_dosing_queue(time_t now) {
             cJSON_AddStringToObject(root, "targetGhId", head->gh_id);
             cJSON_AddStringToObject(root, "source", "SCHEDULER");
             if (st) {
-              cJSON_ReplaceItemInObject(root, "configurationVersion", cJSON_CreateNumber(st->config_version));
+              cJSON_ReplaceItemInObject(root, "configurationVersion",
+                                        cJSON_CreateNumber(st->config_version));
               char cur_hash[80] = {0};
-              if (st->config_hash[0]) copy_string(cur_hash, sizeof(cur_hash), st->config_hash);
-              else if (st->config_crc != 0) snprintf(cur_hash, sizeof(cur_hash), "%08lx", (unsigned long)st->config_crc);
-              if (cur_hash[0]) cJSON_ReplaceItemInObject(root, "configurationHash", cJSON_CreateString(cur_hash));
+              if (st->config_hash[0])
+                copy_string(cur_hash, sizeof(cur_hash), st->config_hash);
+              else if (st->config_crc != 0)
+                snprintf(cur_hash, sizeof(cur_hash), "%08lx",
+                         (unsigned long)st->config_crc);
+              if (cur_hash[0])
+                cJSON_ReplaceItemInObject(root, "configurationHash",
+                                          cJSON_CreateString(cur_hash));
               cJSON *pl = cJSON_GetObjectItem(root, "executionPlan");
-              if (!pl) pl = cJSON_GetObjectItem(root, "plan");
-              if (!pl) pl = cJSON_GetObjectItem(root, "fertigationPlan");
+              if (!pl)
+                pl = cJSON_GetObjectItem(root, "plan");
+              if (!pl)
+                pl = cJSON_GetObjectItem(root, "fertigationPlan");
               if (pl) {
                 if (!cJSON_GetObjectItem(root, "executionPlan")) {
-                  cJSON_AddItemToObject(root, "executionPlan", cJSON_Duplicate(pl, true));
+                  cJSON_AddItemToObject(root, "executionPlan",
+                                        cJSON_Duplicate(pl, true));
                   pl = cJSON_GetObjectItem(root, "executionPlan");
                 }
-                cJSON_ReplaceItemInObject(pl, "configurationVersion", cJSON_CreateNumber(st->config_version));
-                if (cur_hash[0]) cJSON_ReplaceItemInObject(pl, "configurationHash", cJSON_CreateString(cur_hash));
+                cJSON_ReplaceItemInObject(
+                    pl, "configurationVersion",
+                    cJSON_CreateNumber(st->config_version));
+                if (cur_hash[0])
+                  cJSON_ReplaceItemInObject(pl, "configurationHash",
+                                            cJSON_CreateString(cur_hash));
                 cJSON *md = cJSON_GetObjectItem(pl, "mixingDurationSec");
                 if (!md || !cJSON_IsNumber(md) || md->valuedouble < 0) {
                   cJSON_AddNumberToObject(pl, "mixingDurationSec", 0);
                 }
-                /* Enforce raw water pump for mixing: must be pump_submersible, never pump_well (pompa besar) */
+                /* Enforce raw water pump for mixing: must be pump_submersible,
+                 * never pump_well (pompa besar) */
                 cJSON *comps = cJSON_GetObjectItem(pl, "components");
                 if (comps) {
                   cJSON *rw = cJSON_GetObjectItem(comps, "rawWater");
-                  if (!rw || !cJSON_IsString(rw) || strcmp(rw->valuestring, "pump_well") == 0) {
-                    cJSON_ReplaceItemInObject(comps, "rawWater", cJSON_CreateString("pump_submersible"));
+                  if (!rw || !cJSON_IsString(rw) ||
+                      strcmp(rw->valuestring, "pump_well") == 0) {
+                    cJSON_ReplaceItemInObject(
+                        comps, "rawWater",
+                        cJSON_CreateString("pump_submersible"));
                   }
                 }
                 cJSON *res_arr = cJSON_GetObjectItem(pl, "resources");
@@ -3119,9 +3472,14 @@ static void process_dosing_queue(time_t now) {
                   cJSON *ritem = NULL;
                   cJSON_ArrayForEach(ritem, res_arr) {
                     cJSON *cid = cJSON_GetObjectItem(ritem, "componentId");
-                    if (cid && cJSON_IsString(cid) && strcmp(cid->valuestring, "pump_well") == 0) {
-                      cJSON_ReplaceItemInObject(ritem, "componentId", cJSON_CreateString("pump_submersible"));
-                      cJSON_ReplaceItemInObject(ritem, "resourceId", cJSON_CreateString("pump_submersible"));
+                    if (cid && cJSON_IsString(cid) &&
+                        strcmp(cid->valuestring, "pump_well") == 0) {
+                      cJSON_ReplaceItemInObject(
+                          ritem, "componentId",
+                          cJSON_CreateString("pump_submersible"));
+                      cJSON_ReplaceItemInObject(
+                          ritem, "resourceId",
+                          cJSON_CreateString("pump_submersible"));
                     }
                   }
                 }
@@ -3129,12 +3487,15 @@ static void process_dosing_queue(time_t now) {
             }
             char *pstr = cJSON_PrintUnformatted(root);
             if (pstr) {
-              copy_string(cmd->fertigation_payload_json, sizeof(cmd->fertigation_payload_json), pstr);
+              copy_string(cmd->fertigation_payload_json,
+                          sizeof(cmd->fertigation_payload_json), pstr);
               free(pstr);
             }
             cJSON_Delete(root);
           } else {
-            copy_string(cmd->fertigation_payload_json, sizeof(cmd->fertigation_payload_json), sched->fertigation_payload_json);
+            copy_string(cmd->fertigation_payload_json,
+                        sizeof(cmd->fertigation_payload_json),
+                        sched->fertigation_payload_json);
           }
 
           esp_err_t err = command_mgr_submit(cmd, NULL);
@@ -3142,50 +3503,66 @@ static void process_dosing_queue(time_t now) {
           if (err == ESP_OK) {
             head->state = QUEUE_STATE_DISPATCHED;
             head->dispatched_at_ms = (int64_t)(esp_timer_get_time() / 1000ULL);
-            ESP_LOGI(TAG, "Global Dosing Queue HEAD %s dispatched (cmd: %s)", head->queue_id, head->command_id);
+            ESP_LOGI(TAG, "Global Dosing Queue HEAD %s dispatched (cmd: %s)",
+                     head->queue_id, head->command_id);
           } else {
-            ESP_LOGE(TAG, "Global Dosing Queue HEAD %s dispatch rejected: %d", head->queue_id, err);
+            ESP_LOGE(TAG, "Global Dosing Queue HEAD %s dispatch rejected: %d",
+                     head->queue_id, err);
             char rej_code[32] = {0}, rej_comp[32] = {0};
-            fertigation_mgr_get_last_rejection(rej_code, sizeof(rej_code), rej_comp, sizeof(rej_comp));
+            fertigation_mgr_get_last_rejection(rej_code, sizeof(rej_code),
+                                               rej_comp, sizeof(rej_comp));
             if (rej_code[0]) {
               copy_string(head->error_code, sizeof(head->error_code), rej_code);
-              copy_string(head->affected_component_id, sizeof(head->affected_component_id), rej_comp);
+              copy_string(head->affected_component_id,
+                          sizeof(head->affected_component_id), rej_comp);
             } else {
-              copy_string(head->error_code, sizeof(head->error_code), "DISPATCH_REJECTED");
+              copy_string(head->error_code, sizeof(head->error_code),
+                          "DISPATCH_REJECTED");
             }
             head->state = QUEUE_STATE_FAILED;
           }
         } else {
-          copy_string(head->error_code, sizeof(head->error_code), "MEMORY_ALLOC_FAILED");
+          copy_string(head->error_code, sizeof(head->error_code),
+                      "MEMORY_ALLOC_FAILED");
           head->state = QUEUE_STATE_FAILED;
         }
       } else {
-        copy_string(head->error_code, sizeof(head->error_code), "INVALID_RECIPE_PARAMETERS");
+        copy_string(head->error_code, sizeof(head->error_code),
+                    "INVALID_RECIPE_PARAMETERS");
         head->state = QUEUE_STATE_FAILED;
       }
     }
   } else if (head->state == QUEUE_STATE_DISPATCHED) {
-    if (fert_st == FERT_STATE_PRECHECK || fert_st == FERT_STATE_MIXING || s_mixing_running) {
+    if (fert_st == FERT_STATE_PRECHECK || fert_st == FERT_STATE_MIXING ||
+        s_mixing_running) {
       char q_id[48] = {0}, occ_id[48] = {0}, b_id[48] = {0}, gh[48] = {0};
-      fertigation_mgr_get_correlation(q_id, sizeof(q_id), occ_id, sizeof(occ_id),
-                                      b_id, sizeof(b_id), gh, sizeof(gh));
+      fertigation_mgr_get_correlation(q_id, sizeof(q_id), occ_id,
+                                      sizeof(occ_id), b_id, sizeof(b_id), gh,
+                                      sizeof(gh));
       head->state = QUEUE_STATE_ACTIVE;
-      ESP_LOGI(TAG, "Queue entry %s confirmed ACTIVE by physical mixing execution", head->queue_id);
+      ESP_LOGI(TAG,
+               "Queue entry %s confirmed ACTIVE by physical mixing execution",
+               head->queue_id);
     }
 
     if (head->state == QUEUE_STATE_DISPATCHED) {
-      const char *cmd_id = head->command_id[0] ? head->command_id : head->queue_id;
+      const char *cmd_id =
+          head->command_id[0] ? head->command_id : head->queue_id;
       cmd_status_enum_t c_status;
       char c_res_code[48] = {0};
-      if (command_mgr_get_status(cmd_id, &c_status, c_res_code, sizeof(c_res_code)) == ESP_OK) {
+      if (command_mgr_get_status(cmd_id, &c_status, c_res_code,
+                                 sizeof(c_res_code)) == ESP_OK) {
         if (c_status == CMD_STATUS_FAILED || c_status == CMD_STATUS_REJECTED) {
-          ESP_LOGW(TAG, "Queue entry %s command %s terminated early with status %d (%s)",
-                   head->queue_id, cmd_id, (int)c_status, c_res_code);
+          ESP_LOGW(
+              TAG,
+              "Queue entry %s command %s terminated early with status %d (%s)",
+              head->queue_id, cmd_id, (int)c_status, c_res_code);
           head->state = QUEUE_STATE_FAILED;
           copy_string(head->error_code, sizeof(head->error_code),
                       c_res_code[0] ? c_res_code : "COMMAND_FAILED");
           for (size_t i = 0; i < s_today_occurrence_count; i++) {
-            if (strcmp(s_today_occurrences[i].occurrence_id, head->occurrence_id) == 0) {
+            if (strcmp(s_today_occurrences[i].occurrence_id,
+                       head->occurrence_id) == 0) {
               if ((int64_t)now < s_today_occurrences[i].scheduled_timestamp) {
                 s_today_occurrences[i].state = OCC_STATE_PENDING;
                 s_today_occurrences[i].queue_id[0] = '\0';
@@ -3194,7 +3571,8 @@ static void process_dosing_queue(time_t now) {
                 s_today_occurrences[i].affected_component_id[0] = '\0';
               } else {
                 s_today_occurrences[i].state = OCC_STATE_FAILED;
-                copy_string(s_today_occurrences[i].error_code, sizeof(s_today_occurrences[i].error_code),
+                copy_string(s_today_occurrences[i].error_code,
+                            sizeof(s_today_occurrences[i].error_code),
                             head->error_code);
               }
               break;
@@ -3209,17 +3587,22 @@ static void process_dosing_queue(time_t now) {
     }
 
     int64_t now_ms = (int64_t)(esp_timer_get_time() / 1000ULL);
-    if (head->state == QUEUE_STATE_DISPATCHED && (now_ms - head->dispatched_at_ms > 15000)) {
+    if (head->state == QUEUE_STATE_DISPATCHED &&
+        (now_ms - head->dispatched_at_ms > 15000)) {
       if (s_mixing_running || s_fertigation_running) {
         head->state = QUEUE_STATE_ACTIVE;
-        ESP_LOGI(TAG, "Queue entry %s transitioned to ACTIVE (%s in progress)", head->queue_id,
-                 s_fertigation_running ? "fertigation" : "mixing");
+        ESP_LOGI(TAG,
+                 "Queue entry %s transitioned to ACTIVE (%s in progress)",
+                 head->queue_id, s_mixing_running ? "mixing" : "fertigation");
       } else {
-        ESP_LOGE(TAG, "Queue entry %s physical start watchdog expired", head->queue_id);
+        ESP_LOGE(TAG, "Queue entry %s physical start watchdog expired",
+                 head->queue_id);
         head->state = QUEUE_STATE_FAILED;
-        copy_string(head->error_code, sizeof(head->error_code), "WATCHDOG_TIMEOUT");
+        copy_string(head->error_code, sizeof(head->error_code),
+                    "WATCHDOG_TIMEOUT");
         for (size_t i = 0; i < s_today_occurrence_count; i++) {
-          if (strcmp(s_today_occurrences[i].occurrence_id, head->occurrence_id) == 0) {
+          if (strcmp(s_today_occurrences[i].occurrence_id,
+                     head->occurrence_id) == 0) {
             if ((int64_t)now < s_today_occurrences[i].scheduled_timestamp) {
               s_today_occurrences[i].state = OCC_STATE_PENDING;
               s_today_occurrences[i].queue_id[0] = '\0';
@@ -3228,7 +3611,9 @@ static void process_dosing_queue(time_t now) {
               s_today_occurrences[i].affected_component_id[0] = '\0';
             } else {
               s_today_occurrences[i].state = OCC_STATE_FAILED;
-              copy_string(s_today_occurrences[i].error_code, sizeof(s_today_occurrences[i].error_code), "WATCHDOG_TIMEOUT");
+              copy_string(s_today_occurrences[i].error_code,
+                          sizeof(s_today_occurrences[i].error_code),
+                          "WATCHDOG_TIMEOUT");
             }
             break;
           }
@@ -3243,17 +3628,22 @@ static void process_dosing_queue(time_t now) {
     char q_id[48] = {0}, occ_id[48] = {0}, b_id[48] = {0}, gh[48] = {0};
     fertigation_mgr_get_correlation(q_id, sizeof(q_id), occ_id, sizeof(occ_id),
                                     b_id, sizeof(b_id), gh, sizeof(gh));
-    bool batch_is_ready = fertigation_mgr_is_batch_ready(head->gh_id, head->occurrence_id);
+    bool batch_is_ready =
+        fertigation_mgr_is_batch_ready(head->gh_id, head->occurrence_id);
     if (!batch_is_ready) {
       /* Also check if any delivery slot for this GH has this batch ready */
       delivery_slot_t dslots[FERT_MAX_DELIVERY_SLOTS];
       size_t dslot_count = 0;
-      if (fertigation_mgr_get_delivery_slots(dslots, FERT_MAX_DELIVERY_SLOTS, &dslot_count) == ESP_OK) {
+      if (fertigation_mgr_get_delivery_slots(dslots, FERT_MAX_DELIVERY_SLOTS,
+                                             &dslot_count) == ESP_OK) {
         for (size_t s = 0; s < dslot_count; s++) {
-          if (dslots[s].occupied && strcasecmp(dslots[s].gh_id, head->gh_id) == 0 &&
-              (dslots[s].state == DELIVERY_SLOT_READY_TO_SEND || dslots[s].state == DELIVERY_SLOT_DISTRIBUTING)) {
+          if (dslots[s].occupied &&
+              strcasecmp(dslots[s].gh_id, head->gh_id) == 0 &&
+              (dslots[s].state == DELIVERY_SLOT_READY_TO_SEND ||
+               dslots[s].state == DELIVERY_SLOT_DISTRIBUTING)) {
             if (strcmp(dslots[s].batch_id, head->batch_id) == 0 ||
-                (dslots[s].occurrence_id[0] && strcmp(dslots[s].occurrence_id, head->occurrence_id) == 0)) {
+                (dslots[s].occurrence_id[0] &&
+                 strcmp(dslots[s].occurrence_id, head->occurrence_id) == 0)) {
               batch_is_ready = true;
               break;
             }
@@ -3264,14 +3654,19 @@ static void process_dosing_queue(time_t now) {
 
     if (batch_is_ready) {
       head->state = QUEUE_STATE_COMPLETED;
-      ESP_LOGI(TAG, "Batch %s completed preparation, reached READY_TO_SEND (mixing tank READY_TO_FERTIGATE)", head->batch_id);
+      ESP_LOGI(TAG,
+               "Batch %s completed preparation, reached READY_TO_SEND (mixing "
+               "tank READY_TO_FERTIGATE)",
+               head->batch_id);
 
       /* Ensure delivery slot is linked */
-      fertigation_mgr_link_delivery_slot(head->gh_id, head->occurrence_id, head->schedule_id);
+      fertigation_mgr_link_delivery_slot(head->gh_id, head->occurrence_id,
+                                         head->schedule_id);
 
       today_occurrence_t *occ = NULL;
       for (size_t i = 0; i < s_today_occurrence_count; i++) {
-        if (strcmp(s_today_occurrences[i].occurrence_id, head->occurrence_id) == 0) {
+        if (strcmp(s_today_occurrences[i].occurrence_id, head->occurrence_id) ==
+            0) {
           occ = &s_today_occurrences[i];
           break;
         }
@@ -3282,42 +3677,67 @@ static void process_dosing_queue(time_t now) {
         if (rs && strcmp(rs->action, "MIXING") == 0) {
           /* Mixing occurrence is completed! */
           occ->state = OCC_STATE_COMPLETED;
-          ESP_LOGI(TAG, "Mixing occurrence %s completed preparation for GH %s", occ->occurrence_id, head->gh_id);
-          marker_update(rs, MARKER_COMPLETE, occ->scheduled_timestamp, (int64_t)now, head->batch_id);
-          /* Find and link the paired upcoming FERTIGATION occurrence for this GH */
+          ESP_LOGI(TAG, "Mixing occurrence %s completed preparation for GH %s",
+                   occ->occurrence_id, head->gh_id);
+          marker_update(rs, MARKER_COMPLETE, occ->scheduled_timestamp,
+                        (int64_t)now, head->batch_id);
+          /* Find and link the paired upcoming FERTIGATION occurrence for this
+           * GH */
           for (size_t j = 0; j < s_today_occurrence_count; j++) {
             if (strcasecmp(s_today_occurrences[j].gh_id, head->gh_id) == 0 &&
-                (s_today_occurrences[j].state == OCC_STATE_PENDING || s_today_occurrences[j].state == OCC_STATE_WAITING_BATCH)) {
-              runtime_schedule_t *frs = find_schedule_by_id(s_today_occurrences[j].schedule_id);
+                (s_today_occurrences[j].state == OCC_STATE_PENDING ||
+                 s_today_occurrences[j].state == OCC_STATE_WAITING_BATCH)) {
+              runtime_schedule_t *frs =
+                  find_schedule_by_id(s_today_occurrences[j].schedule_id);
               if (frs && strcmp(frs->action, "FERTIGATION") == 0) {
-                copy_string(s_today_occurrences[j].batch_id, sizeof(s_today_occurrences[j].batch_id), head->batch_id);
-                fertigation_mgr_link_delivery_slot(head->gh_id, s_today_occurrences[j].occurrence_id, s_today_occurrences[j].schedule_id);
+                copy_string(s_today_occurrences[j].batch_id,
+                            sizeof(s_today_occurrences[j].batch_id),
+                            head->batch_id);
+                fertigation_mgr_link_delivery_slot(
+                    head->gh_id, s_today_occurrences[j].occurrence_id,
+                    s_today_occurrences[j].schedule_id);
 
-                if ((int64_t)now >= s_today_occurrences[j].scheduled_timestamp) {
-                  /* Scheduled time has arrived or passed! Distribute immediately! */
+                if ((int64_t)now >=
+                    s_today_occurrences[j].scheduled_timestamp) {
+                  /* Scheduled time has arrived or passed! Distribute
+                   * immediately! */
                   s_today_occurrences[j].state = OCC_STATE_DISTRIBUTING;
-                  esp_err_t err = fertigation_mgr_trigger_distribution(head->gh_id, s_today_occurrences[j].occurrence_id);
-                  ESP_LOGI(TAG, "Due FERTIGATION occurrence %s immediately distributing upon mixing completion (err=%d)",
+                  esp_err_t err = fertigation_mgr_trigger_distribution(
+                      head->gh_id, s_today_occurrences[j].occurrence_id);
+                  ESP_LOGI(TAG,
+                           "Due FERTIGATION occurrence %s immediately "
+                           "distributing upon mixing completion (err=%d)",
                            s_today_occurrences[j].occurrence_id, (int)err);
                 } else {
                   s_today_occurrences[j].state = OCC_STATE_READY_TO_SEND;
-                  ESP_LOGI(TAG, "Linked prepared batch %s to upcoming FERTIGATION occurrence %s (sched timestamp %lld)",
-                           head->batch_id, s_today_occurrences[j].occurrence_id, (long long)s_today_occurrences[j].scheduled_timestamp);
+                  ESP_LOGI(
+                      TAG,
+                      "Linked prepared batch %s to upcoming FERTIGATION "
+                      "occurrence %s (sched timestamp %lld)",
+                      head->batch_id, s_today_occurrences[j].occurrence_id,
+                      (long long)s_today_occurrences[j].scheduled_timestamp);
                 }
                 break;
               }
             }
           }
         } else {
-          if (occ->state == OCC_STATE_WAITING_BATCH || (int64_t)now >= occ->scheduled_timestamp) {
-            /* Rule 1: Scheduled time arrived or passed -> distribute immediately */
+          if (occ->state == OCC_STATE_WAITING_BATCH ||
+              (int64_t)now >= occ->scheduled_timestamp) {
+            /* Rule 1: Scheduled time arrived or passed -> distribute
+             * immediately */
             occ->state = OCC_STATE_DISTRIBUTING;
-            fertigation_mgr_trigger_distribution(head->gh_id, head->occurrence_id);
-            ESP_LOGI(TAG, "Rule 1: Due occurrence %s immediately distributing!", occ->occurrence_id);
+            fertigation_mgr_trigger_distribution(head->gh_id,
+                                                 head->occurrence_id);
+            ESP_LOGI(TAG, "Rule 1: Due occurrence %s immediately distributing!",
+                     occ->occurrence_id);
           } else {
-            /* Rule 2: Scheduled time in future -> hold in READY_TO_SEND until due time (pumps stay OFF) */
+            /* Rule 2: Scheduled time in future -> hold in READY_TO_SEND until
+             * due time (pumps stay OFF) */
             occ->state = OCC_STATE_READY_TO_SEND;
-            ESP_LOGI(TAG, "Rule 2: Occurrence %s holding in READY_TO_SEND until due time (%lld)",
+            ESP_LOGI(TAG,
+                     "Rule 2: Occurrence %s holding in READY_TO_SEND until due "
+                     "time (%lld)",
                      occ->occurrence_id, (long long)occ->scheduled_timestamp);
           }
         }
@@ -3329,24 +3749,34 @@ static void process_dosing_queue(time_t now) {
       s_dosing_queue_count--;
       try_enqueue_pending_preparations(now);
       return;
-    } else if (fert_st == FERT_STATE_FAULTED || fert_st == FERT_STATE_ABORTED || fert_st == FERT_STATE_INTERRUPTED) {
+    } else if (fert_st == FERT_STATE_FAULTED || fert_st == FERT_STATE_ABORTED ||
+               fert_st == FERT_STATE_INTERRUPTED) {
       head->state = QUEUE_STATE_FAILED;
       fertigation_last_terminal_t term = {0};
-      if (fertigation_mgr_get_last_terminal_for_run(head->batch_id, &term) == ESP_OK && term.fault[0]) {
+      if (fertigation_mgr_get_last_terminal_for_run(head->batch_id, &term) ==
+              ESP_OK &&
+          term.fault[0]) {
         copy_string(head->error_code, sizeof(head->error_code), term.fault);
         if (term.component_id[0]) {
-          copy_string(head->affected_component_id, sizeof(head->affected_component_id), term.component_id);
+          copy_string(head->affected_component_id,
+                      sizeof(head->affected_component_id), term.component_id);
         }
       } else {
         copy_string(head->error_code, sizeof(head->error_code), "MIXING_FAULT");
       }
-      ESP_LOGE(TAG, "Batch %s preparation faulted: %s (comp: %s)", head->batch_id, head->error_code, head->affected_component_id);
+      ESP_LOGE(TAG, "Batch %s preparation faulted: %s (comp: %s)",
+               head->batch_id, head->error_code, head->affected_component_id);
       for (size_t i = 0; i < s_today_occurrence_count; i++) {
-        if (strcmp(s_today_occurrences[i].occurrence_id, head->occurrence_id) == 0) {
+        if (strcmp(s_today_occurrences[i].occurrence_id, head->occurrence_id) ==
+            0) {
           s_today_occurrences[i].state = OCC_STATE_FAILED;
-          copy_string(s_today_occurrences[i].error_code, sizeof(s_today_occurrences[i].error_code), head->error_code);
+          copy_string(s_today_occurrences[i].error_code,
+                      sizeof(s_today_occurrences[i].error_code),
+                      head->error_code);
           if (head->affected_component_id[0]) {
-            copy_string(s_today_occurrences[i].affected_component_id, sizeof(s_today_occurrences[i].affected_component_id), head->affected_component_id);
+            copy_string(s_today_occurrences[i].affected_component_id,
+                        sizeof(s_today_occurrences[i].affected_component_id),
+                        head->affected_component_id);
           }
           break;
         }
@@ -3359,37 +3789,51 @@ static void process_dosing_queue(time_t now) {
       return;
     } else if (fert_st == FERT_STATE_IDLE) {
       /* Zombie active queue head resolution:
-       * Physical fertigation manager is IDLE and batch is not ready in delivery slot.
-       * Clear zombie head so Central Dosing Unit can proceed.
+       * Physical fertigation manager is IDLE and batch is not ready in delivery
+       * slot. Clear zombie head so Central Dosing Unit can proceed.
        */
       fertigation_last_terminal_t term = {0};
-      bool term_found = (fertigation_mgr_get_last_terminal_for_run(head->batch_id, &term) == ESP_OK);
-      ESP_LOGW(TAG, "Zombie active queue head detected: queue_id=%s batch=%s gh=%s (term_state=%d)",
-               head->queue_id, head->batch_id, head->gh_id, term_found ? term.state : -1);
+      bool term_found = (fertigation_mgr_get_last_terminal_for_run(
+                             head->batch_id, &term) == ESP_OK);
+      ESP_LOGW(TAG,
+               "Zombie active queue head detected: queue_id=%s batch=%s gh=%s "
+               "(term_state=%d)",
+               head->queue_id, head->batch_id, head->gh_id,
+               term_found ? term.state : -1);
 
       head->state = QUEUE_STATE_FAILED;
       if (term_found && term.fault[0]) {
         copy_string(head->error_code, sizeof(head->error_code), term.fault);
         if (term.component_id[0]) {
-          copy_string(head->affected_component_id, sizeof(head->affected_component_id), term.component_id);
+          copy_string(head->affected_component_id,
+                      sizeof(head->affected_component_id), term.component_id);
         }
       } else {
-        copy_string(head->error_code, sizeof(head->error_code), "PHYSICAL_RUN_INTERRUPTED");
+        copy_string(head->error_code, sizeof(head->error_code),
+                    "PHYSICAL_RUN_INTERRUPTED");
       }
 
       for (size_t i = 0; i < s_today_occurrence_count; i++) {
-        if (strcmp(s_today_occurrences[i].occurrence_id, head->occurrence_id) == 0) {
+        if (strcmp(s_today_occurrences[i].occurrence_id, head->occurrence_id) ==
+            0) {
           if ((int64_t)now < s_today_occurrences[i].scheduled_timestamp) {
-            /* Future occurrence: reset to PENDING so greedy queue can re-attempt it cleanly */
+            /* Future occurrence: reset to PENDING so greedy queue can
+             * re-attempt it cleanly */
             s_today_occurrences[i].state = OCC_STATE_PENDING;
             s_today_occurrences[i].queue_id[0] = '\0';
-            ESP_LOGI(TAG, "Interrupted future occurrence %s reset to PENDING for retry",
-                     s_today_occurrences[i].occurrence_id);
+            ESP_LOGI(
+                TAG,
+                "Interrupted future occurrence %s reset to PENDING for retry",
+                s_today_occurrences[i].occurrence_id);
           } else {
             s_today_occurrences[i].state = OCC_STATE_FAILED;
-            copy_string(s_today_occurrences[i].error_code, sizeof(s_today_occurrences[i].error_code), head->error_code);
+            copy_string(s_today_occurrences[i].error_code,
+                        sizeof(s_today_occurrences[i].error_code),
+                        head->error_code);
             if (head->affected_component_id[0]) {
-              copy_string(s_today_occurrences[i].affected_component_id, sizeof(s_today_occurrences[i].affected_component_id), head->affected_component_id);
+              copy_string(s_today_occurrences[i].affected_component_id,
+                          sizeof(s_today_occurrences[i].affected_component_id),
+                          head->affected_component_id);
             }
           }
           break;
@@ -3412,10 +3856,13 @@ static void evaluate_today_occurrences(time_t now) {
     if ((int64_t)now >= occ->scheduled_timestamp) {
       if (occ->state == OCC_STATE_READY_TO_SEND) {
         if (fertigation_mgr_is_batch_ready(occ->gh_id, occ->occurrence_id)) {
-          esp_err_t err = fertigation_mgr_trigger_distribution(occ->gh_id, occ->occurrence_id);
+          esp_err_t err = fertigation_mgr_trigger_distribution(
+              occ->gh_id, occ->occurrence_id);
           if (err == ESP_OK) {
             occ->state = OCC_STATE_DISTRIBUTING;
-            ESP_LOGI(TAG, "Occurrence %s scheduled time arrived; triggered distribution for GH %s",
+            ESP_LOGI(TAG,
+                     "Occurrence %s scheduled time arrived; triggered "
+                     "distribution for GH %s",
                      occ->occurrence_id, occ->gh_id);
           }
         }
@@ -3423,10 +3870,13 @@ static void evaluate_today_occurrences(time_t now) {
         runtime_schedule_t *rs = find_schedule_by_id(occ->schedule_id);
         if (rs && strcmp(rs->action, "FERTIGATION") == 0) {
           if (fertigation_mgr_is_batch_ready(occ->gh_id, NULL)) {
-            esp_err_t err = fertigation_mgr_trigger_distribution(occ->gh_id, occ->occurrence_id);
+            esp_err_t err = fertigation_mgr_trigger_distribution(
+                occ->gh_id, occ->occurrence_id);
             if (err == ESP_OK) {
               occ->state = OCC_STATE_DISTRIBUTING;
-              ESP_LOGI(TAG, "Occurrence %s due and batch ready; triggered distribution for GH %s",
+              ESP_LOGI(TAG,
+                       "Occurrence %s due and batch ready; triggered "
+                       "distribution for GH %s",
                        occ->occurrence_id, occ->gh_id);
             }
           }
@@ -3441,29 +3891,40 @@ static void check_distribution_completions(void) {
     today_occurrence_t *occ = &s_today_occurrences[i];
     if (occ->state == OCC_STATE_DISTRIBUTING) {
       delivery_slot_state_t slot_st;
-      if (fertigation_mgr_get_delivery_slot_status(occ->gh_id, occ->occurrence_id, &slot_st) == ESP_OK) {
+      if (fertigation_mgr_get_delivery_slot_status(
+              occ->gh_id, occ->occurrence_id, &slot_st) == ESP_OK) {
         if (slot_st == DELIVERY_SLOT_COMPLETE) {
           occ->state = OCC_STATE_COMPLETED;
-          ESP_LOGI(TAG, "Occurrence %s distribution completed successfully!", occ->occurrence_id);
+          ESP_LOGI(TAG, "Occurrence %s distribution completed successfully!",
+                   occ->occurrence_id);
 
           runtime_schedule_t *rs = find_schedule_by_id(occ->schedule_id);
           if (rs) {
-            marker_update(rs, MARKER_COMPLETE, occ->scheduled_timestamp, time(NULL), occ->batch_id);
+            marker_update(rs, MARKER_COMPLETE, occ->scheduled_timestamp,
+                          time(NULL), occ->batch_id);
           }
 
           fertigation_mgr_acknowledge_delivery(occ->gh_id, occ->occurrence_id);
         } else if (slot_st == DELIVERY_SLOT_FAULTED) {
           occ->state = OCC_STATE_FAILED;
           char slot_fault[48] = {0}, slot_pump[40] = {0};
-          if (fertigation_mgr_get_delivery_slot_fault(occ->gh_id, occ->occurrence_id, slot_fault, sizeof(slot_fault), slot_pump, sizeof(slot_pump)) == ESP_OK) {
-            copy_string(occ->error_code, sizeof(occ->error_code), slot_fault[0] ? slot_fault : "DELIVERY_FAULT");
+          if (fertigation_mgr_get_delivery_slot_fault(
+                  occ->gh_id, occ->occurrence_id, slot_fault,
+                  sizeof(slot_fault), slot_pump, sizeof(slot_pump)) == ESP_OK) {
+            copy_string(occ->error_code, sizeof(occ->error_code),
+                        slot_fault[0] ? slot_fault : "DELIVERY_FAULT");
             if (slot_pump[0]) {
-              copy_string(occ->affected_component_id, sizeof(occ->affected_component_id), slot_pump);
+              copy_string(occ->affected_component_id,
+                          sizeof(occ->affected_component_id), slot_pump);
             }
           } else {
-            copy_string(occ->error_code, sizeof(occ->error_code), "DELIVERY_FAULT");
+            copy_string(occ->error_code, sizeof(occ->error_code),
+                        "DELIVERY_FAULT");
           }
-          ESP_LOGE(TAG, "Occurrence %s distribution failed (slot faulted: %s, comp: %s)", occ->occurrence_id, occ->error_code, occ->affected_component_id);
+          ESP_LOGE(
+              TAG,
+              "Occurrence %s distribution failed (slot faulted: %s, comp: %s)",
+              occ->occurrence_id, occ->error_code, occ->affected_component_id);
           fertigation_mgr_acknowledge_delivery(occ->gh_id, occ->occurrence_id);
         }
       } else {
@@ -3475,25 +3936,34 @@ static void check_distribution_completions(void) {
           // occ->batch_id is the run_id we submitted to fertigation_mgr.
           esp_err_t term_err;
           if (occ->batch_id[0]) {
-            term_err = fertigation_mgr_get_last_terminal_for_run(occ->batch_id, &term);
+            term_err =
+                fertigation_mgr_get_last_terminal_for_run(occ->batch_id, &term);
           } else {
             term_err = fertigation_mgr_get_last_terminal(&term);
           }
           if (term_err == ESP_OK && term.state == FERT_STATE_COMPLETE) {
             occ->state = OCC_STATE_COMPLETED;
-            ESP_LOGI(TAG, "Occurrence %s distribution completed successfully!", occ->occurrence_id);
+            ESP_LOGI(TAG, "Occurrence %s distribution completed successfully!",
+                     occ->occurrence_id);
 
             runtime_schedule_t *rs = find_schedule_by_id(occ->schedule_id);
             if (rs) {
-              marker_update(rs, MARKER_COMPLETE, occ->scheduled_timestamp, time(NULL), occ->batch_id);
+              marker_update(rs, MARKER_COMPLETE, occ->scheduled_timestamp,
+                            time(NULL), occ->batch_id);
             }
-          } else if (term.state == FERT_STATE_FAULTED || term.state == FERT_STATE_ABORTED) {
+          } else if (term.state == FERT_STATE_FAULTED ||
+                     term.state == FERT_STATE_ABORTED) {
             occ->state = OCC_STATE_FAILED;
-            copy_string(occ->error_code, sizeof(occ->error_code), term.fault[0] ? term.fault : "DISTRIBUTION_FAULT");
+            copy_string(occ->error_code, sizeof(occ->error_code),
+                        term.fault[0] ? term.fault : "DISTRIBUTION_FAULT");
             if (term.component_id[0]) {
-              copy_string(occ->affected_component_id, sizeof(occ->affected_component_id), term.component_id);
+              copy_string(occ->affected_component_id,
+                          sizeof(occ->affected_component_id),
+                          term.component_id);
             }
-            ESP_LOGE(TAG, "Occurrence %s distribution failed: %s (comp: %s)", occ->occurrence_id, occ->error_code, occ->affected_component_id);
+            ESP_LOGE(TAG, "Occurrence %s distribution failed: %s (comp: %s)",
+                     occ->occurrence_id, occ->error_code,
+                     occ->affected_component_id);
           }
         }
       }
@@ -3507,7 +3977,8 @@ esp_err_t scheduler_reconcile_fan_schedule(time_t now);
 esp_err_t scheduler_reconcile_lighting_schedule(time_t now);
 bool scheduler_is_lazy_start_done(void);
 static bool is_well_pump_schedule(const runtime_schedule_t *rs);
-static bool is_fan_schedule(const runtime_schedule_t *rs, const char *target_component);
+static bool is_fan_schedule(const runtime_schedule_t *rs,
+                            const char *target_component);
 static bool has_fertigation_schedules(void);
 
 esp_err_t scheduler_evaluate_at(time_t now) {
@@ -3531,20 +4002,24 @@ esp_err_t scheduler_evaluate_at(time_t now) {
     daily_trigger_needed = true;
   }
 
-  /* Condition 2: Untriggered day recovery (Booted mid-day, clock locked, or daily trigger uncompleted for today) */
+  /* Condition 2: Untriggered day recovery (Booted mid-day, clock locked, or
+   * daily trigger uncompleted for today) */
   if (s_daily_trigger_completed_yday != tm_now.tm_yday ||
       s_daily_trigger_completed_year != tm_now.tm_year) {
     daily_trigger_needed = true;
   }
 
-  /* Condition 3: Missing occurrences recovery (e.g. fertigation schedules loaded/synced after boot or power loss).
-   * Only triggers when at least one active FERTIGATION schedule exists in s_runtime[] but produced zero occurrences.
-   * Throttled to every 30 minutes (1800s). When all runtime schedules are non-fertigation (WATER_PUMP / FAN_TOGGLE),
-   * this path is bypassed to eliminate false 30-minute re-materialization. */
+  /* Condition 3: Missing occurrences recovery (e.g. fertigation schedules
+   * loaded/synced after boot or power loss). Only triggers when at least one
+   * active FERTIGATION schedule exists in s_runtime[] but produced zero
+   * occurrences. Throttled to every 30 minutes (1800s). When all runtime
+   * schedules are non-fertigation (WATER_PUMP / FAN_TOGGLE), this path is
+   * bypassed to eliminate false 30-minute re-materialization. */
   static time_t s_last_zero_occ_check_sec = 0;
   bool has_fert = has_fertigation_schedules();
   if (has_fert && s_today_occurrence_count == 0 && s_runtime_count > 0) {
-    if (s_last_zero_occ_check_sec == 0 || (now - s_last_zero_occ_check_sec >= 1800)) {
+    if (s_last_zero_occ_check_sec == 0 ||
+        (now - s_last_zero_occ_check_sec >= 1800)) {
       s_last_zero_occ_check_sec = now;
       daily_trigger_needed = true;
     }
@@ -3552,7 +4027,8 @@ esp_err_t scheduler_evaluate_at(time_t now) {
     s_last_zero_occ_check_sec = 0;
   }
 
-  /* Condition 4: Autonomous 2-Hour Periodic Guard (Every 7200 seconds / 2 hours) */
+  /* Condition 4: Autonomous 2-Hour Periodic Guard (Every 7200 seconds / 2
+   * hours) */
   static time_t s_last_periodic_check_sec = 0;
   if (now - s_last_periodic_check_sec >= 7200) {
     s_last_periodic_check_sec = now;
@@ -3576,8 +4052,10 @@ esp_err_t scheduler_evaluate_at(time_t now) {
       size_t fan_sched_count = 0;
       for (size_t i = 0; i < s_runtime_count; i++) {
         runtime_schedule_t *rs = &s_runtime[i];
-        if (!rs->valid) continue;
-        if (strcmp(rs->action, "FERTIGATION") == 0 || strcmp(rs->action, "MIXING") == 0) {
+        if (!rs->valid)
+          continue;
+        if (strcmp(rs->action, "FERTIGATION") == 0 ||
+            strcmp(rs->action, "MIXING") == 0) {
           fert_sched_count++;
         } else if (is_well_pump_schedule(rs)) {
           pump_sched_count++;
@@ -3585,16 +4063,20 @@ esp_err_t scheduler_evaluate_at(time_t now) {
           fan_sched_count++;
         }
       }
-      ESP_LOGI(TAG, "Daily schedule trigger executed for yday %d (schedules=%u, fert=%u, pump=%u, fan=%u, fert_occurrences=%u)",
-               tm_now.tm_yday, (unsigned)s_runtime_count, (unsigned)fert_sched_count,
-               (unsigned)pump_sched_count, (unsigned)fan_sched_count, (unsigned)s_today_occurrence_count);
+      ESP_LOGI(TAG,
+               "Daily schedule trigger executed for yday %d (schedules=%u, "
+               "fert=%u, pump=%u, fan=%u, fert_occurrences=%u)",
+               tm_now.tm_yday, (unsigned)s_runtime_count,
+               (unsigned)fert_sched_count, (unsigned)pump_sched_count,
+               (unsigned)fan_sched_count, (unsigned)s_today_occurrence_count);
       try_enqueue_pending_preparations(now);
     }
   }
 
   /* Eager pre-mix invariant (Spec Section 10.3, 10.4 & 14):
-   * When queue has capacity (or is empty) and there are pending occurrences for today,
-   * immediately enqueue the next pending occurrence for any unoccupied greenhouse. */
+   * When queue has capacity (or is empty) and there are pending occurrences for
+   * today, immediately enqueue the next pending occurrence for any unoccupied
+   * greenhouse. */
   if (s_dosing_queue_count < MAX_DOSING_QUEUE && s_today_occurrence_count > 0) {
     try_enqueue_pending_preparations(now);
   }
@@ -3615,11 +4097,14 @@ esp_err_t scheduler_evaluate_at(time_t now) {
         sched->marker_state == MARKER_RECOVERY_HOLD)
       continue;
 
-    /* FERTIGATION and MIXING schedules are governed by Today's Operational Schedule and Global Dosing Queue */
-    if (strcmp(sched->action, "FERTIGATION") == 0 || strcmp(sched->action, "MIXING") == 0)
+    /* FERTIGATION and MIXING schedules are governed by Today's Operational
+     * Schedule and Global Dosing Queue */
+    if (strcmp(sched->action, "FERTIGATION") == 0 ||
+        strcmp(sched->action, "MIXING") == 0)
       continue;
 
-    /* WATER_PUMP and FAN_TOGGLE are state-reconciled directly against the active schedule window */
+    /* WATER_PUMP and FAN_TOGGLE are state-reconciled directly against the
+     * active schedule window */
     if (strcmp(sched->action, "WATER_PUMP") == 0 ||
         strcmp(sched->action, "FAN_TOGGLE") == 0 ||
         (sched->component_count > 0 &&
@@ -3765,7 +4250,8 @@ esp_err_t scheduler_evaluate_at(time_t now) {
 
   xSemaphoreGive(s_mutex);
 
-  /* Reconcile Well Pump, Fan/Blower, and Lighting scheduled states outside s_mutex */
+  /* Reconcile Well Pump, Fan/Blower, and Lighting scheduled states outside
+   * s_mutex */
   if (s_lazy_start_done) {
     (void)scheduler_reconcile_fan_schedule(now);
     (void)well_pump_reconcile_schedule(now);
@@ -3787,7 +4273,7 @@ static void scheduler_task(void *pvParameters) {
   static bool s_clock_warned = false;
   while (1) {
     vTaskDelayUntil(&last_wake, pdMS_TO_TICKS(SCHEDULER_TICK_MS));
-    esp_task_wdt_reset();  // RC-7: Feed WDT each tick
+    esp_task_wdt_reset(); // RC-7: Feed WDT each tick
     time_t now;
     time(&now);
     esp_err_t err = scheduler_evaluate_at(now);
@@ -3817,11 +4303,15 @@ esp_err_t scheduler_get_all(schedule_entry_t *out_entries, size_t max_entries,
     dst->enabled = src->valid;
     dst->type = src->type;
     dst->action =
-        (strcmp(src->action, "FERTIGATION") == 0 || strcmp(src->action, "MIXING") == 0) ? SCHED_ACTION_FERTIGATION
+        (strcmp(src->action, "FERTIGATION") == 0 ||
+         strcmp(src->action, "MIXING") == 0)
+            ? SCHED_ACTION_FERTIGATION
         : strcmp(src->action, "WATER_PUMP") == 0 ? SCHED_ACTION_WATER_PUMP
         : strcmp(src->action, "FAN_TOGGLE") == 0 ? SCHED_ACTION_FAN_TOGGLE
-        : (strcmp(src->action, "LIGHTING_OFF") == 0 || strcmp(src->action, "LIGHT_OFF") == 0) ? SCHED_ACTION_LIGHTING_OFF
-        : SCHED_ACTION_CUSTOM;
+        : (strcmp(src->action, "LIGHTING_OFF") == 0 ||
+           strcmp(src->action, "LIGHT_OFF") == 0)
+            ? SCHED_ACTION_LIGHTING_OFF
+            : SCHED_ACTION_CUSTOM;
     dst->duration_sec = (uint32_t)src->duration_sec;
     dst->hour = src->hour;
     dst->minute = src->minute;
@@ -3861,7 +4351,8 @@ esp_err_t scheduler_init(void) {
   load_markers();
   apply_timezone_from_active_config();
 
-  /* Schedule intents (SPIFFS) are authoritative; they carry the execution plan. */
+  /* Schedule intents (SPIFFS) are authoritative; they carry the execution plan.
+   */
   (void)sync_intents_locked();
 
   /* Legacy fallback: compiled runtime set in NVS when no intents exist */
@@ -3925,8 +4416,9 @@ esp_err_t scheduler_init(void) {
 
   /* STACK-HEADROOM: 18432 B (18 KB) stack in internal DRAM gives ample headroom
    * for deep fertigation dispatch, cJSON manipulation, and command validation,
-   * while keeping the stack strictly in DRAM because SPI flash/SPIFFS operations
-   * assert esp_task_stack_is_sane_cache_disabled() if run from PSRAM. */
+   * while keeping the stack strictly in DRAM because SPI flash/SPIFFS
+   * operations assert esp_task_stack_is_sane_cache_disabled() if run from
+   * PSRAM. */
   if (xTaskCreatePinnedToCore(scheduler_task, "scheduler", 18432, NULL, 4, NULL,
                               1) != pdPASS) {
     s_initialized = false;
@@ -3948,19 +4440,28 @@ esp_err_t scheduler_init(void) {
   return ESP_OK;
 }
 
-esp_err_t scheduler_get_dosing_queue(dosing_queue_entry_t *out_entries, size_t max_entries, size_t *out_count) {
+esp_err_t scheduler_get_dosing_queue(dosing_queue_entry_t *out_entries,
+                                     size_t max_entries, size_t *out_count) {
   (void)out_entries;
   (void)max_entries;
-  if (!out_count) return ESP_ERR_INVALID_ARG;
+  if (!out_count)
+    return ESP_ERR_INVALID_ARG;
   *out_count = 0;
   return ESP_OK;
 }
 
-esp_err_t scheduler_get_today_occurrences(today_occurrence_t *out_occurrences, size_t max_occurrences, size_t *out_count) {
-  if (!out_occurrences || !out_count) return ESP_ERR_INVALID_ARG;
-  if (!s_mutex) return ESP_ERR_INVALID_STATE;
-  if (xSemaphoreTake(s_mutex, portMAX_DELAY) != pdTRUE) return ESP_FAIL;
-  size_t count = s_today_occurrence_count < max_occurrences ? s_today_occurrence_count : max_occurrences;
+esp_err_t scheduler_get_today_occurrences(today_occurrence_t *out_occurrences,
+                                          size_t max_occurrences,
+                                          size_t *out_count) {
+  if (!out_occurrences || !out_count)
+    return ESP_ERR_INVALID_ARG;
+  if (!s_mutex)
+    return ESP_ERR_INVALID_STATE;
+  if (xSemaphoreTake(s_mutex, portMAX_DELAY) != pdTRUE)
+    return ESP_FAIL;
+  size_t count = s_today_occurrence_count < max_occurrences
+                     ? s_today_occurrence_count
+                     : max_occurrences;
   for (size_t i = 0; i < count; i++) {
     out_occurrences[i] = s_today_occurrences[i];
   }
@@ -3974,12 +4475,17 @@ esp_err_t scheduler_get_today_occurrences(today_occurrence_t *out_occurrences, s
  *   alur normal mengeksekusinya sebagai late run. Idempoten.
  * - Skip: occurrence -> FAILED/SKIPPED_BY_OPERATOR, marker SKIPPED permanen.
  * Tidak ada aktuator yang digerakkan di sini; tidak ada auto-execute. */
-esp_err_t scheduler_decide_occurrence(const char *occurrence_id, bool do_continue,
-                                      char *err_code, size_t err_len) {
-  if (err_code && err_len > 0) err_code[0] = '\0';
-  if (!occurrence_id || !occurrence_id[0]) return ESP_ERR_INVALID_ARG;
-  if (!s_mutex) return ESP_ERR_INVALID_STATE;
-  if (xSemaphoreTake(s_mutex, portMAX_DELAY) != pdTRUE) return ESP_FAIL;
+esp_err_t scheduler_decide_occurrence(const char *occurrence_id,
+                                      bool do_continue, char *err_code,
+                                      size_t err_len) {
+  if (err_code && err_len > 0)
+    err_code[0] = '\0';
+  if (!occurrence_id || !occurrence_id[0])
+    return ESP_ERR_INVALID_ARG;
+  if (!s_mutex)
+    return ESP_ERR_INVALID_STATE;
+  if (xSemaphoreTake(s_mutex, portMAX_DELAY) != pdTRUE)
+    return ESP_FAIL;
 
   today_occurrence_t *occ = NULL;
   for (size_t i = 0; i < s_today_occurrence_count; i++) {
@@ -3995,14 +4501,16 @@ esp_err_t scheduler_decide_occurrence(const char *occurrence_id, bool do_continu
 
   runtime_schedule_t *rs = find_schedule_by_id(occ->schedule_id);
 
-  /* Idempotensi: keputusan sudah pernah dibuat -> kembalikan hasil tersimpan. */
+  /* Idempotensi: keputusan sudah pernah dibuat -> kembalikan hasil tersimpan.
+   */
   if (occ->state == OCC_STATE_FAILED &&
       strcmp(occ->error_code, "SKIPPED_BY_OPERATOR") == 0) {
     xSemaphoreGive(s_mutex);
     return ESP_OK; /* skip sudah permanen */
   }
   if (occ->state != OCC_STATE_AWAITING_DECISION) {
-    /* Sudah berjalan/selesai di luar jalur ini -> tidak bisa diputuskan lagi. */
+    /* Sudah berjalan/selesai di luar jalur ini -> tidak bisa diputuskan lagi.
+     */
     if (err_code && err_len > 0)
       copy_string(err_code, err_len, "DECISION_NOT_APPLICABLE");
     xSemaphoreGive(s_mutex);
@@ -4012,23 +4520,29 @@ esp_err_t scheduler_decide_occurrence(const char *occurrence_id, bool do_continu
   if (!do_continue) {
     /* Skip: permanen, tidak ada operasi aktuator. */
     occ->state = OCC_STATE_FAILED;
-    copy_string(occ->error_code, sizeof(occ->error_code), "SKIPPED_BY_OPERATOR");
-    if (rs) marker_update(rs, MARKER_SKIPPED, occ->scheduled_timestamp, 0,
-                          "Skipped by operator decision");
-    (void)event_mgr_log(LOG_LEVEL_INFO, "SCHEDULER", "OCCURRENCE_SKIPPED_BY_OPERATOR",
-                        "Operator skipped missed occurrence; it will not run.", occ->gh_id);
+    copy_string(occ->error_code, sizeof(occ->error_code),
+                "SKIPPED_BY_OPERATOR");
+    if (rs)
+      marker_update(rs, MARKER_SKIPPED, occ->scheduled_timestamp, 0,
+                    "Skipped by operator decision");
+    (void)event_mgr_log(
+        LOG_LEVEL_INFO, "SCHEDULER", "OCCURRENCE_SKIPPED_BY_OPERATOR",
+        "Operator skipped missed occurrence; it will not run.", occ->gh_id);
     xSemaphoreGive(s_mutex);
     return ESP_OK;
   }
 
   /* Continue: validasi sebelum enqueue sebagai late run. */
-  if (actuator_hal_is_emergency_stopped() || !safety_monitor_allows_commands()) {
-    if (err_code && err_len > 0) copy_string(err_code, err_len, "SAFETY_BLOCKED");
+  if (actuator_hal_is_emergency_stopped() ||
+      !safety_monitor_allows_commands()) {
+    if (err_code && err_len > 0)
+      copy_string(err_code, err_len, "SAFETY_BLOCKED");
     xSemaphoreGive(s_mutex);
     return ESP_ERR_INVALID_STATE;
   }
   if (is_gh_occupied(occ->gh_id)) {
-    if (err_code && err_len > 0) copy_string(err_code, err_len, "GH_OCCUPIED");
+    if (err_code && err_len > 0)
+      copy_string(err_code, err_len, "GH_OCCUPIED");
     xSemaphoreGive(s_mutex);
     return ESP_ERR_INVALID_STATE;
   }
@@ -4036,7 +4550,8 @@ esp_err_t scheduler_decide_occurrence(const char *occurrence_id, bool do_continu
   if (rs) {
     int m_idx = find_marker(rs->compiled_id);
     if (m_idx >= 0 && s_markers[m_idx].state == MARKER_RECOVERY_HOLD) {
-      if (err_code && err_len > 0) copy_string(err_code, err_len, "RECOVERY_HOLD");
+      if (err_code && err_len > 0)
+        copy_string(err_code, err_len, "RECOVERY_HOLD");
       xSemaphoreGive(s_mutex);
       return ESP_ERR_INVALID_STATE;
     }
@@ -4044,25 +4559,31 @@ esp_err_t scheduler_decide_occurrence(const char *occurrence_id, bool do_continu
 
   occ->state = OCC_STATE_PENDING;
   occ->error_code[0] = '\0';
-  if (rs) marker_update(rs, MARKER_PENDING, occ->scheduled_timestamp, 0,
-                        "Operator chose Continue: late run enqueued");
-  (void)event_mgr_log(LOG_LEVEL_INFO, "SCHEDULER", "OCCURRENCE_CONTINUED_BY_OPERATOR",
-                      "Operator continued missed occurrence as late run.", occ->gh_id);
+  if (rs)
+    marker_update(rs, MARKER_PENDING, occ->scheduled_timestamp, 0,
+                  "Operator chose Continue: late run enqueued");
+  (void)event_mgr_log(
+      LOG_LEVEL_INFO, "SCHEDULER", "OCCURRENCE_CONTINUED_BY_OPERATOR",
+      "Operator continued missed occurrence as late run.", occ->gh_id);
   xSemaphoreGive(s_mutex);
   return ESP_OK;
 }
 
 esp_err_t scheduler_get_next_occurrence(today_occurrence_t *out_occ) {
-  if (!out_occ) return ESP_ERR_INVALID_ARG;
-  if (!s_mutex) return ESP_ERR_INVALID_STATE;
-  if (xSemaphoreTake(s_mutex, portMAX_DELAY) != pdTRUE) return ESP_FAIL;
+  if (!out_occ)
+    return ESP_ERR_INVALID_ARG;
+  if (!s_mutex)
+    return ESP_ERR_INVALID_STATE;
+  if (xSemaphoreTake(s_mutex, portMAX_DELAY) != pdTRUE)
+    return ESP_FAIL;
 
   time_t now = time(NULL);
   struct tm tm_now;
   bool clock_ok = local_clock_valid(now);
   if (clock_ok) {
     localtime_r(&now, &tm_now);
-    if (has_fertigation_schedules() && s_today_occurrence_count == 0 && s_runtime_count > 0) {
+    if (has_fertigation_schedules() && s_today_occurrence_count == 0 &&
+        s_runtime_count > 0) {
       materialize_today_schedule(now);
     }
   }
@@ -4073,7 +4594,8 @@ esp_err_t scheduler_get_next_occurrence(today_occurrence_t *out_occ) {
 
   for (size_t i = 0; i < s_today_occurrence_count; i++) {
     today_occurrence_t *occ = &s_today_occurrences[i];
-    if (occ->scheduled_timestamp <= 0) continue;
+    if (occ->scheduled_timestamp <= 0)
+      continue;
     if (occ->state == OCC_STATE_COMPLETED || occ->state == OCC_STATE_FAILED) {
       continue;
     }
@@ -4084,7 +4606,8 @@ esp_err_t scheduler_get_next_occurrence(today_occurrence_t *out_occ) {
       time_t occ_sec = (time_t)occ->scheduled_timestamp;
       struct tm tm_occ;
       localtime_r(&occ_sec, &tm_occ);
-      if (tm_occ.tm_year != tm_now.tm_year || tm_occ.tm_yday != tm_now.tm_yday) {
+      if (tm_occ.tm_year != tm_now.tm_year ||
+          tm_occ.tm_yday != tm_now.tm_yday) {
         continue;
       }
     }
@@ -4105,7 +4628,8 @@ esp_err_t scheduler_get_next_occurrence(today_occurrence_t *out_occ) {
 
 bool scheduler_is_daily_triggered_today(void) {
   time_t now = time(NULL);
-  if (!local_clock_valid(now)) return false;
+  if (!local_clock_valid(now))
+    return false;
   struct tm tm_now;
   localtime_r(&now, &tm_now);
   return (s_daily_trigger_completed_yday == tm_now.tm_yday &&
@@ -4113,8 +4637,10 @@ bool scheduler_is_daily_triggered_today(void) {
 }
 
 esp_err_t scheduler_trigger_daily_now(void) {
-  if (!s_mutex) return ESP_ERR_INVALID_STATE;
-  if (xSemaphoreTake(s_mutex, portMAX_DELAY) != pdTRUE) return ESP_FAIL;
+  if (!s_mutex)
+    return ESP_ERR_INVALID_STATE;
+  if (xSemaphoreTake(s_mutex, portMAX_DELAY) != pdTRUE)
+    return ESP_FAIL;
   time_t now = time(NULL);
   if (!local_clock_valid(now)) {
     xSemaphoreGive(s_mutex);
@@ -4133,7 +4659,9 @@ esp_err_t scheduler_trigger_daily_now(void) {
 
 static bool has_fertigation_schedules(void) {
   for (size_t i = 0; i < s_runtime_count; i++) {
-    if (s_runtime[i].valid && (strcmp(s_runtime[i].action, "FERTIGATION") == 0 || strcmp(s_runtime[i].action, "MIXING") == 0)) {
+    if (s_runtime[i].valid &&
+        (strcmp(s_runtime[i].action, "FERTIGATION") == 0 ||
+         strcmp(s_runtime[i].action, "MIXING") == 0)) {
       return true;
     }
   }
@@ -4141,9 +4669,12 @@ static bool has_fertigation_schedules(void) {
 }
 
 static bool is_well_pump_schedule(const runtime_schedule_t *rs) {
-  if (!rs || !rs->valid) return false;
-  if (strcmp(rs->action, "WATER_PUMP") == 0) return true;
-  if (strcasestr(rs->action, "WELL") != NULL) return true;
+  if (!rs || !rs->valid)
+    return false;
+  if (strcmp(rs->action, "WATER_PUMP") == 0)
+    return true;
+  if (strcasestr(rs->action, "WELL") != NULL)
+    return true;
   if (rs->component_count > 0) {
     if (strcasecmp(rs->component_ids[0], "pump_well") == 0 ||
         strcasecmp(rs->component_ids[0], "well_pump") == 0 ||
@@ -4155,32 +4686,37 @@ static bool is_well_pump_schedule(const runtime_schedule_t *rs) {
   return false;
 }
 
-static bool is_fan_schedule(const runtime_schedule_t *rs, const char *target_component) {
-  if (!rs || !rs->valid) return false;
+static bool is_fan_schedule(const runtime_schedule_t *rs,
+                            const char *target_component) {
+  if (!rs || !rs->valid)
+    return false;
   bool is_fan_action = (strcmp(rs->action, "FAN_TOGGLE") == 0 ||
                         strcasestr(rs->action, "FAN") != NULL ||
                         strcasestr(rs->action, "BLOWER") != NULL);
   bool is_fan_comp = (rs->component_count > 0 &&
                       (strcasestr(rs->component_ids[0], "fan") != NULL ||
                        strcasestr(rs->component_ids[0], "blower") != NULL));
-  if (!is_fan_action && !is_fan_comp) return false;
+  if (!is_fan_action && !is_fan_comp)
+    return false;
 
-  /* Cabinet fan is powered directly from PSU +/- and is not controlled by ESP32 */
+  /* Cabinet fan is powered directly from PSU +/- and is not controlled by ESP32
+   */
   if (rs->component_count > 0 &&
       (strcasestr(rs->component_ids[0], "cooling") != NULL ||
        strcasestr(rs->component_ids[0], "cabinet") != NULL)) {
     return false;
   }
-  if (target_component &&
-      (strcasestr(target_component, "cooling") != NULL ||
-       strcasestr(target_component, "cabinet") != NULL)) {
+  if (target_component && (strcasestr(target_component, "cooling") != NULL ||
+                           strcasestr(target_component, "cabinet") != NULL)) {
     return false;
   }
 
-  /* Check greenhouse scope if target component is registered with a greenhouse */
+  /* Check greenhouse scope if target component is registered with a greenhouse
+   */
   if (rs->gh_id[0] && target_component && target_component[0]) {
     hw_component_info_t target_info;
-    if (hardware_registry_find_by_id(target_component, &target_info) == ESP_OK) {
+    if (hardware_registry_find_by_id(target_component, &target_info) ==
+        ESP_OK) {
       if (target_info.assignment.gh_id[0] &&
           strcmp(rs->gh_id, target_info.assignment.gh_id) != 0) {
         return false;
@@ -4188,24 +4724,33 @@ static bool is_fan_schedule(const runtime_schedule_t *rs, const char *target_com
     }
   }
 
-  if (!target_component || !target_component[0]) return true;
+  if (!target_component || !target_component[0])
+    return true;
 
-  const char *cid = (rs->component_count > 0 && rs->component_ids[0][0]) ? rs->component_ids[0] : NULL;
+  const char *cid = (rs->component_count > 0 && rs->component_ids[0][0])
+                        ? rs->component_ids[0]
+                        : NULL;
   if (cid) {
-    if (strcasecmp(cid, target_component) == 0) return true;
+    if (strcasecmp(cid, target_component) == 0)
+      return true;
 
     /* Resolve both component IDs to physical actuator IDs */
     actuator_id_t cid_act = ACTUATOR_MAX_COUNT;
     actuator_id_t tgt_act = ACTUATOR_MAX_COUNT;
-    bool cid_has_act = (actuator_hal_find_id_by_component_id(cid, &cid_act) == ESP_OK);
-    bool tgt_has_act = (actuator_hal_find_id_by_component_id(target_component, &tgt_act) == ESP_OK);
+    bool cid_has_act =
+        (actuator_hal_find_id_by_component_id(cid, &cid_act) == ESP_OK);
+    bool tgt_has_act = (actuator_hal_find_id_by_component_id(
+                            target_component, &tgt_act) == ESP_OK);
 
-    if (cid_has_act && tgt_has_act && cid_act == tgt_act && cid_act != ACTUATOR_MAX_COUNT) {
+    if (cid_has_act && tgt_has_act && cid_act == tgt_act &&
+        cid_act != ACTUATOR_MAX_COUNT) {
       return true;
     }
 
-    bool cid_is_blower = (strcasestr(cid, "blower") != NULL || strcasecmp(cid, "fan_blower") == 0);
-    bool tgt_is_blower = (strcasestr(target_component, "blower") != NULL || strcasecmp(target_component, "fan_blower") == 0);
+    bool cid_is_blower = (strcasestr(cid, "blower") != NULL ||
+                          strcasecmp(cid, "fan_blower") == 0);
+    bool tgt_is_blower = (strcasestr(target_component, "blower") != NULL ||
+                          strcasecmp(target_component, "fan_blower") == 0);
     if (cid_is_blower && tgt_is_blower) {
       return true;
     }
@@ -4213,35 +4758,47 @@ static bool is_fan_schedule(const runtime_schedule_t *rs, const char *target_com
     return false;
   }
 
-  /* Schedule action is FAN/BLOWER without specific component -> targets canonical fan_blower */
+  /* Schedule action is FAN/BLOWER without specific component -> targets
+   * canonical fan_blower */
   return true;
 }
 
-bool scheduler_is_well_pump_schedule_active(time_t now, uint32_t *out_remaining_sec, char *out_schedule_id, size_t id_len) {
-  if (!s_mutex || !local_clock_valid(now)) return false;
-  if (xSemaphoreTake(s_mutex, portMAX_DELAY) != pdTRUE) return false;
+bool scheduler_is_well_pump_schedule_active(time_t now,
+                                            uint32_t *out_remaining_sec,
+                                            char *out_schedule_id,
+                                            size_t id_len) {
+  if (!s_mutex || !local_clock_valid(now))
+    return false;
+  if (xSemaphoreTake(s_mutex, portMAX_DELAY) != pdTRUE)
+    return false;
 
   struct tm tm_now;
   localtime_r(&now, &tm_now);
-  int current_sec_of_day = tm_now.tm_hour * 3600 + tm_now.tm_min * 60 + tm_now.tm_sec;
+  int current_sec_of_day =
+      tm_now.tm_hour * 3600 + tm_now.tm_min * 60 + tm_now.tm_sec;
   int current_dow = tm_now.tm_wday; // 0 = Sunday
 
   bool active = false;
   for (size_t i = 0; i < s_runtime_count; ++i) {
     runtime_schedule_t *rs = &s_runtime[i];
-    if (!rs->valid) continue;
-    if (!is_well_pump_schedule(rs)) continue;
+    if (!rs->valid)
+      continue;
+    if (!is_well_pump_schedule(rs))
+      continue;
 
     if (rs->type == SCHED_TYPE_DAILY || rs->type == SCHED_TYPE_INTERVAL) {
-      if (!(rs->days_of_week & (1 << current_dow))) continue;
+      if (!(rs->days_of_week & (1 << current_dow)))
+        continue;
 
       int sched_start_sec = rs->hour * 3600 + rs->minute * 60;
       int sched_end_sec = sched_start_sec + rs->duration_sec;
 
       // Exact condition: schedule_start <= now < schedule_end
-      if (current_sec_of_day >= sched_start_sec && current_sec_of_day < sched_end_sec) {
+      if (current_sec_of_day >= sched_start_sec &&
+          current_sec_of_day < sched_end_sec) {
         active = true;
-        if (out_remaining_sec) *out_remaining_sec = (uint32_t)(sched_end_sec - current_sec_of_day);
+        if (out_remaining_sec)
+          *out_remaining_sec = (uint32_t)(sched_end_sec - current_sec_of_day);
         if (out_schedule_id && id_len > 0) {
           strncpy(out_schedule_id, rs->schedule_id, id_len - 1);
           out_schedule_id[id_len - 1] = '\0';
@@ -4250,9 +4807,12 @@ bool scheduler_is_well_pump_schedule_active(time_t now, uint32_t *out_remaining_
       }
     } else if (rs->type == SCHED_TYPE_ONCE) {
       // Exact condition: schedule_start <= now < schedule_end
-      if (now >= rs->once_timestamp && now < (rs->once_timestamp + rs->duration_sec)) {
+      if (now >= rs->once_timestamp &&
+          now < (rs->once_timestamp + rs->duration_sec)) {
         active = true;
-        if (out_remaining_sec) *out_remaining_sec = (uint32_t)((rs->once_timestamp + rs->duration_sec) - now);
+        if (out_remaining_sec)
+          *out_remaining_sec =
+              (uint32_t)((rs->once_timestamp + rs->duration_sec) - now);
         if (out_schedule_id && id_len > 0) {
           strncpy(out_schedule_id, rs->schedule_id, id_len - 1);
           out_schedule_id[id_len - 1] = '\0';
@@ -4266,39 +4826,51 @@ bool scheduler_is_well_pump_schedule_active(time_t now, uint32_t *out_remaining_
   return active;
 }
 
-bool scheduler_is_fan_schedule_active(time_t now, const char *target_component, uint32_t *out_remaining_sec, char *out_schedule_id, size_t id_len, char *out_component_id, size_t comp_len) {
-  if (!s_mutex || !local_clock_valid(now)) return false;
-  if (xSemaphoreTake(s_mutex, portMAX_DELAY) != pdTRUE) return false;
+bool scheduler_is_fan_schedule_active(time_t now, const char *target_component,
+                                      uint32_t *out_remaining_sec,
+                                      char *out_schedule_id, size_t id_len,
+                                      char *out_component_id, size_t comp_len) {
+  if (!s_mutex || !local_clock_valid(now))
+    return false;
+  if (xSemaphoreTake(s_mutex, portMAX_DELAY) != pdTRUE)
+    return false;
 
   struct tm tm_now;
   localtime_r(&now, &tm_now);
-  int current_sec_of_day = tm_now.tm_hour * 3600 + tm_now.tm_min * 60 + tm_now.tm_sec;
+  int current_sec_of_day =
+      tm_now.tm_hour * 3600 + tm_now.tm_min * 60 + tm_now.tm_sec;
   int current_dow = tm_now.tm_wday; // 0 = Sunday
 
   bool active = false;
   for (size_t i = 0; i < s_runtime_count; ++i) {
     runtime_schedule_t *rs = &s_runtime[i];
-    if (!rs->valid) continue;
-    if (!is_fan_schedule(rs, target_component)) continue;
+    if (!rs->valid)
+      continue;
+    if (!is_fan_schedule(rs, target_component))
+      continue;
 
     if (rs->type == SCHED_TYPE_DAILY || rs->type == SCHED_TYPE_INTERVAL) {
-      if (!(rs->days_of_week & (1 << current_dow))) continue;
+      if (!(rs->days_of_week & (1 << current_dow)))
+        continue;
 
       int sched_start_sec = rs->hour * 3600 + rs->minute * 60;
       int sched_end_sec = sched_start_sec + rs->duration_sec;
 
       // Exact condition: schedule_start <= now < schedule_end
-      if (current_sec_of_day >= sched_start_sec && current_sec_of_day < sched_end_sec) {
+      if (current_sec_of_day >= sched_start_sec &&
+          current_sec_of_day < sched_end_sec) {
         active = true;
-        if (out_remaining_sec) *out_remaining_sec = (uint32_t)(sched_end_sec - current_sec_of_day);
+        if (out_remaining_sec)
+          *out_remaining_sec = (uint32_t)(sched_end_sec - current_sec_of_day);
         if (out_schedule_id && id_len > 0) {
           strncpy(out_schedule_id, rs->schedule_id, id_len - 1);
           out_schedule_id[id_len - 1] = '\0';
         }
         if (out_component_id && comp_len > 0) {
-          const char *resolved_comp = (rs->component_count > 0 && rs->component_ids[0][0])
-                                      ? rs->component_ids[0]
-                                      : "fan_blower";
+          const char *resolved_comp =
+              (rs->component_count > 0 && rs->component_ids[0][0])
+                  ? rs->component_ids[0]
+                  : "fan_blower";
           strncpy(out_component_id, resolved_comp, comp_len - 1);
           out_component_id[comp_len - 1] = '\0';
         }
@@ -4306,17 +4878,21 @@ bool scheduler_is_fan_schedule_active(time_t now, const char *target_component, 
       }
     } else if (rs->type == SCHED_TYPE_ONCE) {
       // Exact condition: schedule_start <= now < schedule_end
-      if (now >= rs->once_timestamp && now < (rs->once_timestamp + rs->duration_sec)) {
+      if (now >= rs->once_timestamp &&
+          now < (rs->once_timestamp + rs->duration_sec)) {
         active = true;
-        if (out_remaining_sec) *out_remaining_sec = (uint32_t)((rs->once_timestamp + rs->duration_sec) - now);
+        if (out_remaining_sec)
+          *out_remaining_sec =
+              (uint32_t)((rs->once_timestamp + rs->duration_sec) - now);
         if (out_schedule_id && id_len > 0) {
           strncpy(out_schedule_id, rs->schedule_id, id_len - 1);
           out_schedule_id[id_len - 1] = '\0';
         }
         if (out_component_id && comp_len > 0) {
-          const char *resolved_comp = (rs->component_count > 0 && rs->component_ids[0][0])
-                                      ? rs->component_ids[0]
-                                      : "fan_blower";
+          const char *resolved_comp =
+              (rs->component_count > 0 && rs->component_ids[0][0])
+                  ? rs->component_ids[0]
+                  : "fan_blower";
           strncpy(out_component_id, resolved_comp, comp_len - 1);
           out_component_id[comp_len - 1] = '\0';
         }
@@ -4330,7 +4906,8 @@ bool scheduler_is_fan_schedule_active(time_t now, const char *target_component, 
 }
 
 esp_err_t scheduler_reconcile_fan_schedule(time_t now) {
-  if (!local_clock_valid(now)) return ESP_ERR_INVALID_STATE;
+  if (!local_clock_valid(now))
+    return ESP_ERR_INVALID_STATE;
 
   char fan_comp_list[MAX_RUNTIME_COMPONENTS][32];
   actuator_id_t seen_actuators[MAX_RUNTIME_COMPONENTS];
@@ -4339,8 +4916,10 @@ esp_err_t scheduler_reconcile_fan_schedule(time_t now) {
   size_t reg_count = hardware_registry_get_count();
   for (size_t i = 0; i < reg_count && fan_count < MAX_RUNTIME_COMPONENTS; i++) {
     hw_component_info_t info;
-    if (hardware_registry_get_by_index(i, &info) != ESP_OK) continue;
-    if (!hardware_registry_is_operational(info.component_id)) continue;
+    if (hardware_registry_get_by_index(i, &info) != ESP_OK)
+      continue;
+    if (!hardware_registry_is_operational(info.component_id))
+      continue;
 
     bool is_fan = (strcasestr(info.role, "FAN") != NULL ||
                    strcasestr(info.role, "BLOWER") != NULL ||
@@ -4348,9 +4927,11 @@ esp_err_t scheduler_reconcile_fan_schedule(time_t now) {
                    strcasestr(info.supported_type_id, "blower") != NULL ||
                    strcasestr(info.component_id, "fan") != NULL ||
                    strcasestr(info.component_id, "blower") != NULL);
-    if (!is_fan) continue;
+    if (!is_fan)
+      continue;
 
-    /* Cabinet fan is directly powered from PSU +/- and must NOT participate in fan reconciliation */
+    /* Cabinet fan is directly powered from PSU +/- and must NOT participate in
+     * fan reconciliation */
     if (strcasestr(info.role, "cooling") != NULL ||
         strcasestr(info.component_id, "cooling") != NULL ||
         strcasestr(info.component_id, "cabinet") != NULL) {
@@ -4358,8 +4939,11 @@ esp_err_t scheduler_reconcile_fan_schedule(time_t now) {
     }
 
     actuator_id_t act_id = ACTUATOR_MAX_COUNT;
-    if (actuator_hal_find_id_by_component_id(info.component_id, &act_id) != ESP_OK) continue;
-    if (act_id == ACTUATOR_COOLING_FAN) continue;
+    if (actuator_hal_find_id_by_component_id(info.component_id, &act_id) !=
+        ESP_OK)
+      continue;
+    if (act_id == ACTUATOR_COOLING_FAN)
+      continue;
 
     /* Deduplicate by resolved physical actuator ID */
     bool dup = false;
@@ -4370,15 +4954,18 @@ esp_err_t scheduler_reconcile_fan_schedule(time_t now) {
       }
     }
     if (!dup) {
-      const char *canonical_comp = (act_id == ACTUATOR_BLOWER_FAN) ? "fan_blower" : info.component_id;
-      strncpy(fan_comp_list[fan_count], canonical_comp, sizeof(fan_comp_list[fan_count]) - 1);
+      const char *canonical_comp =
+          (act_id == ACTUATOR_BLOWER_FAN) ? "fan_blower" : info.component_id;
+      strncpy(fan_comp_list[fan_count], canonical_comp,
+              sizeof(fan_comp_list[fan_count]) - 1);
       fan_comp_list[fan_count][sizeof(fan_comp_list[fan_count]) - 1] = '\0';
       seen_actuators[fan_count] = act_id;
       fan_count++;
     }
   }
 
-  /* Safe fallback to canonical blower fan if none discovered in hardware registry */
+  /* Safe fallback to canonical blower fan if none discovered in hardware
+   * registry */
   if (fan_count == 0) {
     actuator_id_t act_id = ACTUATOR_MAX_COUNT;
     if (actuator_hal_find_id_by_component_id("fan_blower", &act_id) == ESP_OK) {
@@ -4392,28 +4979,36 @@ esp_err_t scheduler_reconcile_fan_schedule(time_t now) {
   for (size_t f = 0; f < fan_count; f++) {
     const char *comp_id = fan_comp_list[f];
     actuator_id_t act_id = ACTUATOR_MAX_COUNT;
-    if (actuator_hal_find_id_by_component_id(comp_id, &act_id) != ESP_OK) continue;
+    if (actuator_hal_find_id_by_component_id(comp_id, &act_id) != ESP_OK)
+      continue;
 
-    bool safety_ok = !actuator_hal_is_emergency_stopped() && safety_monitor_allows_commands();
+    bool safety_ok = !actuator_hal_is_emergency_stopped() &&
+                     safety_monitor_allows_commands();
 
     uint32_t rem_sec = 0;
     char sched_id[40] = {0};
-    bool is_active = safety_ok && scheduler_is_fan_schedule_active(now, comp_id, &rem_sec, sched_id, sizeof(sched_id), NULL, 0);
+    bool is_active = safety_ok && scheduler_is_fan_schedule_active(
+                                      now, comp_id, &rem_sec, sched_id,
+                                      sizeof(sched_id), NULL, 0);
 
     bool currently_on = false;
     actuator_owner_t owner = ACTUATOR_OWNER_NONE;
     uint32_t runtime_sec = 0;
-    (void)actuator_hal_get_component_status(comp_id, &currently_on, &owner, &runtime_sec);
+    (void)actuator_hal_get_component_status(comp_id, &currently_on, &owner,
+                                            &runtime_sec);
 
     if (is_active) {
       if (!currently_on) {
         if (owner == ACTUATOR_OWNER_NONE || owner == ACTUATOR_OWNER_SCHEDULER) {
-          (void)actuator_hal_acquire_component(comp_id, ACTUATOR_OWNER_SCHEDULER);
-          esp_err_t set_err = actuator_hal_request_component(comp_id, true,
-                                                             ACTUATOR_SOURCE_SCHEDULER,
-                                                             "schedule_window_start");
+          (void)actuator_hal_acquire_component(comp_id,
+                                               ACTUATOR_OWNER_SCHEDULER);
+          esp_err_t set_err = actuator_hal_request_component(
+              comp_id, true, ACTUATOR_SOURCE_SCHEDULER,
+              "schedule_window_start");
           if (set_err == ESP_OK) {
-            ESP_LOGI(TAG, "AUTO Schedule activated: Fan '%s' ON (sched '%s', %u s remaining)",
+            ESP_LOGI(TAG,
+                     "AUTO Schedule activated: Fan '%s' ON (sched '%s', %u s "
+                     "remaining)",
                      comp_id, sched_id, (unsigned)rem_sec);
           }
         }
@@ -4430,29 +5025,33 @@ esp_err_t scheduler_reconcile_fan_schedule(time_t now) {
 }
 
 esp_err_t scheduler_reconcile_lighting_schedule(time_t now) {
-  if (!local_clock_valid(now)) return ESP_ERR_INVALID_STATE;
+  if (!local_clock_valid(now))
+    return ESP_ERR_INVALID_STATE;
   /* Lighting scheduled commands are strictly discrete OFF operations.
-   * State is driven OFF by dispatch_runtime_schedule and actuator_hal_stop_component.
-   * On power-loss recovery, lighting boots in safe OFF (Relay CH3 HIGH). */
+   * State is driven OFF by dispatch_runtime_schedule and
+   * actuator_hal_stop_component. On power-loss recovery, lighting boots in safe
+   * OFF (Relay CH3 HIGH). */
   return ESP_OK;
 }
 
-bool scheduler_is_mixing_running(void) {
-  return s_mixing_running;
-}
+bool scheduler_is_mixing_running(void) { return s_mixing_running; }
 
 static bool scheduled_mixing_abort_check(void *ctx) {
   (void)ctx;
-  return actuator_hal_is_emergency_stopped() || !safety_monitor_allows_commands();
+  return actuator_hal_is_emergency_stopped() ||
+         !safety_monitor_allows_commands();
 }
 
 static void scheduled_mixing_worker_task(void *pvParameters) {
   mixing_protocol_config_t *cfg = (mixing_protocol_config_t *)pvParameters;
   ESP_LOGI(TAG, "========================================================");
-  ESP_LOGI(TAG, "[START MIXING PROTOCOL] Waktu Mixing Tiba -> Memulai protocol_mixing()");
-  ESP_LOGI(TAG, "Batch: %s | Target Air: %lu mL | Channels: %u | PostMix: %lu s",
-           cfg->batch_id, (unsigned long)cfg->raw_water_target_ml,
-           (unsigned)cfg->channel_count, (unsigned long)cfg->post_mix_duration_sec);
+  ESP_LOGI(
+      TAG,
+      "[START MIXING PROTOCOL] Waktu Mixing Tiba -> Memulai protocol_mixing()");
+  ESP_LOGI(
+      TAG, "Batch: %s | Target Air: %lu mL | Channels: %u | PostMix: %lu s",
+      cfg->batch_id, (unsigned long)cfg->raw_water_target_ml,
+      (unsigned)cfg->channel_count, (unsigned long)cfg->post_mix_duration_sec);
   ESP_LOGI(TAG, "========================================================");
 
   s_mixing_running = true;
@@ -4466,7 +5065,8 @@ static void scheduled_mixing_worker_task(void *pvParameters) {
           (s_today_occurrences[i].state == OCC_STATE_PENDING ||
            s_today_occurrences[i].state == OCC_STATE_WAITING_BATCH)) {
         s_today_occurrences[i].state = OCC_STATE_PREPARING;
-        copy_string(s_today_occurrences[i].batch_id, sizeof(s_today_occurrences[i].batch_id), cfg->batch_id);
+        copy_string(s_today_occurrences[i].batch_id,
+                    sizeof(s_today_occurrences[i].batch_id), cfg->batch_id);
         s_today_occurrences[i].error_code[0] = '\0';
         break;
       }
@@ -4480,7 +5080,8 @@ static void scheduled_mixing_worker_task(void *pvParameters) {
     ESP_LOGI(TAG, "========================================================");
     ESP_LOGI(TAG, "[SUKSES PROTOCOL MIXING] Peracikan Nutrisi Selesai Tuntas");
     ESP_LOGI(TAG, "Batch: %s | Air Baku: %lu mL | Total Durasi: %lu ms",
-             cfg->batch_id, (unsigned long)res.actual_raw_water_ml, (unsigned long)res.total_runtime_ms);
+             cfg->batch_id, (unsigned long)res.actual_raw_water_ml,
+             (unsigned long)res.total_runtime_ms);
     ESP_LOGI(TAG, "========================================================");
 
     if (s_mutex && xSemaphoreTake(s_mutex, pdMS_TO_TICKS(200)) == pdTRUE) {
@@ -4497,9 +5098,12 @@ static void scheduled_mixing_worker_task(void *pvParameters) {
              s_today_occurrences[i].state == OCC_STATE_PENDING ||
              s_today_occurrences[i].state == OCC_STATE_WAITING_BATCH)) {
           s_today_occurrences[i].state = OCC_STATE_READY_TO_SEND;
-          copy_string(s_today_occurrences[i].batch_id, sizeof(s_today_occurrences[i].batch_id), cfg->batch_id);
+          copy_string(s_today_occurrences[i].batch_id,
+                      sizeof(s_today_occurrences[i].batch_id), cfg->batch_id);
           s_today_occurrences[i].error_code[0] = '\0';
-          ESP_LOGI(TAG, "Occurrence %s advanced to READY_TO_SEND (mixing finished)", s_today_occurrences[i].occurrence_id);
+          ESP_LOGI(TAG,
+                   "Occurrence %s advanced to READY_TO_SEND (mixing finished)",
+                   s_today_occurrences[i].occurrence_id);
           break;
         }
       }
@@ -4524,20 +5128,22 @@ typedef struct {
   uint32_t duration_sec;
 } fertigation_protocol_config_t;
 
-/* s_fertigation_running declared at file top */
+static volatile bool s_fertigation_running = false;
 static TaskHandle_t s_fertigation_task_handle = NULL;
 
-bool scheduler_is_fertigation_running(void) {
-  return s_fertigation_running;
-}
+bool scheduler_is_fertigation_running(void) { return s_fertigation_running; }
 
 static void scheduled_fertigation_worker_task(void *pvParameters) {
-  fertigation_protocol_config_t *cfg = (fertigation_protocol_config_t *)pvParameters;
+  fertigation_protocol_config_t *cfg =
+      (fertigation_protocol_config_t *)pvParameters;
   ESP_LOGI(TAG, "========================================================");
-  ESP_LOGI(TAG, "[START WATER TRANSFER] Waktu Fertigasi Tiba -> Memulai Penyaluran Air Nutrisi");
-  ESP_LOGI(TAG, "Batch: %s | Target GH: %s | Target Air: %lu mL | Durasi Maks: %lu s",
-           cfg->batch_id, cfg->gh_id, (unsigned long)cfg->target_volume_ml,
-           (unsigned long)cfg->duration_sec);
+  ESP_LOGI(TAG, "[START WATER TRANSFER] Waktu Fertigasi Tiba -> Memulai "
+                "Penyaluran Air Nutrisi");
+  ESP_LOGI(
+      TAG,
+      "Batch: %s | Target GH: %s | Target Air: %lu mL | Durasi Maks: %lu s",
+      cfg->batch_id, cfg->gh_id, (unsigned long)cfg->target_volume_ml,
+      (unsigned long)cfg->duration_sec);
   ESP_LOGI(TAG, "========================================================");
 
   s_fertigation_running = true;
@@ -4560,15 +5166,19 @@ static void scheduled_fertigation_worker_task(void *pvParameters) {
   /* Force acquire pump_dist */
   (void)actuator_hal_release_component("pump_dist", ACTUATOR_OWNER_MANUAL);
   (void)actuator_hal_release_component("pump_dist", ACTUATOR_OWNER_SCHEDULER);
-  esp_err_t err = actuator_hal_acquire_component("pump_dist", ACTUATOR_OWNER_FERTIGATION);
+  esp_err_t err =
+      actuator_hal_acquire_component("pump_dist", ACTUATOR_OWNER_FERTIGATION);
   if (err != ESP_OK) {
     (void)actuator_hal_acquire(ACTUATOR_DIST_PUMP, ACTUATOR_OWNER_FERTIGATION);
   }
 
   /* Start pump_dist via HAL */
-  err = actuator_hal_request_component("pump_dist", true, ACTUATOR_SOURCE_FERTIGATION, "fert_start");
+  err = actuator_hal_request_component(
+      "pump_dist", true, ACTUATOR_SOURCE_FERTIGATION, "fert_start");
   if (err != ESP_OK) {
-    (void)actuator_hal_request(ACTUATOR_DIST_PUMP, true, ACTUATOR_SOURCE_FERTIGATION, "fert_start_fallback");
+    (void)actuator_hal_request(ACTUATOR_DIST_PUMP, true,
+                               ACTUATOR_SOURCE_FERTIGATION,
+                               "fert_start_fallback");
   }
   /* Hardware assert: Active-low relay CH2 (GPIO 2) ON (0 = ON) */
   gpio_set_level(PIN_OUT_DIST_PUMP, 0);
@@ -4581,33 +5191,40 @@ static void scheduled_fertigation_worker_task(void *pvParameters) {
     vTaskDelay(pdMS_TO_TICKS(1000));
     elapsed_sec++;
 
-    /* Active Tank Dry-Run Protection: Stop pump immediately when lower float switch indicates dry tank */
+    /* Active Tank Dry-Run Protection: Stop pump immediately when lower float
+     * switch indicates dry tank */
     if (gpio_get_level(PIN_IN_FLOAT_LOWER) == FLOAT_LEVEL_DRY) {
       dry_count++;
       if (dry_count >= 2) { /* 2 consecutive seconds to filter water sloshing */
-        ESP_LOGW(TAG, "========================================================");
-        ESP_LOGW(TAG, "[WATER EMPTY] Pelampung Bawah Mendeteksi Air Habis (DRY)");
-        ESP_LOGW(TAG, "Mematikan Pompa Distribusi (Relay IN2 / GPIO 2) Seketika!");
-        ESP_LOGW(TAG, "========================================================");
+        ESP_LOGW(TAG,
+                 "========================================================");
+        ESP_LOGW(TAG,
+                 "[WATER EMPTY] Pelampung Bawah Mendeteksi Air Habis (DRY)");
+        ESP_LOGW(TAG,
+                 "Mematikan Pompa Distribusi (Relay IN2 / GPIO 2) Seketika!");
+        ESP_LOGW(TAG,
+                 "========================================================");
         break;
       }
     } else {
       dry_count = 0;
     }
 
-    if (actuator_hal_is_emergency_stopped() || !safety_monitor_allows_commands()) {
-      ESP_LOGW(TAG, "Scheduled fertigation interrupted by safety / emergency stop");
+    if (actuator_hal_is_emergency_stopped() ||
+        !safety_monitor_allows_commands()) {
+      ESP_LOGW(TAG,
+               "Scheduled fertigation interrupted by safety / emergency stop");
       break;
     }
   }
 
   /* Stop pump_dist */
   gpio_set_level(PIN_OUT_DIST_PUMP, 1); /* Active-low relay CH2 OFF (1 = OFF) */
-  (void)actuator_hal_request_component("pump_dist", false, ACTUATOR_SOURCE_FERTIGATION, "fert_stop");
-  (void)actuator_hal_request(ACTUATOR_DIST_PUMP, false, ACTUATOR_SOURCE_FERTIGATION, "fert_stop_fallback");
-  (void)actuator_hal_release_component("pump_dist", ACTUATOR_OWNER_FERTIGATION);
-  actuator_status_t dist_st;
-  if (actuator_hal_get_status(ACTUATOR_DIST_PUMP, &dist_st) == ESP_OK && dist_st.owner == ACTUATOR_OWNER_FERTIGATION) {
+  (void)actuator_hal_request_component(
+      "pump_dist", false, ACTUATOR_SOURCE_FERTIGATION, "fert_stop");
+  (void)actuator_hal_request(ACTUATOR_DIST_PUMP, false,
+                             ACTUATOR_SOURCE_FERTIGATION, "fert_stop_fallback");
+  if (actuator_hal_release_component("pump_dist", ACTUATOR_OWNER_FERTIGATION) != ESP_OK) {
     (void)actuator_hal_release(ACTUATOR_DIST_PUMP, ACTUATOR_OWNER_FERTIGATION);
   }
 
@@ -4617,7 +5234,10 @@ static void scheduled_fertigation_worker_task(void *pvParameters) {
           s_today_occurrences[i].state == OCC_STATE_DISTRIBUTING) {
         s_today_occurrences[i].state = OCC_STATE_COMPLETED;
         s_today_occurrences[i].error_code[0] = '\0';
-        ESP_LOGI(TAG, "Occurrence %s advanced to COMPLETED (fertigation delivery finished)", s_today_occurrences[i].occurrence_id);
+        ESP_LOGI(TAG,
+                 "Occurrence %s advanced to COMPLETED (fertigation delivery "
+                 "finished)",
+                 s_today_occurrences[i].occurrence_id);
         break;
       }
     }
@@ -4625,7 +5245,10 @@ static void scheduled_fertigation_worker_task(void *pvParameters) {
   }
 
   ESP_LOGI(TAG, "========================================================");
-  ESP_LOGI(TAG, "[SUKSES WATER TRANSFER] Penyaluran Air Nutrisi Selesai Tuntas (Durasi: %lu s)", (unsigned long)elapsed_sec);
+  ESP_LOGI(TAG,
+           "[SUKSES WATER TRANSFER] Penyaluran Air Nutrisi Selesai Tuntas "
+           "(Durasi: %lu s)",
+           (unsigned long)elapsed_sec);
   ESP_LOGI(TAG, "Batch: %s | Target GH: %s", cfg->batch_id, cfg->gh_id);
   ESP_LOGI(TAG, "========================================================");
 
@@ -4636,25 +5259,32 @@ static void scheduled_fertigation_worker_task(void *pvParameters) {
 }
 
 esp_err_t scheduler_reconcile_mixing_schedule(time_t now) {
-  if (!local_clock_valid(now)) return ESP_ERR_INVALID_STATE;
-  if (actuator_hal_is_emergency_stopped() || !safety_monitor_allows_commands()) return ESP_OK;
+  if (!local_clock_valid(now))
+    return ESP_ERR_INVALID_STATE;
+  if (actuator_hal_is_emergency_stopped() || !safety_monitor_allows_commands())
+    return ESP_OK;
 
   struct tm tm_now;
   localtime_r(&now, &tm_now);
-  int current_sec_of_day = tm_now.tm_hour * 3600 + tm_now.tm_min * 60 + tm_now.tm_sec;
+  int current_sec_of_day =
+      tm_now.tm_hour * 3600 + tm_now.tm_min * 60 + tm_now.tm_sec;
   int current_dow = tm_now.tm_wday;
 
-  if (!s_mutex || xSemaphoreTake(s_mutex, pdMS_TO_TICKS(100)) != pdTRUE) return ESP_OK;
+  if (!s_mutex || xSemaphoreTake(s_mutex, pdMS_TO_TICKS(100)) != pdTRUE)
+    return ESP_OK;
 
   for (size_t i = 0; i < s_runtime_count; ++i) {
     runtime_schedule_t *rs = &s_runtime[i];
-    if (!rs->valid) continue;
+    if (!rs->valid)
+      continue;
     bool is_fert = (strcmp(rs->action, "FERTIGATION") == 0);
-    bool is_mix  = (strcmp(rs->action, "MIXING") == 0);
-    if (!is_fert && !is_mix) continue;
+    bool is_mix = (strcmp(rs->action, "MIXING") == 0);
+    if (!is_fert && !is_mix)
+      continue;
 
     if (rs->type == SCHED_TYPE_DAILY || rs->type == SCHED_TYPE_INTERVAL) {
-      if (rs->days_of_week && !(rs->days_of_week & (1 << current_dow))) continue;
+      if (rs->days_of_week && !(rs->days_of_week & (1 << current_dow)))
+        continue;
 
       struct tm occ_tm = tm_now;
       occ_tm.tm_hour = rs->hour;
@@ -4665,51 +5295,65 @@ esp_err_t scheduler_reconcile_mixing_schedule(time_t now) {
       int target_fert_sec = rs->hour * 3600 + rs->minute * 60;
       int lead_sec = (int)rs->mixing_lead_time_min * 60;
       int mix_start_sec = target_fert_sec - lead_sec;
-      if (mix_start_sec < 0) mix_start_sec += 86400;
+      if (mix_start_sec < 0)
+        mix_start_sec += 86400;
 
       /* 1. MIXING TRIGGER: When mixing time arrives -> PROTOCOL_MIXING() */
-      if (!s_mixing_running &&
-          current_sec_of_day >= mix_start_sec && current_sec_of_day < (mix_start_sec + 60)) {
+      if (!s_mixing_running && current_sec_of_day >= mix_start_sec &&
+          current_sec_of_day < (mix_start_sec + 60)) {
         if (rs->last_mixing_timestamp != occ_time) {
           rs->last_mixing_timestamp = occ_time;
 
-          mixing_protocol_config_t *cfg = calloc(1, sizeof(mixing_protocol_config_t));
+          mixing_protocol_config_t *cfg =
+              calloc(1, sizeof(mixing_protocol_config_t));
           if (cfg) {
             cfg->raw_water_target_ml = 80000;
             cfg->threshold_percent = 20;
             cfg->post_mix_duration_sec = 0;
             cfg->channel_count = 2;
-            strncpy(cfg->channels[0].component_id, "pump_dosing_a", sizeof(cfg->channels[0].component_id) - 1);
+            strncpy(cfg->channels[0].component_id, "pump_dosing_a",
+                    sizeof(cfg->channels[0].component_id) - 1);
             cfg->channels[0].target_volume_ml = 150;
-            strncpy(cfg->channels[1].component_id, "pump_dosing_b", sizeof(cfg->channels[1].component_id) - 1);
+            strncpy(cfg->channels[1].component_id, "pump_dosing_b",
+                    sizeof(cfg->channels[1].component_id) - 1);
             cfg->channels[1].target_volume_ml = 150;
 
-            strncpy(cfg->raw_water_component_id, "pump_submersible", sizeof(cfg->raw_water_component_id) - 1);
-            strncpy(cfg->raw_flow_sensor_id, "sensor_flow_raw", sizeof(cfg->raw_flow_sensor_id) - 1);
-            strncpy(cfg->mixing_pump_id, "pump_mixing", sizeof(cfg->mixing_pump_id) - 1);
+            strncpy(cfg->raw_water_component_id, "pump_submersible",
+                    sizeof(cfg->raw_water_component_id) - 1);
+            strncpy(cfg->raw_flow_sensor_id, "sensor_flow_raw",
+                    sizeof(cfg->raw_flow_sensor_id) - 1);
+            strncpy(cfg->mixing_pump_id, "pump_mixing",
+                    sizeof(cfg->mixing_pump_id) - 1);
 
             snprintf(cfg->batch_id, sizeof(cfg->batch_id), "mix-%s-%lld",
                      rs->gh_id[0] ? rs->gh_id : "gh1", (long long)occ_time);
-            strncpy(cfg->gh_id, rs->gh_id[0] ? rs->gh_id : "gh1", sizeof(cfg->gh_id) - 1);
-            strncpy(cfg->complex_id, rs->complex_id, sizeof(cfg->complex_id) - 1);
+            strncpy(cfg->gh_id, rs->gh_id[0] ? rs->gh_id : "gh1",
+                    sizeof(cfg->gh_id) - 1);
+            strncpy(cfg->complex_id, rs->complex_id,
+                    sizeof(cfg->complex_id) - 1);
             cfg->abort_check = scheduled_mixing_abort_check;
 
             if (rs->fertigation_payload_json[0]) {
               cJSON *root = cJSON_Parse(rs->fertigation_payload_json);
               if (root) {
                 cJSON *plan = cJSON_GetObjectItem(root, "executionPlan");
-                if (!plan) plan = cJSON_GetObjectItem(root, "parameters");
-                if (!plan) plan = root;
+                if (!plan)
+                  plan = cJSON_GetObjectItem(root, "parameters");
+                if (!plan)
+                  plan = root;
 
                 cJSON *tw = cJSON_GetObjectItem(plan, "targetWaterMl");
-                if (!tw) tw = cJSON_GetObjectItem(root, "targetWaterMl");
+                if (!tw)
+                  tw = cJSON_GetObjectItem(root, "targetWaterMl");
                 if (tw && cJSON_IsNumber(tw) && tw->valuedouble > 0) {
                   cfg->raw_water_target_ml = (uint32_t)tw->valuedouble;
                 }
 
                 cJSON *pm = cJSON_GetObjectItem(plan, "mixingDurationSec");
-                if (!pm) pm = cJSON_GetObjectItem(plan, "postMixDurationSec");
-                if (!pm) pm = cJSON_GetObjectItem(root, "mixingDurationSec");
+                if (!pm)
+                  pm = cJSON_GetObjectItem(plan, "postMixDurationSec");
+                if (!pm)
+                  pm = cJSON_GetObjectItem(root, "mixingDurationSec");
                 if (pm && cJSON_IsNumber(pm) && pm->valuedouble > 0) {
                   cfg->post_mix_duration_sec = (uint32_t)pm->valuedouble;
                 } else {
@@ -4717,22 +5361,31 @@ esp_err_t scheduler_reconcile_mixing_schedule(time_t now) {
                 }
 
                 cJSON *ch_arr = cJSON_GetObjectItem(plan, "dosingChannels");
-                if (!ch_arr) ch_arr = cJSON_GetObjectItem(root, "dosingChannels");
+                if (!ch_arr)
+                  ch_arr = cJSON_GetObjectItem(root, "dosingChannels");
                 if (ch_arr && cJSON_IsArray(ch_arr)) {
                   int c_cnt = cJSON_GetArraySize(ch_arr);
                   if (c_cnt > 0) {
-                    cfg->channel_count = (uint32_t)(c_cnt > MAX_MIXING_DOSING_CHANNELS ? MAX_MIXING_DOSING_CHANNELS : c_cnt);
+                    cfg->channel_count =
+                        (uint32_t)(c_cnt > MAX_MIXING_DOSING_CHANNELS
+                                       ? MAX_MIXING_DOSING_CHANNELS
+                                       : c_cnt);
                     for (int c = 0; c < (int)cfg->channel_count; c++) {
                       cJSON *ch_obj = cJSON_GetArrayItem(ch_arr, c);
                       if (ch_obj && cJSON_IsObject(ch_obj)) {
                         cJSON *cid = cJSON_GetObjectItem(ch_obj, "componentId");
                         cJSON *req = cJSON_GetObjectItem(ch_obj, "requestedMl");
-                        if (!req) req = cJSON_GetObjectItem(ch_obj, "targetVolumeMl");
+                        if (!req)
+                          req = cJSON_GetObjectItem(ch_obj, "targetVolumeMl");
                         if (cid && cJSON_IsString(cid) && cid->valuestring[0]) {
-                          strncpy(cfg->channels[c].component_id, cid->valuestring, sizeof(cfg->channels[c].component_id) - 1);
+                          strncpy(cfg->channels[c].component_id,
+                                  cid->valuestring,
+                                  sizeof(cfg->channels[c].component_id) - 1);
                         }
-                        if (req && cJSON_IsNumber(req) && req->valuedouble > 0) {
-                          cfg->channels[c].target_volume_ml = (uint32_t)req->valuedouble;
+                        if (req && cJSON_IsNumber(req) &&
+                            req->valuedouble > 0) {
+                          cfg->channels[c].target_volume_ml =
+                              (uint32_t)req->valuedouble;
                         }
                       }
                     }
@@ -4743,31 +5396,41 @@ esp_err_t scheduler_reconcile_mixing_schedule(time_t now) {
             }
 
             s_mixing_running = true;
-            BaseType_t ret = xTaskCreatePinnedToCore(scheduled_mixing_worker_task, "sched_mix", 8192, cfg, 5, &s_mixing_task_handle, 1);
+            BaseType_t ret = xTaskCreatePinnedToCore(
+                scheduled_mixing_worker_task, "sched_mix", 8192, cfg, 5,
+                &s_mixing_task_handle, 1);
             if (ret != pdPASS) {
               ESP_LOGE(TAG, "Failed to spawn scheduled mixing worker task");
               free(cfg);
               s_mixing_running = false;
             } else {
-              ESP_LOGI(TAG, "Scheduled mixing worker task spawned for '%s' (mix time %02d:%02d, fert time %02d:%02d)",
-                       rs->schedule_id, mix_start_sec / 3600, (mix_start_sec % 3600) / 60, rs->hour, rs->minute);
+              ESP_LOGI(TAG,
+                       "Scheduled mixing worker task spawned for '%s' (mix "
+                       "time %02d:%02d, fert time %02d:%02d)",
+                       rs->schedule_id, mix_start_sec / 3600,
+                       (mix_start_sec % 3600) / 60, rs->hour, rs->minute);
             }
           }
         }
       }
 
-      /* 2. FERTIGATION TRIGGER: When fertigation time arrives -> PROTOCOL FERTIGASI */
+      /* 2. FERTIGATION TRIGGER: When fertigation time arrives -> PROTOCOL
+       * FERTIGASI */
       if (is_fert && !s_fertigation_running &&
-          current_sec_of_day >= target_fert_sec && current_sec_of_day < (target_fert_sec + 60)) {
+          current_sec_of_day >= target_fert_sec &&
+          current_sec_of_day < (target_fert_sec + 60)) {
         if (rs->last_fertigation_timestamp != occ_time) {
           rs->last_fertigation_timestamp = occ_time;
 
-          fertigation_protocol_config_t *fcfg = calloc(1, sizeof(fertigation_protocol_config_t));
+          fertigation_protocol_config_t *fcfg =
+              calloc(1, sizeof(fertigation_protocol_config_t));
           if (fcfg) {
             snprintf(fcfg->batch_id, sizeof(fcfg->batch_id), "fert-%s-%lld",
                      rs->gh_id[0] ? rs->gh_id : "gh1", (long long)occ_time);
-            strncpy(fcfg->gh_id, rs->gh_id[0] ? rs->gh_id : "gh1", sizeof(fcfg->gh_id) - 1);
-            strncpy(fcfg->complex_id, rs->complex_id, sizeof(fcfg->complex_id) - 1);
+            strncpy(fcfg->gh_id, rs->gh_id[0] ? rs->gh_id : "gh1",
+                    sizeof(fcfg->gh_id) - 1);
+            strncpy(fcfg->complex_id, rs->complex_id,
+                    sizeof(fcfg->complex_id) - 1);
             fcfg->target_volume_ml = 80000;
             fcfg->duration_sec = 600; /* 10 minutes default */
 
@@ -4775,27 +5438,36 @@ esp_err_t scheduler_reconcile_mixing_schedule(time_t now) {
               cJSON *root = cJSON_Parse(rs->fertigation_payload_json);
               if (root) {
                 cJSON *plan = cJSON_GetObjectItem(root, "executionPlan");
-                if (!plan) plan = cJSON_GetObjectItem(root, "parameters");
-                if (!plan) plan = root;
+                if (!plan)
+                  plan = cJSON_GetObjectItem(root, "parameters");
+                if (!plan)
+                  plan = root;
                 cJSON *tw = cJSON_GetObjectItem(plan, "targetWaterMl");
-                if (tw && cJSON_IsNumber(tw) && tw->valuedouble > 0) fcfg->target_volume_ml = (uint32_t)tw->valuedouble;
+                if (tw && cJSON_IsNumber(tw) && tw->valuedouble > 0)
+                  fcfg->target_volume_ml = (uint32_t)tw->valuedouble;
                 cJSON *del = cJSON_GetObjectItem(plan, "delivery");
                 if (del && cJSON_IsObject(del)) {
                   cJSON *dur = cJSON_GetObjectItem(del, "durationSec");
-                  if (dur && cJSON_IsNumber(dur) && dur->valuedouble > 0) fcfg->duration_sec = (uint32_t)dur->valuedouble;
+                  if (dur && cJSON_IsNumber(dur) && dur->valuedouble > 0)
+                    fcfg->duration_sec = (uint32_t)dur->valuedouble;
                 }
                 cJSON_Delete(root);
               }
             }
 
             s_fertigation_running = true;
-            BaseType_t ret = xTaskCreatePinnedToCore(scheduled_fertigation_worker_task, "sched_fert", 4096, fcfg, 5, &s_fertigation_task_handle, 1);
+            BaseType_t ret = xTaskCreatePinnedToCore(
+                scheduled_fertigation_worker_task, "sched_fert", 4096, fcfg, 5,
+                &s_fertigation_task_handle, 1);
             if (ret != pdPASS) {
-              ESP_LOGE(TAG, "Failed to spawn scheduled fertigation worker task");
+              ESP_LOGE(TAG,
+                       "Failed to spawn scheduled fertigation worker task");
               free(fcfg);
               s_fertigation_running = false;
             } else {
-              ESP_LOGI(TAG, "Scheduled fertigation worker task spawned for '%s' at %02d:%02d",
+              ESP_LOGI(TAG,
+                       "Scheduled fertigation worker task spawned for '%s' at "
+                       "%02d:%02d",
                        rs->schedule_id, rs->hour, rs->minute);
             }
           }
@@ -4822,7 +5494,9 @@ static void lazy_start_task(void *pvParameters) {
   }
 
   if (!local_clock_valid(now)) {
-    ESP_LOGW(TAG, "lazy_start: Clock not valid yet; skipping deferred reconciliation");
+    ESP_LOGW(
+        TAG,
+        "lazy_start: Clock not valid yet; skipping deferred reconciliation");
     s_lazy_start_done = true;
     vTaskDelete(NULL);
     return;
@@ -4832,35 +5506,42 @@ static void lazy_start_task(void *pvParameters) {
   (void)scheduler_reconcile_fan_schedule(now);
   (void)scheduler_reconcile_lighting_schedule(now);
 
-  /* 2. Ensure safety sensor readings are polled and fresh before restoring well pump */
+  /* 2. Ensure safety sensor readings are polled and fresh before restoring well
+   * pump */
   (void)sensor_hal_poll();
 
   /* 3. Reconcile Well Pump schedules */
   (void)well_pump_reconcile_schedule(now);
 
   s_lazy_start_done = true;
-  ESP_LOGI(TAG, "lazy_start: Power-loss schedule reconciliation complete (one-shot).");
+  ESP_LOGI(
+      TAG,
+      "lazy_start: Power-loss schedule reconciliation complete (one-shot).");
 
   vTaskDelete(NULL);
 }
 
 esp_err_t scheduler_schedule_lazy_start(void) {
-  if (s_lazy_start_done) return ESP_OK;
-  BaseType_t ret = xTaskCreatePinnedToCore(lazy_start_task, "lazy_start", 7168, NULL, 3, NULL, 1);
+  if (s_lazy_start_done)
+    return ESP_OK;
+  BaseType_t ret = xTaskCreatePinnedToCore(lazy_start_task, "lazy_start", 7168,
+                                           NULL, 3, NULL, 1);
   return (ret == pdPASS) ? ESP_OK : ESP_ERR_NO_MEM;
 }
 
-bool scheduler_is_lazy_start_done(void) {
-  return s_lazy_start_done;
-}
+bool scheduler_is_lazy_start_done(void) { return s_lazy_start_done; }
 
-bool scheduler_get_well_pump_next_schedule(time_t now, char *out_next_time, size_t len) {
-  if (!s_mutex || !local_clock_valid(now) || !out_next_time || len == 0) return false;
-  if (xSemaphoreTake(s_mutex, portMAX_DELAY) != pdTRUE) return false;
+bool scheduler_get_well_pump_next_schedule(time_t now, char *out_next_time,
+                                           size_t len) {
+  if (!s_mutex || !local_clock_valid(now) || !out_next_time || len == 0)
+    return false;
+  if (xSemaphoreTake(s_mutex, portMAX_DELAY) != pdTRUE)
+    return false;
 
   struct tm tm_now;
   localtime_r(&now, &tm_now);
-  int current_sec_of_day = tm_now.tm_hour * 3600 + tm_now.tm_min * 60 + tm_now.tm_sec;
+  int current_sec_of_day =
+      tm_now.tm_hour * 3600 + tm_now.tm_min * 60 + tm_now.tm_sec;
   int current_dow = tm_now.tm_wday;
 
   int min_diff = 86400 * 7;
@@ -4868,14 +5549,17 @@ bool scheduler_get_well_pump_next_schedule(time_t now, char *out_next_time, size
 
   for (size_t i = 0; i < s_runtime_count; ++i) {
     runtime_schedule_t *rs = &s_runtime[i];
-    if (!rs->valid) continue;
+    if (!rs->valid)
+      continue;
     if (strcmp(rs->action, "WATER_PUMP") != 0 &&
-        !(rs->component_count > 0 && strcmp(rs->component_ids[0], "pump_well") == 0)) {
+        !(rs->component_count > 0 &&
+          strcmp(rs->component_ids[0], "pump_well") == 0)) {
       continue;
     }
     if (rs->type == SCHED_TYPE_DAILY || rs->type == SCHED_TYPE_INTERVAL) {
       int sched_start_sec = rs->hour * 3600 + rs->minute * 60;
-      if ((rs->days_of_week & (1 << current_dow)) && sched_start_sec > current_sec_of_day) {
+      if ((rs->days_of_week & (1 << current_dow)) &&
+          sched_start_sec > current_sec_of_day) {
         int diff = sched_start_sec - current_sec_of_day;
         if (diff < min_diff) {
           min_diff = diff;
@@ -4886,7 +5570,8 @@ bool scheduler_get_well_pump_next_schedule(time_t now, char *out_next_time, size
         for (int day_offset = 1; day_offset <= 7; day_offset++) {
           int dow = (current_dow + day_offset) % 7;
           if (rs->days_of_week & (1 << dow)) {
-            int diff = day_offset * 86400 + (sched_start_sec - current_sec_of_day);
+            int diff =
+                day_offset * 86400 + (sched_start_sec - current_sec_of_day);
             if (diff < min_diff) {
               min_diff = diff;
               next_hour = rs->hour;

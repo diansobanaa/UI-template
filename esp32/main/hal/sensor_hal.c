@@ -4,22 +4,22 @@
 #include "config/system_config.h"
 #include "driver/adc.h"
 #include "driver/gpio.h"
-#include "esp_log.h"
 #include "esp_attr.h"
+#include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
-#include "freertos/task.h"
 #include "freertos/semphr.h"
+#include "freertos/task.h"
 #include "hal/dht22.h"
 #include "hal/hardware_registry.h"
 #include "rom/ets_sys.h"
 #include "services/calibration_mgr.h"
+
 #define _GNU_SOURCE
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <strings.h>
-#include <stdlib.h>
-
 
 static const char *TAG = "SENSOR_HAL";
 
@@ -35,7 +35,7 @@ static const char *TAG = "SENSOR_HAL";
  * characteristic.
  */
 #define FS400A_PULSES_PER_LITER_DEFAULT 288.0f
-#define ZJB1_PULSES_PER_LITER_DEFAULT   660.0f
+#define ZJB1_PULSES_PER_LITER_DEFAULT 660.0f
 
 /* Backward compatibility aliases (OBSOLETE) */
 #define YFB1_PULSES_PER_LITER ZJB1_PULSES_PER_LITER_DEFAULT
@@ -77,7 +77,8 @@ bool sensor_hal_poll_tamper(void) {
   s_tamper_debounced_state = true;
 #endif
 
-  if (s_sensor_lock && xSemaphoreTake(s_sensor_lock, pdMS_TO_TICKS(10)) == pdTRUE) {
+  if (s_sensor_lock &&
+      xSemaphoreTake(s_sensor_lock, pdMS_TO_TICKS(10)) == pdTRUE) {
     s_current_readings.tamper_loop_ok = s_tamper_debounced_state;
     xSemaphoreGive(s_sensor_lock);
   }
@@ -97,8 +98,7 @@ static sensor_retry_tracker_t s_dht22_tracker = {
     .in_failure_episode = false,
     .manual_retry_pending = false,
     .last_attempt_ms = -(int64_t)DHT22_POLL_INTERVAL_MS,
-    .next_retry_ms = 0
-};
+    .next_retry_ms = 0};
 
 typedef enum {
   DS18B20_STATE_IDLE = 0,
@@ -115,31 +115,36 @@ static sensor_retry_tracker_t s_ds18b20_tracker = {
     .in_failure_episode = false,
     .manual_retry_pending = false,
     .last_attempt_ms = -(int64_t)DS18B20_POLL_INTERVAL_MS,
-    .next_retry_ms = 0
-};
+    .next_retry_ms = 0};
 
-static sensor_retry_tracker_t s_light_tracker = {
-    .state = SENSOR_RETRY_STATE_ONLINE,
-    .retry_count = 0,
-    .in_failure_episode = false,
-    .manual_retry_pending = false,
-    .last_attempt_ms = 0,
-    .next_retry_ms = 0
-};
+static sensor_retry_tracker_t s_light_tracker = {.state =
+                                                     SENSOR_RETRY_STATE_ONLINE,
+                                                 .retry_count = 0,
+                                                 .in_failure_episode = false,
+                                                 .manual_retry_pending = false,
+                                                 .last_attempt_ms = 0,
+                                                 .next_retry_ms = 0};
 
 const char *sensor_retry_state_to_str(sensor_retry_state_t state) {
   switch (state) {
-    case SENSOR_RETRY_STATE_ONLINE: return "ONLINE";
-    case SENSOR_RETRY_STATE_RETRYING: return "RETRYING";
-    case SENSOR_RETRY_STATE_RETRY_EXHAUSTED: return "RETRY_EXHAUSTED";
-    case SENSOR_RETRY_STATE_UNAVAILABLE: return "UNAVAILABLE";
-    case SENSOR_RETRY_STATE_STALE: return "STALE";
-    default: return "UNAVAILABLE";
+  case SENSOR_RETRY_STATE_ONLINE:
+    return "ONLINE";
+  case SENSOR_RETRY_STATE_RETRYING:
+    return "RETRYING";
+  case SENSOR_RETRY_STATE_RETRY_EXHAUSTED:
+    return "RETRY_EXHAUSTED";
+  case SENSOR_RETRY_STATE_UNAVAILABLE:
+    return "UNAVAILABLE";
+  case SENSOR_RETRY_STATE_STALE:
+    return "STALE";
+  default:
+    return "UNAVAILABLE";
   }
 }
 
 bool sensor_hal_is_retry_eligible(const char *sensor_id) {
-  if (!sensor_id || !sensor_id[0]) return false;
+  if (!sensor_id || !sensor_id[0])
+    return false;
   if (strcasecmp(sensor_id, "sensor_dht22") == 0 ||
       strcasecmp(sensor_id, "sensor_dht22_hum") == 0 ||
       strcasecmp(sensor_id, "dht22") == 0 ||
@@ -169,13 +174,18 @@ bool sensor_hal_is_retry_eligible(const char *sensor_id) {
 }
 
 esp_err_t sensor_hal_manual_retry(const char *sensor_id) {
-  if (!sensor_id || !sensor_id[0]) return ESP_ERR_INVALID_ARG;
+  if (!sensor_id || !sensor_id[0])
+    return ESP_ERR_INVALID_ARG;
   if (!sensor_hal_is_retry_eligible(sensor_id)) {
-    ESP_LOGW(TAG, "[SENSOR_RETRY] Manual retry rejected for out-of-scope/unknown sensor: %s", sensor_id);
+    ESP_LOGW(TAG,
+             "[SENSOR_RETRY] Manual retry rejected for out-of-scope/unknown "
+             "sensor: %s",
+             sensor_id);
     return ESP_ERR_NOT_SUPPORTED;
   }
 
-  /* 1. DHT22 (Air temp & Humidity share the single physical acquisition mechanism) */
+  /* 1. DHT22 (Air temp & Humidity share the single physical acquisition
+   * mechanism) */
   if (strcasecmp(sensor_id, "sensor_dht22") == 0 ||
       strcasecmp(sensor_id, "sensor_dht22_hum") == 0 ||
       strcasecmp(sensor_id, "dht22") == 0 ||
@@ -184,7 +194,8 @@ esp_err_t sensor_hal_manual_retry(const char *sensor_id) {
       strcasecmp(sensor_id, "temperature") == 0 ||
       strcasecmp(sensor_id, "humidity") == 0) {
     if (s_dht22_tracker.manual_retry_pending) {
-      ESP_LOGW(TAG, "[SENSOR_RETRY] DHT22 manual retry rejected: retry already in progress");
+      ESP_LOGW(TAG, "[SENSOR_RETRY] DHT22 manual retry rejected: retry already "
+                    "in progress");
       return ESP_ERR_INVALID_STATE;
     }
     ESP_LOGI(TAG, "[SENSOR_RETRY] DHT22 manual retry requested");
@@ -195,7 +206,8 @@ esp_err_t sensor_hal_manual_retry(const char *sensor_id) {
     s_dht22_tracker.next_retry_ms = 0;
     s_dht22_tracker.last_attempt_ms = -(int64_t)DHT22_POLL_INTERVAL_MS;
 
-    if (s_sensor_lock && xSemaphoreTake(s_sensor_lock, pdMS_TO_TICKS(50)) == pdTRUE) {
+    if (s_sensor_lock &&
+        xSemaphoreTake(s_sensor_lock, pdMS_TO_TICKS(50)) == pdTRUE) {
       s_current_readings.dht22_retry_state = SENSOR_RETRY_STATE_RETRYING;
       s_current_readings.dht22_retry_count = 0;
       xSemaphoreGive(s_sensor_lock);
@@ -211,7 +223,8 @@ esp_err_t sensor_hal_manual_retry(const char *sensor_id) {
       strcasecmp(sensor_id, "waterTemperature") == 0 ||
       strcasecmp(sensor_id, "water_temperature") == 0) {
     if (s_ds18b20_tracker.manual_retry_pending) {
-      ESP_LOGW(TAG, "[SENSOR_RETRY] DS18B20 manual retry rejected: retry already in progress");
+      ESP_LOGW(TAG, "[SENSOR_RETRY] DS18B20 manual retry rejected: retry "
+                    "already in progress");
       return ESP_ERR_INVALID_STATE;
     }
     ESP_LOGI(TAG, "[SENSOR_RETRY] DS18B20 manual retry requested");
@@ -223,7 +236,8 @@ esp_err_t sensor_hal_manual_retry(const char *sensor_id) {
     s_ds18b20_tracker.last_attempt_ms = -(int64_t)DS18B20_POLL_INTERVAL_MS;
     s_ds18b20_state = DS18B20_STATE_IDLE;
 
-    if (s_sensor_lock && xSemaphoreTake(s_sensor_lock, pdMS_TO_TICKS(50)) == pdTRUE) {
+    if (s_sensor_lock &&
+        xSemaphoreTake(s_sensor_lock, pdMS_TO_TICKS(50)) == pdTRUE) {
       s_current_readings.ds18b20_retry_state = SENSOR_RETRY_STATE_RETRYING;
       s_current_readings.ds18b20_retry_count = 0;
       xSemaphoreGive(s_sensor_lock);
@@ -251,15 +265,21 @@ esp_err_t sensor_hal_manual_retry(const char *sensor_id) {
   return ESP_ERR_NOT_FOUND;
 }
 
-esp_err_t sensor_hal_get_retry_info(const char *sensor_id, sensor_retry_state_t *out_state, uint8_t *out_count) {
-  if (!sensor_id || !out_state || !out_count) return ESP_ERR_INVALID_ARG;
-  if (strcasestr(sensor_id, "dht22") || strcasecmp(sensor_id, "temperature_air") == 0 ||
-      strcasecmp(sensor_id, "temperature") == 0 || strcasecmp(sensor_id, "humidity") == 0) {
+esp_err_t sensor_hal_get_retry_info(const char *sensor_id,
+                                    sensor_retry_state_t *out_state,
+                                    uint8_t *out_count) {
+  if (!sensor_id || !out_state || !out_count)
+    return ESP_ERR_INVALID_ARG;
+  if (strcasestr(sensor_id, "dht22") ||
+      strcasecmp(sensor_id, "temperature_air") == 0 ||
+      strcasecmp(sensor_id, "temperature") == 0 ||
+      strcasecmp(sensor_id, "humidity") == 0) {
     *out_state = s_dht22_tracker.state;
     *out_count = s_dht22_tracker.retry_count;
     return ESP_OK;
   }
-  if (strcasestr(sensor_id, "ds18b20") || strcasecmp(sensor_id, "waterTemperature") == 0 ||
+  if (strcasestr(sensor_id, "ds18b20") ||
+      strcasecmp(sensor_id, "waterTemperature") == 0 ||
       strcasecmp(sensor_id, "temperature_water") == 0) {
     *out_state = s_ds18b20_tracker.state;
     *out_count = s_ds18b20_tracker.retry_count;
@@ -308,7 +328,9 @@ static void IRAM_ATTR generic_flow_isr(void *arg) {
 
 static void IRAM_ATTR zjb1_isr_handler(void *arg) { s_pulses_raw_zjb1++; }
 
-static void IRAM_ATTR __attribute__((unused)) fs400a_isr_handler(void *arg) { s_pulses_fert_fs400a++; }
+static void IRAM_ATTR __attribute__((unused)) fs400a_isr_handler(void *arg) {
+  s_pulses_fert_fs400a++;
+}
 
 #define yfb1_isr_handler zjb1_isr_handler
 
@@ -403,7 +425,8 @@ static sensor_state_t ds18b20_read_result(gpio_num_t pin, float *out_temp) {
    * takes ~5ms without needing a new 750ms conversion cycle. */
   for (int attempt = 0; attempt < 3; attempt++) {
     if (ds18b20_reset(pin) != ESP_OK) {
-      if (attempt == 2) return SENSOR_STATE_DISCONNECTED;
+      if (attempt == 2)
+        return SENSOR_STATE_DISCONNECTED;
       ets_delay_us(1000);
       continue;
     }
@@ -415,19 +438,23 @@ static sensor_state_t ds18b20_read_result(gpio_num_t pin, float *out_temp) {
     bool all_zeros = true;
     for (int i = 0; i < 9; i++) {
       scratchpad[i] = ds18b20_read_byte(pin);
-      if (scratchpad[i] != 0xFF) all_ones = false;
-      if (scratchpad[i] != 0x00) all_zeros = false;
+      if (scratchpad[i] != 0xFF)
+        all_ones = false;
+      if (scratchpad[i] != 0x00)
+        all_zeros = false;
     }
 
     /* All 0xFF indicates floating line / disconnected probe */
     if (all_ones) {
-      if (attempt == 2) return SENSOR_STATE_DISCONNECTED;
+      if (attempt == 2)
+        return SENSOR_STATE_DISCONNECTED;
       ets_delay_us(1000);
       continue;
     }
     /* All 0x00 indicates line shorted to ground */
     if (all_zeros) {
-      if (attempt == 2) return SENSOR_STATE_DISCONNECTED;
+      if (attempt == 2)
+        return SENSOR_STATE_DISCONNECTED;
       ets_delay_us(1000);
       continue;
     }
@@ -435,9 +462,10 @@ static sensor_state_t ds18b20_read_result(gpio_num_t pin, float *out_temp) {
     /* Verify Dallas CRC-8 (byte 8 must match CRC of bytes 0..7) */
     uint8_t calc_crc = ds18b20_calc_crc8(scratchpad, 8);
     if (calc_crc != scratchpad[8]) {
-      ESP_LOGW(TAG, "DS18B20 CRC error (attempt %d/3): calc 0x%02X != read 0x%02X",
+      ESP_LOGW(TAG,
+               "DS18B20 CRC error (attempt %d/3): calc 0x%02X != read 0x%02X",
                attempt + 1, calc_crc, scratchpad[8]);
-      ets_delay_us(1000);
+      ets_delay_us(10000); /* 10ms settling delay for inductive relay noise */
       continue;
     }
 
@@ -446,7 +474,8 @@ static sensor_state_t ds18b20_read_result(gpio_num_t pin, float *out_temp) {
 
     /* Physical range check (-55 C to +125 C) */
     if (temp <= -55.0f || temp >= 125.0f) {
-      ESP_LOGW(TAG, "DS18B20 out of range (attempt %d/3): %.2f C", attempt + 1, temp);
+      ESP_LOGW(TAG, "DS18B20 out of range (attempt %d/3): %.2f C", attempt + 1,
+               temp);
       ets_delay_us(1000);
       continue;
     }
@@ -501,7 +530,8 @@ static generic_flow_runtime_t *generic_flow_slot(const char *sensor_id) {
 }
 
 static bool is_fixed_flow_gpio(int gpio) {
-  return gpio == PIN_IN_FLOW_RAW_ZJB1 || (PIN_IN_FLOW_FERT_FS400A >= 0 && gpio == PIN_IN_FLOW_FERT_FS400A);
+  return gpio == PIN_IN_FLOW_RAW_ZJB1 ||
+         (PIN_IN_FLOW_FERT_FS400A >= 0 && gpio == PIN_IN_FLOW_FERT_FS400A);
 }
 
 static bool analog_sensor_type(sensor_type_t type) {
@@ -547,7 +577,8 @@ read_generic_analog_sample(const hw_component_info_t *info,
     raw_scale = info->parsed_params.raw_scale;
     raw_offset = info->parsed_params.raw_offset;
   } else if (info) {
-    ESP_LOGW(TAG, "parsed_params cache invalid for %s; falling back to cJSON_Parse",
+    ESP_LOGW(TAG,
+             "parsed_params cache invalid for %s; falling back to cJSON_Parse",
              info->component_id);
     cJSON *params =
         cJSON_Parse(info->parameters_json[0] ? info->parameters_json : "{}");
@@ -687,16 +718,18 @@ static void poll_generic_sensor_inputs(void) {
     if (d.sensor_type == SENSOR_TYPE_LEVEL &&
         info.wiring.interface == HW_INTERFACE_GPIO) {
       int level = gpio_get_level(info.wiring.gpio);
-      // RC-5: Baca active_level dari pre-parsed cache (diisi saat registry load),
-      // bukan cJSON_Parse setiap poll 2s.
+      // RC-5: Baca active_level dari pre-parsed cache (diisi saat registry
+      // load), bukan cJSON_Parse setiap poll 2s.
       int active_level = 1;
       if (info.parsed_params.valid) {
         active_level = info.parsed_params.active_level ? 1 : 0;
       } else {
         // Fallback: cache belum di-populate (seharusnya tidak terjadi setelah
         // fix RC-5). Log warning dan pakai cJSON_Parse untuk safety.
-        ESP_LOGW(TAG, "parsed_params cache invalid for %s; falling back to cJSON_Parse",
-                 info.component_id);
+        ESP_LOGW(
+            TAG,
+            "parsed_params cache invalid for %s; falling back to cJSON_Parse",
+            info.component_id);
         cJSON *params =
             cJSON_Parse(info.parameters_json[0] ? info.parameters_json : "{}");
         if (params) {
@@ -800,7 +833,8 @@ esp_err_t sensor_hal_init(void) {
                 "Operating in degraded mode.");
   return ESP_OK;
 #else
-  /* 1. Configure Pulse Inputs for Raw Flow Meter ZJ-B1 (FS400A delivery flow eliminated) */
+  /* 1. Configure Pulse Inputs for Raw Flow Meter ZJ-B1 (FS400A delivery flow
+   * eliminated) */
   gpio_config_t flow_conf = {.mode = GPIO_MODE_INPUT,
                              .pull_up_en = GPIO_PULLUP_ENABLE,
                              .pull_down_en = GPIO_PULLDOWN_DISABLE,
@@ -814,23 +848,23 @@ esp_err_t sensor_hal_init(void) {
 
   configure_generic_sensor_inputs();
 
-  /* 2. Configure Float Switch (active low or high depending on float
-   * orientation) */
-  gpio_config_t float_conf = {.mode = GPIO_MODE_INPUT,
-                              .pull_up_en = GPIO_PULLUP_ENABLE,
-                              .pull_down_en = GPIO_PULLDOWN_DISABLE,
-                              .intr_type = GPIO_INTR_DISABLE,
-                              .pin_bit_mask = ((1ULL << PIN_IN_FLOAT_LOWER) | (1ULL << 16))};
+  /* 2. Configure Float Switch on GPIO 38 and GPIO 16 with full input buffer and pull-up */
+  gpio_config_t float_conf = {
+      .mode = GPIO_MODE_INPUT,
+      .pull_up_en = GPIO_PULLUP_ENABLE,
+      .pull_down_en = GPIO_PULLDOWN_DISABLE,
+      .intr_type = GPIO_INTR_DISABLE,
+      .pin_bit_mask = ((1ULL << 16) | (1ULL << 38))};
   ESP_ERROR_CHECK(gpio_config(&float_conf));
-  gpio_set_direction(PIN_IN_FLOAT_LOWER, GPIO_MODE_INPUT);
-  gpio_set_pull_mode(PIN_IN_FLOAT_LOWER, GPIO_PULLUP_ONLY);
-  gpio_pullup_en(PIN_IN_FLOAT_LOWER);
-  gpio_pulldown_dis(PIN_IN_FLOAT_LOWER);
-
   gpio_set_direction(16, GPIO_MODE_INPUT);
   gpio_set_pull_mode(16, GPIO_PULLUP_ONLY);
   gpio_pullup_en(16);
   gpio_pulldown_dis(16);
+
+  gpio_set_direction(38, GPIO_MODE_INPUT);
+  gpio_set_pull_mode(38, GPIO_PULLUP_ONLY);
+  gpio_pullup_en(38);
+  gpio_pulldown_dis(38);
 
   /* 3. Configure 1-Wire DS18B20 pin */
   gpio_set_direction(PIN_IN_TEMP_DS18B20, GPIO_MODE_INPUT);
@@ -847,9 +881,10 @@ esp_err_t sensor_hal_init(void) {
 #else
   /* Commissioning bypass: loop supervision disabled at compile time.
    * Loud warning so this can never be mistaken for a supervised build. */
-  ESP_LOGW(TAG, "FEATURE_TAMPER_LOOP_ENABLED=0: TAMPER LOOP SUPERVISION BYPASSED. "
-                "Tamper input forced OK; E-STOP will NOT trip on an open loop. "
-                "Wire the physical loop and rebuild with =1 for production!");
+  ESP_LOGW(TAG,
+           "FEATURE_TAMPER_LOOP_ENABLED=0: TAMPER LOOP SUPERVISION BYPASSED. "
+           "Tamper input forced OK; E-STOP will NOT trip on an open loop. "
+           "Wire the physical loop and rebuild with =1 for production!");
 #endif
 
   /* TAMPER-FIX (2026-09-28): seed the tamper snapshot BEFORE the safety
@@ -883,7 +918,8 @@ esp_err_t sensor_hal_init(void) {
   }
   s_current_readings.dht22_state = SENSOR_STATE_UNAVAILABLE;
 
-  /* Seed initial sample timestamp at boot so safety monitor sees fresh readings before first periodic poll */
+  /* Seed initial sample timestamp at boot so safety monitor sees fresh readings
+   * before first periodic poll */
   s_current_readings.last_sample_timestamp = esp_timer_get_time() / 1000ULL;
 
   ESP_LOGI(
@@ -930,15 +966,20 @@ esp_err_t sensor_hal_poll(void) {
 #else
   /* DHT22 Temperature & Humidity Reading - Non Blocking
      sensor_retry_max10 Protocol:
-     - 1 initial attempt + max 10 automatic retries (11 read attempts total per failure episode)
-     - On 10th failure -> SENSOR_RETRY_STATE_RETRY_EXHAUSTED; all automatic read attempts stop!
+     - 1 initial attempt + max 10 automatic retries (11 read attempts total per
+     failure episode)
+     - On 10th failure -> SENSOR_RETRY_STATE_RETRY_EXHAUSTED; all automatic read
+     attempts stop!
      - Manual retry resets exhausted state and starts fresh acquisition episode.
-     - DHT22 is one physical sensor sharing acquisition and retry state across temperature & humidity. */
-  static int64_t s_last_dht22_poll_ms = -(int64_t)DHT22_POLL_INTERVAL_MS;  /* force read on first boot */
+     - DHT22 is one physical sensor sharing acquisition and retry state across
+     temperature & humidity. */
+  static int64_t s_last_dht22_poll_ms =
+      -(int64_t)DHT22_POLL_INTERVAL_MS; /* force read on first boot */
   int64_t dht_now_ms = esp_timer_get_time() / 1000LL;
 
   bool is_dht_manual = s_dht22_tracker.manual_retry_pending;
-  bool is_dht_exhausted = (s_dht22_tracker.state == SENSOR_RETRY_STATE_RETRY_EXHAUSTED);
+  bool is_dht_exhausted =
+      (s_dht22_tracker.state == SENSOR_RETRY_STATE_RETRY_EXHAUSTED);
   bool should_poll_dht22 = false;
 
   if (is_dht_manual) {
@@ -946,9 +987,11 @@ esp_err_t sensor_hal_poll(void) {
   } else if (is_dht_exhausted) {
     should_poll_dht22 = false; /* STOP all automatic read attempts */
   } else if (s_dht22_tracker.in_failure_episode) {
-    should_poll_dht22 = (dht_now_ms - s_last_dht22_poll_ms >= DHT22_RETRY_INTERVAL_MS);
+    should_poll_dht22 =
+        (dht_now_ms - s_last_dht22_poll_ms >= DHT22_RETRY_INTERVAL_MS);
   } else {
-    should_poll_dht22 = (dht_now_ms - s_last_dht22_poll_ms >= DHT22_POLL_INTERVAL_MS);
+    should_poll_dht22 =
+        (dht_now_ms - s_last_dht22_poll_ms >= DHT22_POLL_INTERVAL_MS);
   }
 
   float dht_temp = 0.0f, dht_hum = 0.0f;
@@ -964,7 +1007,8 @@ esp_err_t sensor_hal_poll(void) {
     if (dht_gpio >= 0) {
       if (s_dht22_tracker.in_failure_episode) {
         s_dht22_tracker.retry_count++;
-        ESP_LOGW(TAG, "[SENSOR_RETRY] DHT22 retry %u/%u", s_dht22_tracker.retry_count, SENSOR_RETRY_MAX_ATTEMPTS);
+        ESP_LOGW(TAG, "[SENSOR_RETRY] DHT22 retry %u/%u",
+                 s_dht22_tracker.retry_count, SENSOR_RETRY_MAX_ATTEMPTS);
       }
 
       dht_err = dht22_read((gpio_num_t)dht_gpio, &dht_temp, &dht_hum);
@@ -990,8 +1034,10 @@ esp_err_t sensor_hal_poll(void) {
           if (s_dht22_tracker.retry_count >= SENSOR_RETRY_MAX_ATTEMPTS) {
             s_dht22_tracker.state = SENSOR_RETRY_STATE_RETRY_EXHAUSTED;
             s_dht22_tracker.in_failure_episode = false;
-            ESP_LOGW(TAG, "[SENSOR_RETRY] DHT22 retry %u/%u failed", SENSOR_RETRY_MAX_ATTEMPTS, SENSOR_RETRY_MAX_ATTEMPTS);
-            ESP_LOGE(TAG, "[SENSOR_RETRY] DHT22 state=RETRY_EXHAUSTED; automatic retries stopped");
+            ESP_LOGW(TAG, "[SENSOR_RETRY] DHT22 retry %u/%u failed",
+                     SENSOR_RETRY_MAX_ATTEMPTS, SENSOR_RETRY_MAX_ATTEMPTS);
+            ESP_LOGE(TAG, "[SENSOR_RETRY] DHT22 state=RETRY_EXHAUSTED; "
+                          "automatic retries stopped");
           } else {
             s_dht22_tracker.state = SENSOR_RETRY_STATE_RETRYING;
           }
@@ -1055,11 +1101,13 @@ esp_err_t sensor_hal_poll(void) {
      - 1 initial attempt + max 10 automatic retries
      - Exhaustion stops all automatic conversion/read attempts */
   float temp_val = 0.0f;
-  static int64_t s_last_ds18b20_poll_ms = -(int64_t)DS18B20_POLL_INTERVAL_MS;  /* force read on first boot */
+  static int64_t s_last_ds18b20_poll_ms =
+      -(int64_t)DS18B20_POLL_INTERVAL_MS; /* force read on first boot */
   int64_t ds_now_ms = esp_timer_get_time() / 1000LL;
 
   bool is_ds_manual = s_ds18b20_tracker.manual_retry_pending;
-  bool is_ds_exhausted = (s_ds18b20_tracker.state == SENSOR_RETRY_STATE_RETRY_EXHAUSTED);
+  bool is_ds_exhausted =
+      (s_ds18b20_tracker.state == SENSOR_RETRY_STATE_RETRY_EXHAUSTED);
 
   if (s_ds18b20_state == DS18B20_STATE_IDLE) {
     bool should_start_ds = false;
@@ -1068,9 +1116,11 @@ esp_err_t sensor_hal_poll(void) {
     } else if (is_ds_exhausted) {
       should_start_ds = false; /* STOP automatic read attempts */
     } else if (s_ds18b20_tracker.in_failure_episode) {
-      should_start_ds = (ds_now_ms - s_last_ds18b20_poll_ms >= DS18B20_RETRY_INTERVAL_MS);
+      should_start_ds =
+          (ds_now_ms - s_last_ds18b20_poll_ms >= DS18B20_RETRY_INTERVAL_MS);
     } else {
-      should_start_ds = (ds_now_ms - s_last_ds18b20_poll_ms >= DS18B20_POLL_INTERVAL_MS);
+      should_start_ds =
+          (ds_now_ms - s_last_ds18b20_poll_ms >= DS18B20_POLL_INTERVAL_MS);
     }
 
     if (should_start_ds) {
@@ -1080,7 +1130,8 @@ esp_err_t sensor_hal_poll(void) {
       }
       if (s_ds18b20_tracker.in_failure_episode) {
         s_ds18b20_tracker.retry_count++;
-        ESP_LOGW(TAG, "[SENSOR_RETRY] DS18B20 retry %u/%u", s_ds18b20_tracker.retry_count, SENSOR_RETRY_MAX_ATTEMPTS);
+        ESP_LOGW(TAG, "[SENSOR_RETRY] DS18B20 retry %u/%u",
+                 s_ds18b20_tracker.retry_count, SENSOR_RETRY_MAX_ATTEMPTS);
       }
 
       if (ds18b20_start_conversion(PIN_IN_TEMP_DS18B20) == ESP_OK) {
@@ -1096,15 +1147,18 @@ esp_err_t sensor_hal_poll(void) {
           if (s_ds18b20_tracker.retry_count >= SENSOR_RETRY_MAX_ATTEMPTS) {
             s_ds18b20_tracker.state = SENSOR_RETRY_STATE_RETRY_EXHAUSTED;
             s_ds18b20_tracker.in_failure_episode = false;
-            ESP_LOGW(TAG, "[SENSOR_RETRY] DS18B20 retry %u/%u failed", SENSOR_RETRY_MAX_ATTEMPTS, SENSOR_RETRY_MAX_ATTEMPTS);
-            ESP_LOGE(TAG, "[SENSOR_RETRY] DS18B20 state=RETRY_EXHAUSTED; automatic retries stopped");
+            ESP_LOGW(TAG, "[SENSOR_RETRY] DS18B20 retry %u/%u failed",
+                     SENSOR_RETRY_MAX_ATTEMPTS, SENSOR_RETRY_MAX_ATTEMPTS);
+            ESP_LOGE(TAG, "[SENSOR_RETRY] DS18B20 state=RETRY_EXHAUSTED; "
+                          "automatic retries stopped");
           } else {
             s_ds18b20_tracker.state = SENSOR_RETRY_STATE_RETRYING;
           }
         }
-        s_current_readings.temp_state = (s_ds18b20_tracker.state == SENSOR_RETRY_STATE_RETRY_EXHAUSTED)
-                                            ? SENSOR_STATE_RETRY_EXHAUSTED
-                                            : SENSOR_STATE_DISCONNECTED;
+        s_current_readings.temp_state =
+            (s_ds18b20_tracker.state == SENSOR_RETRY_STATE_RETRY_EXHAUSTED)
+                ? SENSOR_STATE_RETRY_EXHAUSTED
+                : SENSOR_STATE_DISCONNECTED;
       }
     }
   } else if (s_ds18b20_state == DS18B20_STATE_WAIT_CONV) {
@@ -1132,8 +1186,10 @@ esp_err_t sensor_hal_poll(void) {
           if (s_ds18b20_tracker.retry_count >= SENSOR_RETRY_MAX_ATTEMPTS) {
             s_ds18b20_tracker.state = SENSOR_RETRY_STATE_RETRY_EXHAUSTED;
             s_ds18b20_tracker.in_failure_episode = false;
-            ESP_LOGW(TAG, "[SENSOR_RETRY] DS18B20 retry %u/%u failed", SENSOR_RETRY_MAX_ATTEMPTS, SENSOR_RETRY_MAX_ATTEMPTS);
-            ESP_LOGE(TAG, "[SENSOR_RETRY] DS18B20 state=RETRY_EXHAUSTED; automatic retries stopped");
+            ESP_LOGW(TAG, "[SENSOR_RETRY] DS18B20 retry %u/%u failed",
+                     SENSOR_RETRY_MAX_ATTEMPTS, SENSOR_RETRY_MAX_ATTEMPTS);
+            ESP_LOGE(TAG, "[SENSOR_RETRY] DS18B20 state=RETRY_EXHAUSTED; "
+                          "automatic retries stopped");
           } else {
             s_ds18b20_tracker.state = SENSOR_RETRY_STATE_RETRYING;
           }
@@ -1245,13 +1301,9 @@ void sensor_hal_reset_counters(void) {
   s_last_pulses_fs400a = 0;
 }
 
-uint32_t sensor_hal_get_raw_flow_pulses(void) {
-  return s_pulses_raw_zjb1;
-}
+uint32_t sensor_hal_get_raw_flow_pulses(void) { return s_pulses_raw_zjb1; }
 
-uint32_t sensor_hal_get_fert_flow_pulses(void) {
-  return s_pulses_fert_fs400a;
-}
+uint32_t sensor_hal_get_fert_flow_pulses(void) { return s_pulses_fert_fs400a; }
 
 /* ---------------- Generic configuration-driven sensor abstraction (M11)
  * ---------------- */
@@ -1381,7 +1433,8 @@ static bool generic_parse_descriptor(const hw_component_info_t *info,
       out->has_validity_range = true;
     }
   } else {
-    ESP_LOGW(TAG, "parsed_params cache invalid for %s; falling back to cJSON_Parse",
+    ESP_LOGW(TAG,
+             "parsed_params cache invalid for %s; falling back to cJSON_Parse",
              info->component_id);
     cJSON *params =
         cJSON_Parse(info->parameters_json[0] ? info->parameters_json : "{}");

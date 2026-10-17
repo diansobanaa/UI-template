@@ -30,7 +30,7 @@ The following table accounts for every GPIO (0 to 48) on the ESP32-S3-WROOM-1-N1
 | **Left-19** | **13** | Shared SPI MISO | MicroSD Card Module | SPI Master In | Input | VERIFIED SAFE | Shared SPI2_HOST data in from MicroSD Card Module (EasyWare EP000094). |
 | **Left-20** | **14** | TFT Chip Select | TFT ST7735 Display | SPI Chip Select | Output (Active-LOW) | VERIFIED SAFE | Dedicated SPI CS for 1.8" TFT display controller. |
 | **Left-8** | **15** | Flow Pulse Raw Water | Sensor ZJ-B1 (DN15) | Pulse Counter | Input (Interrupt) | VERIFIED SAFE (CALIBRATION REQUIRED) | 5V Hall sensor signal level-shifted to 3.3V. Transfer line: Raw Water → Mixing Tank. Completion criterion. Calibration factor unverified. |
-| **Left-9** | **16** | *PURGED: Flow Pulse FS400A* | None (Purged) | Unused GPIO | Input (Pull-up) | **UNUSED / PURGED** | FS400A fertigation delivery flow meter purged. Configured as pulled-up input. |
+| **Left-9** | **16** | Lower Float Switch | Stainless Float Switch | Digital Input | Input (1=OK, 0=DRY) | **VERIFIED SAFE (SAFETY AUTHORITY)** | Dedicated clean pin for dry-run cavitation protection. Reassigned from purged FS400A. Logika dibalik sesuai orientasi pelampung tangki: 1=OK (mengapung/terbuka), 0=DRY (air habis/kontak GND). |
 | **Left-10** | **17** | 1-Wire Temperature Data | Sensor DS18B20 | 1-Wire Bus | Bi-directional | VERIFIED SAFE | Dedicated 1-Wire bus with mandatory 4.7kΩ pull-up to 3.3V. |
 | **Left-11** | **18** | Active Alarm Buzzer Trigger | MOSFET Module #5 | GPIO Digital Out | Output (Active-HIGH) | VERIFIED SAFE (MOSFET ISOLATED) | Standard clean GPIO. Gate trigger for N-channel MOSFET module driving 5V DC active buzzer (~30mA). Safely isolates ESP32 GPIO from load current. |
 | **Right-20** | **19** | *RESERVED: Native USB D-* | USB-C "USB" Port | USB OTG / JTAG | N/A | **DO NOT USE (USB PHY)** | Hardwired to onboard native USB connector. |
@@ -41,7 +41,7 @@ The following table accounts for every GPIO (0 to 48) on the ESP32-S3-WROOM-1-N1
 | **Right-13** | **35** | *RESERVED: Octal PSRAM IO6*| Internal PSRAM | Octal Bus IO6 | N/A | **FATAL (DO NOT TOUCH)** | Exposed on pin header, but touching crashes Octal PSRAM! |
 | **Right-12** | **36** | *RESERVED: Octal PSRAM IO7*| Internal PSRAM | Octal Bus IO7 | N/A | **FATAL (DO NOT TOUCH)** | Exposed on pin header, but touching crashes Octal PSRAM! |
 | **Right-11** | **37** | *RESERVED: Octal PSRAM DQS*| Internal PSRAM | Octal Bus DQS | N/A | **FATAL (DO NOT TOUCH)** | Exposed on pin header, but touching crashes Octal PSRAM! |
-| **Right-10** | **38** | Lower Float Switch | Stainless Float Switch | Digital Input | Input (1=OK, 0=DRY) | **VERIFIED SAFE (SAFETY AUTHORITY)** | Dedicated clean pin for dry-run cavitation protection (Header Right-10). Internal pull-up to 3.3V. Logika: 1=OK (mengapung/terbuka), 0=DRY (air habis/kontak GND). |
+| **Right-10** | **38** | *RESERVED: Onboard WS2812 RGB (v1.1+)*| Onboard RGB LED | LED Data (DIN) | Output (RMT) | RESERVED / NOT FOR FLOATS | Tied internally to WS2812 DIN on DevKitC-1 v1.1. Incompatible with weak internal pull-up. |
 | **Right-9** | **39** | Manual Well Pump Toggle | Push Button | Digital Input | Input (Active-LOW) | VERIFIED SAFE | Manual toggle for Well Pump with 5-minute auto-off timer & float switch interlock. |
 | **Right-8** | **40** | Mixing Pond Pumps AC Trigger | 4-Ch Relay Board IN4 | GPIO Digital Out | Output (Active-LOW) | VERIFIED SAFE | Standard clean GPIO. Controls 220V AC Pond Pump for Mixing via 4-Ch Relay Ch 4. |
 | **Right-7** | **41** | Greenhouse Temp & Humidity Data | Sensor DHT22 / AM2302 | Single-Wire Bus | Bi-directional (Digital In) | VERIFIED SAFE | Ambient environmental sensor for Greenhouse. Measures air temp (-40°C to +80°C) and RH (0–100%). Non-blocking 3s sample cadence. |
@@ -67,7 +67,7 @@ Pin 5 : GPIO5  -> Dosing Pump A (MOSFET #2)
 Pin 6 : GPIO6  -> Dosing Pump B (MOSFET #3)
 Pin 7 : GPIO7  -> Greenhouse Blower Fan Output (MOSFET #4 Gate, Active-HIGH)
 Pin 8 : GPIO15 -> Raw Water Flow Meter ZJ-B1 (Transfer to Mixing Tank)
-Pin 9 : GPIO16 -> [PURGED: Fertigation Flow Meter FS400A (Unused / Pull-Up)]
+Pin 9 : GPIO16 -> Lower Float Switch (Dry-Run Cavitation Safety Interlock)
 Pin 10: GPIO17 -> Temperature Sensor DS18B20 (1-Wire)
 Pin 11: GPIO18 -> Active Alarm Buzzer (MOSFET #5)
 Pin 12: GPIO8  -> RTC DS3231 SDA (I2C Data)
@@ -94,7 +94,7 @@ Pin 6 : GPIO42 -> TFT Display RESET
 Pin 7 : GPIO41 -> DHT22 / AM2302 Temp & Humidity Sensor Data In
 Pin 8 : GPIO40 -> Mixing Pond Pumps AC Trigger (4-Ch Relay IN4)
 Pin 9 : GPIO39 -> Manual Well Pump Toggle (5-Min Auto-Shutoff)
-Pin 10: GPIO38 -> Lower Float Switch (Dry-Run Safety Interlock)
+Pin 10: GPIO38 -> [RESERVED: Onboard WS2812 RGB LED DIN (DevKitC-1 v1.1)]
 Pin 11: GPIO37 -> [FATAL DO NOT TOUCH: Octal PSRAM DQS]
 Pin 12: GPIO36 -> [FATAL DO NOT TOUCH: Octal PSRAM IO7]
 Pin 13: GPIO35 -> [FATAL DO NOT TOUCH: Octal PSRAM IO6]

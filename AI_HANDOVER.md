@@ -1,32 +1,20 @@
-# AI HANDOVER - SP-FLOAT-LOWER-GPIO38-REVERT-067 (latest)
+# AI HANDOVER - SP-DIAG-SCHED-REGISTRY-AUDIT-067 (latest)
 
 ## Status
-COMPLETE & HARDWARE-FLASH-VERIFIED.
-1. **Penyebab Mengapa Telemetry Sebelumnya Terbaca Selalu `false`**:
-   - Pada sesi sebelumnya, `PIN_IN_FLOAT_LOWER` diubah ke GPIO 16 (Header Kiri Pin 9) tanpa sepengetahuan fisik operator.
-   - Fisik kabel pelampung operator terpasang di **GPIO 38 (Header Kanan Pin 10)**.
-   - Karena firmware membaca GPIO 16 (yang kosong/terbuka tanpa pullup aktif saat itu, terbaca 0), maka status `floatLowerOk` selalu `false` meski pelampung di GPIO 38 dibolak-balik ratusan kali!
-2. **Solusi Firmware**:
-   - `PIN_IN_FLOAT_LOWER` dikembalikan ke **GPIO 38 (Header Kanan Pin 10)** per SSOT hardware.
-   - Firmware mengaktifkan internal pullup perangkat keras secara eksplisit: `gpio_set_pull_mode(38, GPIO_PULLUP_ONLY)`.
-   - Menambahkan field diagnostik live ke `/api/v1/status` dan `/api/v1/telemetry`:
-     - `"floatLowerGpio": 38`
-     - `"floatLowerRawPin": 1`
-     - `"floatLowerOk": true`
-     - `"gpio38Raw": 1`
-     - `"gpio16Raw": 0`
-3. **Verifikasi Hardware Live**:
-   - Live endpoint `GET http://192.168.0.110/api/v1/telemetry/current`:
-     - `"floatLowerGpio": 38`, `"floatLowerRawPin": 1`, `"floatLowerOk": true`, `"gpio38Raw": 1`, `"gpio16Raw": 0`.
-   - Ketika kabel pelampung di GPIO 38 terbuka (posisi air ada/pelampung terangkat): pin bernilai `1` $\to$ `floatLowerOk: true`.
-   - Ketika kontak switch tertutup ke GND (posisi air habis/pelampung jatuh): pin ditarik ke `0` $\to$ `floatLowerOk: false` $\to$ mematikan Relay IN2 seketika dengan banner `[WATER EMPTY]`.
+COMPLETE & CODE-VERIFIED.
+1. **Perbaikan Masalah & Anomali Dari Log Terminal**:
+   - **Hardware Registry Pin Policy Rejection**: Pada `esp32/main/hal/hardware_registry.c`, komponen yang tidak memiliki pemetaan pin valid (misal FS400A yang telah di-purge) kini secara anggun di-demote menjadi `HW_LIFECYCLE_DISABLED` (dengan `wiring.gpio = -1`), sehingga tidak lagi membatalkan seluruh registri aktif dan menyebabkan `Total active components: 0`.
+   - **Sinkronisasi UI Pin Map**: Di `src/lib/data/gpioPinMap.ts`, GPIO 16 diperbarui menjadi `float_lower` (`LOWER_FLOAT`), dan GPIO 38 ditandai sebagai `SYSTEM_RESERVED` (`onboard_ws2812`), selaras 100% dengan dokumen kanonikal `HARDWARE_WIRING_MAP.md`.
+   - **Scheduler Ghost READY_TO_SEND False Positive**: Di `esp32/main/services/scheduler.c`, occurrence yang telah selesai di-mixing dan memiliki `batch_id` tidak lagi direset ke `PENDING` secara keliru.
+   - **Watchdog Timeout Antrean Fertigasi**: Di `esp32/main/services/scheduler.c`, status antrean kini bertransisi ke `QUEUE_STATE_ACTIVE` saat `s_fertigation_running` aktif, mencegah `physical start watchdog expired` palsu saat pompa distribusi sedang menyalurkan air.
+   - **Pelepasan Ganda Pompa Distribusi**: Di `esp32/main/services/scheduler.c`, panggilan fallback `actuator_hal_release` hanya dieksekusi jika pelepasan tingkat komponen belum berhasil.
+   - **Pencegahan Buffer Overrun Serial UART**: Di `esp32/main/main.c`, loop pencetakan stack diagnostics diberi jeda `vTaskDelay(pdMS_TO_TICKS(5))` setiap 4 task agar tidak membanjiri buffer FIFO UART / USB CDC.
+   - **Kompensasi Noise 1-Wire DS18B20**: Di `esp32/main/hal/sensor_hal.c`, jeda retry CRC ditingkatkan menjadi 10ms (`ets_delay_us(10000)`) untuk meredam noise induktif saat relay beralih.
+   - **Kalibrasi Level Log Audit Memori**: Log rutin `MEM ... stack_hwm` pada `button_hal.c`, `api_telemetry_handlers.c`, `telemetry_mgr.c`, dan `telemetry_store.c` disesuaikan menjadi `ESP_LOGI` jika `stack_hwm >= 256 B`. Log fragmentasi heap di `main.c` disetel menjadi `ESP_LOGW` hanya jika blok terbesar `< 16KB`.
 
 ---
 
 # AI HANDOVER - SP-FLOAT-LOWER-INVERT-POLARITY-065
-
-## Status
-COMPLETE & HARDWARE-FLASH-VERIFIED.
 1. **Pembalikan Logika Polaritas Firmware Pelampung Bawah**:
    - **Permintaan Operator**: Membalik poros / logika firmware agar tidak perlu membongkar cincin pelampung secara fisik di dalam tangki air.
    - **Logika Baru**:

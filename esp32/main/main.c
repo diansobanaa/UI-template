@@ -1,3 +1,4 @@
+#include "cJSON.h"
 #include "esp_chip_info.h"
 #include "esp_event.h"
 #include "esp_flash.h"
@@ -11,25 +12,23 @@
 #include "freertos/task.h"
 #include "nvs_flash.h"
 #include "utils/psram_task.h"
-#include "cJSON.h"
 #include <stdio.h>
 #include <string.h>
 
 #include "config/system_config.h"
-#include "hal/hardware_registry.h"
 #include "hal/actuator_hal.h"
-#include "hal/rtc_ds3231.h"
+#include "hal/hardware_registry.h"
 #include "hal/microsd_hal.h"
+#include "hal/rtc_ds3231.h"
 #include "hal/tft_hal.h"
 #include "http/http_server.h"
 #include "network/network_mgr.h"
+#include "services/alarm_mgr.h"
 #include "services/calibration_mgr.h"
 #include "services/command_mgr.h"
-#include "services/alarm_mgr.h"
 #include "services/crop_cycle_mgr.h"
 #include "services/event_mgr.h"
 #include "services/fertigation_mgr.h"
-#include "services/well_pump_mgr.h"
 #include "services/offline_sync_mgr.h"
 #include "services/panel_button_mgr.h"
 #include "services/safety_monitor.h"
@@ -37,6 +36,7 @@
 #include "services/telemetry_mgr.h"
 #include "services/topology_pool.h"
 #include "services/transfer_mgr.h"
+#include "services/well_pump_mgr.h"
 #include "storage/recipe_storage.h"
 #include "storage/storage_mgr.h"
 
@@ -54,7 +54,8 @@ static void safe_boot_actuators(void) {
            "Executing safe boot: initializing all outputs to OFF state...");
   esp_err_t err = actuator_hal_bootstrap_safe_off();
   if (err == ESP_OK) {
-    ESP_LOGI(TAG, "Safe boot complete: actuator outputs locked in safe-off state.");
+    ESP_LOGI(TAG,
+             "Safe boot complete: actuator outputs locked in safe-off state.");
   } else {
     ESP_LOGE(TAG, "Safe boot completed with actuator GPIO errors (err=0x%x)",
              (unsigned)err);
@@ -114,9 +115,7 @@ static void *cjson_psram_malloc(size_t sz) {
   return p;
 }
 
-static void cjson_psram_free(void *ptr) {
-  free(ptr);
-}
+static void cjson_psram_free(void *ptr) { free(ptr); }
 
 void app_main(void) {
   /* Route all cJSON allocations to 8MB PSRAM to keep internal SRAM free */
@@ -332,7 +331,8 @@ void app_main(void) {
            (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
            (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
 
-  /* HEAP-FIX: Start HTTP server immediately while internal DRAM has 25KB+ contiguous block. */
+  /* HEAP-FIX: Start HTTP server immediately while internal DRAM has 25KB+
+   * contiguous block. */
   esp_err_t http_err = http_server_start();
   if (http_err != ESP_OK) {
     ESP_LOGW(TAG,
@@ -352,7 +352,8 @@ void app_main(void) {
   esp_err_t sync_err = offline_sync_mgr_init();
   if (sync_err != ESP_OK) {
     ESP_LOGW(TAG,
-             "offline_sync_mgr_init non-fatal failure (0x%x) — continuing boot without background cloud sync.",
+             "offline_sync_mgr_init non-fatal failure (0x%x) — continuing boot "
+             "without background cloud sync.",
              sync_err);
   } else {
     ESP_LOGI(TAG, "Offline sync manager initialized.");
@@ -361,7 +362,6 @@ void app_main(void) {
            (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
            (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
            (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
-
 
   /* TFT init AFTER HTTP server — TFT is lowest priority for internal RAM. */
   if (tft_hal_init() == ESP_OK && tft_hal_is_available()) {
@@ -379,8 +379,9 @@ void app_main(void) {
   ESP_LOGI(TAG, "AgroTech ESP32-S3 Backend initialized. WiFi: %s",
            (wifi_err == ESP_OK) ? "ONLINE" : "OFFLINE MODE");
 
-  /* Trigger deferred power-loss recovery (lazy_start) for Well Pump & Fan/Blower.
-   * This executes asynchronously in its own safe context once boot stack unrolls. */
+  /* Trigger deferred power-loss recovery (lazy_start) for Well Pump &
+   * Fan/Blower. This executes asynchronously in its own safe context once boot
+   * stack unrolls. */
   scheduler_schedule_lazy_start();
 
   /* RC-7: Spawn a lightweight diagnostics task that logs heap stats + stack
@@ -422,8 +423,8 @@ static void diagnostics_task(void *arg) {
      * overflow). INT = stack in internal RAM, PSRAM = stack in SPIRAM. */
     if (cycle++ % 5 == 0) {
       UBaseType_t n = uxTaskGetNumberOfTasks() + 4;
-      TaskStatus_t *ts = heap_caps_malloc(n * sizeof(TaskStatus_t),
-                                          MALLOC_CAP_SPIRAM);
+      TaskStatus_t *ts =
+          heap_caps_malloc(n * sizeof(TaskStatus_t), MALLOC_CAP_SPIRAM);
       if (ts) {
         n = uxTaskGetSystemState(ts, n, NULL);
         for (UBaseType_t i = 0; i < n; i++) {
@@ -432,7 +433,7 @@ static void diagnostics_task(void *arg) {
                    esp_ptr_external_ram(ts[i].pxStackBase) ? "PSRAM" : "INT",
                    (unsigned)ts[i].uxCurrentPriority);
           if ((i + 1) % 4 == 0) {
-            vTaskDelay(pdMS_TO_TICKS(5)); /* Throttle UART to prevent FIFO overrun */
+            vTaskDelay(pdMS_TO_TICKS(5)); /* Yield to prevent UART / USB CDC TX FIFO overrun */
           }
         }
         heap_caps_free(ts);
@@ -453,11 +454,16 @@ static void diagnostics_task(void *arg) {
              (unsigned)free_psram, (unsigned)min_free,
              integrity ? "OK" : "CORRUPT");
 
-    /* Warn if internal heap fragmentation is severe: largest block critically small (<16KB) or free internal < 40KB */
-    if (largest_internal < 16384 || free_internal < 40000) {
+    /* Warn if internal heap largest block is critically low (<16KB) */
+    if (largest_internal < 16384) {
       ESP_LOGW(
           TAG,
-          "[DIAG] Internal heap fragmented: largest block %u (free internal %u)",
+          "[DIAG] Internal heap fragmented: largest block %u < 16KB critical threshold (free %u)",
+          (unsigned)largest_internal, (unsigned)free_internal);
+    } else if (free_internal > 0 && largest_internal < (free_internal * 6 / 10)) {
+      ESP_LOGD(
+          TAG,
+          "[DIAG] Internal heap fragmented: largest block %u < 60%% of free %u",
           (unsigned)largest_internal, (unsigned)free_internal);
     }
     /* Warn if internal heap is low (<30KB) */
