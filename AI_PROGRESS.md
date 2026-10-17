@@ -1,6 +1,6 @@
 ## SP-FERTIGATION-CLEAN-RESET-STUB-058
 - **Date**: 2026-10-17
-- **Commit**: `PENDING`
+- **Commit**: `0692fd4`
 - **Status**: `COMPLETE & HARDWARE-FLASH-VERIFIED`
 - **Objective**: Reset `fertigation_mgr.c` and its validations to a clean minimal stub per operator instruction ("reset scheduler untuk fertigasi. reset validasi fertigasi. kita akan buat ulang nanti. reset dulu. hapus file fertigation"), completely clearing all blocking validation traps (`CONFIG_HASH_MISMATCH`, `INVALID_PLAN_RESOURCES`, `EQUIPMENT_NOT_READY`, `RECOVERY_HOLD`), keeping firmware fully buildable and testable.
 - **Completed Work**:
