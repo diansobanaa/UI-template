@@ -1,4 +1,24 @@
-# AI HANDOVER - SP-QUEUE-WATCHDOG-PHYSICAL-START-072 (latest)
+# AI HANDOVER - SP-FERTIGATION-35MIN-GRACE-ANTIOVERWATER-073 (latest)
+
+## Status
+COMPLETE & BUILD-VERIFIED.
+
+1. **Implementasi Jendela Toleransi Fertigasi 35 Menit & Proteksi Anti-Overwatering 30 Menit**:
+   - **Latar Belakang**: Saat pengadukan (*mixing*) berlangsung lebih lama dari waktu persiapan (misal molor 2 menit), jendela pemicu fertigasi 60 detik sebelumnya langsung kedaluwarsa, dan pembacaan `scheduler_is_batch_ready()` mengalami timeout karena mutex non-rekursif.
+   - **Perbaikan**:
+     1. Jendela Toleransi 35 Menit: Mengubah batas pemicuan fertigasi di Section 2 `scheduler_reconcile_mixing_schedule()` dan `evaluate_today_occurrences()` menjadi $T_{\text{sched}} \le T_{\text{now}} \le (T_{\text{sched}} + 2100\text{s})$ menggunakan Unix epoch absolut.
+     2. Protokol Anti-Overwatering 30 Menit: Mengimplementasikan `scheduler_has_upcoming_fertigation_within(gh_id, now, 1800)`. Jika ada jadwal berikutnya dalam $\le 30$ menit, penyaluran susulan ditahan untuk melindungi zona perakaran tanaman.
+     3. Mutex Re-entrancy Fix: `scheduler_is_batch_ready()` memeriksa `xSemaphoreGetMutexHolder(s_mutex) == xTaskGetCurrentTaskHandle()` sehingga tidak lagi mengalami timeout 50ms saat dipanggil dari loop evaluasi scheduler.
+     4. Ghost Occurrence Protection: Melindungi occurrence `OCC_STATE_PREPARING` dari reset ghost di `try_enqueue_pending_preparations()` saat `s_mixing_running == true`.
+     5. Instant Handoff di Task Pekerja: Pada `scheduled_mixing_worker_task()`, flag `s_mixing_running = false;` diatur seketika setelah mixing selesai, dan penyerahan tugas langsung memanggil `scheduler_start_fertigation_worker()`.
+
+2. **Verifikasi**:
+   - `scripts/build_esp32.ps1`: Firmware ESP32 berhasil dikompilasi 100% tanpa error (`agrotech_esp32.bin binary size 0x1991e0 bytes`).
+   - `scripts/test_missed_schedule_decision.mjs`: 14/14 test lolos (`14 passed, 0 failed`).
+
+---
+
+# AI HANDOVER - SP-QUEUE-WATCHDOG-PHYSICAL-START-072
 
 ## Status
 COMPLETE & BUILD-VERIFIED.

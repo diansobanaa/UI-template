@@ -1,3 +1,29 @@
+## SP-FERTIGATION-35MIN-GRACE-ANTIOVERWATER-073
+- **Date**: 2026-10-18
+- **Commit**: `c2e71f1`
+- **Status**: `COMPLETE & BUILD-VERIFIED`
+- **Objective**: Implement durable 35-minute fertigation trigger grace window and 30-minute anti-overwatering protocol:
+  1. Expand fertigation delivery trigger window from narrow 60 seconds to 35 minutes (`2100` seconds): $T_{\text{sched}} \le T_{\text{now}} \le (T_{\text{sched}} + 2100)$. Even if mixing takes 2 to 15 minutes longer than planned, water transfer executes immediately upon mixing completion.
+  2. Implement anti-overwatering protocol `scheduler_has_upcoming_fertigation_within(gh_id, now, 1800)`: If another scheduled fertigation for the same greenhouse is due within $\le 30$ minutes, late distribution is safely held to prevent root asphyxiation / flooding.
+  3. Fix FreeRTOS mutex re-entrancy in `scheduler_is_batch_ready()`: Check `xSemaphoreGetMutexHolder(s_mutex) == xTaskGetCurrentTaskHandle()` to eliminate 50ms timeout failure during tick evaluation.
+  4. Protect active mixing occurrences in `try_enqueue_pending_preparations()`: Guard against ghost reset while `s_mixing_running == true`.
+  5. Refine catch-up handoff in `scheduled_mixing_worker_task()`: Immediately clear `s_mixing_running = false` upon mixing completion and call `scheduler_start_fertigation_worker()`.
+- **Completed Work**:
+  - `esp32/main/services/scheduler.h`: Declared `scheduler_has_upcoming_fertigation_within()`.
+  - `esp32/main/services/scheduler.c`: Implemented `scheduler_has_upcoming_fertigation_within()`, updated `scheduler_is_batch_ready()`, updated `evaluate_today_occurrences()`, refined `scheduled_mixing_worker_task()`, and updated Section 2 in `scheduler_reconcile_mixing_schedule()`.
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`: Added Section 65.
+- **Verification Evidence**:
+  - `scripts/build_esp32.ps1`: ESP32 firmware compiled successfully with 0 errors (`agrotech_esp32.bin binary size 0x1991e0 bytes`).
+  - `scripts/test_missed_schedule_decision.mjs`: All 14 test assertions passed (`14 passed, 0 failed`).
+- **Changed Files**:
+  - `esp32/main/services/scheduler.h`
+  - `esp32/main/services/scheduler.c`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Commit safe point and answer user.
+
 ## SP-QUEUE-WATCHDOG-PHYSICAL-START-072
 - **Date**: 2026-10-18
 - **Commit**: `49140ab`

@@ -3383,6 +3383,10 @@ static void rebuild_dosing_queue_on_boot(time_t now) {
         }
       }
       if (!in_q) {
+        if (s_mixing_running) {
+          /* Physical mixing is actively running; preserve active state */
+          continue;
+        }
         if (pool_avail && (strcasecmp(pool.gh_id, s_today_occurrences[i].gh_id) == 0 ||
                            (s_today_occurrences[i].batch_id[0] && strcmp(pool.batch_id, s_today_occurrences[i].batch_id) == 0))) {
           s_today_occurrences[i].state = OCC_STATE_AWAITING_DECISION;
@@ -3914,29 +3918,49 @@ static void evaluate_today_occurrences(time_t now) {
 
     if ((int64_t)now >= occ->scheduled_timestamp) {
       if (occ->state == OCC_STATE_READY_TO_SEND) {
-        if (fertigation_mgr_is_batch_ready(occ->gh_id, occ->occurrence_id)) {
-          esp_err_t err = fertigation_mgr_trigger_distribution(
-              occ->gh_id, occ->occurrence_id);
-          if (err == ESP_OK) {
-            occ->state = OCC_STATE_DISTRIBUTING;
-            ESP_LOGI(TAG,
-                     "Occurrence %s scheduled time arrived; triggered "
-                     "distribution for GH %s",
-                     occ->occurrence_id, occ->gh_id);
+        /* Grace window 35 minutes (2100s) */
+        if ((int64_t)now > (occ->scheduled_timestamp + 2100)) {
+          occ->state = OCC_STATE_AWAITING_DECISION;
+          copy_string(occ->error_code, sizeof(occ->error_code), "MISSED_AWAITING_DECISION");
+          runtime_schedule_t *rs = find_schedule_by_id(occ->schedule_id);
+          if (rs) {
+            marker_update(rs, MARKER_MISSED, occ->scheduled_timestamp, now, "Exceeded 35min grace window awaiting operator decision");
           }
+          ESP_LOGW(TAG, "Occurrence %s exceeded 35-minute grace window; holding for operator decision", occ->occurrence_id);
+          continue;
         }
-      } else if (occ->state == OCC_STATE_PENDING) {
-        runtime_schedule_t *rs = find_schedule_by_id(occ->schedule_id);
-        if (rs && strcmp(rs->action, "FERTIGATION") == 0) {
-          if (fertigation_mgr_is_batch_ready(occ->gh_id, NULL)) {
+
+        if (!s_mixing_running && !s_fertigation_running) {
+          if (scheduler_has_upcoming_fertigation_within(occ->gh_id, now, 1800)) {
+            ESP_LOGW(TAG, "Occurrence %s distribution held: another scheduled fertigation is within 30 minutes for GH %s (anti-overwatering)",
+                     occ->occurrence_id, occ->gh_id);
+          } else if (fertigation_mgr_is_batch_ready(occ->gh_id, occ->occurrence_id)) {
             esp_err_t err = fertigation_mgr_trigger_distribution(
                 occ->gh_id, occ->occurrence_id);
             if (err == ESP_OK) {
               occ->state = OCC_STATE_DISTRIBUTING;
               ESP_LOGI(TAG,
-                       "Occurrence %s due and batch ready; triggered "
+                       "Occurrence %s scheduled time arrived; triggered "
                        "distribution for GH %s",
                        occ->occurrence_id, occ->gh_id);
+            }
+          }
+        }
+      } else if (occ->state == OCC_STATE_PENDING) {
+        runtime_schedule_t *rs = find_schedule_by_id(occ->schedule_id);
+        if (rs && strcmp(rs->action, "FERTIGATION") == 0) {
+          if (!s_mixing_running && !s_fertigation_running) {
+            if (!scheduler_has_upcoming_fertigation_within(occ->gh_id, now, 1800) &&
+                fertigation_mgr_is_batch_ready(occ->gh_id, NULL)) {
+              esp_err_t err = fertigation_mgr_trigger_distribution(
+                  occ->gh_id, occ->occurrence_id);
+              if (err == ESP_OK) {
+                occ->state = OCC_STATE_DISTRIBUTING;
+                ESP_LOGI(TAG,
+                         "Occurrence %s due and batch ready; triggered "
+                         "distribution for GH %s",
+                         occ->occurrence_id, occ->gh_id);
+              }
             }
           }
         }
@@ -5205,9 +5229,10 @@ static void scheduled_mixing_worker_task(void *pvParameters) {
     snprintf(fin_msg, sizeof(fin_msg), "Mixing %s Finished", mix_name);
     (void)event_mgr_log(LOG_LEVEL_INFO, "MIXING", "MIXING_FINISHED", fin_msg, NULL);
 
+    s_mixing_running = false;
     time_t now = time(NULL);
     bool do_catch_up = false;
-    fertigation_protocol_config_t *catch_up_cfg = NULL;
+    char catch_up_occ_id[48] = {0};
 
     if (s_mutex && xSemaphoreTake(s_mutex, pdMS_TO_TICKS(200)) == pdTRUE) {
       if (s_dosing_queue_count > 0) {
@@ -5230,15 +5255,16 @@ static void scheduled_mixing_worker_task(void *pvParameters) {
                    "Occurrence %s advanced to READY_TO_SEND (mixing finished)",
                    s_today_occurrences[i].occurrence_id);
 
-          // Catch-Up Check: if scheduled delivery time has already arrived or passed
+          // Catch-Up Check: if scheduled delivery time has arrived or passed within 35 minutes
           if (local_clock_valid(now) && s_today_occurrences[i].scheduled_timestamp > 0 &&
-              now >= s_today_occurrences[i].scheduled_timestamp) {
-            // Buffer guard: ensure no other occurrence within 30 minutes
+              now >= s_today_occurrences[i].scheduled_timestamp &&
+              now <= (s_today_occurrences[i].scheduled_timestamp + 2100)) {
+            // Anti-overwatering buffer guard: ensure no other occurrence within 30 minutes
             bool too_close = false;
             for (size_t j = 0; j < s_today_occurrence_count; j++) {
               if (j != i && strcasecmp(s_today_occurrences[j].gh_id, cfg->gh_id) == 0 &&
-                  s_today_occurrences[j].scheduled_timestamp > now) {
-                if ((s_today_occurrences[j].scheduled_timestamp - now) < 1800) {
+                  s_today_occurrences[j].scheduled_timestamp > (int64_t)now) {
+                if ((s_today_occurrences[j].scheduled_timestamp - (int64_t)now) < 1800) {
                   too_close = true;
                   break;
                 }
@@ -5246,15 +5272,8 @@ static void scheduled_mixing_worker_task(void *pvParameters) {
             }
             if (!too_close && !s_fertigation_running) {
               do_catch_up = true;
-              catch_up_cfg = calloc(1, sizeof(fertigation_protocol_config_t));
-              if (catch_up_cfg) {
-                copy_string(catch_up_cfg->batch_id, sizeof(catch_up_cfg->batch_id), cfg->batch_id);
-                copy_string(catch_up_cfg->gh_id, sizeof(catch_up_cfg->gh_id), cfg->gh_id);
-                copy_string(catch_up_cfg->complex_id, sizeof(catch_up_cfg->complex_id), cfg->complex_id);
-                copy_string(catch_up_cfg->schedule_name, sizeof(catch_up_cfg->schedule_name), mix_name);
-                catch_up_cfg->target_volume_ml = cfg->raw_water_target_ml > 0 ? cfg->raw_water_target_ml : 80000;
-                catch_up_cfg->duration_sec = 600;
-              }
+              copy_string(catch_up_occ_id, sizeof(catch_up_occ_id),
+                          s_today_occurrences[i].occurrence_id);
             }
           }
           break;
@@ -5263,15 +5282,9 @@ static void scheduled_mixing_worker_task(void *pvParameters) {
       xSemaphoreGive(s_mutex);
     }
 
-    if (do_catch_up && catch_up_cfg) {
-      ESP_LOGI(TAG, "Catch-up execution: Fertigation delivery time has arrived/passed. Triggering immediate Water Transfer for %s!", mix_name);
-      BaseType_t ret = xTaskCreatePinnedToCore(
-          scheduled_fertigation_worker_task, "catchup_fert",
-          12288, catch_up_cfg, 5,
-          &s_fertigation_task_handle, 1);
-      if (ret != pdPASS) {
-        free(catch_up_cfg);
-      }
+    if (do_catch_up) {
+      ESP_LOGI(TAG, "Catch-up execution: Fertigation delivery time has arrived/passed (within 35m grace). Triggering Water Transfer for %s!", mix_name);
+      (void)scheduler_start_fertigation_worker(cfg->gh_id, catch_up_occ_id[0] ? catch_up_occ_id : NULL);
     }
   } else {
     ESP_LOGW(TAG, "Scheduled mixing ended with status %s: %s",
@@ -5526,8 +5539,15 @@ esp_err_t scheduler_start_mixing_from_payload(const char *json_payload) {
 bool scheduler_is_batch_ready(const char *gh_id) {
   if (!gh_id || !gh_id[0] || !s_mutex)
     return false;
-  if (xSemaphoreTake(s_mutex, pdMS_TO_TICKS(50)) != pdTRUE)
-    return false;
+
+  bool locked = false;
+  if (xSemaphoreGetMutexHolder(s_mutex) != xTaskGetCurrentTaskHandle()) {
+    if (xSemaphoreTake(s_mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+      locked = true;
+    } else {
+      return false;
+    }
+  }
 
   bool ready = false;
   for (size_t i = 0; i < s_today_occurrence_count; i++) {
@@ -5538,8 +5558,41 @@ bool scheduler_is_batch_ready(const char *gh_id) {
       break;
     }
   }
-  xSemaphoreGive(s_mutex);
+
+  if (locked) {
+    xSemaphoreGive(s_mutex);
+  }
   return ready;
+}
+
+bool scheduler_has_upcoming_fertigation_within(const char *gh_id, time_t now, uint32_t window_sec) {
+  if (!gh_id || !gh_id[0] || !s_mutex || !local_clock_valid(now))
+    return false;
+
+  bool locked = false;
+  if (xSemaphoreGetMutexHolder(s_mutex) != xTaskGetCurrentTaskHandle()) {
+    if (xSemaphoreTake(s_mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+      locked = true;
+    } else {
+      return false;
+    }
+  }
+
+  bool upcoming = false;
+  for (size_t i = 0; i < s_today_occurrence_count; i++) {
+    const today_occurrence_t *occ = &s_today_occurrences[i];
+    if (strcasecmp(occ->gh_id, gh_id) == 0 && occ->scheduled_timestamp > (int64_t)now) {
+      if ((occ->scheduled_timestamp - (int64_t)now) < (int64_t)window_sec) {
+        upcoming = true;
+        break;
+      }
+    }
+  }
+
+  if (locked) {
+    xSemaphoreGive(s_mutex);
+  }
+  return upcoming;
 }
 
 bool scheduler_is_fertigation_running(void) { return s_fertigation_running; }
@@ -5970,13 +6023,30 @@ esp_err_t scheduler_reconcile_mixing_schedule(time_t now) {
         }
       }
 
-      /* 2. FERTIGATION TRIGGER: When fertigation time arrives -> PROTOCOL FERTIGASI */
+      /* 2. FERTIGATION TRIGGER: Grace window 35 min (2100s) + Batch Ready + Anti-Overwatering 30 min (1800s) */
+      const int64_t max_grace_sec = 35 * 60; // 35 menit grace window
+      const char *target_gh = rs->gh_id[0] ? rs->gh_id : "gh1";
       if (is_fert && !s_fertigation_running && !s_mixing_running &&
-          current_sec_of_day >= target_fert_sec &&
-          current_sec_of_day < (target_fert_sec + 60)) {
+          now >= occ_time && now <= (occ_time + max_grace_sec)) {
         if (rs->last_fertigation_timestamp != occ_time) {
-          rs->last_fertigation_timestamp = occ_time;
-          (void)scheduler_start_fertigation_worker(rs->gh_id[0] ? rs->gh_id : "gh1", NULL);
+          bool batch_ready = false;
+          for (size_t k = 0; k < s_today_occurrence_count; k++) {
+            if (strcasecmp(s_today_occurrences[k].gh_id, target_gh) == 0 &&
+                s_today_occurrences[k].state == OCC_STATE_READY_TO_SEND &&
+                s_today_occurrences[k].batch_id[0] != '\0') {
+              batch_ready = true;
+              break;
+            }
+          }
+          bool too_close = scheduler_has_upcoming_fertigation_within(target_gh, now, 1800);
+          if (batch_ready && !too_close) {
+            rs->last_fertigation_timestamp = occ_time;
+            ESP_LOGI(TAG, "Triggering Water Transfer for GH %s (batch ready, late by %llds / max 35m grace)",
+                     target_gh, (long long)(now - occ_time));
+            (void)scheduler_start_fertigation_worker(target_gh, NULL);
+          } else if (too_close) {
+            ESP_LOGW(TAG, "Fertigation for GH %s held: another scheduled fertigation is within 30 minutes (anti-overwatering)", target_gh);
+          }
         }
       }
     }
