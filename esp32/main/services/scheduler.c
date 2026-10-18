@@ -2870,8 +2870,14 @@ static void materialize_today_schedule(time_t now) {
        * do not silently become new day occurrence.
        */
       bool keep_prev = false;
-      if (occ->state == OCC_STATE_DISTRIBUTING ||
-          occ->state == OCC_STATE_READY_TO_SEND) {
+      if (occ->state == OCC_STATE_DISTRIBUTING) {
+        if (s_fertigation_running) {
+          keep_prev = true;
+        } else {
+          occ->state = OCC_STATE_FAILED;
+          copy_string(occ->error_code, sizeof(occ->error_code), "SCHEDULE_MISSED_STALE");
+        }
+      } else if (occ->state == OCC_STATE_READY_TO_SEND) {
         keep_prev = true;
       } else if (occ->state == OCC_STATE_PREPARING ||
                  occ->state == OCC_STATE_WAITING_BATCH) {
@@ -4053,6 +4059,13 @@ static void check_distribution_completions(void) {
                      occ->affected_component_id);
           }
         }
+        int64_t now_sec = (int64_t)time(NULL);
+        if (!s_fertigation_running && now_sec > occ->scheduled_timestamp + 1800) {
+          occ->state = OCC_STATE_FAILED;
+          copy_string(occ->error_code, sizeof(occ->error_code), "SCHEDULE_MISSED_STALE");
+          ESP_LOGW(TAG, "Stale distributing occurrence %s timed out (>30m idle) -> OCC_STATE_FAILED",
+                   occ->occurrence_id);
+        }
       }
     }
   }
@@ -5186,6 +5199,7 @@ static bool scheduled_mixing_abort_check(void *ctx) {
 
 typedef struct {
   char batch_id[48];
+  char occurrence_id[64];
   char gh_id[32];
   char complex_id[32];
   char schedule_name[64];
@@ -5662,14 +5676,23 @@ static void scheduled_fertigation_worker_task(void *pvParameters) {
   (void)event_mgr_log(LOG_LEVEL_INFO, "WATER_TRANSFER", "START_DIST_PUMP", "start distribution pump", "pump_dist");
 
   s_fertigation_running = true;
+  bool interrupted = false;
 
   if (s_mutex && xSemaphoreTake(s_mutex, pdMS_TO_TICKS(200)) == pdTRUE) {
+    int64_t now_sec = (int64_t)time(NULL);
     for (size_t i = 0; i < s_today_occurrence_count; i++) {
-      if (strcasecmp(s_today_occurrences[i].gh_id, cfg->gh_id) == 0 &&
-          (s_today_occurrences[i].state == OCC_STATE_READY_TO_SEND ||
-           s_today_occurrences[i].state == OCC_STATE_PREPARING ||
-           s_today_occurrences[i].state == OCC_STATE_PENDING ||
-           s_today_occurrences[i].state == OCC_STATE_WAITING_BATCH)) {
+      bool match = false;
+      if (cfg->occurrence_id[0]) {
+        match = (strcmp(s_today_occurrences[i].occurrence_id, cfg->occurrence_id) == 0);
+      } else {
+        match = (strcasecmp(s_today_occurrences[i].gh_id, cfg->gh_id) == 0 &&
+                 llabs(s_today_occurrences[i].scheduled_timestamp - now_sec) <= 2100 &&
+                 (s_today_occurrences[i].state == OCC_STATE_READY_TO_SEND ||
+                  s_today_occurrences[i].state == OCC_STATE_PREPARING ||
+                  s_today_occurrences[i].state == OCC_STATE_PENDING ||
+                  s_today_occurrences[i].state == OCC_STATE_WAITING_BATCH));
+      }
+      if (match) {
         s_today_occurrences[i].state = OCC_STATE_DISTRIBUTING;
         s_today_occurrences[i].error_code[0] = '\0';
         break;
@@ -5729,6 +5752,7 @@ static void scheduled_fertigation_worker_task(void *pvParameters) {
         !safety_monitor_allows_commands()) {
       ESP_LOGW(TAG,
                "Scheduled fertigation interrupted by safety / emergency stop");
+      interrupted = true;
       break;
     }
   }
@@ -5753,20 +5777,36 @@ static void scheduled_fertigation_worker_task(void *pvParameters) {
 
   if (s_mutex && xSemaphoreTake(s_mutex, pdMS_TO_TICKS(200)) == pdTRUE) {
     for (size_t i = 0; i < s_today_occurrence_count; i++) {
-      if (strcasecmp(s_today_occurrences[i].gh_id, cfg->gh_id) == 0 &&
-          s_today_occurrences[i].state == OCC_STATE_DISTRIBUTING) {
-        s_today_occurrences[i].state = OCC_STATE_COMPLETED;
-        s_today_occurrences[i].error_code[0] = '\0';
-        ESP_LOGI(TAG,
-                 "Occurrence %s advanced to COMPLETED (fertigation delivery "
-                 "finished)",
-                 s_today_occurrences[i].occurrence_id);
-        runtime_schedule_t *rs =
-            find_schedule_by_id(s_today_occurrences[i].schedule_id);
-        if (rs) {
-          marker_update(rs, MARKER_COMPLETE,
-                        s_today_occurrences[i].scheduled_timestamp, time(NULL),
-                        cfg->batch_id);
+      bool match = false;
+      if (cfg->occurrence_id[0]) {
+        match = (strcmp(s_today_occurrences[i].occurrence_id, cfg->occurrence_id) == 0);
+      } else {
+        match = (strcasecmp(s_today_occurrences[i].gh_id, cfg->gh_id) == 0 &&
+                 s_today_occurrences[i].state == OCC_STATE_DISTRIBUTING);
+      }
+      if (match) {
+        if (interrupted) {
+          s_today_occurrences[i].state = OCC_STATE_FAILED;
+          copy_string(s_today_occurrences[i].error_code,
+                      sizeof(s_today_occurrences[i].error_code),
+                      "MIXING_EMERGENCY_STOP");
+          ESP_LOGW(TAG,
+                   "Occurrence %s set to FAILED (interrupted by safety / e-stop)",
+                   s_today_occurrences[i].occurrence_id);
+        } else {
+          s_today_occurrences[i].state = OCC_STATE_COMPLETED;
+          s_today_occurrences[i].error_code[0] = '\0';
+          ESP_LOGI(TAG,
+                   "Occurrence %s advanced to COMPLETED (fertigation delivery "
+                   "finished)",
+                   s_today_occurrences[i].occurrence_id);
+          runtime_schedule_t *rs =
+              find_schedule_by_id(s_today_occurrences[i].schedule_id);
+          if (rs) {
+            marker_update(rs, MARKER_COMPLETE,
+                          s_today_occurrences[i].scheduled_timestamp, time(NULL),
+                          cfg->batch_id);
+          }
         }
         break;
       }
@@ -5819,6 +5859,9 @@ esp_err_t scheduler_start_fertigation_worker(const char *gh_id, const char *occu
 
   const char *target_gh = (gh_id && gh_id[0]) ? gh_id : "gh1";
   strncpy(fcfg->gh_id, target_gh, sizeof(fcfg->gh_id) - 1);
+  if (occurrence_id && occurrence_id[0]) {
+    strncpy(fcfg->occurrence_id, occurrence_id, sizeof(fcfg->occurrence_id) - 1);
+  }
   snprintf(fcfg->batch_id, sizeof(fcfg->batch_id), "fert-%s-%lld",
            fcfg->gh_id, (long long)time(NULL));
   fcfg->target_volume_ml = 80000;
@@ -5842,6 +5885,9 @@ esp_err_t scheduler_start_fertigation_worker(const char *gh_id, const char *occu
                 s_today_occurrences[i].state == OCC_STATE_PREPARING));
     }
     if (match) {
+      if (!fcfg->occurrence_id[0]) {
+        strncpy(fcfg->occurrence_id, s_today_occurrences[i].occurrence_id, sizeof(fcfg->occurrence_id) - 1);
+      }
       if (s_today_occurrences[i].batch_id[0]) {
         strncpy(fcfg->batch_id, s_today_occurrences[i].batch_id, sizeof(fcfg->batch_id) - 1);
       }
