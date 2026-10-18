@@ -484,7 +484,15 @@ Content-Type: application/json
 
 { "alarmId": "alm-1" }
 ```
-Acknowledges an alarm (operator recognition). **Does NOT clear active safety faults or release Emergency Stop.**
+Acknowledges an alarm (operator recognition). Silences audible buzzer for that alarm while retaining visual alerts. **Does NOT clear active safety faults or release Emergency Stop.**
+
+```http
+POST /api/v1/alarms/resolve
+Content-Type: application/json
+
+{ "alarmId": "alm-1", "code": "TAMPER_LOOP_OPEN" }
+```
+Closes and clears a latched alarm (such as anti-theft `TAMPER_LOOP_OPEN`) after physical verification. Rejects with **HTTP 409 Conflict** (`TAMPER_PHYSICALLY_OPEN`) if the physical loop remains open/cut. Returns updated alarms list on success.
 
 ```http
 POST /api/v1/alarms/silence

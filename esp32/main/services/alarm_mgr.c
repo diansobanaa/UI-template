@@ -329,6 +329,71 @@ esp_err_t alarm_mgr_resolve(const char *code, const char *component_id) {
     return found ? ESP_OK : ESP_ERR_NOT_FOUND;
 }
 
+esp_err_t alarm_mgr_resolve_by_id(const char *alarm_id) {
+    if (!alarm_id || !alarm_id[0]) return ESP_ERR_INVALID_ARG;
+    if (!s_mutex) return ESP_ERR_INVALID_STATE;
+
+    const int64_t now_ms = get_now_ms();
+    bool found = false;
+    char code_buf[48] = {0};
+
+    if (xSemaphoreTake(s_mutex, portMAX_DELAY) != pdTRUE) return ESP_FAIL;
+
+    for (int i = 0; i < MAX_ACTIVE_ALARMS; ++i) {
+        if (s_alarms[i].active && (strcmp(s_alarms[i].id, alarm_id) == 0 || strcmp(s_alarms[i].code, alarm_id) == 0)) {
+            s_alarms[i].active = false;
+            s_alarms[i].resolved_at_ms = now_ms;
+            copy_field(code_buf, sizeof(code_buf), s_alarms[i].code);
+            found = true;
+            ESP_LOGI(TAG, "Resolved alarm %s (%s) by ID", s_alarms[i].id, s_alarms[i].code);
+            break;
+        }
+    }
+
+    // If no active alarms remain, reset silence latch
+    bool any_active = false;
+    for (int i = 0; i < MAX_ACTIVE_ALARMS; ++i) {
+        if (s_alarms[i].active) {
+            any_active = true;
+            break;
+        }
+    }
+    if (!any_active) {
+        s_silenced = false;
+        s_silenced_max_prio = ALARM_PRIO_NONE;
+    }
+
+    xSemaphoreGive(s_mutex);
+
+    if (found && code_buf[0]) {
+        char resolve_code[64];
+        snprintf(resolve_code, sizeof(resolve_code), "%s_RESOLVED", code_buf);
+        (void)event_mgr_log(LOG_LEVEL_INFO, "ALARM", resolve_code, "Alarm condition resolved by operator.", alarm_id);
+    }
+
+    return found ? ESP_OK : ESP_ERR_NOT_FOUND;
+}
+
+esp_err_t alarm_mgr_rearm(const char *code) {
+    if (!code || !code[0]) return ESP_ERR_INVALID_ARG;
+    if (!s_mutex) return ESP_ERR_INVALID_STATE;
+
+    if (xSemaphoreTake(s_mutex, portMAX_DELAY) != pdTRUE) return ESP_FAIL;
+
+    for (int i = 0; i < MAX_ACTIVE_ALARMS; ++i) {
+        if (s_alarms[i].active && strcmp(s_alarms[i].code, code) == 0) {
+            s_alarms[i].acknowledged = false;
+            s_alarms[i].silenced = false;
+            ESP_LOGI(TAG, "Rearmed alarm %s (%s): cleared acknowledged and silenced state", s_alarms[i].id, code);
+        }
+    }
+    s_silenced = false;
+    s_silenced_max_prio = ALARM_PRIO_NONE;
+
+    xSemaphoreGive(s_mutex);
+    return ESP_OK;
+}
+
 esp_err_t alarm_mgr_acknowledge(const char *alarm_id) {
     if (!s_mutex) return ESP_ERR_INVALID_STATE;
     const int64_t now_ms = get_now_ms();
@@ -343,8 +408,10 @@ esp_err_t alarm_mgr_acknowledge(const char *alarm_id) {
                 strcmp(s_alarms[i].code, alarm_id) == 0) {
                 s_alarms[i].acknowledged = true;
                 s_alarms[i].acknowledged_at_ms = now_ms;
+                s_alarms[i].silenced = true;
+                s_alarms[i].silenced_at_ms = now_ms;
                 found = true;
-                ESP_LOGI(TAG, "Acknowledged alarm %s (%s)", s_alarms[i].id, s_alarms[i].code);
+                ESP_LOGI(TAG, "Acknowledged alarm %s (%s) and silenced buzzer", s_alarms[i].id, s_alarms[i].code);
             }
         }
     }

@@ -728,7 +728,8 @@ export interface StatusResponse {
   safety: {
     emergencyStopped?: boolean;
     tamperLoopOk?: boolean;
-    tamperState?: "TAMPER OK" | "TAMPER OPEN";
+    tamperLatched?: boolean;
+    tamperState?: "TAMPER OK" | "TAMPER OPEN" | "TAMPER LATCHED";
     [key: string]: unknown;
   };
   alarms?: {

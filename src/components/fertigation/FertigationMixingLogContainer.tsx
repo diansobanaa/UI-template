@@ -141,12 +141,21 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
       if (!saved) return [];
       const parsed: FertigationMixingLogItem[] = JSON.parse(saved);
       if (Array.isArray(parsed)) {
+        const now = Date.now();
         return parsed
-          .filter((item) => (item.timestampMs || 0) > cutoff)
+          .filter((item) => {
+            if ((item.timestampMs || 0) <= cutoff) return false;
+            // Guard: Discard future occurrences mistakenly stored as running
+            if (item.status === "RUNNING" && (item.timestampMs || 0) > now + 120000) {
+              return false;
+            }
+            return true;
+          })
           .map((item) => {
+            let updated = { ...item };
             if (item.id.includes("-fert-") || item.id.includes("occ-fert")) {
-              return {
-                ...item,
+              updated = {
+                ...updated,
                 type: "FERTIGATION",
                 recipeName: item.recipeName && !item.recipeName.toLowerCase().includes("formula") 
                   ? item.recipeName 
@@ -156,7 +165,16 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
                 deliveryPumpId: item.deliveryPumpId || "pump_dist",
               };
             }
-            return item;
+            // Auto-heal stale running state (older than 30 mins) to FAILED
+            if (updated.status === "RUNNING" && now - (updated.timestampMs || 0) > 1800000) {
+              updated = {
+                ...updated,
+                status: "FAILED",
+                errorCode: updated.errorCode || "STALE_EXECUTION_TIMEOUT",
+                failureReason: updated.failureReason || "Operasi penyaluran nutrisi terhenti sebelum selesai (terputus / hardware restart).",
+              };
+            }
+            return updated;
           });
       }
       return [];
@@ -369,36 +387,46 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
 
       // 1. Ingest Occurrences (Mixing Batches & Scheduled Runs)
       if (Array.isArray(todaySchedule)) {
+        const now = Date.now();
         todaySchedule.forEach((occ: any, idx: number) => {
           const occId = occ.occurrenceId || occ.occurrence_id || `occ-${idx}`;
           const isAwaiting = occ.state === "AWAITING_DECISION" || occ.status === "AWAITING_DECISION" || occ.errorCode === "MISSED_AWAITING_DECISION";
-          const isFailed = !isAwaiting && (occ.state === "FAILED" || occ.status === "FAILED" || Boolean(occ.errorCode));
           const isDone = occ.state === "COMPLETED" || occ.status === "COMPLETED";
           const isReady = occ.state === "READY_TO_SEND" || occ.status === "READY_TO_SEND";
           const isDistributing = occ.state === "DISTRIBUTING" || occ.status === "DISTRIBUTING";
 
-          // Only record if completed, failed, or awaiting decision
-          if (!isFailed && !isDone && !isReady && !isDistributing && !isAwaiting) return;
+          const tsMs = occ.scheduledTimestamp
+            ? occ.scheduledTimestamp * 1000
+            : now - idx * 60000;
+
+          if (tsMs <= resetCutoff) return;
+
+          // Guard 1: Future schedules (e.g. 15:14 when now is 02:14) have NOT run yet!
+          // They cannot be distributing and must NOT appear as historical execution logs.
+          if (tsMs > now + 120000) return;
+
+          // Guard 2: Stale distributing occurrences (>30 mins old, e.g. from yesterday)
+          const isStaleDistributing = isDistributing && (now - tsMs > 1800000);
+          const isFailed = isStaleDistributing || (!isAwaiting && (occ.state === "FAILED" || occ.status === "FAILED" || Boolean(occ.errorCode)));
+          const isTrulyDistributing = isDistributing && !isStaleDistributing;
+
+          // Only record if completed, failed, awaiting decision, or truly distributing right now
+          if (!isFailed && !isDone && !isReady && !isTrulyDistributing && !isAwaiting) return;
 
           const targetGhId = occ.ghId || occ.gh_id || "";
           const gh = effectiveGreenhouses.find((g: Greenhouse) => g.id.toLowerCase() === targetGhId.toLowerCase());
           const ghCode = gh?.code || targetGhId || "GH";
           const ghName = formatGreenhouseName(gh, 0);
 
-          const tsMs = occ.scheduledTimestamp
-            ? occ.scheduledTimestamp * 1000
-            : Date.now() - idx * 60000;
-
-          if (tsMs <= resetCutoff) return;
-
-          const errCode = occ.errorCode || (isAwaiting ? "MISSED_AWAITING_DECISION" : isFailed ? "DISPATCH_REJECTED" : undefined);
+          const errCode = occ.errorCode || (isAwaiting ? "MISSED_AWAITING_DECISION" : isStaleDistributing ? "STALE_EXECUTION_TIMEOUT" : isFailed ? "DISPATCH_REJECTED" : undefined);
           const diag = errCode ? resolveFertigationError(errCode, occ.affectedComponent) : undefined;
+          const failureReason = diag?.description || (isStaleDistributing ? "Operasi penyaluran nutrisi terhenti sebelum selesai (terputus / hardware restart)." : undefined);
 
           const logStatus: OperationStatus = isAwaiting
             ? "AWAITING_DECISION"
             : isFailed
             ? "FAILED"
-            : isDistributing
+            : isTrulyDistributing
             ? "RUNNING"
             : "COMPLETED";
 
@@ -447,7 +475,7 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
               status: logStatus,
               errorCode: errCode,
               affectedComponent: occ.affectedComponent || diag?.componentId,
-              failureReason: diag?.description,
+              failureReason: failureReason || diag?.description,
               diagnostic: diag,
               source: "ESP32_OCCURRENCE",
             });
@@ -502,6 +530,23 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
           });
         });
       }
+
+      // Cleanup pass: purge future occurrences and auto-heal stale running items
+      const now = Date.now();
+      existingMap.forEach((item, id) => {
+        if (item.status === "RUNNING") {
+          if ((item.timestampMs || 0) > now + 120000) {
+            existingMap.delete(id);
+          } else if (now - (item.timestampMs || 0) > 1800000) {
+            existingMap.set(id, {
+              ...item,
+              status: "FAILED",
+              errorCode: item.errorCode || "STALE_EXECUTION_TIMEOUT",
+              failureReason: item.failureReason || "Operasi penyaluran nutrisi terhenti sebelum selesai (terputus / hardware restart).",
+            });
+          }
+        }
+      });
 
       const merged = Array.from(existingMap.values()).sort(
         (a, b) => b.timestampMs - a.timestampMs

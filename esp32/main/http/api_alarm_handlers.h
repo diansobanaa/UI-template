@@ -8,6 +8,7 @@ extern "C" {
 
 esp_err_t handler_get_alarms(httpd_req_t *req);
 esp_err_t handler_post_alarm_acknowledge(httpd_req_t *req);
+esp_err_t handler_post_alarm_resolve(httpd_req_t *req);
 esp_err_t handler_post_alarm_silence(httpd_req_t *req);
 esp_err_t handler_post_alarm_test(httpd_req_t *req);
 

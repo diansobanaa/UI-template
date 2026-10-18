@@ -58,6 +58,16 @@ esp_err_t alarm_mgr_raise(alarm_priority_t priority, const char *code, const cha
 esp_err_t alarm_mgr_resolve(const char *code, const char *component_id);
 
 /**
+ * @brief Mark an alarm condition as resolved by alarm record ID (e.g. "alm-1").
+ */
+esp_err_t alarm_mgr_resolve_by_id(const char *alarm_id);
+
+/**
+ * @brief Rearm an active alarm (clears acknowledged and silenced states so buzzer sounds on re-trip).
+ */
+esp_err_t alarm_mgr_rearm(const char *code);
+
+/**
  * @brief Acknowledge an alarm (operator recognition). Does NOT clear fault or reset E-Stop.
  * If alarm_id is NULL or empty, acknowledges all currently active alarms.
  */

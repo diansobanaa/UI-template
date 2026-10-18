@@ -795,6 +795,21 @@ export class Esp32Client {
     );
   }
 
+  async resolveAlarm(
+    alarmId?: string,
+    code?: string,
+    options?: { timeoutMs?: number; endpoint?: string }
+  ): Promise<AlarmsResponse> {
+    return this.postEnveloped<AlarmsResponse>(
+      "/api/v1/alarms/resolve",
+      {
+        ...(alarmId ? { alarmId } : {}),
+        ...(code ? { code } : {}),
+      },
+      options
+    );
+  }
+
   async silenceAlarm(silence = true, options?: { timeoutMs?: number; endpoint?: string }): Promise<{ silenced: boolean }> {
     return this.postEnveloped<{ silenced: boolean }>("/api/v1/alarms/silence", { silence }, options);
   }

@@ -1,3 +1,59 @@
+## SP-TAMPER-LATCHING-ALARM-084
+- **Date**: 2026-10-19
+- **Status**: `COMPLETE & FULLY VERIFIED (ESP-IDF BUILD PASS + VITE BUILD PASS + E2E TEST PASS)`
+- **Objective**: Implement Anti-Theft Pump Security Tamper Loop Latching Alarm Mechanism ("Acknowledge & Close"):
+  1. Problem Statement:
+     - Previously, when the physical tamper loop wire was reconnected in hardware (`tamper_ok == true`), ESP32 immediately auto-resolved `TAMPER_LOOP_OPEN`, silencing buzzer and dismissing the web warning banner.
+     - For pump anti-theft security, this was a critical vulnerability (an intruder cutting and reconnecting/splicing the wire would clear the alarm unnoticed).
+  2. Latching Firmware Architecture (ESP32):
+     - `esp32/main/services/safety_monitor.h` & `c`:
+       - Introduced `s_tamper_latched` state.
+       - When loop opens: `s_tamper_is_open = true`, `s_tamper_latched = true`, re-arms `alarm_mgr_rearm("TAMPER_LOOP_OPEN")`, raises `ALARM_PRIO_CRITICAL`.
+       - When loop re-closes physically: `s_tamper_is_open = false`, but alarm is NOT resolved! Alarm message updates to `"⚠ TAMPER LOOP OPEN — PERIKSA POMPA (Kawat Tersambung, Menunggu Acknowledge & Close)"`.
+       - Added `safety_monitor_is_tamper_latched()` and `safety_monitor_tamper_clear_latch()`.
+     - `esp32/main/services/alarm_mgr.h` & `c`:
+       - Added `alarm_mgr_rearm(code)` and `alarm_mgr_resolve_by_id(alarm_id)`.
+       - In `alarm_mgr_acknowledge`: Acknowledging now silences the audible buzzer sound (`silenced = true`).
+     - `esp32/main/http/api_alarm_handlers.c` & `h`:
+       - Added `POST /api/v1/alarms/resolve` endpoint. Rejects with HTTP 409 Conflict (`TAMPER_PHYSICALLY_OPEN`) if physical loop is still open. Clears latch and resolves alarm when wire is verified closed.
+     - `esp32/main/http/api_device_handlers.c`:
+       - Added `safety.tamperLatched` and updated `safety.tamperState` to `"TAMPER OK" | "TAMPER OPEN" | "TAMPER LATCHED"`.
+  3. Web UI Latching Audio & 2-Step Interaction:
+     - `src/components/AlarmManagerOverlay.tsx`:
+       - `useAlarmCondition("tamper-disconnected", isTamperAudible)`: Rings while tamper alarm is active and unacknowledged/unsilenced. Keeps ringing even after physical loop is reconnected!
+       - Step 1 (Acknowledge): Operator clicks `[Acknowledge (Matikan Suara)]` -> Silences audible buzzer on both Web and ESP32. Banner transitions from red to amber (`LATCHED`).
+       - Step 2 (Close): Operator clicks `[Tutup Alarm (Close)]` -> Calls `esp32Client.resolveAlarm(...)`. If loop is still open, displays error feedback; if intact, closes alarm and removes banner.
+       - Alarm cards in overlay now render `[Tutup Alarm (Close)]` once acknowledged.
+  4. Contract & Documentation:
+     - `contracts/UI_ESP32_OPENAPI.yaml`: Added `/api/v1/alarms/resolve`, `tamperLatched`, and `TAMPER LATCHED` enum.
+     - `src/lib/api/contracts.ts` & `src/lib/api/esp32-client.ts`: Added types and client method `resolveAlarm`.
+     - `UI_ESP32_COMMUNICATION_SPEC.md`, `docs/HARDWARE_WIRING_MAP.md`, `docs/ESP32_GPIO_PIN_MAP.md`: Updated canonical documentation.
+- **Verification Evidence**:
+  - `powershell -ExecutionPolicy Bypass -File scripts/build_esp32.ps1`: PASS (ESP-IDF build clean, binary `0x19a1e0`).
+  - `npm run build`: PASS (Vite singlefile bundle `dist/index.html` 1,614.47 kB, 0 errors).
+  - `node scripts/test_tamper_loop_e2e.mjs`: PASS (4/4 offline verification assertions).
+  - `node scripts/test_alarm_audio_engine.mjs`: PASS (9/9 audio engine tests).
+- **Changed Files**:
+  - `esp32/main/services/alarm_mgr.h`
+  - `esp32/main/services/alarm_mgr.c`
+  - `esp32/main/services/safety_monitor.h`
+  - `esp32/main/services/safety_monitor.c`
+  - `esp32/main/http/api_alarm_handlers.h`
+  - `esp32/main/http/api_alarm_handlers.c`
+  - `esp32/main/http/api_device_handlers.c`
+  - `contracts/UI_ESP32_OPENAPI.yaml`
+  - `src/lib/api/contracts.ts`
+  - `src/lib/api/esp32-client.ts`
+  - `src/components/AlarmManagerOverlay.tsx`
+  - `scripts/test_tamper_loop_e2e.mjs`
+  - `UI_ESP32_COMMUNICATION_SPEC.md`
+  - `docs/HARDWARE_WIRING_MAP.md`
+  - `docs/ESP32_GPIO_PIN_MAP.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Git commit and inform user.
+
 ## SP-TERMINAL-LOG-SIMPLIFICATION-083
 - **Date**: 2026-10-19
 - **Commit**: `58b9a8c`

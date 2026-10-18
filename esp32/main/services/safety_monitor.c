@@ -48,6 +48,7 @@ static char s_fault_message[128] = {0};
 static SemaphoreHandle_t s_mutex = NULL;
 static flow_watch_t s_flow_watch[MAX_FLOW_WATCH];
 static bool s_tamper_is_open = false;
+static bool s_tamper_latched = false;
 static int64_t s_tamper_last_repeat_log_ms = 0;
 
 static void copy_out(char *dst, size_t dst_len, const char *src)
@@ -257,11 +258,12 @@ static void safety_monitor_task(void *arg)
                     }
                 }
 
-                /* Tamper Loop Supervision:
-                 * Supervised security warning and alarm indication.
+                /* Tamper Loop Supervision (Anti-theft Pump Security):
+                 * Supervised security warning and alarm indication with Latching Alarm ("Acknowledge & Close").
                  * NOTE: Tamper OPEN does NOT trigger global emergency stop or shutdown actuators.
                  * It raises CRITICAL buzzer/visual alarm, notifies Web UI ("PERIKSA POMPA"),
-                 * and repeats warning periodically until the physical loop is CLOSED again (TAMPER OK). */
+                 * and latches the alarm state. If wire is reconnected, alarm remains LATCHED
+                 * until operator explicitly acknowledges and closes it. */
 #if FEATURE_TAMPER_LOOP_ENABLED
                 bool tamper_ok = sensor_hal_poll_tamper();
                 int64_t now_ms = esp_timer_get_time() / 1000LL;
@@ -270,10 +272,12 @@ static void safety_monitor_task(void *arg)
                     if (!s_tamper_is_open) {
                         /* Transition CLOSED -> OPEN */
                         s_tamper_is_open = true;
+                        s_tamper_latched = true;
                         s_tamper_last_repeat_log_ms = now_ms;
                         ESP_LOGW(TAG, "Tamper loop opened: raising warning alarm (TAMPER OPEN)");
                         (void)event_mgr_log(LOG_LEVEL_CRITICAL, "SAFETY", "TAMPER_LOOP_OPEN",
                                             "⚠ TAMPER LOOP OPEN — PERIKSA POMPA", NULL);
+                        (void)alarm_mgr_rearm("TAMPER_LOOP_OPEN");
                         (void)alarm_mgr_raise(ALARM_PRIO_CRITICAL, "TAMPER_LOOP_OPEN",
                                               "⚠ TAMPER LOOP OPEN — PERIKSA POMPA", NULL, NULL);
                         telemetry_mgr_trigger_transition("TAMPER_OPEN");
@@ -290,14 +294,15 @@ static void safety_monitor_task(void *arg)
                     }
                 } else {
                     if (s_tamper_is_open) {
-                        /* Transition OPEN -> CLOSED */
+                        /* Transition OPEN -> CLOSED: physical loop intact, but alarm stays LATCHED */
                         s_tamper_is_open = false;
                         s_tamper_last_repeat_log_ms = 0;
-                        ESP_LOGI(TAG, "Tamper loop closed: restored to normal (TAMPER OK)");
-                        (void)alarm_mgr_resolve("TAMPER_LOOP_OPEN", NULL);
-                        (void)event_mgr_log(LOG_LEVEL_INFO, "SAFETY", "TAMPER_OK",
-                                            "Tamper loop restored to normal (TAMPER OK).", NULL);
-                        telemetry_mgr_trigger_transition("TAMPER_OK");
+                        ESP_LOGI(TAG, "Tamper loop physically closed: wire reconnected, alarm remains LATCHED until operator Acknowledge & Close");
+                        (void)event_mgr_log(LOG_LEVEL_WARNING, "SAFETY", "TAMPER_RECONNECTED_LATCHED",
+                                            "Kawat tamper loop tersambung kembali. Alarm tetap terkunci (LATCHED) sampai diverifikasi dan ditutup oleh operator.", NULL);
+                        (void)alarm_mgr_raise(ALARM_PRIO_CRITICAL, "TAMPER_LOOP_OPEN",
+                                              "⚠ TAMPER LOOP OPEN — PERIKSA POMPA (Kawat Tersambung, Menunggu Acknowledge & Close)", NULL, NULL);
+                        telemetry_mgr_trigger_transition("TAMPER_RECONNECTED");
                     }
                 }
 #endif
@@ -481,6 +486,27 @@ const char *safety_monitor_get_fault_code(void)
 bool safety_monitor_is_tamper_open(void)
 {
     return s_tamper_is_open;
+}
+
+bool safety_monitor_is_tamper_latched(void)
+{
+    return s_tamper_latched;
+}
+
+esp_err_t safety_monitor_tamper_clear_latch(void)
+{
+    if (s_tamper_is_open || !sensor_hal_poll_tamper()) {
+        ESP_LOGW(TAG, "Cannot clear tamper latch: physical loop is still OPEN");
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    s_tamper_latched = false;
+    (void)alarm_mgr_resolve("TAMPER_LOOP_OPEN", NULL);
+    (void)event_mgr_log(LOG_LEVEL_INFO, "SAFETY", "TAMPER_RESOLVED",
+                        "Operator menutup alarm tamper setelah verifikasi fisik pompa.", NULL);
+    telemetry_mgr_trigger_transition("TAMPER_OK");
+    ESP_LOGI(TAG, "Tamper alarm latch cleared by operator (TAMPER OK)");
+    return ESP_OK;
 }
 
 

@@ -326,30 +326,43 @@ function ComplexOverviewContent() {
 
   return (
     <AppShell complexId={addGhFor || complexes[0]?.id}>
-      <div className="mb-5 flex flex-wrap items-center gap-3">
-        <div>
-          <h1 className="text-xl font-bold text-slate-900">Complex Overview</h1>
-          <p className="mt-0.5 text-[13px] text-slate-500">All greenhouse complexes in the ecosystem</p>
-        </div>
-        <div className="ml-auto">
-          <Button onClick={() => router("/onboarding/complex")}>
-            <Plus className="h-4 w-4" /> Add Complex & ESP32
+      <div className="complex-page-shell complex-page-enter">
+        <div className="mb-8 flex flex-col gap-6 border-b border-white/[0.08] pb-7 sm:flex-row sm:items-end sm:justify-between">
+          <div className="max-w-2xl">
+            <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-emerald-300/15 bg-emerald-300/[0.06] px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.22em] text-emerald-200">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-300 pulse-dot" />
+              Complex command center
+            </div>
+            <h1 className="text-3xl font-semibold tracking-[-0.045em] text-white sm:text-4xl">Complex Overview</h1>
+            <p className="mt-2 max-w-xl text-sm leading-6 text-slate-400">
+              A live operating view of every greenhouse, controller, and schedule in the ecosystem.
+            </p>
+          </div>
+          <Button
+            onClick={() => router("/onboarding/complex")}
+            className="group h-11 rounded-full bg-emerald-300 px-5 text-sm font-semibold text-[#06201c] transition-all duration-700 ease-[cubic-bezier(0.32,0.72,0,1)] hover:bg-emerald-200 active:scale-[0.98]"
+          >
+            <Plus className="h-4 w-4" />
+            Add Complex & ESP32
+            <span className="ml-1 flex h-7 w-7 items-center justify-center rounded-full bg-[#06201c]/10 transition-transform duration-700 ease-[cubic-bezier(0.32,0.72,0,1)] group-hover:translate-x-1">
+              ↗
+            </span>
           </Button>
         </div>
-      </div>
 
       {/* Summary strip */}
-      <div className="mb-5 grid grid-cols-2 gap-4 md:grid-cols-4">
-        <MetricCard icon={Building2} iconTone="violet" label="Total Complexes" value={complexes.length} />
-        <MetricCard icon={Leaf} iconTone="green" label="Total Greenhouses" value={totalGhs} />
-        <MetricCard icon={Cpu} iconTone="blue" label="ESP32 Online" value={`${onlineEsp} / ${complexes.length}`} />
+      <div className="mb-8 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <MetricCard className="border-white/[0.08] bg-white/[0.045] shadow-none transition-all duration-700 ease-[cubic-bezier(0.32,0.72,0,1)] hover:-translate-y-1 hover:bg-white/[0.07] [&_span]:text-slate-300" icon={Building2} iconTone="violet" label="Total Complexes" value={complexes.length} />
+        <MetricCard className="border-white/[0.08] bg-white/[0.045] shadow-none transition-all duration-700 ease-[cubic-bezier(0.32,0.72,0,1)] hover:-translate-y-1 hover:bg-white/[0.07] [&_span]:text-slate-300" icon={Leaf} iconTone="green" label="Total Greenhouses" value={totalGhs} />
+        <MetricCard className="border-white/[0.08] bg-white/[0.045] shadow-none transition-all duration-700 ease-[cubic-bezier(0.32,0.72,0,1)] hover:-translate-y-1 hover:bg-white/[0.07] [&_span]:text-slate-300" icon={Cpu} iconTone="blue" label="ESP32 Online" value={`${onlineEsp} / ${complexes.length}`} />
         <MetricCard
+          className="border-white/[0.08] bg-white/[0.045] shadow-none transition-all duration-700 ease-[cubic-bezier(0.32,0.72,0,1)] hover:-translate-y-1 hover:bg-white/[0.07] [&_span]:text-slate-300"
           icon={Droplets}
           iconTone="sky"
           label="Water Usage (Today)"
           value={complexes.length === 0 ? "—" : `${totalWaterTodayL.toLocaleString("en-US")} L`}
         >
-          <span className="text-xs text-slate-500">{complexes.length === 0 ? "No operational data yet" : "Measured from configured complexes"}</span>
+          <span className="text-xs text-slate-400">{complexes.length === 0 ? "No operational data yet" : "Measured from configured complexes"}</span>
         </MetricCard>
       </div>
 
@@ -376,8 +389,10 @@ function ComplexOverviewContent() {
             return (
               <SectionCard
                 key={c.id}
-                title={c.name || c.code}
-                subtitle={`${c.code && c.name ? `${c.code} • ` : ""}${c.location}`}
+                className="overflow-hidden rounded-[2rem] border-white/[0.08] bg-[#0c1b22]/85 shadow-[0_24px_80px_rgba(0,0,0,0.18)]"
+                bodyClassName="px-4 pb-5 sm:px-6 sm:pb-6"
+                title={<span className="text-white">{c.name || c.code}</span>}
+                subtitle={<span className="text-slate-400">{`${c.code && c.name ? `${c.code} • ` : ""}${c.location}`}</span>}
                 icon={Building2}
                 iconTone="violet"
                 action={
@@ -402,19 +417,19 @@ function ComplexOverviewContent() {
                 }
               >
                 {/* complex meta */}
-                <div className="mb-4 flex flex-wrap items-center gap-2.5 text-[13px] text-slate-500">
+                <div className="mb-5 flex flex-wrap items-center gap-2.5 text-[11px] uppercase tracking-[0.08em] text-slate-400">
                   <span className="flex items-center gap-1.5">
                     <MapPin className="h-3.5 w-3.5 text-slate-400" /> {c.location}
                   </span>
-                  <span className="h-3 w-px bg-slate-200" />
+                  <span className="h-3 w-px bg-white/10" />
                   <span className="flex items-center gap-1.5">
                     <Cpu className="h-3.5 w-3.5 text-slate-400" /> ESP32 {c.esp32.online ? "online" : "offline"} • FW: {c.esp32.firmwareVersion || "v1.0.0"} • CFG: v{c.esp32.configVersion} • {c.esp32.hardwareModel || "Unknown HW"}
                   </span>
-                  <span className="h-3 w-px bg-slate-200" />
+                  <span className="h-3 w-px bg-white/10" />
                   <span>{ghs.length} greenhouses</span>
-                  <span className="h-3 w-px bg-slate-200" />
+                  <span className="h-3 w-px bg-white/10" />
                   <span>Area: {ghs.reduce((sum, g) => sum + (g.areaM2 || 0), 0).toLocaleString("en-US")} m²</span>
-                  <span className="h-3 w-px bg-slate-200" />
+                  <span className="h-3 w-px bg-white/10" />
                   <span>Water today: {c.water.flowTodayL} L</span>
                 </div>
 
@@ -436,7 +451,7 @@ function ComplexOverviewContent() {
                   {/* Add greenhouse tile */}
                   <button
                     onClick={() => { setAddGhFor(c.id); setGhError(null); setAddGhOpen(true); }}
-                    className="flex min-h-[190px] cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-slate-200 bg-slate-50/50 text-slate-400 transition hover:border-blue-300 hover:bg-blue-50/40 hover:text-blue-500"
+                    className="flex min-h-[190px] cursor-pointer flex-col items-center justify-center gap-2 rounded-[24px] border border-dashed border-white/15 bg-white/[0.025] text-slate-400 transition-all duration-700 ease-[cubic-bezier(0.32,0.72,0,1)] hover:-translate-y-1 hover:border-emerald-300/40 hover:bg-emerald-300/[0.05] hover:text-emerald-200"
                   >
                     <Plus className="h-7 w-7" />
                     <span className="text-sm font-medium">Add Greenhouse</span>
@@ -446,6 +461,7 @@ function ComplexOverviewContent() {
             );
           })
         )}
+      </div>
       </div>
 
       {/* ---------------- Edit metadata modal ---------------- */}

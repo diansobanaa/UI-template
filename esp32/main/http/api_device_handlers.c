@@ -13,6 +13,7 @@
 #include "network/network_mgr.h"
 #include "services/alarm_mgr.h"
 #include "services/fertigation_mgr.h"
+#include "services/safety_monitor.h"
 #include "services/scheduler.h"
 #include "services/topology_capability.h"
 #include "services/topology_pool.h"
@@ -264,9 +265,12 @@ esp_err_t handler_get_status(httpd_req_t *req) {
   cJSON *safety = cJSON_AddObjectToObject(root, "safety");
   cJSON_AddBoolToObject(safety, "emergencyStopped",
                         actuator_hal_is_emergency_stopped());
+  bool tamper_latched = safety_monitor_is_tamper_latched();
   cJSON_AddBoolToObject(safety, "tamperLoopOk", sensors.tamper_loop_ok);
-  cJSON_AddStringToObject(safety, "tamperState",
-                          sensors.tamper_loop_ok ? "TAMPER OK" : "TAMPER OPEN");
+  cJSON_AddBoolToObject(safety, "tamperLatched", tamper_latched);
+  const char *tamper_state_str = !sensors.tamper_loop_ok ? "TAMPER OPEN" :
+                                 tamper_latched ? "TAMPER LATCHED" : "TAMPER OK";
+  cJSON_AddStringToObject(safety, "tamperState", tamper_state_str);
 
   cJSON *alarms_summary = alarm_mgr_get_summary_json();
   if (alarms_summary) {

@@ -1,4 +1,56 @@
-# AI HANDOVER - SP-TERMINAL-LOG-SIMPLIFICATION-083 (latest)
+# AI HANDOVER - SP-TAMPER-LATCHING-ALARM-084 (latest)
+
+## Status
+COMPLETE & FULLY VERIFIED (ESP-IDF BUILD PASS + VITE BUILD PASS + E2E TEST PASS).
+
+1. **Mekanisme Latching Alarm Tamper Loop ("Acknowledge & Close") Anti-Maling Pompa**:
+   - **Kebutuhan Pengguna**:
+     Pengguna meminta: *"sekarang notifikasi buzzer tamperloop di web berhenti saat tamperloop disambung kembali di hardware. saya ingin agar notifikasi tamperloop di web tetap menyala walaupun tamperlloop disambung kembali. hanya bisa dimatikan setelah di akcnowledege dan di close. ada rencana lain yang lebih advance? fyii tamperloop ini sebagai pengaman anti maling pompa"*.
+   - **Solusi & Implementasi Teknis**:
+     1. **ESP32 Firmware Latching Logic (`safety_monitor.c` & `alarm_mgr.c`)**:
+        - Variabel `s_tamper_latched` menyimpan memori status pelanggaran fisik.
+        - Ketika kawat terbuka/terpotong: alarm `TAMPER_LOOP_OPEN` dibunyikan (prioritas `CRITICAL`), buzzer controller aktif, dan peringatan disiarkan ke Web.
+        - Ketika kawat disambung kembali di hardware: firmware **TIDAK MENGHAPUS** alarm. Pesan alarm diperbarui menjadi `"⚠ TAMPER LOOP OPEN — PERIKSA POMPA (Kawat Tersambung, Menunggu Acknowledge & Close)"`. Alarm tetap aktif (`s_tamper_latched = true`).
+        - Disediakan fungsi `safety_monitor_is_tamper_latched()` dan `safety_monitor_tamper_clear_latch()`.
+        - Aksi `alarm_mgr_acknowledge()` secara otomatis men-silence bunyi buzzer fisik controller agar tidak memekakkan telinga saat petugas memeriksa pompa.
+        - Menambahkan endpoint REST `POST /api/v1/alarms/resolve`. Jika loop fisik masih terbuka di lapangan, controller menolak penutupan dengan **HTTP 409 Conflict** (`TAMPER_PHYSICALLY_OPEN`).
+     2. **Web UI Latching Audio & 2-Step Interaction (`AlarmManagerOverlay.tsx`)**:
+        - Suara buzzer Web (`useAlarmCondition("tamper-disconnected", isTamperAudible)`) tetap berdering kontinu selama alarm aktif dan belum di-acknowledge, **bahkan jika kawat fisik sudah disambung kembali**.
+        - **Langkah 1 (Acknowledge)**: Operator menekan tombol `[Acknowledge (Matikan Suara)]` pada banner merah atau kartu detail. Suara buzzer di web dan buzzer fisik ESP32 langsung mati. Banner berubah warna menjadi amber/oranye (`LATCHED (TERKUNCI)`).
+        - **Langkah 2 (Close / Tutup Alarm)**: Operator menekan tombol `[Tutup Alarm (Close)]`. Web UI memanggil `esp32Client.resolveAlarm()`. Jika kawat fisik di lapangan masih terbuka, UI menampilkan pesan peringatan error. Jika kawat sudah aman terpasang, alarm resmi ditutup dan banner hilang dari layar.
+     3. **Kontrak & Dokumentasi Kanonikal**:
+        - `contracts/UI_ESP32_OPENAPI.yaml`: Menambahkan `POST /api/v1/alarms/resolve`, field `safety.tamperLatched`, dan nilai enum `TAMPER LATCHED`.
+        - `src/lib/api/contracts.ts` & `src/lib/api/esp32-client.ts`: Penambahan tipe TypeScript dan fungsi klien `resolveAlarm`.
+        - `docs/HARDWARE_WIRING_MAP.md`, `docs/ESP32_GPIO_PIN_MAP.md`, `UI_ESP32_COMMUNICATION_SPEC.md`: Penjelasan mekanisme latching alarm keamanan anti-maling.
+
+2. **Verifikasi**:
+   - `powershell -ExecutionPolicy Bypass -File scripts/build_esp32.ps1`: PASS (ESP-IDF build clean, binary `0x19a1e0`).
+   - `npm run build`: PASS (Vite singlefile bundle `dist/index.html` 1,614.47 kB, 0 errors).
+   - `node scripts/test_tamper_loop_e2e.mjs`: PASS (4/4 offline verification assertions).
+   - `node scripts/test_alarm_audio_engine.mjs`: PASS (9/9 audio engine tests).
+
+3. **Changed Files**:
+   - `esp32/main/services/alarm_mgr.h`
+   - `esp32/main/services/alarm_mgr.c`
+   - `esp32/main/services/safety_monitor.h`
+   - `esp32/main/services/safety_monitor.c`
+   - `esp32/main/http/api_alarm_handlers.h`
+   - `esp32/main/http/api_alarm_handlers.c`
+   - `esp32/main/http/api_device_handlers.c`
+   - `contracts/UI_ESP32_OPENAPI.yaml`
+   - `src/lib/api/contracts.ts`
+   - `src/lib/api/esp32-client.ts`
+   - `src/components/AlarmManagerOverlay.tsx`
+   - `scripts/test_tamper_loop_e2e.mjs`
+   - `UI_ESP32_COMMUNICATION_SPEC.md`
+   - `docs/HARDWARE_WIRING_MAP.md`
+   - `docs/ESP32_GPIO_PIN_MAP.md`
+   - `AI_PROGRESS.md`
+   - `AI_HANDOVER.md`
+
+---
+
+# AI HANDOVER - SP-TERMINAL-LOG-SIMPLIFICATION-083
 
 ## Status
 COMPLETE & BUILD-VERIFIED (Commit: `58b9a8c`).
