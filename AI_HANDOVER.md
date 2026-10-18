@@ -29,6 +29,8 @@ COMPLETE & BUILD-VERIFIED.
 
 2. **Verifikasi**:
    - `scripts/build_esp32.ps1`: Kompilasi ESP32 berhasil 100% tanpa error (`agrotech_esp32.bin binary size 0x199910 bytes`).
+   - `scripts/flash_esp32.ps1`: Berhasil di-flash ke hardware ESP32-S3 pada port COM3 (460800 baud).
+   - Live Hardware Verification: Controller online dengan `bootId: aa0f3696-280b-4096-9506-000031ff1899`, endpoint `/api/v1/health` HEALTHY, dan `/api/v1/fertigation/status` menyajikan field telemetri pulsa fisik (`rawWaterPulses`, `flowRateLpm`, `flowRateMlSec`, `runtimeSec`, `elapsedSec`).
    - `npm run build`: Build React frontend Vite/TypeScript lolos 100% tanpa error.
    - `node scripts/test_mixing_timing_analysis.mjs`: Semua pengujian timing analysis lolos.
 

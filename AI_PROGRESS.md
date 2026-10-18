@@ -25,6 +25,8 @@
   - `src/components/fertigation/FertigationQueueDashboard.tsx`: Connected live flow pulses and authoritative elapsed seconds.
 - **Verification Evidence**:
   - `scripts/build_esp32.ps1`: ESP32 firmware compiled successfully with 0 errors (`agrotech_esp32.bin binary size 0x199910 bytes`).
+  - `scripts/flash_esp32.ps1`: Flashed successfully to ESP32-S3 via COM3 (460800 baud).
+  - Hardware Live Status: Verified online (`bootId: aa0f3696-280b-4096-9506-000031ff1899`), `/api/v1/health` HEALTHY, and `/api/v1/fertigation/status` returning physical telemetry fields (`rawWaterPulses`, `flowRateLpm`, `flowRateMlSec`, `runtimeSec`, `elapsedSec`).
   - `npm run build`: React frontend built successfully with 0 errors.
   - `node scripts/test_mixing_timing_analysis.mjs`: All timing analysis tests passed.
 - **Changed Files**:
