@@ -145,8 +145,8 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
         return parsed
           .filter((item) => {
             if ((item.timestampMs || 0) <= cutoff) return false;
-            // Guard: Discard future occurrences mistakenly stored as running
-            if (item.status === "RUNNING" && (item.timestampMs || 0) > now + 120000) {
+            // Guard: Discard future occurrences (have not executed yet)
+            if ((item.timestampMs || 0) > now + 120000) {
               return false;
             }
             return true;
@@ -399,11 +399,19 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
             ? occ.scheduledTimestamp * 1000
             : now - idx * 60000;
 
-          if (tsMs <= resetCutoff) return;
+          const logId = `sched-${occId}`;
+
+          if (tsMs <= resetCutoff) {
+            existingMap.delete(logId);
+            return;
+          }
 
           // Guard 1: Future schedules (e.g. 15:14 when now is 02:14) have NOT run yet!
           // They cannot be distributing and must NOT appear as historical execution logs.
-          if (tsMs > now + 120000) return;
+          if (tsMs > now + 120000) {
+            existingMap.delete(logId);
+            return;
+          }
 
           // Guard 2: Stale distributing occurrences (>30 mins old, e.g. from yesterday)
           const isStaleDistributing = isDistributing && (now - tsMs > 1800000);
@@ -411,7 +419,10 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
           const isTrulyDistributing = isDistributing && !isStaleDistributing;
 
           // Only record if completed, failed, awaiting decision, or truly distributing right now
-          if (!isFailed && !isDone && !isReady && !isTrulyDistributing && !isAwaiting) return;
+          if (!isFailed && !isDone && !isReady && !isTrulyDistributing && !isAwaiting) {
+            existingMap.delete(logId);
+            return;
+          }
 
           const targetGhId = occ.ghId || occ.gh_id || "";
           const gh = effectiveGreenhouses.find((g: Greenhouse) => g.id.toLowerCase() === targetGhId.toLowerCase());
@@ -447,7 +458,6 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
 
           const opType: "FERTIGATION" | "MIXING" = isFert ? "FERTIGATION" : isMix ? "MIXING" : "MIXING";
 
-          const logId = `sched-${occId}`;
           if (!existingMap.has(logId) || isFailed || isAwaiting || existingMap.get(logId)?.type !== opType) {
             existingMap.set(logId, {
               id: logId,

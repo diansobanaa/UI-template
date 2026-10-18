@@ -1,7 +1,35 @@
-# AI HANDOVER - SP-TAMPER-LATCHING-ALARM-084 (latest)
+# AI HANDOVER - SP-GHOST-DISTRIBUTING-STALE-RUN-FIX-085 (latest)
 
 ## Status
-COMPLETE & FULLY VERIFIED (Commit: `86a93f5`).
+COMPLETE & FULLY VERIFIED (Commit: `pending`).
+
+1. **Resolusi Status Palsu `[BERJALAN]` pada Log Riwayat Operasional Fertigasi**:
+   - **Pertanyaan Pengguna**:
+     Pengguna menanyakan: *"kok statusnya masih berjalan??"* pada entri kejadian di masa depan (`19 Okt 15.14`) dan kejadian-kejadian lampau (`18 Okt 02.51`, `12.17`, `13.01`, `15.14`).
+   - **Akar Masalah (Root Causes)**:
+     1. *Firmware Worker Hijacking (`scheduler.c`)*: Worker task `scheduled_fertigation_worker_task` sebelumnya mencari occurrence pertama yang berstatus `PENDING` dengan `gh_id` yang cocok tanpa mencocokkan epoch waktu jadwal (`scheduled_timestamp`) atau `occurrence_id`. Hal ini menyebabkan jadwal masa depan jam `15.14` (saat jam sekarang masih `02.14`) terbajak dan statusnya diubah menjadi `OCC_STATE_DISTRIBUTING`.
+     2. *Safety Interruption Ghost State*: Saat E-Stop ditekan pada `18 Okt 01.58`, task fertigasi terhenti namun occurrence yang sedang berjalan tidak ditransisikan ke `OCC_STATE_FAILED`, melainkan tertinggal berstatus `OCC_STATE_DISTRIBUTING`.
+     3. *Rollover Leak*: Fungsi `materialize_today_schedule` mempertahankan kejadian `OCC_STATE_DISTRIBUTING` dari hari kemarin tanpa memeriksa apakah pompa distribusi fisik sedang aktif menyala.
+     4. *UI localStorage Ingestion*: UI sebelumnya memuat snapshot log lama dari `localStorage` yang masih menyimpan entri `status: "RUNNING"` tanpa mekanisme auto-healing batas waktu kedaluwarsa.
+   - **Perbaikan yang Diterapkan**:
+     1. Di `esp32/main/services/scheduler.c`:
+        - Worker task mengikat secara mutlak ke `occurrence_id` atau rentang waktu jadwal aktual ($\pm 35$ menit).
+        - Menambahkan deteksi interupsi safety monitor/E-Stop: occurrence bertransisi ke `OCC_STATE_FAILED` (`MIXING_EMERGENCY_STOP`).
+        - `check_distribution_completions` dan rollover harian mengekstingguish occurrence `DISTRIBUTING` yang idle $>30$ menit menjadi `OCC_STATE_FAILED` (`SCHEDULE_MISSED_STALE`).
+     2. Di `FertigationMixingLogContainer.tsx`:
+        - Jadwal masa depan ($T > \text{now} + 120\text{s}$) didiskualifikasi dan dieviksi dari daftar log riwayat.
+        - Entri berstatus `RUNNING`/`DISTRIBUTING` yang berusia $>30$ menit otomatis disembuhkan menjadi `FAILED` dengan kode `STALE_EXECUTION_TIMEOUT`.
+     3. Di `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`:
+        - Ditambahkan Section 73 (Format Terminal Monospaced) dan Section 74 (Penanganan Ghost Distributing & Stale Run).
+
+2. **Verifikasi**:
+   - `npx tsx scripts/test_fertigation_schedule_paired_rows.mjs`: PASS (4 passed, 0 failed).
+   - `node scripts/verify_timeline_engine.mjs`: PASS (26 passed, 0 failed).
+   - `npm run build`: PASS (Vite singlefile bundle `dist/index.html` 1,619.50 kB, 0 errors).
+
+---
+
+# AI HANDOVER - SP-TAMPER-LATCHING-ALARM-084
 
 1. **Mekanisme Latching Alarm Tamper Loop ("Acknowledge & Close") Anti-Maling Pompa**:
    - **Kebutuhan Pengguna**:

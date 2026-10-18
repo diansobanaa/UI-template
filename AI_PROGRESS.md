@@ -1,3 +1,33 @@
+## SP-GHOST-DISTRIBUTING-STALE-RUN-FIX-085
+- **Date**: 2026-10-19
+- **Commit**: `pending`
+- **Status**: `COMPLETE & FULLY VERIFIED (VITE BUILD PASS + AUTOMATED TESTS PASS)`
+- **Objective**: Fix false `[BERJALAN]` status in Fertigation & Mixing Operational Log:
+  1. Firmware Root Cause Resolution (`esp32/main/services/scheduler.c`):
+     - Added `occurrence_id` to struct `fertigation_protocol_config_t`.
+     - In `scheduled_fertigation_worker_task`: occurrence lookup strictly matches on `occurrence_id` or verifies that `scheduled_timestamp` is within 35 minutes of current epoch time (`llabs(ts - now_sec) <= 2100`), preventing future occurrences (such as 15:14) from being hijacked into `OCC_STATE_DISTRIBUTING`.
+     - Added emergency stop / safety interruption detection (`interrupted = true`): when fertigation is halted by safety monitor / E-Stop, the occurrence is transitioned to `OCC_STATE_FAILED` with `MIXING_EMERGENCY_STOP` instead of `OCC_STATE_COMPLETED` or hanging indefinitely in `DISTRIBUTING`.
+     - In `check_distribution_completions`: added timeout extinguisher for stale distributing occurrences older than 30 minutes when distribution pump is idle (`!s_fertigation_running`), transitioning them to `OCC_STATE_FAILED` (`SCHEDULE_MISSED_STALE`).
+     - In `materialize_today_schedule`: on day rollover, occurrences in `OCC_STATE_DISTRIBUTING` where physical fertigation is not active are marked `OCC_STATE_FAILED` (`SCHEDULE_MISSED_STALE`) instead of leaking into the new day's schedule.
+  2. UI Ingestion & Auto-Healing Guard (`FertigationMixingLogContainer.tsx`):
+     - Discarded any future occurrence ($T > \text{now} + 120\text{s}$) from stored logs and evicted from `existingMap`.
+     - Evicted pending/unexecuted occurrences and cutoff occurrences from `existingMap`.
+     - Stale occurrences ($>30$ minutes in `DISTRIBUTING` / `RUNNING` status) are automatically healed into `FAILED` with error code `STALE_EXECUTION_TIMEOUT`.
+  3. Canonical Documentation:
+     - Updated Section 73 (Terminal Monospace Format) and Section 74 (Ghost Distributing & Stale Run Resolution) in `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`.
+- **Verification Evidence**:
+  - `npx tsx scripts/test_fertigation_schedule_paired_rows.mjs`: PASS (4 passed, 0 failed).
+  - `node scripts/verify_timeline_engine.mjs`: PASS (26 passed, 0 failed).
+  - `npm run build`: PASS (Vite singlefile bundle `dist/index.html` 1,619.50 kB, 0 errors).
+- **Changed Files**:
+  - `src/components/fertigation/FertigationMixingLogContainer.tsx`
+  - `esp32/main/services/scheduler.c`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Commit safe point and answer user inquiry directly with root-cause explanation and solution.
+
 ## SP-TAMPER-LATCHING-ALARM-084
 - **Date**: 2026-10-19
 - **Commit**: `86a93f5`
