@@ -27,6 +27,8 @@ export interface FertigationPairedRow {
   targetFertigationTime?: string;
   mixingTime?: string;
   mixingLeadTimeMinutes?: number;
+  nextMixRun?: string;
+  realOccurrenceState?: string;
   sortKey: string;
   pairedRowRole: "fertigation" | "mixing";
   rawSchedule?: FertigationSchedule;
@@ -65,6 +67,661 @@ export function stripPrefixes(name?: string): string {
   return name.replace(/^(\[(Fertigasi|Mixing)\]\s*)+/gi, "").trim();
 }
 
+const DAY_MAP: Record<string, number> = {
+  sun: 0, sunday: 0, minggu: 0,
+  mon: 1, monday: 1, senin: 1,
+  tue: 2, tuesday: 2, selasa: 2,
+  wed: 3, wednesday: 3, rabu: 3,
+  thu: 4, thursday: 4, kamis: 4,
+  fri: 5, friday: 5, jumat: 5, "jum'at": 5,
+  sat: 6, saturday: 6, sabtu: 6,
+};
+const DAY_NAMES_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+function toIsoDate(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+export interface ScheduleNextRunResult {
+  nextRun: string;
+  isPast: boolean;
+  status: FertigationSchedule["status"];
+  isEnabled: boolean;
+  nextExecutionMinutes?: number;
+  mixingLeadTimeMinutes?: number;
+  mixingTime?: string;
+  nextMixRun?: string;
+  phase?: "mixing" | "distribution" | "idle";
+  realOccurrenceState?: string;
+  realCompletedTimestamp?: string;
+}
+
+/**
+ * Calculates authoritative, trigger-aware next run timing & status for any fertigation schedule.
+ * Accurately honors all 4 trigger types from AddFertigationDrawer:
+ * 1. "specific-time": Daily, Weekdays, Weekends, Once.
+ * 2. "days-of-week": Specific days (e.g. Mon, Wed, Fri).
+ * 3. "interval": Every N hours starting from startTime within endTime window.
+ * 4. "specific-date": Calendar date (YYYY-MM-DD) single execution.
+ * Plus real controller execution state (todaySchedule & activeJob) and JIT mixing lead time.
+ */
+export function calculateScheduleNextRun(
+  schedule: FertigationSchedule,
+  currentDate: Date = new Date(),
+  currentMinutes?: number,
+  partnerSchedule?: FertigationSchedule,
+  todaySchedule?: any[],
+  activeJob?: any
+): ScheduleNextRunResult {
+  const isEnabled = schedule.enabled;
+  if (!isEnabled) {
+    return { nextRun: "–", isPast: false, status: "disabled", isEnabled: false };
+  }
+
+  const timeStr = schedule.time || partnerSchedule?.time || "06:00";
+  const leadMinutes = schedule.mixingLeadTimeMinutes || partnerSchedule?.mixingLeadTimeMinutes || 15;
+  const mixTime = subtractMinutes(timeStr, leadMinutes);
+  const schedMins = parseTimeToMinutes(timeStr);
+  const curMins =
+    typeof currentMinutes === "number"
+      ? currentMinutes
+      : currentDate.getHours() * 60 + currentDate.getMinutes();
+
+  // Match live controller occurrence from ESP32 todaySchedule if provided
+  const matchedOcc = Array.isArray(todaySchedule)
+    ? todaySchedule.find(
+        (o) =>
+          o &&
+          (o.scheduleId === schedule.id ||
+            (partnerSchedule && o.scheduleId === partnerSchedule.id) ||
+            (schedule.linkedScheduleId && o.scheduleId === schedule.linkedScheduleId) ||
+            (o.ghId === schedule.ghId &&
+              Math.abs(
+                (o.scheduledTimestamp
+                  ? new Date(o.scheduledTimestamp * 1000).getHours() * 60 +
+                    new Date(o.scheduledTimestamp * 1000).getMinutes()
+                  : schedMins) - schedMins
+              ) < 5))
+      )
+    : undefined;
+
+  const occState = (matchedOcc?.status || matchedOcc?.state || "").toUpperCase();
+
+  // 1. Live Running Status on Physical Actuators
+  const isRunning = Boolean(
+    (activeJob && (activeJob.scheduleId === schedule.id || activeJob.ghId === schedule.ghId)) ||
+    ["PREPARING", "WAITING_BATCH", "READY_TO_SEND", "DISTRIBUTING"].includes(occState) ||
+    schedule.status === "running" ||
+    partnerSchedule?.status === "running" ||
+    schedule.activationState === "ACTIVE" ||
+    partnerSchedule?.activationState === "ACTIVE"
+  );
+
+  if (isRunning) {
+    const isDistributing =
+      occState === "DISTRIBUTING" ||
+      activeJob?.phase === "DISTRIBUTING" ||
+      activeJob?.status === "DISTRIBUTING";
+    return {
+      nextRun: "Running now",
+      isPast: false,
+      status: "running",
+      isEnabled: true,
+      mixingLeadTimeMinutes: leadMinutes,
+      mixingTime: mixTime,
+      nextMixRun: "Running now",
+      phase: isDistributing ? "distribution" : "mixing",
+      realOccurrenceState: occState || "RUNNING",
+    };
+  }
+
+  // 2. Awaiting Operator Decision (Blackout / Recovery Interlock)
+  if (occState === "AWAITING_DECISION") {
+    return {
+      nextRun: "Menunggu Keputusan",
+      isPast: true,
+      status: "missed",
+      isEnabled: true,
+      mixingLeadTimeMinutes: leadMinutes,
+      mixingTime: mixTime,
+      realOccurrenceState: "AWAITING_DECISION",
+    };
+  }
+
+  // 3. Pending Occurrence queued on ESP32 today (Even if clock is past scheduled minute)
+  const isPendingToday = Boolean(
+    matchedOcc &&
+    (occState === "PENDING" || occState === "QUEUED") &&
+    occState !== "COMPLETED" &&
+    occState !== "FAILED"
+  );
+
+  let realCompletedTimestamp: string | undefined = undefined;
+  if (matchedOcc && occState === "COMPLETED") {
+    if (matchedOcc.scheduledTimestamp) {
+      const d = new Date(matchedOcc.scheduledTimestamp * 1000);
+      const h = String(d.getHours()).padStart(2, "0");
+      const m = String(d.getMinutes()).padStart(2, "0");
+      realCompletedTimestamp = `Today ${h}:${m}`;
+    } else {
+      realCompletedTimestamp = `Today ${timeStr}`;
+    }
+  }
+
+  const isCompleted = Boolean(
+    (matchedOcc && occState === "COMPLETED") ||
+    (schedule.lastRun && (schedule.lastRun.includes("Today") || schedule.lastRun.includes("Hari ini"))) ||
+    (partnerSchedule?.lastRun && (partnerSchedule.lastRun.includes("Today") || partnerSchedule.lastRun.includes("Hari ini"))) ||
+    schedule.status === "completed" ||
+    partnerSchedule?.status === "completed"
+  );
+
+  const trigger = schedule.trigger || partnerSchedule?.trigger || "specific-time";
+  const repeat = schedule.repeat || partnerSchedule?.repeat || "Every Day";
+  const isOnlyToday = Boolean(
+    schedule.onlyToday ||
+    partnerSchedule?.onlyToday ||
+    repeat === "Once" ||
+    (repeat as any) === "Hari Ini Saja"
+  );
+
+  const todayIso = toIsoDate(currentDate);
+  const tomorrowDate = new Date(currentDate.getTime() + 86400000);
+  const tomorrowIso = toIsoDate(tomorrowDate);
+  const curDayOfWeek = currentDate.getDay(); // 0 = Sun ... 6 = Sat
+
+  // -------------------------------------------------------------
+  // 1. TRIGGER: INTERVAL (e.g. Every N hours from startTime)
+  // -------------------------------------------------------------
+  if (trigger === "interval") {
+    const intervalH = Math.max(1, schedule.intervalHours || partnerSchedule?.intervalHours || 4);
+    const stepMin = intervalH * 60;
+    const startMin = schedMins;
+    const endMin = schedule.endTime ? parseTimeToMinutes(schedule.endTime) : 1439;
+
+    const slots: number[] = [];
+    for (let m = startMin; m <= endMin; m += stepMin) {
+      slots.push(m);
+    }
+
+    // If pending on controller today, honor current slot even if time passed
+    if (isPendingToday) {
+      const activeSlot = slots.find((s) => Math.abs(s - schedMins) < stepMin) || schedMins;
+      return {
+        nextRun: curMins > activeSlot ? `Today ${formatMinutesToTime(activeSlot)} (Antre)` : `Today ${formatMinutesToTime(activeSlot)}`,
+        nextMixRun: `Today ${subtractMinutes(formatMinutesToTime(activeSlot), leadMinutes)}`,
+        isPast: false,
+        status: "scheduled",
+        isEnabled: true,
+        nextExecutionMinutes: activeSlot,
+        mixingLeadTimeMinutes: leadMinutes,
+        mixingTime: subtractMinutes(formatMinutesToTime(activeSlot), leadMinutes),
+        realOccurrenceState: occState,
+      };
+    }
+
+    const nextSlot = slots.find((s) => s > curMins);
+    if (nextSlot != null) {
+      const slotTimeStr = formatMinutesToTime(nextSlot);
+      const slotMixStr = subtractMinutes(slotTimeStr, leadMinutes);
+      return {
+        nextRun: `Today ${slotTimeStr}`,
+        nextMixRun: `Today ${slotMixStr}`,
+        isPast: false,
+        status: "scheduled",
+        isEnabled: true,
+        nextExecutionMinutes: nextSlot,
+        mixingLeadTimeMinutes: leadMinutes,
+        mixingTime: slotMixStr,
+        realOccurrenceState: occState,
+        realCompletedTimestamp,
+      };
+    }
+
+    // All today's interval slots have passed -> Wrap to tomorrow's first slot
+    const tomorrowStartStr = formatMinutesToTime(startMin);
+    const tomorrowMixStr = subtractMinutes(tomorrowStartStr, leadMinutes);
+    return {
+      nextRun: `Tomorrow ${tomorrowStartStr}`,
+      nextMixRun: `Tomorrow ${tomorrowMixStr}`,
+      isPast: true,
+      status: isCompleted ? "completed" : "missed",
+      isEnabled: true,
+      mixingLeadTimeMinutes: leadMinutes,
+      mixingTime: tomorrowMixStr,
+      realOccurrenceState: occState,
+      realCompletedTimestamp,
+    };
+  }
+
+  // -------------------------------------------------------------
+  // 2. TRIGGER: SPECIFIC DATE (Calendar Date YYYY-MM-DD)
+  // -------------------------------------------------------------
+  if (trigger === "specific-date") {
+    const targetDate = schedule.date || partnerSchedule?.date || todayIso;
+    if (targetDate === todayIso) {
+      if (isPendingToday) {
+        return {
+          nextRun: curMins > schedMins ? `Today ${timeStr} (Antre)` : `Today ${timeStr}`,
+          nextMixRun: `Today ${mixTime}`,
+          isPast: false,
+          status: "scheduled",
+          isEnabled: true,
+          nextExecutionMinutes: schedMins,
+          mixingLeadTimeMinutes: leadMinutes,
+          mixingTime: mixTime,
+          realOccurrenceState: occState,
+        };
+      }
+      if (schedMins > curMins) {
+        return {
+          nextRun: `Today ${timeStr}`,
+          nextMixRun: `Today ${mixTime}`,
+          isPast: false,
+          status: "scheduled",
+          isEnabled: true,
+          nextExecutionMinutes: schedMins,
+          mixingLeadTimeMinutes: leadMinutes,
+          mixingTime: mixTime,
+          realOccurrenceState: occState,
+        };
+      }
+      return {
+        nextRun: isCompleted ? "Completed" : "–",
+        isPast: true,
+        status: isCompleted ? "completed" : "missed",
+        isEnabled: true,
+        mixingLeadTimeMinutes: leadMinutes,
+        mixingTime: mixTime,
+        realOccurrenceState: occState,
+        realCompletedTimestamp,
+      };
+    } else if (targetDate === tomorrowIso) {
+      return {
+        nextRun: `Tomorrow ${timeStr}`,
+        nextMixRun: `Tomorrow ${mixTime}`,
+        isPast: false,
+        status: "scheduled",
+        isEnabled: true,
+        mixingLeadTimeMinutes: leadMinutes,
+        mixingTime: mixTime,
+      };
+    } else if (targetDate > todayIso) {
+      return {
+        nextRun: `${targetDate} ${timeStr}`,
+        nextMixRun: `${targetDate} ${mixTime}`,
+        isPast: false,
+        status: "scheduled",
+        isEnabled: true,
+        mixingLeadTimeMinutes: leadMinutes,
+        mixingTime: mixTime,
+      };
+    } else {
+      // Past date
+      return {
+        nextRun: isCompleted ? "Completed" : "–",
+        isPast: true,
+        status: isCompleted ? "completed" : "missed",
+        isEnabled: true,
+        mixingLeadTimeMinutes: leadMinutes,
+        mixingTime: mixTime,
+        realOccurrenceState: occState,
+        realCompletedTimestamp,
+      };
+    }
+  }
+
+  // -------------------------------------------------------------
+  // 3. TRIGGER: DAYS OF WEEK (or custom days in repeat)
+  // -------------------------------------------------------------
+  const parseTargetDays = (repeatStr: string): number[] => {
+    const rawTokens = repeatStr.toLowerCase().split(/[,/ ]+/).map((t) => t.trim()).filter(Boolean);
+    const daysFound: number[] = [];
+    for (const t of rawTokens) {
+      if (DAY_MAP[t] !== undefined) {
+        if (!daysFound.includes(DAY_MAP[t])) daysFound.push(DAY_MAP[t]);
+      }
+    }
+    return daysFound;
+  };
+
+  const isDaysOfWeekTrigger = trigger === "days-of-week";
+  const customDays = isDaysOfWeekTrigger ? parseTargetDays(repeat) : [];
+  const hasCustomDays = customDays.length > 0;
+
+  if (isDaysOfWeekTrigger || hasCustomDays) {
+    const targetDays = hasCustomDays ? customDays : [1, 3, 5]; // Default Mon, Wed, Fri
+
+    for (let offset = 0; offset <= 6; offset++) {
+      const checkDay = (curDayOfWeek + offset) % 7;
+      if (targetDays.includes(checkDay)) {
+        if (offset === 0) {
+          if (isPendingToday) {
+            return {
+              nextRun: curMins > schedMins ? `Today ${timeStr} (Antre)` : `Today ${timeStr}`,
+              nextMixRun: `Today ${mixTime}`,
+              isPast: false,
+              status: "scheduled",
+              isEnabled: true,
+              nextExecutionMinutes: schedMins,
+              mixingLeadTimeMinutes: leadMinutes,
+              mixingTime: mixTime,
+              realOccurrenceState: occState,
+            };
+          }
+          if (schedMins > curMins) {
+            return {
+              nextRun: `Today ${timeStr}`,
+              nextMixRun: `Today ${mixTime}`,
+              isPast: false,
+              status: "scheduled",
+              isEnabled: true,
+              nextExecutionMinutes: schedMins,
+              mixingLeadTimeMinutes: leadMinutes,
+              mixingTime: mixTime,
+              realOccurrenceState: occState,
+            };
+          }
+        } else if (offset === 1) {
+          const wasPastToday = targetDays.includes(curDayOfWeek) && schedMins <= curMins;
+          return {
+            nextRun: `Tomorrow ${timeStr}`,
+            nextMixRun: `Tomorrow ${mixTime}`,
+            isPast: wasPastToday,
+            status: wasPastToday ? (isCompleted ? "completed" : "missed") : "scheduled",
+            isEnabled: true,
+            mixingLeadTimeMinutes: leadMinutes,
+            mixingTime: mixTime,
+            realOccurrenceState: occState,
+            realCompletedTimestamp,
+          };
+        } else {
+          const wasPastToday = targetDays.includes(curDayOfWeek) && schedMins <= curMins;
+          return {
+            nextRun: `${DAY_NAMES_SHORT[checkDay]} ${timeStr}`,
+            nextMixRun: `${DAY_NAMES_SHORT[checkDay]} ${mixTime}`,
+            isPast: wasPastToday,
+            status: wasPastToday ? (isCompleted ? "completed" : "missed") : "scheduled",
+            isEnabled: true,
+            mixingLeadTimeMinutes: leadMinutes,
+            mixingTime: mixTime,
+            realOccurrenceState: occState,
+            realCompletedTimestamp,
+          };
+        }
+      }
+    }
+
+    return {
+      nextRun: `${DAY_NAMES_SHORT[targetDays[0]]} ${timeStr}`,
+      nextMixRun: `${DAY_NAMES_SHORT[targetDays[0]]} ${mixTime}`,
+      isPast: true,
+      status: "scheduled",
+      isEnabled: true,
+      mixingLeadTimeMinutes: leadMinutes,
+      mixingTime: mixTime,
+      realOccurrenceState: occState,
+      realCompletedTimestamp,
+    };
+  }
+
+  // -------------------------------------------------------------
+  // 4. TRIGGER: SPECIFIC TIME (Daily, Weekdays, Weekends, Once)
+  // -------------------------------------------------------------
+  const isPast = schedMins <= curMins;
+
+  if (isPendingToday) {
+    return {
+      nextRun: curMins > schedMins ? `Today ${timeStr} (Antre)` : `Today ${timeStr}`,
+      nextMixRun: `Today ${mixTime}`,
+      isPast: false,
+      status: "scheduled",
+      isEnabled: true,
+      nextExecutionMinutes: schedMins,
+      mixingLeadTimeMinutes: leadMinutes,
+      mixingTime: mixTime,
+      realOccurrenceState: occState,
+    };
+  }
+
+  if (isOnlyToday) {
+    if (!isPast) {
+      return {
+        nextRun: `Today ${timeStr}`,
+        nextMixRun: `Today ${mixTime}`,
+        isPast: false,
+        status: "scheduled",
+        isEnabled: true,
+        nextExecutionMinutes: schedMins,
+        mixingLeadTimeMinutes: leadMinutes,
+        mixingTime: mixTime,
+        realOccurrenceState: occState,
+      };
+    }
+    return {
+      nextRun: isCompleted ? "Completed" : "–",
+      isPast: true,
+      status: isCompleted ? "completed" : "missed",
+      isEnabled: true,
+      mixingLeadTimeMinutes: leadMinutes,
+      mixingTime: mixTime,
+      realOccurrenceState: occState,
+      realCompletedTimestamp,
+    };
+  }
+
+  if (repeat === "Every Weekday") {
+    const isWeekdayToday = curDayOfWeek >= 1 && curDayOfWeek <= 5;
+    if (isWeekdayToday) {
+      if (!isPast) {
+        return {
+          nextRun: `Today ${timeStr}`,
+          nextMixRun: `Today ${mixTime}`,
+          isPast: false,
+          status: "scheduled",
+          isEnabled: true,
+          nextExecutionMinutes: schedMins,
+          mixingLeadTimeMinutes: leadMinutes,
+          mixingTime: mixTime,
+          realOccurrenceState: occState,
+        };
+      }
+      if (curDayOfWeek === 5) {
+        // Friday past -> Next Monday
+        return {
+          nextRun: `Mon ${timeStr}`,
+          nextMixRun: `Mon ${mixTime}`,
+          isPast: true,
+          status: isCompleted ? "completed" : "missed",
+          isEnabled: true,
+          mixingLeadTimeMinutes: leadMinutes,
+          mixingTime: mixTime,
+          realOccurrenceState: occState,
+          realCompletedTimestamp,
+        };
+      }
+      return {
+        nextRun: `Tomorrow ${timeStr}`,
+        nextMixRun: `Tomorrow ${mixTime}`,
+        isPast: true,
+        status: isCompleted ? "completed" : "missed",
+        isEnabled: true,
+        mixingLeadTimeMinutes: leadMinutes,
+        mixingTime: mixTime,
+        realOccurrenceState: occState,
+        realCompletedTimestamp,
+      };
+    } else {
+      // Saturday or Sunday
+      return {
+        nextRun: curDayOfWeek === 0 ? `Tomorrow ${timeStr}` : `Mon ${timeStr}`,
+        nextMixRun: curDayOfWeek === 0 ? `Tomorrow ${mixTime}` : `Mon ${mixTime}`,
+        isPast: false,
+        status: "scheduled",
+        isEnabled: true,
+        mixingLeadTimeMinutes: leadMinutes,
+        mixingTime: mixTime,
+      };
+    }
+  }
+
+  if (repeat === "Every Weekend") {
+    const isWeekendToday = curDayOfWeek === 0 || curDayOfWeek === 6;
+    if (isWeekendToday) {
+      if (!isPast) {
+        return {
+          nextRun: `Today ${timeStr}`,
+          nextMixRun: `Today ${mixTime}`,
+          isPast: false,
+          status: "scheduled",
+          isEnabled: true,
+          nextExecutionMinutes: schedMins,
+          mixingLeadTimeMinutes: leadMinutes,
+          mixingTime: mixTime,
+          realOccurrenceState: occState,
+        };
+      }
+      if (curDayOfWeek === 6) {
+        // Saturday past -> Sunday
+        return {
+          nextRun: `Tomorrow ${timeStr}`,
+          nextMixRun: `Tomorrow ${mixTime}`,
+          isPast: true,
+          status: isCompleted ? "completed" : "missed",
+          isEnabled: true,
+          mixingLeadTimeMinutes: leadMinutes,
+          mixingTime: mixTime,
+          realOccurrenceState: occState,
+          realCompletedTimestamp,
+        };
+      }
+      // Sunday past -> Next Saturday
+      return {
+        nextRun: `Sat ${timeStr}`,
+        nextMixRun: `Sat ${mixTime}`,
+        isPast: true,
+        status: isCompleted ? "completed" : "missed",
+        isEnabled: true,
+        mixingLeadTimeMinutes: leadMinutes,
+        mixingTime: mixTime,
+        realOccurrenceState: occState,
+        realCompletedTimestamp,
+      };
+    } else {
+      // Weekdays (Mon-Fri)
+      return {
+        nextRun: curDayOfWeek === 5 ? `Tomorrow ${timeStr}` : `Sat ${timeStr}`,
+        nextMixRun: curDayOfWeek === 5 ? `Tomorrow ${mixTime}` : `Sat ${mixTime}`,
+        isPast: false,
+        status: "scheduled",
+        isEnabled: true,
+        mixingLeadTimeMinutes: leadMinutes,
+        mixingTime: mixTime,
+      };
+    }
+  }
+
+  // Default: "Every Day"
+  if (!isPast) {
+    return {
+      nextRun: `Today ${timeStr}`,
+      nextMixRun: `Today ${mixTime}`,
+      isPast: false,
+      status: "scheduled",
+      isEnabled: true,
+      nextExecutionMinutes: schedMins,
+      mixingLeadTimeMinutes: leadMinutes,
+      mixingTime: mixTime,
+      realOccurrenceState: occState,
+    };
+  }
+
+  return {
+    nextRun: `Tomorrow ${timeStr}`,
+    nextMixRun: `Tomorrow ${mixTime}`,
+    isPast: true,
+    status: isCompleted ? "completed" : "missed",
+    isEnabled: true,
+    mixingLeadTimeMinutes: leadMinutes,
+    mixingTime: mixTime,
+    realOccurrenceState: occState,
+    realCompletedTimestamp,
+  };
+}
+
+/**
+ * Calculates next run string for Water Transfer schedules.
+ */
+export function calculateWaterTransferNextRun(
+  transfer: { time?: string; repeat?: string; enabled: boolean },
+  currentDate: Date = new Date(),
+  currentMinutes?: number
+): string {
+  if (!transfer.enabled || !transfer.time) return "–";
+  const curMins =
+    typeof currentMinutes === "number"
+      ? currentMinutes
+      : currentDate.getHours() * 60 + currentDate.getMinutes();
+  const schedMins = parseTimeToMinutes(transfer.time);
+  if (schedMins > curMins) {
+    return `Today ${transfer.time}`;
+  }
+  return `Tomorrow ${transfer.time}`;
+}
+
+/**
+ * Helper to select the earliest upcoming schedule across a list of schedules,
+ * taking into account intervals, specific dates, and days of week.
+ */
+export function getUpcomingSchedule(
+  schedules: FertigationSchedule[],
+  currentDate: Date = new Date(),
+  currentMinutes?: number
+): FertigationSchedule | null {
+  const curMins =
+    typeof currentMinutes === "number"
+      ? currentMinutes
+      : currentDate.getHours() * 60 + currentDate.getMinutes();
+  const enabledSchedules = schedules.filter((s) => s.enabled && s.time && s.time !== "--:--");
+  if (enabledSchedules.length === 0) return null;
+
+  const candidates: Array<{ sched: FertigationSchedule; nextMin: number }> = [];
+
+  for (const s of enabledSchedules) {
+    const res = calculateScheduleNextRun(s, currentDate, curMins);
+    if (res.nextRun.startsWith("Today")) {
+      const timePart = res.nextRun.replace("Today", "").trim();
+      const m = parseTimeToMinutes(timePart);
+      candidates.push({ sched: s, nextMin: m });
+    } else if (res.nextRun.startsWith("Tomorrow")) {
+      const timePart = res.nextRun.replace("Tomorrow", "").trim();
+      const m = parseTimeToMinutes(timePart) + 1440;
+      candidates.push({ sched: s, nextMin: m });
+    } else if (res.nextRun !== "–") {
+      const timePart = res.nextRun.split(" ").slice(-1)[0];
+      const m = parseTimeToMinutes(timePart) + 2880;
+      candidates.push({ sched: s, nextMin: m });
+    }
+  }
+
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => a.nextMin - b.nextMin);
+  return candidates[0].sched;
+}
+
+/**
+ * Extracts a concise display time string from a nextRun string.
+ * e.g. "Today 06:00" -> "06:00", "Tomorrow 06:00" -> "Tomorrow 06:00", "–" -> null.
+ */
+export function extractNextScheduleDisplayTime(nextRunStr?: string | null): string | null {
+  if (!nextRunStr || nextRunStr === "–" || nextRunStr === "Completed" || nextRunStr === "Disabled") return null;
+  if (nextRunStr.startsWith("Today ")) return nextRunStr.replace("Today ", "").trim();
+  return nextRunStr.trim();
+}
+
 /**
  * Builds unified fertigation rows for the schedule table.
  * Each fertigation schedule is represented by exactly 1 row (fertigasi sebagai kesatuan dengan mixing),
@@ -73,7 +730,10 @@ export function stripPrefixes(name?: string): string {
 export function buildFertigationPairedRows(
   schedules: FertigationSchedule[],
   greenhouses: Greenhouse[],
-  currentMinutes: number
+  currentMinutes: number,
+  currentDate: Date = new Date(),
+  todaySchedule?: any[],
+  activeJob?: any
 ): FertigationPairedRow[] {
   if (!schedules || schedules.length === 0) return [];
 
@@ -154,51 +814,37 @@ export function buildFertigationPairedRows(
     const ghIdx = greenhouses.findIndex((g) => g.id === primarySched.ghId);
     const ghName = formatGreenhouseName(ghObj, ghIdx >= 0 ? ghIdx : 0);
 
-    // Timing & status calculations
-    const calcRunStatus = (timeStr: string, schedObj?: FertigationSchedule) => {
-      const schedMins = parseTimeToMinutes(timeStr);
-      const isPast = schedMins < currentMinutes;
-      const isRunning = schedObj?.status === "running" || primarySched.status === "running" ||
-        mixSched?.status === "running" ||
-        schedObj?.activationState === "ACTIVE" || primarySched.activationState === "ACTIVE" ||
-        mixSched?.activationState === "ACTIVE";
-      const isCompleted = Boolean(
-        (schedObj?.lastRun && schedObj.lastRun.includes("Today")) ||
-        (primarySched.lastRun && primarySched.lastRun.includes("Today")) ||
-        schedObj?.status === "completed" || primarySched.status === "completed"
-      );
-      const isMissed = isPast && !isRunning && !isCompleted && (schedObj?.status !== "running");
-      const isEnabled = schedObj ? schedObj.enabled : primarySched.enabled;
-
-      const status: FertigationSchedule["status"] = !isEnabled
-        ? "disabled"
-        : isRunning
-        ? "running"
-        : isCompleted
-        ? "completed"
-        : isMissed
-        ? "missed"
-        : (schedObj?.status || primarySched.status || "scheduled");
-
-      // For "Hari Ini Saja" (onlyToday === true or repeat === "Once"), nextRun should always be Today (or Selesai if past)
-      const isOnlyToday = Boolean(primarySched.onlyToday || schedObj?.onlyToday || (primarySched.repeat as any) === "Once" || (primarySched.repeat as any) === "Hari Ini Saja");
-      const nextRun = !isEnabled
-        ? "Disabled"
-        : isOnlyToday
-        ? `Today ${timeStr}`
-        : isPast
-        ? `Tomorrow ${timeStr}`
-        : `Today ${timeStr}`;
-
-      return { status, nextRun, isEnabled };
+    // Timing & status calculations via authoritative trigger-aware calculateScheduleNextRun
+    const partnerSched = fertSched === primarySched ? mixSched : fertSched;
+    const schedForCalc: FertigationSchedule = {
+      ...primarySched,
+      ...(fertSched || {}),
+      time: fertTime,
+      mixingLeadTimeMinutes: leadMinutes,
     };
-
-    const fertRun = calcRunStatus(fertTime, fertSched);
+    const fertRun = calculateScheduleNextRun(
+      schedForCalc,
+      currentDate,
+      currentMinutes,
+      partnerSched,
+      todaySchedule,
+      activeJob
+    );
 
     const targetWater = primarySched.targetWaterL || 80;
     const dosingA = primarySched.dosingAml || primarySched.dosingChannels?.[0]?.requestedMl || 0;
     const dosingB = primarySched.dosingBml || primarySched.dosingChannels?.[1]?.requestedMl || 0;
     const formulaDetail = `${targetWater} L • A ${dosingA}ml / B ${dosingB}ml`;
+
+    // Resolve real lastRun timestamp if completed on ESP32 today
+    let lastRunDisplay = fertSched?.lastRun || primarySched.lastRun || null;
+    if (fertRun.realOccurrenceState === "COMPLETED" || fertRun.status === "completed") {
+      if (fertRun.realCompletedTimestamp) {
+        lastRunDisplay = fertRun.realCompletedTimestamp;
+      } else if (!lastRunDisplay || (!lastRunDisplay.includes("Today") && !lastRunDisplay.includes("Hari ini"))) {
+        lastRunDisplay = `Today ${fertTime}`;
+      }
+    }
 
     // Unified Fertigation Row (Kesatuan Fertigasi & Mixing)
     // Only 1 row in the table representing Fertigasi as a cohesive unit with its JIT mixing lead time
@@ -212,8 +858,9 @@ export function buildFertigationPairedRows(
       time: fertTime,
       repeat: primarySched.repeat || "Every Day",
       detail: `Distribusi Nutrisi • ${formulaDetail}`,
-      lastRun: fertSched?.lastRun || null,
+      lastRun: lastRunDisplay,
       nextRun: fertRun.nextRun,
+      nextMixRun: fertRun.nextMixRun,
       enabled: fertRun.isEnabled,
       status: fertRun.status,
       activationState: fertSched?.activationState || primarySched.activationState,
@@ -226,6 +873,7 @@ export function buildFertigationPairedRows(
       sortKey: `${fertTime}_1_fert`,
       pairedRowRole: "fertigation",
       rawSchedule: fertSched || primarySched,
+      realOccurrenceState: fertRun.realOccurrenceState,
     };
 
     // Single unified row per schedule

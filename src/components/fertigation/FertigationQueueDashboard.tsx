@@ -33,6 +33,11 @@ import { useDbVersion } from "@/lib/useDb";
 import { useDeviceClock } from "@/lib/device-clock";
 import type { FertigationSchedule, Greenhouse, Recipe } from "@/lib/types";
 import { formatGreenhouseName } from "@/lib/format";
+import {
+  getUpcomingSchedule,
+  calculateScheduleNextRun,
+  extractNextScheduleDisplayTime,
+} from "@/lib/fertigationPairedRows";
 
 import type { GreenhouseFertigationSummary } from "./ComplexFertigationOverview";
 import type {
@@ -786,31 +791,26 @@ function FertigationQueueDashboardComponent({
       };
     }
 
-    // 2. Evaluate allSchedules whose time is >= currentMinutes
-    const upcomingSched = allSchedules
-      .filter((s) => s.enabled && s.time && s.time !== "--:--")
-      .map((s) => {
-        const [h, m] = s.time.split(":").map(Number);
-        return { sched: s, minutes: (h || 0) * 60 + (m || 0) };
-      })
-      .filter((item) => item.minutes >= currentMinutes)
-      .sort((a, b) => a.minutes - b.minutes)[0]?.sched;
+    // 2. Evaluate allSchedules using trigger-aware schedule evaluator
+    const upcomingSched = getUpcomingSchedule(allSchedules, clock.date, currentMinutes);
 
     if (upcomingSched) {
       const gh = greenhouseService.get(upcomingSched.ghId);
       const ghIndex = ghs.findIndex((g) => g.id === upcomingSched.ghId);
       const ghName = formatGreenhouseName(gh, ghIndex >= 0 ? ghIndex : 0);
+      const nextRunRes = calculateScheduleNextRun(upcomingSched, clock.date, currentMinutes);
+      const displayTime = extractNextScheduleDisplayTime(nextRunRes.nextRun) || upcomingSched.time;
 
       return {
         ghCode: ghName,
         ghName,
-        time: upcomingSched.time,
+        time: displayTime,
         jobTitle: upcomingSched.name,
       };
     }
 
     return null;
-  }, [liveStatus, allSchedules, ghs, currentMinutes]);
+  }, [liveStatus, allSchedules, ghs, currentMinutes, clock.date]);
 
   // -------------------------------------------------------------------------
   // Construct Error Information (Section 5 Spec)
@@ -869,16 +869,10 @@ function FertigationQueueDashboardComponent({
       const queuePosition = queueItem ? liveQueue.indexOf(queueItem) + 1 : null;
 
       const scheds = allSchedules.filter((s) => s.ghId === gh.id);
-      const upcomingSched = scheds
-        .filter((s) => s.enabled && s.time && s.time !== "--:--")
-        .map((s) => {
-          const [h, m] = s.time.split(":").map(Number);
-          return { sched: s, minutes: (h || 0) * 60 + (m || 0) };
-        })
-        .filter((item) => item.minutes >= currentMinutes)
-        .sort((a, b) => a.minutes - b.minutes)[0]?.sched;
-
+      const upcomingSched = getUpcomingSchedule(scheds, clock.date, currentMinutes);
       const nextSched = upcomingSched;
+      const nextRunRes = nextSched ? calculateScheduleNextRun(nextSched, clock.date, currentMinutes) : null;
+      const displayNextTime = nextRunRes ? extractNextScheduleDisplayTime(nextRunRes.nextRun) : nextSched?.time || null;
       const capacityL = 300;
 
       let status: HumanMixingState = "Standby";
@@ -938,15 +932,15 @@ function FertigationQueueDashboardComponent({
         isActionDisabled = true;
         const isAlreadyInQueue = Boolean(queueItem);
         actionDisabledReason = "Sudah terdaftar dalam antrean dosing";
-      } else if (upcomingSched) {
+      } else if (displayNextTime) {
         status = "Waiting for schedule";
         statusTone = "slate";
-        statusDesc = `Standby menunggu jadwal berikutnya (Pukul ${upcomingSched.time})`;
+        statusDesc = `Standby menunggu jadwal berikutnya (Pukul ${displayNextTime})`;
         timingLabel = "Jadwal Mulai";
-        timingValue = `Pukul ${upcomingSched.time}`;
+        timingValue = `Pukul ${displayNextTime}`;
         canPreMixNow = false;
         isActionDisabled = true;
-        actionDisabledReason = `Otomatis dijadwalkan pukul ${upcomingSched.time}`;
+        actionDisabledReason = `Otomatis dijadwalkan pukul ${displayNextTime}`;
       } else if (ghOccCompleted.length > 0) {
         status = "Completed";
         statusTone = "emerald";
@@ -1069,8 +1063,8 @@ function FertigationQueueDashboardComponent({
       }
 
       // 5. Fallback to upcoming schedule or first schedule of the day
-      if (!targetScheduleTime && upcomingSched?.time) {
-        targetScheduleTime = upcomingSched.time;
+      if (!targetScheduleTime && displayNextTime) {
+        targetScheduleTime = displayNextTime;
       } else if (!targetScheduleTime && scheds.length > 0 && scheds[0]?.time) {
         targetScheduleTime = scheds[0].time;
       }
@@ -1115,7 +1109,7 @@ function FertigationQueueDashboardComponent({
         actionDisabledReason,
       };
     });
-  }, [ghs, activeJob, fwState, liveStatus, liveQueue, allSchedules, currentMinutes]);
+  }, [ghs, activeJob, fwState, liveStatus, liveQueue, allSchedules, currentMinutes, clock.date]);
 
   // -------------------------------------------------------------------------
   // Construct Complex Overview Summaries (Section 10 Spec)
@@ -1124,16 +1118,10 @@ function FertigationQueueDashboardComponent({
     return ghs.map((gh, idx) => {
       const tank = mixingTanks.find((t) => t.ghId === gh.id);
       const scheds = allSchedules.filter((s) => s.ghId === gh.id);
-      const upcomingSched = scheds
-        .filter((s) => s.enabled && s.time && s.time !== "--:--")
-        .map((s) => {
-          const [h, m] = s.time.split(":").map(Number);
-          return { sched: s, minutes: (h || 0) * 60 + (m || 0) };
-        })
-        .filter((item) => item.minutes >= currentMinutes)
-        .sort((a, b) => a.minutes - b.minutes)[0]?.sched;
-
+      const upcomingSched = getUpcomingSchedule(scheds, clock.date, currentMinutes);
       const nextSched = upcomingSched;
+      const nextRunRes = nextSched ? calculateScheduleNextRun(nextSched, clock.date, currentMinutes) : null;
+      const displayNextTime = nextRunRes ? extractNextScheduleDisplayTime(nextRunRes.nextRun) : nextSched?.time || null;
       const displayName = formatGreenhouseName(gh, idx);
       const ghCode = displayName;
       const technicalId = gh.id;
@@ -1171,7 +1159,7 @@ function FertigationQueueDashboardComponent({
         status = "WAITING_SCHEDULE";
         statusLabel = "Menunggu Jadwal";
         statusTone = "slate";
-        statusDesc = `Menunggu jadwal berikutnya (Pukul ${nextSched?.time || "—"})`;
+        statusDesc = `Menunggu jadwal berikutnya (Pukul ${displayNextTime || "—"})`;
       } else if (tank?.status === "Completed") {
         status = "COMPLETED";
         statusLabel = "Selesai";
@@ -1278,7 +1266,7 @@ function FertigationQueueDashboardComponent({
         statusLabel,
         statusTone,
         statusDesc,
-        nextScheduleTime: nextSched?.time || null,
+        nextScheduleTime: displayNextTime,
         nextRecipeName: gh.recipes?.find((r) => r.id === nextSched?.recipeId)?.name || (nextSched ? "Nutrisi Standar" : null),
         targetWaterL: nextSched?.targetWaterL || null,
         cyclesCompletedToday,
@@ -1295,7 +1283,7 @@ function FertigationQueueDashboardComponent({
         canDeliver: tank?.canDeliverNow ?? false,
       };
     });
-  }, [ghs, mixingTanks, allSchedules, liveStatus, currentMinutes]);
+  }, [ghs, mixingTanks, allSchedules, liveStatus, currentMinutes, clock.date]);
 
   // -------------------------------------------------------------------------
   // Actions: Enqueue Manual, Deliver, Abort, Trigger Daily
@@ -1836,6 +1824,8 @@ function FertigationQueueDashboardComponent({
             complexName={complex?.code || effectiveComplexId || "complex-01"}
             onToggleSchedule={handleToggleSchedule}
             isActionLoading={actionInProgress !== null}
+            todaySchedule={liveStatus?.todaySchedule}
+            activeJob={activeJob}
           />
 
           {/* Log & Riwayat Fertigasi & Mixing (1 Container Terpadu) */}
@@ -1978,6 +1968,8 @@ function FertigationQueueDashboardComponent({
           complexName={complex?.code || effectiveComplexId || "complex-01"}
           onToggleSchedule={handleToggleSchedule}
           isActionLoading={actionInProgress !== null}
+          todaySchedule={liveStatus?.todaySchedule}
+          activeJob={activeJob}
         />
 
         {/* Log & Riwayat Fertigasi & Mixing (1 Container Terpadu) */}

@@ -8,7 +8,7 @@ import { ConfirmDialog, Drawer } from "@/components/ui/overlay";
 import { number, required, time as timeValid, assertValid, type FieldErrors } from "@/lib/validation";
 import type { FertigationSchedule, Recipe, RepeatMode, TriggerType } from "@/lib/types";
 import { recipeService } from "@/lib/services";
-import { stripPrefixes } from "@/lib/fertigationPairedRows";
+import { stripPrefixes, calculateScheduleNextRun } from "@/lib/fertigationPairedRows";
 import { useDrawerForm } from "./useDrawerForm";
 
 const DAY_OPTIONS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -168,6 +168,32 @@ export function AddFertigationDrawer({
     const mixM = mixMin % 60;
     return `${String(mixH).padStart(2, "0")}:${String(mixM).padStart(2, "0")}`;
   })();
+
+  // Live trigger-aware Next Run evaluator matching modal state in real-time
+  const previewNextRun = calculateScheduleNextRun(
+    {
+      id: initial?.id || "preview",
+      ghId,
+      name: name || "Draft",
+      recipeId: recipeId || "",
+      enabled,
+      trigger: isFallbackMode ? "specific-time" : trigger,
+      time,
+      repeat: isFallbackMode
+        ? "Every Day"
+        : trigger === "days-of-week"
+        ? (days.join(", ") as RepeatMode)
+        : repeat,
+      intervalHours: !isFallbackMode && trigger === "interval" ? Number(intervalH) || 4 : undefined,
+      date: !isFallbackMode && trigger === "specific-date" ? date : undefined,
+      mixingLeadTimeMinutes: Number(mixingLeadTimeMinutes) || 15,
+      onlyToday,
+      status: enabled ? "scheduled" : "disabled",
+      lastRun: initial?.lastRun ?? null,
+      nextRun: null,
+    } as FertigationSchedule,
+    getSystemDate()
+  );
 
   // keep targets in sync when recipe changes (volume mode, create only)
   useEffect(() => {
@@ -329,17 +355,52 @@ export function AddFertigationDrawer({
             { componentId: dosingComponents[1]?.componentId || "dosing_b", requestedMl: chB },
           ];
 
+      const finalTrigger = isFallbackMode ? "specific-time" : trigger;
+      const finalTime = isFallbackMode ? "" : time;
+      const finalRepeat = isFallbackMode
+        ? "Every Day"
+        : trigger === "days-of-week"
+        ? (days.join(", ") as RepeatMode)
+        : repeat;
+      const finalIntervalHours = !isFallbackMode && trigger === "interval" ? Number(intervalH) || undefined : undefined;
+      const finalDate = !isFallbackMode && trigger === "specific-date" ? date : undefined;
+
+      let computedNextRun: string | null = null;
+      if (!isFallbackMode && enabled) {
+        const nextRes = calculateScheduleNextRun(
+          {
+            id: initial?.id || "temp",
+            ghId,
+            name: name.trim() || `Schedule ${time}`,
+            recipeId: recipeId || "",
+            enabled,
+            trigger: finalTrigger,
+            time: finalTime,
+            repeat: finalRepeat,
+            intervalHours: finalIntervalHours,
+            date: finalDate,
+            mixingLeadTimeMinutes: Number(mixingLeadTimeMinutes) || 15,
+            onlyToday,
+            status: enabled ? "scheduled" : "disabled",
+            lastRun: initial?.lastRun ?? null,
+            nextRun: null,
+          } as FertigationSchedule,
+          getSystemDate()
+        );
+        computedNextRun = nextRes.nextRun !== "–" ? nextRes.nextRun : null;
+      }
+
       await onSubmit(
         {
           ghId,
           name: name.trim() || (isFallbackMode ? "Emergency Water Flush" : `Schedule ${time}`),
           recipeId: isFallbackMode ? "" : (recipeId || ""),
           enabled,
-          trigger: isFallbackMode ? "specific-time" : trigger,
-          time: isFallbackMode ? "" : time,
-          repeat: isFallbackMode ? "Every Day" : (trigger === "days-of-week" ? (days.join(", ") as RepeatMode) : repeat),
-          intervalHours: !isFallbackMode && trigger === "interval" ? Number(intervalH) || undefined : undefined,
-          date: !isFallbackMode && trigger === "specific-date" ? date : undefined,
+          trigger: finalTrigger,
+          time: finalTime,
+          repeat: finalRepeat,
+          intervalHours: finalIntervalHours,
+          date: finalDate,
           targetMode,
           targetWaterL: targetW,
           rawWaterStartThresholdPercent: Number(rawWaterStartThresholdPercent) || 20,
@@ -356,7 +417,7 @@ export function AddFertigationDrawer({
           onlyToday,
           status: enabled ? "scheduled" : "disabled",
           lastRun: initial?.lastRun ?? null,
-          nextRun: isFallbackMode ? null : (enabled ? `Today ${time}` : null),
+          nextRun: computedNextRun,
         },
         initial ?? null
       );
@@ -598,6 +659,23 @@ export function AddFertigationDrawer({
                           </span>
                         </div>
                       </div>
+                    </div>
+
+                    {/* Live Trigger & Next Run Synchronization Badge */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-cyan-500/20 bg-[#06101c] px-3.5 py-2.5 font-mono text-[11px] shadow-inner">
+                      <div className="flex items-center gap-1.5 text-slate-300">
+                        <Clock className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                        <span className="text-slate-400">Next Run Riil:</span>
+                        <span className="font-bold text-emerald-300">
+                          {enabled ? (previewNextRun.nextRun || "–") : "Nonaktif"}
+                        </span>
+                      </div>
+                      {enabled && previewNextRun.nextRun !== "–" && (
+                        <div className="flex items-center gap-1.5 text-[10px] text-cyan-300 rounded border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5">
+                          <FlaskConical className="h-3 w-3 text-cyan-400 shrink-0" />
+                          <span>Mulai Racik (JIT): <strong className="text-cyan-200">{previewMixingStart}</strong></span>
+                        </div>
+                      )}
                     </div>
                   </div>
                 </div>

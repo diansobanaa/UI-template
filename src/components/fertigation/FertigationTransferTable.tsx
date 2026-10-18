@@ -33,7 +33,7 @@ import {
 import { errorMessage } from "@/lib/errors";
 import { esp32Client } from "@/lib/api/esp32-client";
 import { isDirectEsp32Enabled } from "@/lib/api/backend-client";
-import { buildFertigationPairedRows } from "@/lib/fertigationPairedRows";
+import { buildFertigationPairedRows, calculateWaterTransferNextRun } from "@/lib/fertigationPairedRows";
 
 interface DosingComponentInfo {
   componentId: string;
@@ -58,6 +58,8 @@ export interface FertigationTransferTableProps {
   onToggleSchedule?: (id: string, enabled: boolean) => Promise<void> | void;
   isActionLoading?: boolean;
   className?: string;
+  todaySchedule?: any[];
+  activeJob?: any;
 }
 
 interface ScheduleRow {
@@ -71,6 +73,7 @@ interface ScheduleRow {
   detail: string;
   lastRun: string | null;
   nextRun: string | null;
+  nextMixRun?: string;
   enabled: boolean;
   status: FertigationSchedule["status"];
   activationState?: ScheduleActivationState;
@@ -82,6 +85,7 @@ interface ScheduleRow {
   mixingTime?: string;
   mixingLeadTimeMinutes?: number;
   sortKey?: string;
+  realOccurrenceState?: string;
 }
 
 export function FertigationTransferTable({
@@ -94,6 +98,8 @@ export function FertigationTransferTable({
   onToggleSchedule,
   isActionLoading = false,
   className = "",
+  todaySchedule,
+  activeJob,
 }: FertigationTransferTableProps) {
   const clock = useDeviceClock();
   const currentMinutes = Math.floor(clock.secondsSinceMidnight / 60);
@@ -171,7 +177,10 @@ export function FertigationTransferTable({
     const fertRows = buildFertigationPairedRows(
       filteredSchedules,
       greenhouses,
-      currentMinutes
+      currentMinutes,
+      clock.date,
+      todaySchedule,
+      activeJob
     ) as ScheduleRow[];
 
     const activeTransfers =
@@ -187,7 +196,7 @@ export function FertigationTransferTable({
       repeat: t.repeat || "Daily",
       detail: `Transfer: ${t.durationMin} min`,
       lastRun: t.lastRun || null,
-      nextRun: t.nextRun || null,
+      nextRun: t.nextRun || calculateWaterTransferNextRun(t, clock.date, currentMinutes),
       enabled: t.enabled,
       status: t.status,
       activationState: t.activationState,
@@ -196,7 +205,7 @@ export function FertigationTransferTable({
     }));
 
     return [...fertRows, ...transferRows];
-  }, [filteredSchedules, transferSchedules, greenhouses, currentMinutes, effectiveComplexId]);
+  }, [filteredSchedules, transferSchedules, greenhouses, currentMinutes, clock.date, effectiveComplexId, todaySchedule, activeJob]);
 
   // Apply Search Query and Status Filter
   const filteredRows = useMemo(() => {
@@ -532,7 +541,27 @@ export function FertigationTransferTable({
                         </td>
                         <td className="px-4 py-3.5 text-slate-300">{r.repeat}</td>
                         <td className="px-4 py-3.5 text-slate-500 font-mono text-[11px]">{r.lastRun ?? "–"}</td>
-                        <td className="px-4 py-3.5 font-medium text-slate-300 font-mono text-[11px]">{r.nextRun ?? "–"}</td>
+                        <td className="px-4 py-3.5 font-medium text-slate-300 font-mono text-[11px]">
+                          {r.status === "running" ? (
+                            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-0.5 font-semibold text-emerald-300 animate-pulse">
+                              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                              Running now
+                            </span>
+                          ) : r.realOccurrenceState === "AWAITING_DECISION" ? (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/15 px-2 py-0.5 text-amber-300 font-sans text-[10px] font-semibold">
+                              ⚠ Menunggu Keputusan
+                            </span>
+                          ) : (
+                            <div>
+                              <div className="font-semibold text-slate-200">{r.nextRun ?? "–"}</div>
+                              {r.type === "fertigation" && r.mixingTime && r.nextRun && !r.nextRun.includes("Running") && r.nextRun !== "–" && (
+                                <div className="text-[10px] text-cyan-400/80 font-mono mt-0.5">
+                                  Mix: {r.mixingTime} (-{r.rawSchedule?.mixingLeadTimeMinutes || r.mixingLeadTimeMinutes || 15}m)
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </td>
                         <td className="px-4 py-3.5">
                           <StatusPill status={r.status} />
                         </td>

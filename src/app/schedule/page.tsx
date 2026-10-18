@@ -46,6 +46,7 @@ import { isDirectEsp32Enabled, isPythonBackendEnabled } from "@/lib/api/backend-
 import { PythonClient } from "@/lib/api/python-client";
 import { FertigationQueueDashboard } from "@/components/fertigation/FertigationQueueDashboard";
 import { buildFertigationPairedRows } from "@/lib/fertigationPairedRows";
+import { useDeviceClock } from "@/lib/device-clock";
 
 export default function SchedulePage() {
   return (
@@ -93,6 +94,7 @@ export function ScheduleContent({
   const realtimeState = complexRealtimeState(complex, ghs);
 
   const targetGhForFert = gh || ghs[0];
+  const clock = useDeviceClock();
   const openFertigationCreate = () => {
     if (!targetGhForFert) { toast("Select a greenhouse before creating a fertigation schedule.", "error"); return; }
     setEditFert(null); setFertOpen(true);
@@ -481,7 +483,7 @@ export function ScheduleContent({
             }
           >
             <ScheduleTable
-              rows={buildFertigationPairedRows(fertSchedules, scheduleGreenhouses, currentMinutes)}
+              rows={buildFertigationPairedRows(fertSchedules, scheduleGreenhouses, currentMinutes, clock.date)}
               accent="blue"
               addLabel="Jadwal Fertigasi"
               onAdd={openFertigationCreate}
@@ -1292,7 +1294,23 @@ const ScheduleTable = memo(function ScheduleTable({
                     </td>
                     <td className="py-3.5 pr-3 text-slate-300">{r.repeat}</td>
                     <td className="py-3.5 pr-3 text-slate-500 font-mono text-[11px]">{r.lastRun ?? "–"}</td>
-                    <td className="py-3.5 pr-3 font-medium text-slate-300 font-mono text-[11px]">{r.nextRun ?? "–"}</td>
+                    <td className="py-3.5 pr-3 font-medium text-slate-300 font-mono text-[11px]">
+                      {r.status === "running" ? (
+                        <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-0.5 font-semibold text-emerald-300 animate-pulse">
+                          <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                          Running now
+                        </span>
+                      ) : (
+                        <div>
+                          <div className="font-semibold text-slate-200">{r.nextRun ?? "–"}</div>
+                          {r.type === "fertigation" && r.mixingTime && r.nextRun && !r.nextRun.includes("Running") && r.nextRun !== "–" && (
+                            <div className="text-[10px] text-cyan-400/80 font-mono mt-0.5">
+                              Mix: {r.mixingTime} (-{r.mixingLeadTimeMinutes || 15}m)
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </td>
                     <td className="py-3.5 pr-3"><StatusPill status={r.status} /></td>
                     <td className="py-3.5 pr-3">
                       <ScheduleToggle checked={r.enabled} onChange={(v) => onToggle(r.scheduleId || r.id, v)} disabled={togglingId === (r.scheduleId || r.id)} />

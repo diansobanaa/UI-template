@@ -1,4 +1,91 @@
-# AI HANDOVER - SP-CADENCE-REAL-STATUS-VOLUME-076 (latest)
+# AI HANDOVER - SP-REAL-OCCURRENCE-NEXT-RUN-MODAL-SYNC-078 (latest)
+
+## Status
+COMPLETE & BUILD-VERIFIED.
+
+1. **Sinkronisasi Presisi Next Run dengan Kejadian Riil Kontroler ESP32 & Trigger / Schedule Time Modal**:
+   - **Latar Belakang**:
+     - Kolom *Next Run* pada tabel jadwal sebelumnya mengandalkan perbandingan matematis waktu lokal semata (`currentMinutes > schedMins`).
+     - Jika sebuah jadwal (misal jam 06:00) mengalami keterlambatan antrean pada ESP32 sehingga baru mulai dieksekusi atau masih mengantre pada jam 06:05, tabel langsung melompat prematur menjadi `Tomorrow 06:00` dengan status `missed`, menimbulkan kepanikan operator seolah jadwal dibatalkan.
+     - Jadwal yang sedang berjalan aktif pada aktuator (`PREPARING`, `DISTRIBUTING`) tidak menampilkan status eksekusi langsung.
+     - Penjadwalan pada modal pendaftaran (`AddFertigationDrawer.tsx`) memiliki waktu JIT Pre-Mix (lead time, default 15 menit) yang menggerakkan aktuator peracikan lebih awal dari waktu distribusi, namun nilai JIT ini belum tersinkronisasi ke penayangan waktu Next Run di tabel maupun live preview di modal.
+   - **Solusi & Implementasi**:
+     1. **Integrasi Kejadian Otoritatif ESP32 (`todaySchedule` & `activeJob`) ke Evaluator `calculateScheduleNextRun`**:
+        - Meneruskan array kejadian riil `todaySchedule` dan status pekerjaan aktif `activeJob` dari `FertigationQueueDashboard.tsx` -> `FertigationTransferTable.tsx` -> `buildFertigationPairedRows()`.
+        - **Running Detection:** Jika kejadian berstatus `PREPARING`, `WAITING_BATCH`, `READY_TO_SEND`, atau `DISTRIBUTING`, kolom Next Run menampilkan badge animasi berdenyut `🟢 Running now` dengan status `"running"`.
+        - **Pending Queue Retention:** Jika kejadian berstatus `PENDING` atau `QUEUED` namun waktu telah terlewati karena antrean peracikan, tampilan mempertahankan `Today HH:MM (Antre)` alih-alih melompat ke esok hari.
+        - **Awaiting Decision:** Pasca mati lampu (blackout), kejadian yang membutuhkan keputusan operator ditampilkan sebagai `⚠ Menunggu Keputusan`.
+        - **Real Last Run:** Menampilkan stempel waktu penyelesaian riil dari kontroler (`completedAt` / `startedAt`).
+     2. **Sinkronisasi JIT Pre-Mix Lead Time di Kolom Next Run**:
+        - Menghitung waktu mulai peracikan JIT: `nextMixRun = schedMinutes - mixingLeadTimeMinutes`.
+        - Menampilkan subteks penjelas di bawah waktu Next Run: `Mix: HH:MM (-Xm)` (warna cyan lembut), memberikan transparansi penuh kapan aktuator pompa dan mixer mulai bekerja sebelum distribusi nutrisi.
+     3. **Live Sync Badge di Modal Pendaftaran (`AddFertigationDrawer.tsx`)**:
+        - Menambahkan reactive hook yang mengevaluasi `previewNextRun` secara langsung ketika operator mengubah Trigger (`specific-time`, `days-of-week`, `interval`, `specific-date`), Repeat, Jam Distribusi, atau JIT Pre-Mix Stepper.
+        - Menampilkan kartu pratinjau interaktif di bawah Bagian 2 ("Trigger / Schedule Time"): menunjukkan kalkulasi Waktu Distribusi dan Waktu Pre-Mix JIT secara simultan.
+        - Menyimpan field `mixingLeadTimeMinutes` secara persisten pada payload jadwal.
+     4. **Sinkronisasi RTC Clock pada Halaman Jadwal (`src/app/schedule/page.tsx`)**:
+        - Meneruskan `clock.date` dari `useDeviceClock()` ke `buildFertigationPairedRows()` untuk menjaga presisi terhadap waktu RTC kontroler.
+        - Mengadaptasi rendering sel Next Run dengan badge status dan indikator JIT.
+
+2. **Verifikasi**:
+   - `npx tsx scripts/test_fertigation_next_run_triggers.mjs`: 14 passed, 0 failed (mencakup 4 tes baru untuk status riil ESP32 dan perhitungan JIT Pre-Mix).
+   - `npx tsx scripts/test_fertigation_schedule_paired_rows.mjs`: 4 passed, 0 failed.
+   - `npm run build`: Kompilasi React/Vite TypeScript 100% lulus tanpa error (dist/index.html 1,615 kB).
+   - `node scripts/test_fertigation_calibration_e2e.mjs`: Semua pengujian lolos.
+   - `node scripts/test_mixing_timing_analysis.mjs`: Semua pengujian lolos.
+   - `node scripts/test_calibration_mixing_test.mjs`: 19 passed, 0 failed.
+
+3. **Changed Files**:
+   - `src/lib/fertigationPairedRows.ts`
+   - `src/components/schedule/AddFertigationDrawer.tsx`
+   - `src/components/fertigation/FertigationTransferTable.tsx`
+   - `src/components/fertigation/FertigationQueueDashboard.tsx`
+   - `src/app/schedule/page.tsx`
+   - `scripts/test_fertigation_next_run_triggers.mjs`
+   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+   - `AI_PROGRESS.md`
+   - `AI_HANDOVER.md`
+
+---
+
+# AI HANDOVER - SP-SCHEDULE-TRIGGER-NEXT-RUN-SYNC-077
+   - **Solusi & Implementasi**:
+     1. **Trigger-Aware Evaluator `calculateScheduleNextRun` (`fertigationPairedRows.ts`)**:
+        - Mendukung penuh 4 mode trigger dari `AddFertigationDrawer`:
+          - `specific-time`: Daily (Today/Tomorrow), Once/onlyToday (Today/Completed/–), Every Weekday (wraps Fri -> Mon), Every Weekend (wraps Sun -> Sat).
+          - `days-of-week`: Pengulangan hari spesifik (Mon, Wed, Fri / Tue, Thu) dengan kalender modular 7 hari ke depan.
+          - `interval`: Perhitungan step progression dalam jendela waktu harian (jam mulai 06:00, step 4 jam -> jam 09:30 menghasilkan `Today 10:00`, dsb.).
+          - `specific-date`: Evaluasi tanggal kalender ISO (`YYYY-MM-DD`).
+          - Menangani status nonaktif (`–`, `disabled`) dan eksekusi aktif (`Running now`, `running`).
+     2. **Tabel Fertigasi & Transfer (`FertigationTransferTable.tsx`)**:
+        - Meneruskan `clock.date` dari `useDeviceClock()` ke `buildFertigationPairedRows()`.
+        - Menghitung waktu *Next Run* dinamis untuk jadwal transfer air via `calculateWaterTransferNextRun()`.
+     3. **Modal Jadwal (`AddFertigationDrawer.tsx`)**:
+        - Menghapus hardcode `Today ${time}`. Menyimpan nilai `nextRun` yang dihitung secara presisi sesuai trigger dan tanggal RTC aktif.
+     4. **Dashboard & Bento Card 3 (`FertigationQueueDashboard.tsx`)**:
+        - Menggunakan `getUpcomingSchedule()` dan `extractNextScheduleDisplayTime()` untuk menyajikan jam eksekusi terdekat yang akurat (termasuk step interval berikutnya).
+
+2. **Verifikasi**:
+   - `npx tsx scripts/test_fertigation_next_run_triggers.mjs`: 10 passed, 0 failed.
+   - `npx tsx scripts/test_fertigation_schedule_paired_rows.mjs`: 4 passed, 0 failed.
+   - `npm run build`: Kompilasi React/Vite TypeScript 100% lulus tanpa error.
+   - `node scripts/test_fertigation_calibration_e2e.mjs`: All passed.
+   - `node scripts/test_mixing_timing_analysis.mjs`: All passed.
+   - `node scripts/test_calibration_mixing_test.mjs`: 19 passed, 0 failed.
+
+3. **Changed Files**:
+   - `src/lib/fertigationPairedRows.ts`
+   - `src/components/fertigation/FertigationTransferTable.tsx`
+   - `src/components/schedule/AddFertigationDrawer.tsx`
+   - `src/components/fertigation/FertigationQueueDashboard.tsx`
+   - `scripts/test_fertigation_next_run_triggers.mjs`
+   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+   - `AI_PROGRESS.md`
+   - `AI_HANDOVER.md`
+
+---
+
+# AI HANDOVER - SP-CADENCE-REAL-STATUS-VOLUME-076
 
 ## Status
 COMPLETE & BUILD-VERIFIED.

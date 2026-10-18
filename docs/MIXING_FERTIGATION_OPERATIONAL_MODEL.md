@@ -2950,6 +2950,100 @@ Sebelum perbaikan ini:
    - **Mode Live Berjalan:** Ditandai badge cyan `Sedang Berjalan di Kontroler (Live)`. Jarum Gantt bergerak presisi mengikuti detik riil hardware ESP32, sisa waktu hitung mundur aktif, dan interval browser hanya aktif selama proses berlangsung.
    - **Mode Selesai (Tuntas):** Ditandai badge hijau `Siklus Selesai (Tuntas)`. Timer berhenti seketika (`clearInterval`), jarum terkunci rapi di titik 100% (tidak tembus kontainer), dan banner ringkasan menampilkan keberhasilan homogenisasi larutan.
 
+---
+
+## 67. Sinkronisasi Presisi Kolom Next Run & Engine Evaluasi Jadwal Berbasis Trigger (SP-077)
+
+### 67.1 Latar Belakang & Masalah
+Sebelum perbaikan ini:
+1. Kolom *Next Run* pada tabel *Fertigation & Transfer Schedules* (`FertigationTransferTable.tsx` / `fertigationPairedRows.ts`) hanya menggunakan perbandingan waktu sederhana (`schedMins < currentMinutes`) dan secara kaku mencetak `"Tomorrow ${timeStr}"` atau `"Today ${timeStr}"`.
+2. Sistem sepenuhnya mengabaikan jenis pemicu (*trigger*) yang dipilih operator pada modal pembuatan jadwal (`AddFertigationDrawer.tsx`), seperti:
+   - **Interval:** Jadwal per N jam (misal jam 06:00 dengan interval 4 jam) tidak menghitung slot berikutnya di jam 10:00 atau 14:00, melainkan kaku di 06:00.
+   - **Days of Week:** Jadwal hari tertentu (misal Senin, Rabu, Jumat) tidak menghitung hari berikutnya yang sesuai kalender.
+   - **Specific Date:** Jadwal tanggal tunggal (`YYYY-MM-DD`) tidak mencerminkan tanggal masa depan.
+   - **Once / Hari Ini Saja:** Jadwal yang hanya berjalan sekali tidak berubah menjadi `Completed` atau `–` setelah terlewat.
+3. Pada `AddFertigationDrawer.tsx`, field `nextRun` di-hardcode secara statis sebagai `isFallbackMode ? null : (enabled ? "Today ${time}" : null)`.
+4. Pada `FertigationQueueDashboard.tsx`, penentuan jadwal terdekat (`upcomingSched`) menyaring jadwal dengan membandingkan `s.time` terhadap menit saat ini tanpa memperhitungkan interval berjalan atau pola pengulangan hari.
+
+### 67.2 Arsitektur Evaluasi Otoritatif Trigger-Aware (`calculateScheduleNextRun`)
+Diimplementasikan engine evaluasi jadwal deterministik di `src/lib/fertigationPairedRows.ts` yang mengintegrasikan kalender RTC ESP32 (`clock.date`) dan mendukung 4 mode trigger dari `AddFertigationDrawer`:
+1. **Trigger `specific-time`:**
+   - **Every Day:** Menghasilkan `Today HH:MM` jika waktu masih di depan, atau `Tomorrow HH:MM` jika sudah lewat.
+   - **Once / onlyToday:** Menghasilkan `Today HH:MM` jika di depan, atau `Completed` / `–` jika waktu hari ini telah lewat.
+   - **Every Weekday (Senin–Jumat):** Pada hari Jumat yang telah lewat, jadwal otomatis melompat ke `Mon HH:MM` (Senin depan).
+   - **Every Weekend (Sabtu–Minggu):** Pada hari kerja, otomatis menjadwalkan ke hari Sabtu terdekat (`Sat HH:MM`).
+2. **Trigger `days-of-week`:**
+   - Mem-parsing token hari (misal `Mon, Wed, Fri` atau `Tue, Thu`).
+   - Melakukan loop modular 7-hari ke depan untuk menentukan hari berikutnya secara presisi (misal `Wed 06:00`, `Fri 06:00`).
+3. **Trigger `interval`:**
+   - Menghitung rentang slot waktu mulai dari `startTime` dengan penambahan `intervalHours * 60` menit hingga batas `endTime`.
+   - Mengambil slot pertama hari ini yang nilainya $> T_{\text{now}}$ (misal jam 09:30 dengan interval 4 jam menghasilkan `Today 10:00`).
+   - Jika seluruh slot hari ini telah selesai, menjadwalkan ke `Tomorrow HH:MM` (jam mulai awal).
+4. **Trigger `specific-date`:**
+   - Membandingkan tanggal kalender ISO (`YYYY-MM-DD`) terhadap tanggal hari ini.
+   - Jika tanggal hari ini dan waktu masih di depan -> `Today HH:MM`.
+   - Jika besok -> `Tomorrow HH:MM`.
+   - Jika tanggal di masa depan -> `YYYY-MM-DD HH:MM`.
+   - Jika tanggal telah lewat -> `Completed` / `–`.
+5. **Jadwal Nonaktif & Berjalan:**
+   - Jadwal `enabled: false` menghasilkan `–` dengan status `disabled`.
+   - Jadwal sedang berjalan (`status === "running"`) menghasilkan `Running now`.
+
+### 67.3 Integrasi Tabel & Dashboard
+1. **Tabel Fertigasi & Transfer (`FertigationTransferTable.tsx`):**
+   - Meneruskan `clock.date` otoritatif dari `useDeviceClock()` ke `buildFertigationPairedRows()`.
+   - Menghitung waktu *Next Run* untuk jadwal transfer air (`calculateWaterTransferNextRun()`) sehingga tidak lagi menampilkan nilai null/kosong.
+2. **Modal Jadwal (`AddFertigationDrawer.tsx`):**
+   - Menghapus hardcode `Today ${time}`. Saat operator menyimpan atau mengedit jadwal, `calculateScheduleNextRun()` dipanggil secara langsung untuk menghasilkan nilai `nextRun` yang valid dan sinkron.
+3. **Dashboard & Bento Card 3 (`FertigationQueueDashboard.tsx`):**
+   - Mengganti filter `s.time` mentah dengan `getUpcomingSchedule()` dan `extractNextScheduleDisplayTime()`.
+   - Informasi *Jadwal Mulai*, *Standby menunggu jadwal berikutnya*, dan Bento Card 3 menampilkan jam eksekusi terdekat yang akurat (termasuk step interval berikutnya).
+
+---
+
+## 68. Sinkronisasi Real-World Next Run: Integrasi Otoritatif Kejadian ESP32 (`todaySchedule`) & JIT Pre-Mix Modal (SP-078)
+
+### 68.1 Latar Belakang & Persyaratan Operasional
+Meskipun kalkulator trigger telah ditambahkan pada SP-077, pengamatan di lapangan dan tabel menunjukkan inkonsistensi terhadap eksekusi fisik nyata kontroler ESP32:
+1. **Kebutaan Terhadap Antrean Kontroler (`todaySchedule`):**
+   - Ketika jadwal diset jam `06:00` dan jam aktif telah mencapai `06:05` (karena peracikan masih antre di ESP32 atau menunggu giliran penyiraman greenhouse lain):
+   - Sistem sebelumnya langsung melompat mengklaim `Tomorrow 06:00` (Besok) dan status `Missed`.
+   - Akibatnya, operator mengira jadwal tidak akan jalan hari ini, padahal kontroler ESP32 masih menyimpan kejadian berstatus `PENDING` untuk dieksekusi hari ini.
+2. **Ketiadaan Sinkronisasi Aktuator Fisik yang Sedang Bekerja (`Running now`):**
+   - Saat ESP32 sedang melakukan peracikan (`PREPARING`) atau penyaluran (`DISTRIBUTING`), tabel jadwal tidak menampilkan badge `Running now`.
+3. **Integrasi Waktu Mulai Persiapan Racik JIT (-15 Menit):**
+   - Pada modal pendaftaran jadwal (`AddFertigationDrawer.tsx`), operator menentukan waktu distribusi (misal `06:00`) dan durasi persiapan mixing JIT (misal `15 menit` -> mulai racik `05:45`).
+   - Secara fisik, mesin mulai bekerja di detik pertama fase mixing (`05:45`). Kolom *Next Run* harus menampilkan estimasi jadwal distribusi sekaligus penanda waktu mulai persiapan mixing (`Mix: 05:45 (-15m JIT)`).
+4. **Penanganan Kasus Pulih Daya / Mati Lampu (`AWAITING_DECISION`):**
+   - Bila jadwal terlewat akibat pemadaman listrik dan kontroler menandai kejadian sebagai `AWAITING_DECISION`, tabel menampilkan label jelas `⚠ Menunggu Keputusan`, mencegah kebingungan operator.
+
+### 68.2 Implementasi & Arsitektur Solusi
+1. **Penyempurnaan Engine `calculateScheduleNextRun` (`src/lib/fertigationPairedRows.ts`):**
+   - Menerima parameter live: `todaySchedule` (kejadian hari ini dari ESP32) dan `activeJob` (pekerjaan aktif).
+   - **Deteksi Running:** Jika status kejadian adalah `PREPARING`, `WAITING_BATCH`, `READY_TO_SEND`, atau `DISTRIBUTING`, kolom *Next Run* seketika bertransisi ke `Running now` (dengan indikator fase mixing/distribusi).
+   - **Deteksi Pending di Antrean:** Jika kejadian berstatus `PENDING` di ESP32, jadwal hari ini dipertahankan (`Today 06:00 (Antre)`), tidak melompat ke besok.
+   - **Deteksi Menunggu Keputusan:** Jika `AWAITING_DECISION`, menghasilkan `Menunggu Keputusan`.
+   - **Deteksi Selesai Aktual:** Jika `COMPLETED`, field `lastRun` terisi jam riil tuntas, dan *Next Run* baru melompat ke siklus berikutnya.
+   - **Perhitungan JIT Pre-Mix:** Menghasilkan `nextMixRun` dan `mixingTime` yang terikat pada `mixingLeadTimeMinutes`.
+2. **Integrasi Live Modal Jadwal (`AddFertigationDrawer.tsx`):**
+   - Menambahkan kartu *Live Calculated Next Run & JIT Pre-Mix* di bawah konfigurasi pemicu:
+     Operator dapat melihat secara langsung estimasi waktu eksekusi riil dan jam mulai persiapan mixing saat memilih Trigger, Time, Repeat, Interval, Date, atau durasi JIT.
+   - Menyimpan nilai `computedNextRun` dengan menyertakan `mixingLeadTimeMinutes`.
+3. **Penyempurnaan Tabel Fertigasi (`FertigationTransferTable.tsx` & `page.tsx`):**
+   - Meneruskan `liveStatus.todaySchedule` dan `activeJob` dari `FertigationQueueDashboard.tsx`.
+   - Kolom *Next Run* menampilkan badge dinamis:
+     - `🟢 Running now` (dengan animasi pulse saat aktif).
+     - `⚠ Menunggu Keputusan` (saat butuh konfirmasi pasca-pulih daya).
+     - Waktu jadwal utama (misal `Today 06:00` / `Tomorrow 06:00`) dilengkapi subtext cyan `Mix: 05:45 (-15m)` yang selaras dengan durasi JIT dari modal.
+
+### 68.3 Bukti Verifikasi
+- `npx tsx scripts/test_fertigation_next_run_triggers.mjs`: 14 passed, 0 failed.
+- `npx tsx scripts/test_fertigation_schedule_paired_rows.mjs`: 4 passed, 0 failed.
+- `npm run build`: Kompilasi React/Vite TypeScript 100% lulus tanpa error (dist/index.html 1,615 kB).
+- `node scripts/test_fertigation_calibration_e2e.mjs`: All passed.
+- `node scripts/test_mixing_timing_analysis.mjs`: All passed.
+- `node scripts/test_calibration_mixing_test.mjs`: 19 passed, 0 failed.
+
 
 
 

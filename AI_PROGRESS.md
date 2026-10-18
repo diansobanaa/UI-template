@@ -1,3 +1,97 @@
+## SP-REAL-OCCURRENCE-NEXT-RUN-MODAL-SYNC-078
+- **Date**: 2026-10-19
+- **Commit**: `d4de120`
+- **Status**: `COMPLETE & BUILD-VERIFIED`
+- **Objective**: Synchronize Next Run with real-world controller execution and align with the Trigger / Schedule Time modal:
+  1. Real ESP32 Occurrences (`todaySchedule`) & `activeJob` integration:
+     - Connected `todaySchedule` and `activeJob` from `FertigationQueueDashboard.tsx` into `FertigationTransferTable.tsx` and `buildFertigationPairedRows()`.
+     - `Running now`: Detected live when actuators are `PREPARING`, `WAITING_BATCH`, `READY_TO_SEND`, or `DISTRIBUTING`.
+     - `PENDING` late run preserved: When delayed in queue, shows `Today 06:00 (Antre)` without prematurely jumping to `Tomorrow`.
+     - `AWAITING_DECISION`: Explicitly displays `⚠ Menunggu Keputusan` pasca-mati lampu.
+     - `COMPLETED`: Accurately resolves real completion timestamp in `lastRun` and advances `nextRun` to the next occurrence.
+  2. Modal Pendaftaran Jadwal Fertigasi (`AddFertigationDrawer.tsx`):
+     - Added live *Calculated Next Run & JIT Pre-Mix Sync Badge* under Section 2 ("Trigger / Schedule Time").
+     - Evaluates live preview dynamically as operator chooses Trigger (Specific Time, Days of Week, Interval, Specific Date), Repeat, Time, or JIT lead time.
+     - Preserves `mixingLeadTimeMinutes` in draft submission.
+  3. Table Column Next Run (`FertigationTransferTable.tsx` & `page.tsx`):
+     - Displays `🟢 Running now` with pulse indicator during execution.
+     - Displays `⚠ Menunggu Keputusan` when waiting operator confirmation.
+     - Accompanies Next Run with a subtle cyan sub-indicator `Mix: HH:MM (-Xm)` matching the configured JIT lead time.
+     - Synchronized `page.tsx` with `useDeviceClock()` RTC date.
+- **Completed Work**:
+  - `src/lib/fertigationPairedRows.ts`: Upgraded `calculateScheduleNextRun` and `buildFertigationPairedRows` with live occurrences, `activeJob`, `nextMixRun`, and JIT lead time.
+  - `src/components/schedule/AddFertigationDrawer.tsx`: Integrated live `previewNextRun` badge and `mixingLeadTimeMinutes` in draft submission.
+  - `src/components/fertigation/FertigationTransferTable.tsx`: Added `todaySchedule` and `activeJob` props and enhanced Next Run cell with live states and JIT subtext.
+  - `src/components/fertigation/FertigationQueueDashboard.tsx`: Forwarded `liveStatus.todaySchedule` and `activeJob` to `FertigationTransferTable`.
+  - `src/app/schedule/page.tsx`: Mapped `clock.date` to `buildFertigationPairedRows` and enhanced Next Run rendering.
+  - `scripts/test_fertigation_next_run_triggers.mjs`: Added tests 11-14 covering JIT lead time and live ESP32 states.
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`: Added Section 68 documenting real-world occurrence and modal trigger synchronization.
+- **Verification Evidence**:
+  - `npx tsx scripts/test_fertigation_next_run_triggers.mjs`: 14 passed, 0 failed.
+  - `npx tsx scripts/test_fertigation_schedule_paired_rows.mjs`: 4 passed, 0 failed.
+  - `npm run build`: React Vite production build passed cleanly with 0 errors (dist/index.html 1,615 kB).
+  - `node scripts/test_fertigation_calibration_e2e.mjs`: All passed.
+  - `node scripts/test_mixing_timing_analysis.mjs`: All passed.
+  - `node scripts/test_calibration_mixing_test.mjs`: 19 passed, 0 failed.
+- **Changed Files**:
+  - `src/lib/fertigationPairedRows.ts`
+  - `src/components/schedule/AddFertigationDrawer.tsx`
+  - `src/components/fertigation/FertigationTransferTable.tsx`
+  - `src/components/fertigation/FertigationQueueDashboard.tsx`
+  - `src/app/schedule/page.tsx`
+  - `scripts/test_fertigation_next_run_triggers.mjs`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Report to user.
+
+## SP-SCHEDULE-TRIGGER-NEXT-RUN-SYNC-077
+- **Date**: 2026-10-19
+- **Commit**: `pending`
+- **Status**: `COMPLETE & BUILD-VERIFIED`
+- **Objective**: Accurately calculate and synchronize the `nextRun` column in "Fertigation & Transfer Schedules" table and dashboard based on actual schedule triggers from `AddFertigationDrawer.tsx`:
+  1. Trigger-aware evaluator `calculateScheduleNextRun`: Honors all 4 trigger types:
+     - `specific-time`: Evaluates "Every Day" (Today/Tomorrow), "Once" / `onlyToday` (Today/Completed/–), "Every Weekday" (wraps Friday to Mon), "Every Weekend" (wraps Sunday to Sat).
+     - `days-of-week`: Parses custom repeat days (e.g. "Mon, Wed, Fri", "Tue, Thu") with 7-day lookahead modular arithmetic.
+     - `interval`: Computes execution step progression within daily start/end window (e.g. starts 06:00, step 4h -> 10:00, 14:00, 18:00, 22:00, tomorrow 06:00).
+     - `specific-date`: Matches calendar ISO date (`YYYY-MM-DD`) against current system/RTC date.
+     - Handles disabled schedules (`–`, `disabled`) and active execution (`Running now`, `running`).
+  2. Fertigation & Transfer Schedules Table (`FertigationTransferTable.tsx`):
+     - Mapped `clock.date` from authoritative `useDeviceClock()` to `buildFertigationPairedRows()`.
+     - Dynamically computes water transfer schedule next run via `calculateWaterTransferNextRun()`.
+  3. Schedule Creation Drawer (`AddFertigationDrawer.tsx`):
+     - Eradicated static `nextRun: enabled ? "Today ${time}" : null`.
+     - Invokes `calculateScheduleNextRun()` upon save to persist mathematically accurate and trigger-aware `nextRun` and `status`.
+  4. Fertigation Queue Dashboard & Bento Card 3 (`FertigationQueueDashboard.tsx`):
+     - Replaced simplistic `s.time` string comparisons with `getUpcomingSchedule()` and `extractNextScheduleDisplayTime()`.
+     - Synchronized `nextScheduledOp`, `tankInfos`, and `ghSummaries` to display the exact upcoming execution time (including next interval step).
+- **Completed Work**:
+  - `src/lib/fertigationPairedRows.ts`: Implemented `calculateScheduleNextRun`, `calculateWaterTransferNextRun`, `getUpcomingSchedule`, `extractNextScheduleDisplayTime`, and integrated them into `buildFertigationPairedRows`.
+  - `src/components/fertigation/FertigationTransferTable.tsx`: Wired `clock.date` and `calculateWaterTransferNextRun`.
+  - `src/components/schedule/AddFertigationDrawer.tsx`: Integrated trigger-aware `calculateScheduleNextRun` in schedule draft submission.
+  - `src/components/fertigation/FertigationQueueDashboard.tsx`: Integrated trigger-aware upcoming schedule selection and display formatting.
+  - `scripts/test_fertigation_next_run_triggers.mjs`: Added comprehensive 10-test suite covering all trigger and repeat modes.
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`: Added Section 67 documenting trigger-aware next run calculation architecture.
+- **Verification Evidence**:
+  - `npx tsx scripts/test_fertigation_next_run_triggers.mjs`: 10 passed, 0 failed.
+  - `npx tsx scripts/test_fertigation_schedule_paired_rows.mjs`: 4 passed, 0 failed.
+  - `npm run build`: React Vite build passed cleanly (0 errors).
+  - `node scripts/test_fertigation_calibration_e2e.mjs`: All passed.
+  - `node scripts/test_mixing_timing_analysis.mjs`: All passed.
+  - `node scripts/test_calibration_mixing_test.mjs`: 19 passed, 0 failed.
+- **Changed Files**:
+  - `src/lib/fertigationPairedRows.ts`
+  - `src/components/fertigation/FertigationTransferTable.tsx`
+  - `src/components/schedule/AddFertigationDrawer.tsx`
+  - `src/components/fertigation/FertigationQueueDashboard.tsx`
+  - `scripts/test_fertigation_next_run_triggers.mjs`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Report to user.
+
 ## SP-CADENCE-REAL-STATUS-VOLUME-076
 - **Date**: 2026-10-18
 - **Commit**: `pending`
