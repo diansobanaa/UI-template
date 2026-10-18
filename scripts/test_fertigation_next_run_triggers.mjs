@@ -470,6 +470,62 @@ test("14. ESP32 todaySchedule: COMPLETED occurrence resolves lastRun and advance
   assert.ok(rows[0].lastRun && rows[0].lastRun.includes("Today"));
 });
 
+// 15. REGRESSION GUARD: activationState 'ACTIVE' must NOT cause false 'Running now' or status 'running'
+test("15. Regression Guard: activationState 'ACTIVE' does NOT mark schedules as 'Running now'", () => {
+  const schedActiveFuture = {
+    id: "s-future-active",
+    name: "Jadwal Siang Aktif",
+    ghId: "gh-1",
+    time: "14:00",
+    trigger: "specific-time",
+    repeat: "Every Day",
+    enabled: true,
+    status: "scheduled",
+    activationState: "ACTIVE", // Life-cycle state in UI / service layer
+  };
+  const schedActivePast = {
+    id: "s-past-active",
+    name: "Jadwal Pagi Aktif",
+    ghId: "gh-1",
+    time: "06:00",
+    trigger: "specific-time",
+    repeat: "Every Day",
+    enabled: true,
+    status: "scheduled",
+    activationState: "ACTIVE",
+  };
+
+  // At refMinutes = 570 (09:30 AM):
+  // 1. Future schedule (14:00) must be Today 14:00 with status 'scheduled'
+  const resFuture = calculateScheduleNextRun(schedActiveFuture, refDate, refMinutes);
+  assert.strictEqual(resFuture.nextRun, "Today 14:00");
+  assert.strictEqual(resFuture.status, "scheduled");
+  assert.notStrictEqual(resFuture.status, "running");
+  assert.notStrictEqual(resFuture.nextRun, "Running now");
+
+  // 2. Past schedule (06:00) without occurrence must be Tomorrow 06:00 with status 'missed'
+  const resPast = calculateScheduleNextRun(schedActivePast, refDate, refMinutes);
+  assert.strictEqual(resPast.nextRun, "Tomorrow 06:00");
+  assert.strictEqual(resPast.status, "missed");
+  assert.notStrictEqual(resPast.status, "running");
+  assert.notStrictEqual(resPast.nextRun, "Running now");
+
+  // 3. ActiveJob targeting ONLY s-future-active should NOT make s-past-active run
+  const activeJobForFutureOnly = {
+    id: "job-1",
+    scheduleId: "s-future-active",
+    ghId: "gh-1",
+    scheduledTimeStr: "14:00",
+  };
+  const resPastWithOtherJob = calculateScheduleNextRun(schedActivePast, refDate, refMinutes, undefined, undefined, activeJobForFutureOnly);
+  assert.strictEqual(resPastWithOtherJob.nextRun, "Tomorrow 06:00");
+  assert.strictEqual(resPastWithOtherJob.status, "missed");
+
+  const resFutureWithOwnJob = calculateScheduleNextRun(schedActiveFuture, refDate, refMinutes, undefined, undefined, activeJobForFutureOnly);
+  assert.strictEqual(resFutureWithOwnJob.nextRun, "Running now");
+  assert.strictEqual(resFutureWithOwnJob.status, "running");
+});
+
 console.log(`\n======================================================`);
 console.log(`TEST RESULTS: ${passed} PASSED, ${failed} FAILED`);
 if (failed > 0) process.exit(1);

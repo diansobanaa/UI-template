@@ -1,7 +1,44 @@
-# AI HANDOVER - SP-REAL-OCCURRENCE-NEXT-RUN-MODAL-SYNC-078 (latest)
+# AI HANDOVER - SP-SCHEDULE-RUNNING-STATE-LIFECYCLE-FIX-079 (latest)
 
 ## Status
 COMPLETE & BUILD-VERIFIED.
+
+1. **Pemulihan Status Running Now & Pemisahan Lifecycle `activationState` dengan Eksekusi Fisik Aktuator**:
+   - **Latar Belakang**:
+     - Pasca implementasi SP-078, seluruh jadwal aktif di tabel fertigasi secara tidak sengaja menampilkan Next Run `"Running now"` dan status `"running"`.
+     - **Akar Masalah (Root Cause):** Pada `calculateScheduleNextRun`, terdapat klausul pengecekan `schedule.activationState === "ACTIVE" || partnerSchedule?.activationState === "ACTIVE"` di dalam penentu boolean `isRunning`. Padahal di seluruh arsitektur sistem, `activationState: "ACTIVE"` adalah penanda bahwa jadwal terdaftar dan diaktifkan (lifecycle/registration state), bukan bahwa pompa atau mixer sedang aktif berputar di lapangan. Akibatnya, setiap jadwal yang aktif langsung dievaluasi sebagai `isRunning = true`.
+     - Selain itu, matching `activeJob` dan `todaySchedule` memerlukan penguatan agar tidak mencocokkan jadwal lain di greenhouse yang sama secara keliru.
+   - **Solusi & Implementasi**:
+     1. **Pembersihan Evaluasi `isRunning` (`src/lib/fertigationPairedRows.ts`)**:
+        - Menghapus pengecekan `activationState === "ACTIVE"` dari `isRunning`.
+        - `isRunning` kini hanya aktif jika:
+          - `activeJob` secara spesifik mencocokkan `schedule.id` atau `partnerSchedule.id` (atau bila via `ghId`, wajib mencocokkan `scheduledTimeStr === schedule.time`).
+          - Atau kejadian kontroler ESP32 (`occState`) berstatus eksekusi fisik: `["PREPARING", "WAITING_BATCH", "READY_TO_SEND", "DISTRIBUTING", "RUNNING"].includes(occState)`.
+          - Atau `schedule.status === "running"`.
+     2. **Penguatan Pencocokan Kejadian `todaySchedule`**:
+        - Memastikan pencocokan via `ghId` wajib memvalidasi `o.scheduledTimestamp > 0` dan selisih waktu `< 5 menit`.
+     3. **Preservasi Status `BLOCKED`**:
+        - Mempertahankan status `"blocked"` bila jadwal terblokir oleh interlock keselamatan.
+     4. **Regression Test Suite (Test 15)**:
+        - Menambahkan Test 15 pada `scripts/test_fertigation_next_run_triggers.mjs` untuk menjamin jadwal berstatus `activationState: "ACTIVE"` tidak pernah lagi berubah menjadi `"Running now"` atau status `"running"`.
+
+2. **Verifikasi**:
+   - `npx tsx scripts/test_fertigation_next_run_triggers.mjs`: 15 passed, 0 failed.
+   - `npx tsx scripts/test_fertigation_schedule_paired_rows.mjs`: 4 passed, 0 failed.
+   - `npm run build`: Kompilasi React/Vite TypeScript 100% lulus tanpa error (dist/index.html 1,616 kB).
+   - `node scripts/test_fertigation_calibration_e2e.mjs`: Semua pengujian lolos.
+   - `node scripts/test_calibration_mixing_test.mjs`: 19 passed, 0 failed.
+
+3. **Changed Files**:
+   - `src/lib/fertigationPairedRows.ts`
+   - `scripts/test_fertigation_next_run_triggers.mjs`
+   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+   - `AI_PROGRESS.md`
+   - `AI_HANDOVER.md`
+
+---
+
+# AI HANDOVER - SP-REAL-OCCURRENCE-NEXT-RUN-MODAL-SYNC-078
 
 1. **Sinkronisasi Presisi Next Run dengan Kejadian Riil Kontroler ESP32 & Trigger / Schedule Time Modal**:
    - **Latar Belakang**:

@@ -3044,6 +3044,48 @@ Meskipun kalkulator trigger telah ditambahkan pada SP-077, pengamatan di lapanga
 - `node scripts/test_mixing_timing_analysis.mjs`: All passed.
 - `node scripts/test_calibration_mixing_test.mjs`: 19 passed, 0 failed.
 
+---
+
+## 69. Pemulihan Status Running Now: Pemisahan Otoritatif Lifecycle `activationState` & Eksekusi Fisik Aktuator (SP-079)
+
+### 69.1 Latar Belakang & Analisis Akar Masalah (Root Cause)
+Setelah implementasi SP-078, seluruh jadwal aktif di tabel fertigasi mendadak menampilkan kolom Next Run **"Running now"** dan status **"Running"**.
+
+**Akar Masalah (Root Cause):**
+1. **Perancuan State Lifecycle vs State Eksekusi Aktuator:**
+   - Dalam arsitektur sistem (`types.ts`, `services.ts`, `schedule-compiler.js`), `ScheduleActivationState` memiliki enum `["ACTIVE", "DISABLED", "BLOCKED", "VALIDATING", "DRAFT"]`.
+   - Nilai `"ACTIVE"` pada `activationState` menyatakan bahwa jadwal terdaftar dan diaktifkan (tidak dimatikan oleh sakelar `enabled: false`, dan tidak terblokir oleh interlock keselamatan `BLOCKED`).
+   - Namun, pada evaluator `calculateScheduleNextRun`, terdapat klausul pengecekan:
+     `schedule.activationState === "ACTIVE" || partnerSchedule?.activationState === "ACTIVE"`
+     yang dimasukkan ke dalam boolean `isRunning`.
+   - Akibatnya, **setiap jadwal yang aktif/enabled** langsung dievaluasi sebagai `isRunning = true`, sehingga Next Run diubah menjadi `"Running now"` dan status jadwal dipaksa menjadi `"running"`.
+2. **Pencocokan Loose `activeJob` Berdasarkan `ghId` Semata:**
+   - Pengecekan awal `activeJob && (activeJob.scheduleId === schedule.id || activeJob.ghId === schedule.ghId)` menyebabkan jika ada 1 pekerjaan berjalan di suatu greenhouse (misal GH-1), seluruh jadwal lain di GH-1 (misal jadwal jam 12:00 dan 18:00) ikut dianggap sedang berjalan.
+3. **Pencocokan Loose Occurrence `todaySchedule` Tanpa Timestamp:**
+   - Fallback `todaySchedule` sebelumnya mencocokkan `o.ghId === schedule.ghId` tanpa memastikan ketersediaan `o.scheduledTimestamp > 0`, sehingga anomali data occurrence tanpa timestamp dapat mengklaim seluruh jadwal di greenhouse tersebut.
+
+### 69.2 Solusi & Pembenahan Arsitektur
+1. **Pembersihan Evaluasi `isRunning`:**
+   - Menghapus secara permanen pengecekan `activationState === "ACTIVE"` dari penentu `isRunning`.
+   - `isRunning` secara ketat hanya bernilai `true` jika:
+     a) `activeJob` secara spesifik mencocokkan `schedule.id` atau `partnerSchedule.id` (atau bila melalui `ghId`, wajib mencocokkan `scheduledTimeStr === schedule.time`).
+     b) Status kejadian riil ESP32 (`occState`) sedang aktif pada aktuator fisik: `["PREPARING", "WAITING_BATCH", "READY_TO_SEND", "DISTRIBUTING", "RUNNING"].includes(occState)`.
+     c) Status jadwal secara eksplisit bernilai `"running"` (`schedule.status === "running"`).
+2. **Penyempurnaan Pencocokan Kejadian `todaySchedule`:**
+   - Kejadian dicocokkan berdasarkan `o.scheduleId` / `o.schedule_id`.
+   - Jika dicocokkan via `o.ghId`, wajib memiliki `typeof o.scheduledTimestamp === "number" && o.scheduledTimestamp > 0` dan jam:menitnya berselisih kurang dari 5 menit terhadap jadwal.
+3. **Preservasi Status `BLOCKED`:**
+   - Pada `buildFertigationPairedRows`, jadwal yang memiliki `activationState === "BLOCKED"` atau `status === "blocked"` tetap mempertahankan status `"blocked"` bila sedang tidak berjalan aktif di aktuator.
+4. **Penambahan Regression Test Suite (Test 15):**
+   - Menambahkan Test 15 pada `scripts/test_fertigation_next_run_triggers.mjs` yang secara eksplisit memvalidasi bahwa jadwal dengan `activationState: "ACTIVE"` dan `status: "scheduled"` di masa mendatang menghasilkan Next Run `Today HH:MM` (bukan `"Running now"`), dan jadwal yang lewat menghasilkan `Tomorrow HH:MM` (bukan `"Running now"`).
+
+### 69.3 Bukti Verifikasi
+- `npx tsx scripts/test_fertigation_next_run_triggers.mjs`: 15 passed, 0 failed.
+- `npx tsx scripts/test_fertigation_schedule_paired_rows.mjs`: 4 passed, 0 failed.
+- `npm run build`: Kompilasi React/Vite TypeScript 100% lulus tanpa error (dist/index.html 1,616 kB).
+- `node scripts/test_fertigation_calibration_e2e.mjs`: All passed.
+- `node scripts/test_calibration_mixing_test.mjs`: 19 passed, 0 failed.
+
 
 
 

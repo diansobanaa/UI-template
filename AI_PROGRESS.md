@@ -1,3 +1,40 @@
+## SP-SCHEDULE-RUNNING-STATE-LIFECYCLE-FIX-079
+- **Date**: 2026-10-19
+- **Commit**: `6c6a02d`
+- **Status**: `COMPLETE & BUILD-VERIFIED`
+- **Objective**: Fix bug where all schedules exhibited Next Run "Running now" and status "running":
+  1. Root Cause Resolution:
+     - Removed `schedule.activationState === "ACTIVE"` and `partnerSchedule?.activationState === "ACTIVE"` from `isRunning` boolean evaluation in `calculateScheduleNextRun`.
+     - `activationState: "ACTIVE"` represents schedule lifecycle registration (enabled vs disabled vs blocked by safety), NOT live physical actuator execution.
+     - Scoped `activeJob` matching strictly to `schedule.id` or `partnerSchedule.id` (or `ghId` + matching `scheduledTimeStr === schedule.time`).
+     - Scoped `todaySchedule` fallback to requiring valid `scheduledTimestamp > 0` within 5 minutes of scheduled time.
+  2. Preserved Interlock Safety & State Integrity:
+     - Ensured schedules with `activationState === "BLOCKED"` retain `status: "blocked"` when not actively running.
+  3. Verification & Regression Coverage:
+     - Added Test 15 to `scripts/test_fertigation_next_run_triggers.mjs` verifying that `activationState: "ACTIVE"` schedules do not show "Running now" and retain standard "scheduled" or "missed" statuses.
+     - 15/15 tests passed.
+     - `npm run build` passed cleanly.
+- **Completed Work**:
+  - `src/lib/fertigationPairedRows.ts`: Removed `activationState` check from `isRunning`, strengthened occurrence and `activeJob` matching, preserved blocked status.
+  - `scripts/test_fertigation_next_run_triggers.mjs`: Added Test 15 regression guard.
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`: Added Section 69 documenting root cause and fix.
+  - `AI_PROGRESS.md`: Recorded SP-079.
+  - `AI_HANDOVER.md`: Updated with SP-079.
+- **Verification Evidence**:
+  - `npx tsx scripts/test_fertigation_next_run_triggers.mjs`: 15 passed, 0 failed.
+  - `npx tsx scripts/test_fertigation_schedule_paired_rows.mjs`: 4 passed, 0 failed.
+  - `npm run build`: React Vite production build passed cleanly with 0 errors (dist/index.html 1,616 kB).
+  - `node scripts/test_fertigation_calibration_e2e.mjs`: All passed.
+  - `node scripts/test_calibration_mixing_test.mjs`: 19 passed, 0 failed.
+- **Changed Files**:
+  - `src/lib/fertigationPairedRows.ts`
+  - `scripts/test_fertigation_next_run_triggers.mjs`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Report to user.
+
 ## SP-REAL-OCCURRENCE-NEXT-RUN-MODAL-SYNC-078
 - **Date**: 2026-10-19
 - **Commit**: `d4de120`

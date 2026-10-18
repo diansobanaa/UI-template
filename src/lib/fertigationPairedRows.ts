@@ -132,32 +132,59 @@ export function calculateScheduleNextRun(
 
   // Match live controller occurrence from ESP32 todaySchedule if provided
   const matchedOcc = Array.isArray(todaySchedule)
-    ? todaySchedule.find(
-        (o) =>
-          o &&
-          (o.scheduleId === schedule.id ||
-            (partnerSchedule && o.scheduleId === partnerSchedule.id) ||
-            (schedule.linkedScheduleId && o.scheduleId === schedule.linkedScheduleId) ||
-            (o.ghId === schedule.ghId &&
-              Math.abs(
-                (o.scheduledTimestamp
-                  ? new Date(o.scheduledTimestamp * 1000).getHours() * 60 +
-                    new Date(o.scheduledTimestamp * 1000).getMinutes()
-                  : schedMins) - schedMins
-              ) < 5))
-      )
+    ? todaySchedule.find((o) => {
+        if (!o) return false;
+        // 1. Direct Schedule ID match
+        if (
+          (o.scheduleId && (o.scheduleId === schedule.id || (partnerSchedule && o.scheduleId === partnerSchedule.id) || (schedule.linkedScheduleId && o.scheduleId === schedule.linkedScheduleId))) ||
+          (o.schedule_id && (o.schedule_id === schedule.id || (partnerSchedule && o.schedule_id === partnerSchedule.id) || (schedule.linkedScheduleId && o.schedule_id === schedule.linkedScheduleId)))
+        ) {
+          return true;
+        }
+        // 2. Greenhouse ID + specific scheduled time match within 5 minutes
+        if (
+          o.ghId &&
+          schedule.ghId &&
+          o.ghId.toLowerCase() === schedule.ghId.toLowerCase() &&
+          typeof o.scheduledTimestamp === "number" &&
+          o.scheduledTimestamp > 0
+        ) {
+          const occDate = new Date(o.scheduledTimestamp * 1000);
+          const occMinutes = occDate.getHours() * 60 + occDate.getMinutes();
+          return Math.abs(occMinutes - schedMins) < 5;
+        }
+        return false;
+      })
     : undefined;
 
   const occState = (matchedOcc?.status || matchedOcc?.state || "").toUpperCase();
 
   // 1. Live Running Status on Physical Actuators
+  // Actuators are running ONLY if:
+  // a) activeJob specifically matches this schedule (by scheduleId or ghId + scheduledTimeStr)
+  // b) Or controller occurrence state is actively executing on actuators
+  // c) Or schedule.status is explicitly "running"
+  // Note: schedule.activationState === "ACTIVE" is the schedule registration/lifecycle state, NOT live running execution!
+  const isMatchingActiveJob = Boolean(
+    activeJob &&
+      ((activeJob.scheduleId &&
+        (activeJob.scheduleId === schedule.id ||
+          (partnerSchedule && activeJob.scheduleId === partnerSchedule.id) ||
+          (schedule.linkedScheduleId && activeJob.scheduleId === schedule.linkedScheduleId))) ||
+        (activeJob.ghId &&
+          schedule.ghId &&
+          activeJob.ghId.toLowerCase() === schedule.ghId.toLowerCase() &&
+          activeJob.scheduledTimeStr &&
+          activeJob.scheduledTimeStr === timeStr))
+  );
+
+  const isOccRunning = ["PREPARING", "WAITING_BATCH", "READY_TO_SEND", "DISTRIBUTING", "RUNNING"].includes(occState);
+
   const isRunning = Boolean(
-    (activeJob && (activeJob.scheduleId === schedule.id || activeJob.ghId === schedule.ghId)) ||
-    ["PREPARING", "WAITING_BATCH", "READY_TO_SEND", "DISTRIBUTING"].includes(occState) ||
+    isMatchingActiveJob ||
+    isOccRunning ||
     schedule.status === "running" ||
-    partnerSchedule?.status === "running" ||
-    schedule.activationState === "ACTIVE" ||
-    partnerSchedule?.activationState === "ACTIVE"
+    partnerSchedule?.status === "running"
   );
 
   if (isRunning) {
@@ -862,7 +889,12 @@ export function buildFertigationPairedRows(
       nextRun: fertRun.nextRun,
       nextMixRun: fertRun.nextMixRun,
       enabled: fertRun.isEnabled,
-      status: fertRun.status,
+      status:
+        fertRun.status === "running"
+          ? "running"
+          : (fertSched?.status === "blocked" || primarySched.status === "blocked" || fertSched?.activationState === "BLOCKED" || primarySched.activationState === "BLOCKED")
+          ? "blocked"
+          : fertRun.status,
       activationState: fertSched?.activationState || primarySched.activationState,
       blockedReasons: fertSched?.blockedReasons || primarySched.blockedReasons,
       type: "fertigation",
