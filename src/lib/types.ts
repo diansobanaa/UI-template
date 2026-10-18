@@ -623,6 +623,11 @@ export interface DosingBatchRuntimeSnapshot {
   runId?: string;
   actualWaterMl?: number;
   targetWaterMl?: number;
+  rawWaterPulses?: number;
+  flowRateLpm?: number;
+  flowRateMlSec?: number;
+  runtimeSec?: number;
+  elapsedSec?: number;
   actualFlowLpm?: number;
   actualDeliveredMl?: number;
   mixing?: { status: string };

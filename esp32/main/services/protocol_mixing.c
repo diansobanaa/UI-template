@@ -670,6 +670,7 @@ mixing_result_t protocol_mixing(const mixing_protocol_config_t *config)
     uint32_t start_flow_ml = (current_sensor_ml >= prev_delivered_ml)
                              ? (current_sensor_ml - prev_delivered_ml)
                              : 0;
+    uint32_t start_sensor_pulses = initial_readings.total_pulses_raw_zjb1;
 
     uint32_t threshold_volume_ml = (uint32_t)(((uint64_t)config->raw_water_target_ml * config->threshold_percent) / 100ULL);
 
@@ -844,6 +845,9 @@ mixing_result_t protocol_mixing(const mixing_protocol_config_t *config)
         uint32_t current_sensor_ml = sensor_ok ? curr_readings.total_ml_raw_zjb1 : 0;
         uint32_t sensor_delivered_ml = (current_sensor_ml >= start_flow_ml)
                                        ? (current_sensor_ml - start_flow_ml) : 0;
+        uint32_t current_sensor_pulses = sensor_ok ? curr_readings.total_pulses_raw_zjb1 : 0;
+        uint32_t sensor_delivered_pulses = (current_sensor_pulses >= start_sensor_pulses)
+                                           ? (current_sensor_pulses - start_sensor_pulses) : 0;
 
         uint32_t time_estimated_ml = prev_delivered_ml;
         if (raw_water_running && raw_rate_ml_sec > 0.0f) {
@@ -858,6 +862,9 @@ mixing_result_t protocol_mixing(const mixing_protocol_config_t *config)
             actual_raw_water_ml = time_estimated_ml;
         }
         result.actual_raw_water_ml = actual_raw_water_ml;
+        result.raw_water_pulses = sensor_delivered_pulses;
+        result.raw_water_flow_lpm = sensor_ok ? curr_readings.flow_rate_raw_zjb1_lpm : 0.0f;
+        result.raw_water_flow_ml_sec = result.raw_water_flow_lpm * (1000.0f / 60.0f);
 
         // Update flow progress tracker strictly on physical sensor pulse increase
         if (sensor_delivered_ml > last_sensor_delivered_ml) {
@@ -1170,6 +1177,7 @@ mixing_result_t protocol_mixing(const mixing_protocol_config_t *config)
         if (mixing_running) {
             result.mixing_actual_runtime_ms = (uint32_t)((now_us - mixing_start_us) / 1000LL);
         }
+        result.total_runtime_ms = (uint32_t)((now_us - protocol_start_us) / 1000LL);
 
         for (uint32_t c = 0; c < config->channel_count; ++c) {
             result.channels[c].actual_runtime_ms = exec_channels[c].observed_runtime_ms;

@@ -319,12 +319,21 @@ export interface MixingTimingAnalysisInput {
   isActive?: boolean;
   currentPhase?: string;
   actualWaterMl?: number;
+  rawWaterPulsesActual?: number;
+  flowRateLpm?: number;
+  flowRateMlSec?: number;
   elapsedSec?: number;
 }
 
 export interface MixingTimingAnalysisResult {
   rawWaterTargetMl: number;
   rawWaterPulses: number;
+  rawWaterPulsesActual: number;
+  actualWaterMl: number;
+  actualWaterL: number;
+  flowRateLpm: number;
+  flowRateMlSec: number;
+  isFlowSensorActive: boolean;
   pulsesPerLiter: number;
   thresholdPercent: number;
   thresholdVolumeMl: number;
@@ -371,7 +380,19 @@ export function calculateMixingTimingAnalysis(input: MixingTimingAnalysisInput):
   // Live execution variables
   const isActive = Boolean(input.isActive);
   const elapsedSec = Math.max(0, input.elapsedSec || 0);
-  const actualWaterMl = Math.max(0, input.actualWaterMl || 0);
+
+  // Raw pulses & actual water:
+  // If rawWaterPulsesActual is provided (> 0), derive actualWaterMl if actualWaterMl is 0:
+  // actualWaterMl = (pulses / pulsesPerL) * 1000
+  let rawWaterPulsesActual = Math.max(0, input.rawWaterPulsesActual || 0);
+  let actualWaterMl = Math.max(0, input.actualWaterMl || 0);
+  if (rawWaterPulsesActual > 0 && actualWaterMl === 0) {
+    actualWaterMl = Math.round((rawWaterPulsesActual / pulsesPerL) * 1000.0);
+  } else if (actualWaterMl > 0 && rawWaterPulsesActual === 0) {
+    rawWaterPulsesActual = Math.round((actualWaterMl / 1000.0) * pulsesPerL);
+  }
+  const actualWaterL = Number((actualWaterMl / 1000.0).toFixed(2));
+
   const phaseUpper = (input.currentPhase || "").toUpperCase();
 
   const isDosingOrPast =
@@ -383,12 +404,27 @@ export function calculateMixingTimingAnalysis(input: MixingTimingAnalysisInput):
     phaseUpper.includes("COMPLETE");
 
   // Dynamic Effective Raw Water Flow Rate:
-  // If active with physical liquid flow measured over elapsed time, derive real empirical flow rate
+  // Prioritize live instantaneous pulse flow meter reading if available (> 0)
   let effectiveRawRate = rawRateMlSec;
-  if (isActive && elapsedSec > 2 && actualWaterMl > 10) {
+  let isFlowSensorActive = false;
+  let flowRateLpm = input.flowRateLpm || 0;
+  let flowRateMlSec = input.flowRateMlSec || 0;
+
+  if (flowRateMlSec > 0) {
+    effectiveRawRate = flowRateMlSec;
+    isFlowSensorActive = true;
+    if (flowRateLpm <= 0) flowRateLpm = (flowRateMlSec * 60) / 1000;
+  } else if (flowRateLpm > 0) {
+    effectiveRawRate = (flowRateLpm * 1000) / 60;
+    flowRateMlSec = effectiveRawRate;
+    isFlowSensorActive = true;
+  } else if (isActive && elapsedSec > 2 && actualWaterMl > 10) {
     const liveMeasuredRate = actualWaterMl / elapsedSec;
     if (liveMeasuredRate >= 5 && liveMeasuredRate <= 1000) {
       effectiveRawRate = liveMeasuredRate;
+      flowRateMlSec = effectiveRawRate;
+      flowRateLpm = (effectiveRawRate * 60) / 1000;
+      isFlowSensorActive = true;
     }
   }
 
@@ -523,6 +559,12 @@ export function calculateMixingTimingAnalysis(input: MixingTimingAnalysisInput):
   return {
     rawWaterTargetMl: rawTargetMl,
     rawWaterPulses,
+    rawWaterPulsesActual,
+    actualWaterMl,
+    actualWaterL,
+    flowRateLpm: Number(flowRateLpm.toFixed(2)),
+    flowRateMlSec: Number(flowRateMlSec.toFixed(2)),
+    isFlowSensorActive,
     pulsesPerLiter: pulsesPerL,
     thresholdPercent: thresholdPct,
     thresholdVolumeMl: Number(thresholdVolumeMl.toFixed(1)),

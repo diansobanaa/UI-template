@@ -964,7 +964,7 @@ function FertigationQueueDashboardComponent({
       // NOTE: Do NOT use gh.telemetry?.tankL because tankL is the 1000L raw water reservoir!
       const mixingTankMeasuredL = (gh.telemetry as any)?.mixingTankL ?? null;
       const isSensorAvailable = typeof mixingTankMeasuredL === "number" && !isNaN(mixingTankMeasuredL);
-      const measuredVolumeL = isSensorAvailable ? mixingTankMeasuredL : null;
+      let measuredVolumeL = isSensorAvailable ? mixingTankMeasuredL : null;
       const targetWaterL = nextSched?.targetWaterL || scheds[0]?.targetWaterL || 50;
 
       let volumeDisplayLabel = "Target Pencampuran";
@@ -980,10 +980,12 @@ function FertigationQueueDashboardComponent({
         volumeDisplayLabel = "Volume Larutan Siap";
         volumeDisplayValue = `${targetWaterL} L (Siap Disiram · Pelampung Aman)`;
       } else if (isTargetActive) {
-        const actualWaterL = Math.round((liveStatus?.actualWaterMl || 0) / 1000);
+        const liveMl = liveStatus?.actualWaterMl ?? liveStatus?.rawWaterActualMl ?? 0;
+        const actualWaterL = Number((liveMl / 1000).toFixed(1));
+        measuredVolumeL = actualWaterL;
         levelPct = Math.min(100, (actualWaterL / capacityL) * 100);
         volumeDisplayLabel = "Volume Terisi (Flow Meter ZJ-B1)";
-        volumeDisplayValue = `${actualWaterL} / ${targetWaterL} L (Pengisian Volumetrik)`;
+        volumeDisplayValue = `${actualWaterL} / ${targetWaterL} L (Sensor Pulsa)`;
       } else {
         levelPct = 0;
         volumeDisplayLabel = "Volume Tangki Batch";
@@ -1711,7 +1713,13 @@ function FertigationQueueDashboardComponent({
             onResumeActive={handleResumeFertigation}
             isPaused={isRecoveryRequired}
             onClearReady={() => fetchStatus(true)}
-            onOpenCycleAnalysis={handleOpenActiveJobAnalysis}
+            onOpenCycleAnalysis={() => {
+              if (activeJob) {
+                handleOpenActiveJobAnalysis();
+              } else if (tank) {
+                handleOpenTankAnalysis(tank);
+              }
+            }}
             isActionLoading={actionInProgress !== null}
           />
 
@@ -1751,8 +1759,19 @@ function FertigationQueueDashboardComponent({
             postMixDurationSec={selectedAnalysisTarget?.postMixDurationSec ?? liveStatus?.postMixDurationSec ?? 0}
             isActive={selectedAnalysisTarget?.isActive}
             currentPhase={liveStatus?.currentPhase || liveStatus?.mixingPhase}
-            actualWaterMl={liveStatus?.actualWaterMl || 0}
-            elapsedSec={liveStatus?.runtimeSec ?? liveStatus?.elapsedSec ?? (liveStatus?.mixingPool?.timestampMs ? Math.max(0, Math.round((Date.now() - liveStatus.mixingPool.timestampMs) / 1000)) : undefined)}
+            actualWaterMl={liveStatus?.actualWaterMl ?? liveStatus?.rawWaterActualMl ?? 0}
+            rawWaterPulses={liveStatus?.rawWaterPulses}
+            flowRateLpm={liveStatus?.flowRateLpm}
+            flowRateMlSec={liveStatus?.flowRateMlSec}
+            elapsedSec={
+              typeof liveStatus?.runtimeSec === "number" && liveStatus.runtimeSec > 0
+                ? liveStatus.runtimeSec
+                : typeof liveStatus?.elapsedSec === "number" && liveStatus.elapsedSec > 0
+                ? liveStatus.elapsedSec
+                : liveStatus?.startEpoch
+                ? Math.max(0, Math.round(Date.now() / 1000 - liveStatus.startEpoch))
+                : undefined
+            }
           />
         </div>
       );
@@ -1879,8 +1898,19 @@ function FertigationQueueDashboardComponent({
           postMixDurationSec={selectedAnalysisTarget?.postMixDurationSec ?? liveStatus?.postMixDurationSec ?? 0}
           isActive={selectedAnalysisTarget?.isActive}
           currentPhase={liveStatus?.currentPhase || liveStatus?.mixingPhase}
-          actualWaterMl={liveStatus?.actualWaterMl || 0}
-          elapsedSec={liveStatus?.runtimeSec ?? liveStatus?.elapsedSec ?? (liveStatus?.mixingPool?.timestampMs ? Math.max(0, Math.round((Date.now() - liveStatus.mixingPool.timestampMs) / 1000)) : undefined)}
+          actualWaterMl={liveStatus?.actualWaterMl ?? liveStatus?.rawWaterActualMl ?? 0}
+          rawWaterPulses={liveStatus?.rawWaterPulses}
+          flowRateLpm={liveStatus?.flowRateLpm}
+          flowRateMlSec={liveStatus?.flowRateMlSec}
+          elapsedSec={
+            typeof liveStatus?.runtimeSec === "number" && liveStatus.runtimeSec > 0
+              ? liveStatus.runtimeSec
+              : typeof liveStatus?.elapsedSec === "number" && liveStatus.elapsedSec > 0
+              ? liveStatus.elapsedSec
+              : liveStatus?.startEpoch
+              ? Math.max(0, Math.round(Date.now() / 1000 - liveStatus.startEpoch))
+              : undefined
+          }
         />
       </div>
     </section>

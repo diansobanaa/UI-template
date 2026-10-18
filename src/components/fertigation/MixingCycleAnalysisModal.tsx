@@ -14,6 +14,7 @@ import {
   Layers,
   Sparkles,
   Timer,
+  Waves,
   X,
   Zap,
 } from "lucide-react";
@@ -41,6 +42,9 @@ export interface MixingCycleAnalysisModalProps {
   isActive?: boolean;
   currentPhase?: string;
   actualWaterMl?: number;
+  rawWaterPulses?: number;
+  flowRateLpm?: number;
+  flowRateMlSec?: number;
   elapsedSec?: number;
 }
 
@@ -66,6 +70,9 @@ export function MixingCycleAnalysisModal({
   isActive = false,
   currentPhase = "",
   actualWaterMl = 0,
+  rawWaterPulses = 0,
+  flowRateLpm = 0,
+  flowRateMlSec = 0,
   elapsedSec: externalElapsedSec,
 }: MixingCycleAnalysisModalProps) {
   const [cachedRates, setCachedRates] = useState<CalibrationRates | null>(null);
@@ -164,6 +171,9 @@ export function MixingCycleAnalysisModal({
       isActive,
       currentPhase,
       actualWaterMl,
+      rawWaterPulsesActual: rawWaterPulses,
+      flowRateLpm,
+      flowRateMlSec,
       elapsedSec: currentElapsed,
     });
   }, [
@@ -176,6 +186,9 @@ export function MixingCycleAnalysisModal({
     isActive,
     currentPhase,
     actualWaterMl,
+    rawWaterPulses,
+    flowRateLpm,
+    flowRateMlSec,
     currentElapsed,
   ]);
 
@@ -183,6 +196,14 @@ export function MixingCycleAnalysisModal({
 
   const totalTime = Math.max(1, timingAnalysis.totalTheoreticalTimeSec);
   const liveElapsedPct = Math.min(100, Math.max(0, (currentElapsed / totalTime) * 100));
+
+  // Compute live liters from flow meter pulses or volume
+  const liveWaterLiters = timingAnalysis.actualWaterL > 0
+    ? timingAnalysis.actualWaterL
+    : (timingAnalysis.rawWaterPulsesActual > 0
+      ? Number(((timingAnalysis.rawWaterPulsesActual / timingAnalysis.pulsesPerLiter)).toFixed(1))
+      : (Number(actualWaterMl) / 1000 || 0));
+  const waterFillPct = rawWaterTargetMl > 0 ? Math.min(100, (liveWaterLiters * 1000 / rawWaterTargetMl) * 100) : 0;
 
   // Determine current active phase description
   const phaseUpper = (currentPhase || "").toUpperCase();
@@ -256,11 +277,11 @@ export function MixingCycleAnalysisModal({
                 </span>
                 <div>
                   <div className="text-xs font-bold text-cyan-200">
-                    Progres Real-Time Hardware: {currentElapsed}s ({liveElapsedPct.toFixed(0)}%)
+                    Progres Real-Time Hardware: {formatMinutesSeconds(currentElapsed)} ({currentElapsed}s · {liveElapsedPct.toFixed(0)}%)
                   </div>
                   <div className="text-[11px] text-slate-300">
                     {isPhaseRawWater
-                      ? `Tahap 1: Pengisian Air Baku (${actualWaterMl} / ${rawWaterTargetMl} mL)`
+                      ? `Tahap 1: Pengisian Air Baku (${liveWaterLiters.toFixed(1)} / ${(rawWaterTargetMl / 1000).toFixed(1)} L · ${timingAnalysis.rawWaterPulsesActual} pulsa)`
                       : isPhaseDosing
                       ? "Tahap 2: Dosing Pupuk A & B + Pengaduk AC Aktif Simultan"
                       : isPhasePostMix
@@ -281,6 +302,81 @@ export function MixingCycleAnalysisModal({
               </div>
             </div>
           )}
+
+          {/* Flow Meter Raw Water Circular Gauge Card (Angka Liter di dalam Lingkaran) */}
+          <div className="rounded-xl border border-cyan-500/40 bg-gradient-to-r from-[#071d2b]/95 via-[#0b1b2a] to-[#0f1724] p-4 shadow-[0_4px_25px_rgba(6,182,212,0.12)] flex flex-col sm:flex-row items-center justify-between gap-4">
+            <div className="flex items-center gap-4 w-full sm:w-auto">
+              {/* SVG Circular Meter with Liters in the Circle */}
+              <div className="relative flex shrink-0 items-center justify-center" style={{ width: 88, height: 88 }}>
+                <svg width={88} height={88} className="-rotate-90">
+                  <circle cx={44} cy={44} r={36} fill="none" stroke="#1e293b" strokeWidth={7} />
+                  <circle
+                    cx={44}
+                    cy={44}
+                    r={36}
+                    fill="none"
+                    stroke="#06b6d4"
+                    strokeWidth={7}
+                    strokeDasharray={`${(Math.min(100, Math.max(0, waterFillPct)) / 100) * (2 * Math.PI * 36)} ${2 * Math.PI * 36}`}
+                    strokeLinecap="round"
+                    className="transition-all duration-700"
+                  />
+                </svg>
+                <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
+                  <span className="text-xl font-black text-white font-mono tracking-tight leading-none drop-shadow">
+                    {liveWaterLiters.toFixed(1)}
+                  </span>
+                  <span className="text-[10px] font-bold text-cyan-400 uppercase tracking-wider mt-0.5">
+                    Liter
+                  </span>
+                  <span className="text-[9px] font-mono text-slate-400">
+                    {waterFillPct.toFixed(0)}%
+                  </span>
+                </div>
+              </div>
+
+              {/* Context Description */}
+              <div className="space-y-1 min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-xs font-bold text-white flex items-center gap-1.5">
+                    <Waves className="h-4 w-4 text-cyan-400" />
+                    Pengisian Air Baku Flow Meter (ZJ-B1)
+                  </span>
+                  <span className="rounded-full border border-cyan-500/40 bg-cyan-500/15 px-2 py-0.5 text-[9px] font-bold text-cyan-300">
+                    {timingAnalysis.isFlowSensorActive ? "Sensor Pulsa Aktif" : "Metrik Kalibrasi"}
+                  </span>
+                </div>
+                <div className="text-[11px] text-slate-300">
+                  Volume Aktual: <span className="font-mono font-bold text-cyan-300">{liveWaterLiters.toFixed(1)} L</span> / Target: <span className="font-mono font-semibold text-white">{(rawWaterTargetMl / 1000).toFixed(1)} L</span> ({rawWaterTargetMl.toLocaleString()} mL)
+                </div>
+                <div className="text-[11px] text-slate-400 flex items-center gap-2">
+                  <span>Debit Alir:</span>
+                  <span className="font-mono font-bold text-cyan-300">
+                    {timingAnalysis.flowRateLpm > 0
+                      ? `${timingAnalysis.flowRateLpm.toFixed(1)} L/min`
+                      : `${((timingAnalysis.effectiveRawRateMlSec * 60) / 1000).toFixed(1)} L/min`}
+                  </span>
+                  <span className="text-slate-500">
+                    ({timingAnalysis.effectiveRawRateMlSec.toFixed(1)} mL/s)
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Pulses & Calibration Formula */}
+            <div className="flex flex-wrap sm:flex-col items-start sm:items-end gap-1.5 w-full sm:w-auto text-left sm:text-right border-t sm:border-t-0 border-slate-800 pt-3 sm:pt-0">
+              <div className="rounded-lg border border-cyan-500/30 bg-cyan-950/40 px-3 py-1.5 w-full sm:w-auto">
+                <div className="text-[10px] text-cyan-400 font-medium">Pulsa Flow Meter Terdeteksi</div>
+                <div className="text-base font-extrabold text-white font-mono">
+                  {timingAnalysis.rawWaterPulsesActual.toLocaleString()}{" "}
+                  <span className="text-xs text-cyan-300 font-normal">/ {timingAnalysis.rawWaterPulses.toLocaleString()} target</span>
+                </div>
+              </div>
+              <div className="text-[10px] text-slate-400 font-mono">
+                K = {timingAnalysis.pulsesPerLiter.toFixed(1)} pulsa/L • V = (Pulsa / K) × 1000 mL
+              </div>
+            </div>
+          </div>
 
           {/* Metric Hero Cards (3 Cards) */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -323,7 +419,7 @@ export function MixingCycleAnalysisModal({
                 <span className="text-xs font-normal text-amber-300">pulsa</span>
               </div>
               <div className="text-[11px] text-amber-300/90 font-medium">
-                K: {timingAnalysis.pulsesPerLiter.toFixed(1)} pulsa/L ({timingAnalysis.rawWaterTargetMl / 1000} L)
+                Aktual: {timingAnalysis.rawWaterPulsesActual.toLocaleString()} pulsa ({liveWaterLiters.toFixed(1)} L)
               </div>
             </div>
           </div>
@@ -344,14 +440,14 @@ export function MixingCycleAnalysisModal({
             <div className="relative space-y-3 pt-2">
               
               {/* LIVE ELAPSED PROGRESS TRACKER (Vertical Glowing Needle) */}
-              {isActive && currentElapsed > 0 && (
+              {isActive && currentElapsed >= 0 && (
                 <div
                   className="absolute top-0 bottom-6 z-20 pointer-events-none transition-all duration-300"
                   style={{ left: `${Math.min(99, Math.max(1, liveElapsedPct))}%` }}
                 >
                   <div className="h-full w-0.5 bg-cyan-400 shadow-[0_0_12px_rgba(6,182,212,1)]" />
                   <div className="absolute -top-3.5 -translate-x-1/2 whitespace-nowrap rounded-md bg-cyan-500 px-1.5 py-0.5 text-[9px] font-bold text-slate-950 shadow-md">
-                    Live: {currentElapsed}s
+                    Live: {formatMinutesSeconds(currentElapsed)} ({currentElapsed}s)
                   </div>
                 </div>
               )}

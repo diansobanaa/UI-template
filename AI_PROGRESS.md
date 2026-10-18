@@ -1,3 +1,49 @@
+## SP-FLOW-METER-PULSE-CIRCULAR-METER-074
+- **Date**: 2026-10-18
+- **Commit**: `pending`
+- **Status**: `COMPLETE & BUILD-VERIFIED`
+- **Objective**: Bind physical flow meter pulse telemetry and accurate mixing elapsed needle to web UI and container views:
+  1. Fix static fallback / hardcoded debit in mixing timing calculation: ESP32 `protocol_mixing.c` now tracks live delta pulses `raw_water_pulses`, instantaneous flow rate `raw_water_flow_lpm`, and flow rate `raw_water_flow_ml_sec`.
+  2. Implement authoritative mixing elapsed time: `scheduler.c` records `s_mixing_start_time_us = esp_timer_get_time()` and `s_mixing_start_epoch = time(NULL)`. Live result pointer `cfg->live_result` is bound to `s_active_mixing_live_res`.
+  3. Expose authoritative runtime and flow telemetry via `fertigation_mgr_get_active_snapshot()`: `/api/v1/fertigation/status` now responds with authoritative `runtimeSec`, `elapsedSec`, `targetWaterMl`, `actualWaterMl`, `rawWaterPulses`, `flowRateLpm`, and `flowRateMlSec`.
+  4. Fix Gantt timeline tracking needle (`MixingCycleAnalysisModal.tsx`): Position and timestamp label strictly follow `elapsedSec` from ESP32 rather than local browser timer resetting to 0.
+  5. Add circular gauge (lingkaran) with live Liter count from flow meter:
+     - Inside `MixingCycleAnalysisModal`: Circular gauge with bold liter count (`XX.X L`), progress ring, detected pulses, and live flow rate.
+     - Outside modal in mixing containers:
+       - `GreenhouseMixingTanks.tsx`: Embedded circular meter inside tank reactor cards with bold liter count (`XX.X L`).
+       - `GreenhouseFertigationDetail.tsx`: Embedded circular meter inside physical tank reactor bento card.
+- **Completed Work**:
+  - `esp32/main/services/protocol_mixing.h`: Added `raw_water_pulses`, `raw_water_flow_lpm`, and `raw_water_flow_ml_sec` to `struct mixing_result_s`.
+  - `esp32/main/services/protocol_mixing.c`: Computed live sensor delivered pulses and flow rates, synchronized via `sync_live_result()`.
+  - `esp32/main/services/scheduler.h` & `scheduler.c`: Implemented `scheduler_get_mixing_elapsed_sec()`, `scheduler_get_mixing_start_epoch()`, `scheduler_get_active_mixing_result()`, and `scheduler_get_active_mixing_config()`.
+  - `esp32/main/services/fertigation_mgr.c`: Populated live runtime, water volume, flow pulses, and channels into `/fertigation/status` response snapshot.
+  - `src/lib/types.ts`: Added `rawWaterPulses`, `flowRateLpm`, `flowRateMlSec`, `runtimeSec`, and `elapsedSec`.
+  - `src/lib/calibration-math.ts`: Integrated dynamic flow rate from flow meter pulses into `calculateMixingTimingAnalysis()`.
+  - `src/components/fertigation/MixingCycleAnalysisModal.tsx`: Added circular flow meter gauge and synchronized live timeline needle.
+  - `src/components/fertigation/GreenhouseMixingTanks.tsx`: Added circular meter showing live liters from flow meter inside tank cards.
+  - `src/components/fertigation/GreenhouseFertigationDetail.tsx`: Integrated circular meter into tank reactor card.
+  - `src/components/fertigation/FertigationQueueDashboard.tsx`: Connected live flow pulses and authoritative elapsed seconds.
+- **Verification Evidence**:
+  - `scripts/build_esp32.ps1`: ESP32 firmware compiled successfully with 0 errors (`agrotech_esp32.bin binary size 0x199910 bytes`).
+  - `npm run build`: React frontend built successfully with 0 errors.
+  - `node scripts/test_mixing_timing_analysis.mjs`: All timing analysis tests passed.
+- **Changed Files**:
+  - `esp32/main/services/protocol_mixing.h`
+  - `esp32/main/services/protocol_mixing.c`
+  - `esp32/main/services/scheduler.h`
+  - `esp32/main/services/scheduler.c`
+  - `esp32/main/services/fertigation_mgr.c`
+  - `src/lib/types.ts`
+  - `src/lib/calibration-math.ts`
+  - `src/components/fertigation/MixingCycleAnalysisModal.tsx`
+  - `src/components/fertigation/GreenhouseMixingTanks.tsx`
+  - `src/components/fertigation/GreenhouseFertigationDetail.tsx`
+  - `src/components/fertigation/FertigationQueueDashboard.tsx`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Commit safe point and answer user.
+
 ## SP-FERTIGATION-35MIN-GRACE-ANTIOVERWATER-073
 - **Date**: 2026-10-18
 - **Commit**: `c2e71f1`

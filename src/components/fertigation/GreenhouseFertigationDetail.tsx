@@ -374,21 +374,58 @@ export function GreenhouseFertigationDetail({
                 </span>
               </div>
 
-              {/* Volume Display & Percentage */}
-              <div className="mt-3 flex items-baseline justify-between">
-                <div>
-                  <div className="text-3xl font-extrabold text-white font-mono tracking-tight">
-                    {mixingTank.volumeDisplayValue}
+              {/* Volume Display & Circular Flow Gauge */}
+              <div className="mt-3 flex items-center justify-between gap-4">
+                <div className="flex items-center gap-3.5">
+                  {/* SVG Circular Meter */}
+                  <div className="relative flex shrink-0 items-center justify-center" style={{ width: 72, height: 72 }}>
+                    <svg width={72} height={72} className="-rotate-90">
+                      <circle cx={36} cy={36} r={30} fill="none" stroke="#1e293b" strokeWidth={6} />
+                      <circle
+                        cx={36}
+                        cy={36}
+                        r={30}
+                        fill="none"
+                        stroke={
+                          isTankReady
+                            ? "#10b981"
+                            : isTankFillingOrMixing
+                            ? "#06b6d4"
+                            : "#3b82f6"
+                        }
+                        strokeWidth={6}
+                        strokeDasharray={`${(Math.min(100, Math.max(0, mixingTank.levelPct)) / 100) * (2 * Math.PI * 30)} ${2 * Math.PI * 30}`}
+                        strokeLinecap="round"
+                        className="transition-all duration-700"
+                      />
+                    </svg>
+                    <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
+                      <span className="text-base font-black text-white font-mono leading-none">
+                        {typeof mixingTank.measuredVolumeL === "number"
+                          ? mixingTank.measuredVolumeL.toFixed(1)
+                          : (mixingTank.targetWaterL ? ((Math.min(100, Math.max(0, mixingTank.levelPct)) / 100) * mixingTank.targetWaterL).toFixed(1) : "0.0")}
+                      </span>
+                      <span className="text-[9px] font-bold text-cyan-400 uppercase tracking-wider mt-0.5">
+                        Liter
+                      </span>
+                    </div>
                   </div>
-                  <div className="text-xs text-slate-400 mt-0.5">
-                    {isTankReady
-                      ? "Larutan Siap Didistribusikan"
-                      : isTankFillingOrMixing
-                      ? "Sedang Proses Peracikan"
-                      : "Volume Terukur Sensor"}
+
+                  <div>
+                    <div className="text-2xl font-extrabold text-white font-mono tracking-tight">
+                      {mixingTank.volumeDisplayValue}
+                    </div>
+                    <div className="text-xs text-slate-400 mt-0.5">
+                      {isTankReady
+                        ? "Larutan Siap Didistribusikan"
+                        : isTankFillingOrMixing
+                        ? "Sedang Proses Peracikan (Sensor Flow Aktif)"
+                        : "Volume Terukur Sensor"}
+                    </div>
                   </div>
                 </div>
-                <div className="text-right">
+
+                <div className="text-right shrink-0">
                   <span
                     className={`text-lg font-bold font-mono px-2.5 py-0.5 rounded-lg border ${
                       isTankReady

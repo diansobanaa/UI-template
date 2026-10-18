@@ -191,23 +191,93 @@ esp_err_t fertigation_mgr_get_active_snapshot(cJSON **out_json) {
     cJSON_AddStringToObject(root, "state", st_str);
     cJSON_AddStringToObject(root, "phase", st_str);
     cJSON_AddBoolToObject(root, "recoveryRequired", rec_req);
-    cJSON_AddNumberToObject(root, "runtimeSec", 0);
-    cJSON_AddNumberToObject(root, "elapsedSec", 0);
-    cJSON_AddStringToObject(root, "runId", s_batch.run_id);
-    cJSON_AddStringToObject(root, "ghId", s_batch.gh_id);
+
+    uint32_t mix_elapsed = 0;
+    uint32_t target_water_ml = 0;
+    uint32_t actual_water_ml = 0;
+    uint32_t raw_water_pulses = 0;
+    float flow_rate_lpm = 0.0f;
+    float flow_rate_ml_sec = 0.0f;
+    const char *current_phase_str = st_str;
+    const char *mix_gh_id = s_batch.gh_id;
+    const char *mix_batch_id = s_batch.run_id;
+    uint32_t dosing_a_ml = 0;
+    uint32_t dosing_b_ml = 0;
+
+    mixing_result_t mix_res = {0};
+    mixing_protocol_config_t mix_cfg = {0};
+    bool has_mix_res = (scheduler_get_active_mixing_result(&mix_res) == ESP_OK);
+    bool has_mix_cfg = (scheduler_get_active_mixing_config(&mix_cfg) == ESP_OK);
+
+    if (is_mix) {
+        mix_elapsed = scheduler_get_mixing_elapsed_sec();
+        if (has_mix_cfg) {
+            target_water_ml = mix_cfg.raw_water_target_ml;
+            if (mix_cfg.gh_id[0]) mix_gh_id = mix_cfg.gh_id;
+            if (mix_cfg.batch_id[0]) mix_batch_id = mix_cfg.batch_id;
+        }
+        if (has_mix_res) {
+            if (mix_res.target_raw_water_ml > 0) target_water_ml = mix_res.target_raw_water_ml;
+            actual_water_ml = mix_res.actual_raw_water_ml;
+            raw_water_pulses = mix_res.raw_water_pulses;
+            flow_rate_lpm = mix_res.raw_water_flow_lpm;
+            flow_rate_ml_sec = mix_res.raw_water_flow_ml_sec;
+            current_phase_str = mixing_phase_to_string(mix_res.current_phase);
+        }
+    }
+
+    cJSON_AddNumberToObject(root, "runtimeSec", mix_elapsed);
+    cJSON_AddNumberToObject(root, "elapsedSec", mix_elapsed);
+    cJSON_AddStringToObject(root, "runId", mix_batch_id);
+    cJSON_AddStringToObject(root, "ghId", mix_gh_id);
     cJSON_AddStringToObject(root, "recipeId", "");
     cJSON_AddNumberToObject(root, "configurationVersion", 0);
-    cJSON_AddNumberToObject(root, "targetWaterMl", 0);
-    cJSON_AddArrayToObject(root, "channels");
-    cJSON_AddArrayToObject(root, "dosingChannels");
+    cJSON_AddNumberToObject(root, "targetWaterMl", target_water_ml);
+    cJSON_AddNumberToObject(root, "actualWaterMl", actual_water_ml);
+    cJSON_AddNumberToObject(root, "rawWaterActualMl", actual_water_ml);
+    cJSON_AddNumberToObject(root, "rawWaterPulses", raw_water_pulses);
+    cJSON_AddNumberToObject(root, "flowRateLpm", flow_rate_lpm);
+    cJSON_AddNumberToObject(root, "flowRateMlSec", flow_rate_ml_sec);
+    cJSON_AddStringToObject(root, "currentPhase", current_phase_str);
+
+    time_t mix_epoch = scheduler_get_mixing_start_epoch();
+    if (mix_epoch > 0) {
+        cJSON_AddNumberToObject(root, "startEpoch", (double)mix_epoch);
+    }
+
+    cJSON *ch_arr = cJSON_AddArrayToObject(root, "channels");
+    cJSON *dosing_ch_arr = cJSON_AddArrayToObject(root, "dosingChannels");
+    if (has_mix_cfg) {
+        for (uint32_t i = 0; i < mix_cfg.channel_count && i < MAX_MIXING_DOSING_CHANNELS; i++) {
+            cJSON *ch = cJSON_CreateObject();
+            cJSON_AddStringToObject(ch, "componentId", mix_cfg.channels[i].component_id);
+            cJSON_AddNumberToObject(ch, "targetVolumeMl", mix_cfg.channels[i].target_volume_ml);
+            if (has_mix_res && i < mix_res.channel_count) {
+                cJSON_AddNumberToObject(ch, "actualRuntimeMs", mix_res.channels[i].actual_runtime_ms);
+                cJSON_AddBoolToObject(ch, "completed", mix_res.channels[i].completed);
+            }
+            cJSON_AddItemToArray(ch_arr, ch);
+
+            cJSON *dch = cJSON_Duplicate(ch, 1);
+            cJSON_AddItemToArray(dosing_ch_arr, dch);
+
+            if (i == 0) dosing_a_ml = mix_cfg.channels[i].target_volume_ml;
+            if (i == 1) dosing_b_ml = mix_cfg.channels[i].target_volume_ml;
+        }
+        cJSON_AddNumberToObject(root, "dosingAml", dosing_a_ml);
+        cJSON_AddNumberToObject(root, "dosingBml", dosing_b_ml);
+        cJSON_AddNumberToObject(root, "thresholdPercent", mix_cfg.threshold_percent);
+        cJSON_AddNumberToObject(root, "postMixDurationSec", mix_cfg.post_mix_duration_sec);
+    }
+
     cJSON_AddArrayToObject(root, "todaySchedule");
     cJSON_AddArrayToObject(root, "queuedBatches");
     cJSON_AddArrayToObject(root, "activeDeliveries");
 
-    if (rec_req) {
+    if (rec_req || is_mix) {
         cJSON *pool_json = NULL;
         if (mixing_pool_get_status_json(&pool_json) == ESP_OK && pool_json) {
-            cJSON_AddItemToObject(root, "recoveryPool", pool_json);
+            cJSON_AddItemToObject(root, is_mix ? "mixingPool" : "recoveryPool", pool_json);
         }
     }
 

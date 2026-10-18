@@ -1,4 +1,40 @@
-# AI HANDOVER - SP-FERTIGATION-35MIN-GRACE-ANTIOVERWATER-073 (latest)
+# AI HANDOVER - SP-FLOW-METER-PULSE-CIRCULAR-METER-074 (latest)
+
+## Status
+COMPLETE & BUILD-VERIFIED.
+
+1. **Integrasi Telemetri Pulsa Flow Meter Fisik & Sinkronisasi Presisi Jarum Penunjuk**:
+   - **Latar Belakang**:
+     - Tampilan laju dan durasi air baku pada analisis peracikan sebelumnya terjebak pada fallback statis (360s / 222.22 mL/s) karena endpoint `/api/v1/fertigation/status` mengembalikan `runtimeSec: 0`, `elapsedSec: 0`, dan `actualWaterMl: 0`.
+     - Jarum penunjuk real-time (*Gantt timeline needle*) me-reset ke detik 0 setiap kali modal dibuka karena mengandalkan interval timer lokal di browser.
+     - Operator membutuhkan tampilan angka Liter riil yang dihitung dari pulsa flow meter di dalam lingkaran (*circular gauge*) baik di dalam modal analisis maupun di luar modal pada kontainer mixing.
+   - **Perbaikan**:
+     1. **Firmware ESP32 Core 1 (`protocol_mixing.c` & `protocol_mixing.h`)**:
+        - Memperluas struct `mixing_result_s` dengan field telemetri pulsa fisik `raw_water_pulses`, debit `raw_water_flow_lpm`, dan laju `raw_water_flow_ml_sec`.
+        - Menghitung delta pulsa `sensor_delivered_pulses = current_sensor_pulses - start_sensor_pulses` secara real-time dari interrupt sensor ZJ-B1 dan menyinkronkannya setiap siklus loop via `sync_live_result()`.
+     2. **Scheduler Start Tracking (`scheduler.c` & `scheduler.h`)**:
+        - Menyimpan waktu mulai peracikan `s_mixing_start_time_us = esp_timer_get_time()` dan `s_mixing_start_epoch = time(NULL)`.
+        - Mengikat pointer hasil live `cfg->live_result = &s_active_mixing_live_res`.
+        - Menyediakan helper `scheduler_get_mixing_elapsed_sec()`, `scheduler_get_mixing_start_epoch()`, `scheduler_get_active_mixing_result()`, dan `scheduler_get_active_mixing_config()`.
+     3. **Autoritatif HTTP Snapshot (`fertigation_mgr.c`)**:
+        - Saat status peracikan aktif (`MIXING`), snapshot `/api/v1/fertigation/status` sekarang menyertakan `runtimeSec`, `elapsedSec`, `targetWaterMl`, `actualWaterMl`, `rawWaterPulses`, `flowRateLpm`, `flowRateMlSec`, dan status saluran dosing aktif.
+     4. **Kalkulasi Matematis Dinamis (`calibration-math.ts`)**:
+        - Fungsi `calculateMixingTimingAnalysis` memprioritaskan laju fisik yang dibaca dari denyut sensor flow meter, menyesuaikan durasi pengisian air baku secara live dan menghitung `actualWaterL` presisi ($V = \frac{\text{Pulsa}}{K} \times 1000$).
+     5. **Visual Lingkaran (Circular Meter) & Jarum Penunjuk**:
+        - **Di Dalam Modal (`MixingCycleAnalysisModal.tsx`)**: Menambahkan hero card *Flow Meter Air Baku* dengan visual lingkaran SVG yang memuat angka Liter besar di tengah lingkaran (`XX.X Liter`), progress ring % pengisian, akumulasi pulsa fisik aktual vs target, dan debit alir L/min.
+        - **Jarum Penunjuk (Gantt Needle)**: Diposisikan dan dilabeli langsung dari `elapsedSec` otoritatif controller ESP32 (`Live: Xm Ys (Xs)`), mempertahankan posisi riil saat modal dibuka-tutup.
+        - **Di Luar Modal Kontainer Mixing**:
+          - `GreenhouseMixingTanks.tsx`: Memasang meteran lingkaran SVG di dalam card tangki pencampur greenhouse yang menampilkan angka Liter air baku hasil pembacaan sensor flow meter.
+          - `GreenhouseFertigationDetail.tsx`: Memasang meteran lingkaran SVG pada Bento Card 1 (*Tangki Pencampur GH*) dengan angka Liter dan level progress ring.
+
+2. **Verifikasi**:
+   - `scripts/build_esp32.ps1`: Kompilasi ESP32 berhasil 100% tanpa error (`agrotech_esp32.bin binary size 0x199910 bytes`).
+   - `npm run build`: Build React frontend Vite/TypeScript lolos 100% tanpa error.
+   - `node scripts/test_mixing_timing_analysis.mjs`: Semua pengujian timing analysis lolos.
+
+---
+
+# AI HANDOVER - SP-FERTIGATION-35MIN-GRACE-ANTIOVERWATER-073
 
 ## Status
 COMPLETE & BUILD-VERIFIED.

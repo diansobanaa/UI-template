@@ -165,6 +165,9 @@ struct mixing_result_s {
 
     uint32_t target_raw_water_ml;
     uint32_t actual_raw_water_ml;
+    uint32_t raw_water_pulses;
+    float raw_water_flow_lpm;
+    float raw_water_flow_ml_sec;
     uint32_t raw_water_expected_runtime_sec;
     uint32_t raw_water_actual_runtime_ms;
     uint32_t post_mix_actual_runtime_ms;

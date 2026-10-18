@@ -43,6 +43,10 @@ static const char *TAG = "SCHEDULER";
 
 static volatile bool s_mixing_running = false;
 static TaskHandle_t s_mixing_task_handle = NULL;
+static int64_t s_mixing_start_time_us = 0;
+static time_t s_mixing_start_epoch = 0;
+static mixing_result_t s_active_mixing_live_res = {0};
+static mixing_protocol_config_t s_active_mixing_cfg = {0};
 static volatile bool s_fertigation_running = false;
 static TaskHandle_t s_fertigation_task_handle = NULL;
 
@@ -5147,6 +5151,33 @@ esp_err_t scheduler_reconcile_lighting_schedule(time_t now) {
 
 bool scheduler_is_mixing_running(void) { return s_mixing_running; }
 
+uint32_t scheduler_get_mixing_elapsed_sec(void) {
+  if (!s_mixing_running || s_mixing_start_time_us <= 0) {
+    return 0;
+  }
+  int64_t now_us = esp_timer_get_time();
+  if (now_us <= s_mixing_start_time_us) return 0;
+  return (uint32_t)((now_us - s_mixing_start_time_us) / 1000000LL);
+}
+
+time_t scheduler_get_mixing_start_epoch(void) {
+  return s_mixing_running ? s_mixing_start_epoch : 0;
+}
+
+esp_err_t scheduler_get_active_mixing_result(mixing_result_t *out_res) {
+  if (!out_res) return ESP_ERR_INVALID_ARG;
+  if (!s_mixing_running) return ESP_ERR_INVALID_STATE;
+  *out_res = s_active_mixing_live_res;
+  return ESP_OK;
+}
+
+esp_err_t scheduler_get_active_mixing_config(mixing_protocol_config_t *out_cfg) {
+  if (!out_cfg) return ESP_ERR_INVALID_ARG;
+  if (!s_mixing_running) return ESP_ERR_INVALID_STATE;
+  *out_cfg = s_active_mixing_cfg;
+  return ESP_OK;
+}
+
 static bool scheduled_mixing_abort_check(void *ctx) {
   (void)ctx;
   return actuator_hal_is_emergency_stopped() ||
@@ -5201,6 +5232,21 @@ static void scheduled_mixing_worker_task(void *pvParameters) {
   (void)event_mgr_log(LOG_LEVEL_INFO, "MIXING", "START_MIXING", mem_msg, NULL);
 
   s_mixing_running = true;
+  s_mixing_start_time_us = esp_timer_get_time();
+  s_mixing_start_epoch = time(NULL);
+
+  memset(&s_active_mixing_live_res, 0, sizeof(s_active_mixing_live_res));
+  s_active_mixing_live_res.current_phase = MIXING_PHASE_PRECHECK;
+  s_active_mixing_live_res.target_raw_water_ml = cfg->raw_water_target_ml;
+  s_active_mixing_live_res.channel_count = cfg->channel_count;
+  for (uint32_t i = 0; i < cfg->channel_count && i < MAX_MIXING_DOSING_CHANNELS; i++) {
+    copy_string(s_active_mixing_live_res.channels[i].component_id,
+                sizeof(s_active_mixing_live_res.channels[i].component_id),
+                cfg->channels[i].component_id);
+    s_active_mixing_live_res.channels[i].target_volume_ml = cfg->channels[i].target_volume_ml;
+  }
+  s_active_mixing_cfg = *cfg;
+  cfg->live_result = &s_active_mixing_live_res;
 
   if (s_mutex && xSemaphoreTake(s_mutex, pdMS_TO_TICKS(200)) == pdTRUE) {
     if (s_dosing_queue_count > 0) {
@@ -5317,6 +5363,8 @@ static void scheduled_mixing_worker_task(void *pvParameters) {
 
   free(cfg);
   s_mixing_running = false;
+  s_mixing_start_time_us = 0;
+  s_mixing_start_epoch = 0;
   s_mixing_task_handle = NULL;
   vTaskDelete(NULL);
 }

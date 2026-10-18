@@ -248,35 +248,79 @@ export function GreenhouseMixingTanks({
                   </span>
                 </div>
 
-                {/* Tank Volume Visual Level (Section 7 Spec) */}
-                <div className="mt-4 rounded-lg border border-slate-800/80 bg-slate-950/50 p-3 space-y-2">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="text-slate-400 font-medium flex items-center gap-1.5">
-                      <Waves className="h-3.5 w-3.5 text-blue-400" />
-                      {tank.volumeDisplayLabel}
-                    </span>
-                    <span className="font-bold text-slate-200">
-                      {tank.volumeDisplayValue}
-                    </span>
+                {/* Tank Volume Visual Level with Flow Meter Circular Gauge */}
+                <div className="mt-4 rounded-xl border border-slate-800/80 bg-slate-950/60 p-3 flex items-center gap-3">
+                  {/* SVG Circular Meter */}
+                  <div className="relative flex shrink-0 items-center justify-center" style={{ width: 62, height: 62 }}>
+                    <svg width={62} height={62} className="-rotate-90">
+                      <circle cx={31} cy={31} r={25} fill="none" stroke="#1e293b" strokeWidth={5} />
+                      <circle
+                        cx={31}
+                        cy={31}
+                        r={25}
+                        fill="none"
+                        stroke={
+                          isReady
+                            ? "#10b981"
+                            : isMixing
+                            ? "#06b6d4"
+                            : isDelivering
+                            ? "#c084fc"
+                            : "#3b82f6"
+                        }
+                        strokeWidth={5}
+                        strokeDasharray={`${(Math.min(100, Math.max(0, tank.levelPct)) / 100) * (2 * Math.PI * 25)} ${2 * Math.PI * 25}`}
+                        strokeLinecap="round"
+                        className="transition-all duration-700"
+                      />
+                    </svg>
+                    <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
+                      <span className="text-xs font-black text-white font-mono leading-none">
+                        {typeof tank.measuredVolumeL === "number"
+                          ? tank.measuredVolumeL.toFixed(1)
+                          : (tank.targetWaterL ? ((Math.min(100, Math.max(0, tank.levelPct)) / 100) * tank.targetWaterL).toFixed(1) : "0.0")}
+                      </span>
+                      <span className="text-[8px] font-bold text-cyan-400 uppercase tracking-wider mt-0.5">
+                        Liter
+                      </span>
+                    </div>
                   </div>
 
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
-                    <div
-                      className={`h-full transition-all duration-500 ${
-                        isReady
-                          ? "bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.5)]"
-                          : isMixing
-                          ? "bg-cyan-400 animate-pulse"
-                          : isDelivering
-                          ? "bg-purple-400 animate-pulse"
-                          : isQueued
-                          ? "bg-amber-400/60"
-                          : isFailed
-                          ? "bg-rose-400"
-                          : "bg-blue-500/50"
-                      }`}
-                      style={{ width: `${Math.min(100, Math.max(0, tank.levelPct))}%` }}
-                    />
+                  {/* Volume Information & Linear Gauge */}
+                  <div className="flex-1 min-w-0 space-y-1.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-slate-400 font-medium flex items-center gap-1.5 truncate">
+                        <Waves className="h-3.5 w-3.5 text-cyan-400 shrink-0" />
+                        <span className="truncate">{tank.volumeDisplayLabel}</span>
+                      </span>
+                      <span className="font-bold text-slate-200 font-mono text-[11px] shrink-0">
+                        {Math.round(tank.levelPct)}%
+                      </span>
+                    </div>
+
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                      <div
+                        className={`h-full transition-all duration-500 ${
+                          isReady
+                            ? "bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.5)]"
+                            : isMixing
+                            ? "bg-cyan-400 animate-pulse"
+                            : isDelivering
+                            ? "bg-purple-400 animate-pulse"
+                            : isQueued
+                            ? "bg-amber-400/60"
+                            : isFailed
+                            ? "bg-rose-400"
+                            : "bg-blue-500/50"
+                        }`}
+                        style={{ width: `${Math.min(100, Math.max(0, tank.levelPct))}%` }}
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between text-[10px] text-slate-400 font-mono">
+                      <span className="truncate">{tank.volumeDisplayValue}</span>
+                      <span className="shrink-0 text-slate-500">Kapasitas: {tank.capacityL} L</span>
+                    </div>
                   </div>
                 </div>
 

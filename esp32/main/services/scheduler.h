@@ -101,6 +101,27 @@ esp_err_t scheduler_reconcile_mixing_schedule(time_t now);
 bool scheduler_is_mixing_running(void);
 
 /**
+ * @brief Get elapsed time in seconds since the currently active mixing process started.
+ * Returns 0 if mixing is not active.
+ */
+uint32_t scheduler_get_mixing_elapsed_sec(void);
+
+/**
+ * @brief Get start epoch (seconds) of active mixing process, or 0 if inactive.
+ */
+time_t scheduler_get_mixing_start_epoch(void);
+
+/**
+ * @brief Get snapshot of live mixing results and intermediate flow meter metrics.
+ */
+esp_err_t scheduler_get_active_mixing_result(mixing_result_t *out_res);
+
+/**
+ * @brief Get active mixing protocol configuration.
+ */
+esp_err_t scheduler_get_active_mixing_config(mixing_protocol_config_t *out_cfg);
+
+/**
  * @brief Schedule one-shot deferred lazy_start recovery after boot is complete.
  */
 esp_err_t scheduler_schedule_lazy_start(void);
