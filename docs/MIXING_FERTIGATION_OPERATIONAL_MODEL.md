@@ -3241,4 +3241,40 @@ Pengguna meminta penyederhanaan radikal mengikuti filosofi **Code & UI Minimalis
 - `npx tsx scripts/test_fertigation_next_run_triggers.mjs`: 19 passed, 0 failed.
 - `npm run build`: Kompilasi React/Vite TypeScript 100% bersih tanpa error (`dist/index.html` 1,613.95 kB).
 
+---
+
+## 74. Penanganan Ghost Distributing & Auto-Healing Kejadian Basi (Stale Run Resolution)
+
+### 74.1 Latar Belakang & Investigasi Masalah
+Operator mengidentifikasi anomali pada log terminal:
+1. Jadwal masa depan (contoh: jam 15:14 padahal waktu lokal masih 02:14) tampil dengan status `[BERJALAN]`.
+2. Kejadian historis dari hari kemarin (18 Oktober: jam 02.51, 12.17, 13.01, 15.14) tetap berstatus `[BERJALAN]`.
+3. Satu-satunya kejadian yang bertransisi gagal adalah pada jam 01.58 akibat tombol darurat (`MIXING_EMERGENCY_STOP`).
+
+### 74.2 Analisis Akar Masalah (Root Causes)
+1. **Uncorrelated Task Dispatcher pada Firmware (`scheduler.c`):**
+   - Pada `scheduled_fertigation_worker_task()`, pencarian occurrence yang sedang aktif hanya mencocokkan `gh_id` dan mengambil occurrence pertama berstatus `PENDING` tanpa memverifikasi jendela waktu jadwal (`scheduled_timestamp`). Akibatnya, jadwal masa depan jam 15:14 langsung terkunci ke `OCC_STATE_DISTRIBUTING`.
+2. **Ketiadaan Error Handler pada Interupsi Safety/E-Stop:**
+   - Ketika tombol darurat ditekan atau interlock trip, loop fertigasi terhenti (`break`), namun blok penyelesaian setelah loop secara keliru mengasumsikan distribusi selesai sukses (`OCC_STATE_COMPLETED`), atau jika timeout mutex terjadi, occurrence tertahan permanen pada `OCC_STATE_DISTRIBUTING`.
+3. **Ghost Occurrence Rollover di Tengah Malam:**
+   - Pada pergantian hari (`materialize_today_schedule`), occurrence dengan state `OCC_STATE_DISTRIBUTING` dipertahankan secara buta tanpa mengecek apakah pompa fisik sedang menyala. Akibatnya kejadian kemarin terus terbawa ke hari baru sebagai distributing aktif.
+4. **Ketiadaan Auto-Healing Waktu Fisik pada UI Log (`FertigationMixingLogContainer.tsx`):**
+   - UI memperlakukan setiap item dengan state `DISTRIBUTING` sebagai `status: "RUNNING"`, tanpa membatasi usia eksekusi fisik (fertigasi normal hanya berjalan 5-10 menit, maksimal 30 menit).
+
+### 74.3 Solusi Teknis & Implementasi
+1. **Firmware ESP32 (`scheduler.c`):**
+   - Menambahkan field `occurrence_id` pada `fertigation_protocol_config_t` agar worker mengikat secara mutlak pada ID kejadian yang dimaksud.
+   - Jika `occurrence_id` tidak disertakan, pencarian kejadian `PENDING` mensyaratkan toleransi jendela waktu ketat: $|T_{\text{sched}} - T_{\text{now}}| \le 2100\text{ detik}$ (35 menit). Jadwal masa depan jam 15:14 tidak akan pernah diambil.
+   - Menambahkan flag `interrupted`: jika loop terhenti akibat E-Stop atau safety violation, occurrence bertransisi ke `OCC_STATE_FAILED` dengan kode `MIXING_EMERGENCY_STOP`.
+   - Pada rollover tengah malam dan fungsi `check_distribution_completions()`, occurrence `DISTRIBUTING` yang idle lebih dari 30 menit otomatis kedaluwarsa ke `OCC_STATE_FAILED` (`SCHEDULE_MISSED_STALE`).
+2. **Frontend UI (`FertigationMixingLogContainer.tsx`):**
+   - **Future Event Guard:** Kejadian di masa depan ($T_{\text{sched}} > T_{\text{now}} + 120\text{s}$) diabaikan dari log eksekusi historis.
+   - **Stale Run Auto-Healing:** Setiap kejadian berstatus `DISTRIBUTING` atau tersimpan dengan `status: "RUNNING"` yang berusia $>30$ menit ($1800\text{s}$) secara otomatis disembuhkan menjadi `status: "FAILED"` dengan kode `STALE_EXECUTION_TIMEOUT` dan alasan transparan: *"Operasi penyaluran nutrisi terhenti sebelum selesai (terputus / hardware restart)."*
+
+### 74.4 Bukti Verifikasi
+- `npx tsx scripts/test_fertigation_schedule_paired_rows.mjs`: 4 passed, 0 failed.
+- `npx tsx scripts/test_fertigation_next_run_triggers.mjs`: 19 passed, 0 failed.
+- `npm run build`: Kompilasi React/Vite TypeScript 100% bersih tanpa error (`dist/index.html` 1,619.46 kB).
+
+
 
