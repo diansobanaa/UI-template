@@ -178,7 +178,15 @@ export function calculateScheduleNextRun(
           activeJob.scheduledTimeStr === timeStr))
   );
 
-  const isOccRunning = ["PREPARING", "WAITING_BATCH", "READY_TO_SEND", "DISTRIBUTING", "RUNNING"].includes(occState);
+  // Physical actuators are running ONLY when hardware is actively mixing/delivering for this schedule,
+  // or controller occurrence is actively distributing or mixing on physical pumps/valves.
+  // PREPARING is assigned on ESP32 scheduler upon enqueuing into Global Dosing Queue (queue state PENDING).
+  // WAITING_BATCH means waiting in FIFO queue. READY_TO_SEND means mixed waiting in tank.
+  // None of these mean actuators are running right now!
+  const isOccRunning =
+    occState === "DISTRIBUTING" ||
+    occState === "MIXING" ||
+    occState === "RUNNING";
 
   const isRunning = Boolean(
     isMatchingActiveJob ||
@@ -221,7 +229,11 @@ export function calculateScheduleNextRun(
   // 3. Pending Occurrence queued on ESP32 today (Even if clock is past scheduled minute)
   const isPendingToday = Boolean(
     matchedOcc &&
-    (occState === "PENDING" || occState === "QUEUED") &&
+    (occState === "PENDING" ||
+     occState === "QUEUED" ||
+     occState === "PREPARING" ||
+     occState === "WAITING_BATCH" ||
+     occState === "READY_TO_SEND") &&
     occState !== "COMPLETED" &&
     occState !== "FAILED"
   );

@@ -3086,6 +3086,45 @@ Setelah implementasi SP-078, seluruh jadwal aktif di tabel fertigasi mendadak me
 - `node scripts/test_fertigation_calibration_e2e.mjs`: All passed.
 - `node scripts/test_calibration_mixing_test.mjs`: 19 passed, 0 failed.
 
+---
+
+## 70. Unifikasi Tabel Jadwal Fertigasi, Mixing & Transfer dan Penuntasan False Running State Antrean (SP-080)
+
+### 70.1 Latar Belakang & Analisis Permasalahan
+1. **False "Running now" pada Jadwal yang Belum Berjalan:**
+   - Pada kontroler ESP32 (`scheduler.c` line 2782), saat sebuah jadwal masuk ke dalam Global Dosing Queue (dengan status antrean `QUEUE_STATE_PENDING`), kontroler menginisialisasi state kejadian sebagai `OCC_STATE_PREPARING`.
+   - Kode sebelumnya menyertakan `"PREPARING"`, `"WAITING_BATCH"`, dan `"READY_TO_SEND"` ke dalam array `isOccRunning`.
+   - Akibatnya, jadwal yang masih berada dalam antrean atau terjadwal nanti siang/sore mendadak menampilkan **"Running now"** dan status **"Running"** meskipun aktuator fisik (pompa dan mixer) sama sekali belum aktif.
+2. **Duplikasi Tabel pada Halaman Jadwal (`src/app/schedule/page.tsx`):**
+   - Halaman jadwal menampilkan dua (bahkan tiga) kartu tabel terpisah untuk jadwal yang sama:
+     - Kartu 1: `Jadwal Fertigasi & Mixing — complex-01` (merender `ScheduleTable` dasar).
+     - Kartu 2: `Fertigation & Transfer Schedules — complex-01` (di dalam `FertigationQueueDashboard`).
+     - Kartu 3: `Water Transfer Schedules — complex-01`.
+   - Hal ini menimbulkan kebingungan operator karena data jadwal fertigasi dan transfer muncul ganda.
+
+### 70.2 Solusi & Implementasi
+1. **Penuntasan Evaluasi `isRunning` & `isPendingToday` (`src/lib/fertigationPairedRows.ts`):**
+   - `isOccRunning` diperketat **hanya** untuk status yang secara fisik sedang menggerakkan aktuator:
+     `occState === "DISTRIBUTING" || occState === "MIXING" || occState === "RUNNING"`.
+   - State `PREPARING`, `WAITING_BATCH`, `READY_TO_SEND`, `PENDING`, dan `QUEUED` dialihkan ke `isPendingToday`:
+     - Jika waktu jadwal di masa mendatang hari ini (`schedMins > curMins`): Menampilkan **`Today HH:MM`** dengan status `"scheduled"`.
+     - Jika waktu jadwal sudah lewat karena antrean peracikan (`schedMins <= curMins`): Menampilkan **`Today HH:MM (Antre)`** dengan status `"scheduled"`.
+     - Jika larutan sudah teracik siap kirim: Menampilkan **`Today HH:MM (Siap Kirim)`** dengan status `"scheduled"`.
+     - Status `"Running now"` **hanya** muncul jika pekerjaan aktif hardware (`activeJob`) sedang mengeksekusi jadwal tersebut atau pompa distribusi sedang aktif.
+2. **Unifikasi Menjadi Satu Tabel Tunggal Terpadu:**
+   - Menghapus kartu redundan `Jadwal Fertigasi & Mixing — complex-01` dan `Water Transfer Schedules — complex-01` dari `src/app/schedule/page.tsx`.
+   - Menjadikan `FertigationTransferTable` sebagai satu-satunya tabel jadwal otoritatif:
+     - Judul: **`Jadwal Fertigasi, Mixing & Transfer — ${resolvedComplexCode}`**.
+     - Subtitle: *Daftar terpadu jadwal fertigasi (distribusi nutrisi), mixing (persiapan central dosing 15 menit sebelumnya), dan transfer air baku*.
+     - Tombol: `+ Tambah Water Transfer` dan `+ Buat Jadwal Fertigasi`.
+     - Menyediakan filter multi-greenhouse, pencarian, status toggle, filter status, dan penayangan JIT Pre-Mix subtext secara utuh.
+   - Pada mode embedded, `FertigationTransferTable` dirender langsung untuk menjaga ketersediaan tabel jadwal.
+
+### 70.3 Bukti Verifikasi
+- `npx tsx scripts/test_fertigation_next_run_triggers.mjs`: 16 passed, 0 failed (mencakup Test 16 Regression Guard untuk `PREPARING`, `WAITING_BATCH`, dan `READY_TO_SEND`).
+- `npx tsx scripts/test_fertigation_schedule_paired_rows.mjs`: 4 passed, 0 failed.
+- `npm run build`: Kompilasi React/Vite TypeScript 100% lulus tanpa error (dist/index.html 1,614.98 kB).
+
 
 
 

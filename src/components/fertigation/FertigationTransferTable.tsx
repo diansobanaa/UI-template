@@ -343,23 +343,23 @@ export function FertigationTransferTable({
               </div>
               <div>
                 <h3 className="text-sm sm:text-base font-bold tracking-tight text-slate-100 flex items-center gap-2 flex-wrap">
-                  <span>Fertigation &amp; Transfer Schedules — {resolvedComplexCode}</span>
+                  <span>Jadwal Fertigasi, Mixing &amp; Transfer — {resolvedComplexCode}</span>
                   <span className="rounded-full border border-blue-500/30 bg-blue-500/15 px-2.5 py-0.5 text-[10px] font-semibold text-blue-300">
-                    {rows.length} Schedules
+                    {rows.length} Jadwal
                   </span>
                 </h3>
                 <p className="mt-0.5 text-xs text-slate-400 font-medium">
-                  Greenhouse &amp; Complex-level schedules
+                  Daftar terpadu jadwal fertigasi (distribusi nutrisi), mixing (persiapan central dosing 15 menit sebelumnya), dan transfer air baku
                 </p>
               </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
               <ActionButton tone="violet" onClick={handleAddWaterTransfer}>
-                <Plus className="h-3.5 w-3.5" /> Add Water Transfer
+                <Plus className="h-3.5 w-3.5" /> Tambah Water Transfer
               </ActionButton>
               <ActionButton tone="blue" onClick={handleOpenAdd}>
-                <Plus className="h-3.5 w-3.5" /> Add Fertigation Schedule
+                <Plus className="h-3.5 w-3.5" /> Buat Jadwal Fertigasi
               </ActionButton>
             </div>
           </div>

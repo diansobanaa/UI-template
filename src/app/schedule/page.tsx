@@ -45,6 +45,7 @@ import { esp32Client } from "@/lib/api/esp32-client";
 import { isDirectEsp32Enabled, isPythonBackendEnabled } from "@/lib/api/backend-client";
 import { PythonClient } from "@/lib/api/python-client";
 import { FertigationQueueDashboard } from "@/components/fertigation/FertigationQueueDashboard";
+import { FertigationTransferTable } from "@/components/fertigation/FertigationTransferTable";
 import { buildFertigationPairedRows } from "@/lib/fertigationPairedRows";
 import { useDeviceClock } from "@/lib/device-clock";
 
@@ -470,82 +471,22 @@ export function ScheduleContent({
             selectedCategory="fertigation"
           />
 
-          {/* Paired Fertigation Schedules Table (Baris Fertigasi & Baris Mixing) */}
-          <DarkSectionCard
-            title={`Jadwal Fertigasi & Mixing — ${complex.code}`}
-            icon={Droplets}
-            iconTone="blue"
-            subtitle="Daftar jadwal fertigasi (distribusi nutrisi) & mixing (persiapan central dosing 15 menit sebelumnya)"
-            action={
-              <ActionButton tone="blue" onClick={openFertigationCreate}>
-                <Plus className="h-3.5 w-3.5" /> Buat Jadwal Fertigasi
-              </ActionButton>
-            }
-          >
-            <ScheduleTable
-              rows={buildFertigationPairedRows(fertSchedules, scheduleGreenhouses, currentMinutes, clock.date)}
-              accent="blue"
-              addLabel="Jadwal Fertigasi"
-              onAdd={openFertigationCreate}
-              onToggle={(id, v) => handleToggle("fert", id, v, "Jadwal Fertigasi")}
-              onEdit={(id) => {
-                let target = fertSchedules.find((s) => s.id === id);
-                if (target && (target.kind === "mixing" || target.action === "MIXING") && target.linkedScheduleId) {
-                  const fertPartner = fertSchedules.find((s) => s.id === target!.linkedScheduleId);
-                  if (fertPartner) target = fertPartner;
-                }
-                if (!target) {
-                  target = fertSchedules.find((s) => s.linkedScheduleId === id && s.kind !== "mixing");
-                }
-                setEditFert(target ?? null);
-                setFertOpen(true);
-              }}
-              onDelete={(id, name) => setDeleteTarget({ kind: "fert", id, name })}
-              togglingId={togglingId}
-            />
-          </DarkSectionCard>
-
-          {/* Real-time Complex Dosing Queue, Mixing Tanks & Fertigation Schedule Manager */}
-          {!embedded && (
+          {/* Unified Real-time Complex Dosing Queue, Mixing Tanks & Fertigation, Mixing & Transfer Schedules */}
+          {!embedded ? (
             <FertigationQueueDashboard
               queue={queue}
               complexId={complex.id}
               selectedGhId={gh?.id}
               onOpenCreate={openFertigationCreate}
             />
-          )}
-
-          {waterTransfers.length > 0 && (
-            <DarkSectionCard
-              title={`Water Transfer Schedules — ${complex.code}`}
-              icon={Waves}
-              iconTone="violet"
-              subtitle="Complex-level water transfers"
-            >
-              <ScheduleTable
-                rows={waterTransfers.map((s) => ({
-                  id: s.id,
-                  name: s.name,
-                  greenhouse: "Complex",
-                  time: s.time,
-                  repeat: s.repeat,
-                  detail: `Transfer: ${s.durationMin} min`,
-                  lastRun: s.lastRun,
-                  nextRun: s.nextRun,
-                  enabled: s.enabled,
-                  status: s.status,
-                  activationState: s.activationState,
-                  blockedReasons: s.blockedReasons,
-                  type: "water-transfer" as const,
-                }))}
-                addLabel="Add Water Transfer"
-                onAdd={() => { toast("Form Water Transfer belum diimplementasikan", "info"); }}
-                onToggle={(id, v) => handleToggle("fert", id, v, "Water transfer")}
-                onEdit={(id) => {}}
-                onDelete={(id, name) => setDeleteTarget({ kind: "fert", id, name })}
-                togglingId={togglingId}
-              />
-            </DarkSectionCard>
+          ) : (
+            <FertigationTransferTable
+              schedules={fertSchedules}
+              greenhouses={scheduleGreenhouses}
+              complexId={complex.id}
+              complexName={complex.code}
+              onToggleSchedule={(id, v) => handleToggle("fert", id, v, "Jadwal Fertigasi")}
+            />
           )}
         </div>
       )}

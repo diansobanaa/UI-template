@@ -1,3 +1,36 @@
+## SP-SCHEDULE-TABLE-UNIFICATION-RUNNING-ELIMINATION-080
+- **Date**: 2026-10-19
+- **Commit**: `4a5bbf5`
+- **Status**: `COMPLETE & BUILD-VERIFIED`
+- **Objective**: Unify duplicate schedule tables and eliminate false Running now state on queued occurrences:
+  1. Fix False "Running now" on Queued / Pending Occurrences:
+     - In ESP32 `scheduler.c`, occurrences enqueued into the dosing queue receive `OCC_STATE_PREPARING` with queue state `QUEUE_STATE_PENDING` before physical mixing starts.
+     - Removed `PREPARING`, `WAITING_BATCH`, and `READY_TO_SEND` from `isOccRunning`.
+     - Actuators are only evaluated as running if `activeJob` is physically executing the schedule (`fwState` is active), or during `DISTRIBUTING` or active `MIXING`.
+     - Queued occurrences correctly display `Today HH:MM` (future) or `Today HH:MM (Antre)` (past scheduled minute waiting in queue) with status `"scheduled"`.
+  2. Table Unification:
+     - Unified `Jadwal Fertigasi & Mixing — complex-01` and `Fertigation & Transfer Schedules — complex-01` into ONE single authoritative schedule table: `Jadwal Fertigasi, Mixing & Transfer — ${resolvedComplexCode}` ([`FertigationTransferTable.tsx`](file:///d:/agrochatgpt/src/components/fertigation/FertigationTransferTable.tsx)).
+     - Removed duplicate `DarkSectionCard`s for fertigation and water transfer from [`src/app/schedule/page.tsx`](file:///d:/agrochatgpt/src/app/schedule/page.tsx).
+     - Ensured embedded view falls back cleanly to `FertigationTransferTable`.
+  3. Verification:
+     - Added Test 16 to `scripts/test_fertigation_next_run_triggers.mjs`: 16/16 passed.
+     - `npx tsx scripts/test_fertigation_schedule_paired_rows.mjs`: 4/4 passed.
+     - `npm run build`: Passed cleanly (1,614.98 kB).
+- **Completed Work**:
+  - `src/lib/fertigationPairedRows.ts`: Restricted `isOccRunning` to physical execution, routed queued states to `isPendingToday`.
+  - `src/components/fertigation/FertigationTransferTable.tsx`: Unified header title, subtitle, and action buttons.
+  - `src/app/schedule/page.tsx`: Removed redundant duplicate cards, linked embedded view to unified table.
+  - `scripts/test_fertigation_next_run_triggers.mjs`: Added Test 16 regression guard.
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`: Added Section 70.
+  - `AI_PROGRESS.md`: Recorded SP-080.
+  - `AI_HANDOVER.md`: Updated with SP-080.
+- **Verification Evidence**:
+  - `npx tsx scripts/test_fertigation_next_run_triggers.mjs`: 16 passed, 0 failed.
+  - `npx tsx scripts/test_fertigation_schedule_paired_rows.mjs`: 4 passed, 0 failed.
+  - `npm run build`: React Vite production build passed cleanly with 0 errors (dist/index.html 1,614.98 kB).
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Report to user.
+
 ## SP-SCHEDULE-RUNNING-STATE-LIFECYCLE-FIX-079
 - **Date**: 2026-10-19
 - **Commit**: `6c6a02d`

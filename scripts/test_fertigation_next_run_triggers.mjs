@@ -526,6 +526,61 @@ test("15. Regression Guard: activationState 'ACTIVE' does NOT mark schedules as 
   assert.strictEqual(resFutureWithOwnJob.status, "running");
 });
 
+// 16. REGRESSION GUARD: PREPARING, WAITING_BATCH, and READY_TO_SEND must NOT show 'Running now'
+test("16. Regression Guard: occurrences in PREPARING, WAITING_BATCH, or READY_TO_SEND do NOT show 'Running now'", () => {
+  const schedFuture = {
+    id: "s-future-prep",
+    name: "Jadwal Belum Berjalan (Siang)",
+    ghId: "gh-1",
+    time: "14:00",
+    trigger: "specific-time",
+    repeat: "Every Day",
+    enabled: true,
+    status: "scheduled",
+  };
+  const schedPastQueued = {
+    id: "s-past-prep",
+    name: "Jadwal Belum Berjalan (Antre)",
+    ghId: "gh-1",
+    time: "06:00",
+    trigger: "specific-time",
+    repeat: "Every Day",
+    enabled: true,
+    status: "scheduled",
+  };
+
+  // 1. Future occurrence enqueued in PREPARING state must display "Today 14:00" and status "scheduled"
+  const occFuturePrep = [{ scheduleId: "s-future-prep", ghId: "gh-1", status: "PREPARING" }];
+  const resFuturePrep = calculateScheduleNextRun(schedFuture, refDate, refMinutes, undefined, occFuturePrep);
+  assert.strictEqual(resFuturePrep.nextRun, "Today 14:00");
+  assert.strictEqual(resFuturePrep.status, "scheduled");
+  assert.notStrictEqual(resFuturePrep.status, "running");
+  assert.notStrictEqual(resFuturePrep.nextRun, "Running now");
+
+  // 2. Past occurrence waiting in PREPARING state must display "Today 06:00 (Antre)" and status "scheduled"
+  const occPastPrep = [{ scheduleId: "s-past-prep", ghId: "gh-1", status: "PREPARING" }];
+  const resPastPrep = calculateScheduleNextRun(schedPastQueued, refDate, refMinutes, undefined, occPastPrep);
+  assert.strictEqual(resPastPrep.nextRun, "Today 06:00 (Antre)");
+  assert.strictEqual(resPastPrep.status, "scheduled");
+  assert.notStrictEqual(resPastPrep.status, "running");
+  assert.notStrictEqual(resPastPrep.nextRun, "Running now");
+
+  // 3. WAITING_BATCH must display "Today 06:00 (Antre)" and status "scheduled"
+  const occWaitingBatch = [{ scheduleId: "s-past-prep", ghId: "gh-1", status: "WAITING_BATCH" }];
+  const resWaiting = calculateScheduleNextRun(schedPastQueued, refDate, refMinutes, undefined, occWaitingBatch);
+  assert.strictEqual(resWaiting.nextRun, "Today 06:00 (Antre)");
+  assert.strictEqual(resWaiting.status, "scheduled");
+  assert.notStrictEqual(resWaiting.status, "running");
+  assert.notStrictEqual(resWaiting.nextRun, "Running now");
+
+  // 4. READY_TO_SEND must display status "scheduled" and not "Running now"
+  const occReady = [{ scheduleId: "s-past-prep", ghId: "gh-1", status: "READY_TO_SEND" }];
+  const resReady = calculateScheduleNextRun(schedPastQueued, refDate, refMinutes, undefined, occReady);
+  assert.strictEqual(resReady.status, "scheduled");
+  assert.notStrictEqual(resReady.status, "running");
+  assert.notStrictEqual(resReady.nextRun, "Running now");
+});
+
 console.log(`\n======================================================`);
 console.log(`TEST RESULTS: ${passed} PASSED, ${failed} FAILED`);
 if (failed > 0) process.exit(1);

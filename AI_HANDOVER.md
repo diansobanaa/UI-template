@@ -1,7 +1,52 @@
-# AI HANDOVER - SP-SCHEDULE-RUNNING-STATE-LIFECYCLE-FIX-079 (latest)
+# AI HANDOVER - SP-SCHEDULE-TABLE-UNIFICATION-RUNNING-ELIMINATION-080 (latest)
 
 ## Status
 COMPLETE & BUILD-VERIFIED.
+
+1. **Unifikasi Tabel Jadwal Fertigasi, Mixing & Transfer dan Penuntasan False Running State Antrean**:
+   - **Latar Belakang**:
+     - Pengguna mengamati dua permasalahan:
+       1. Jadwal yang belum berjalan masih berstatus "Running now".
+       2. Tabel `Jadwal Fertigasi & Mixing — complex-01` dan `Fertigation & Transfer Schedules — complex-01` muncul dua kali di halaman yang sama karena keduanya memuat tabel jadwal yang sama.
+     - **Akar Masalah (Root Cause):**
+       1. Pada ESP32 (`scheduler.c` line 2782), saat occurrence masuk antrean Global Dosing Queue (`QUEUE_STATE_PENDING`), kontroler mengeset state awal `OCC_STATE_PREPARING`. State `"PREPARING"`, `"WAITING_BATCH"`, dan `"READY_TO_SEND"` sebelumnya dimasukkan ke dalam `isOccRunning`, sehingga jadwal yang masih menunggu antrean ikut dianggap sedang aktif berjalan.
+       2. Halaman jadwal (`page.tsx`) merender dua kartu tabel terpisah (`DarkSectionCard` untuk fertigation dan `DarkSectionCard` untuk water transfer) di atas dashboard, padahal `FertigationQueueDashboard` di bawahnya sudah memuat tabel terpadu `FertigationTransferTable`.
+   - **Solusi & Implementasi**:
+     1. **Eliminasi False Running State (`src/lib/fertigationPairedRows.ts`)**:
+        - `isOccRunning` dibatasi ketat hanya untuk eksekusi fisik riil: `DISTRIBUTING`, active `MIXING`, atau `RUNNING`.
+        - Kejadian berstatus `PREPARING`, `WAITING_BATCH`, `READY_TO_SEND`, `PENDING`, dan `QUEUED` dipetakan ke `isPendingToday`:
+          - Jadwal di masa mendatang hari ini: `Today HH:MM` (status: `"scheduled"`).
+          - Jadwal yang jamnya sudah lewat karena antrean: `Today HH:MM (Antre)` (status: `"scheduled"`).
+          - Jadwal siap disalurkan: `Today HH:MM (Siap Kirim)` (status: `"scheduled"`).
+     2. **Unifikasi Satu Tabel Otoritatif Tunggal (`FertigationTransferTable.tsx` & `page.tsx`)**:
+        - Menghapus kartu ganda `Jadwal Fertigasi & Mixing — complex-01` dan `Water Transfer Schedules — complex-01` dari `src/app/schedule/page.tsx`.
+        - Memperbarui header `FertigationTransferTable.tsx` menjadi:
+          - Judul: **`Jadwal Fertigasi, Mixing & Transfer — ${resolvedComplexCode}`**.
+          - Subtitle: *Daftar terpadu jadwal fertigasi (distribusi nutrisi), mixing (persiapan central dosing 15 menit sebelumnya), dan transfer air baku*.
+          - Tombol: `+ Tambah Water Transfer` dan `+ Buat Jadwal Fertigasi`.
+        - Pada mode embedded, `FertigationTransferTable` dirender langsung untuk menjaga ketersediaan tampilan tabel.
+     3. **Regression Test Suite (Test 16)**:
+        - Menambahkan Test 16 di `scripts/test_fertigation_next_run_triggers.mjs` untuk memverifikasi bahwa state `PREPARING`, `WAITING_BATCH`, dan `READY_TO_SEND` tidak pernah menampilkan `"Running now"` dan berstatus `"scheduled"`.
+
+2. **Verifikasi**:
+   - `npx tsx scripts/test_fertigation_next_run_triggers.mjs`: 16 passed, 0 failed.
+   - `npx tsx scripts/test_fertigation_schedule_paired_rows.mjs`: 4 passed, 0 failed.
+   - `npm run build`: Kompilasi React/Vite TypeScript 100% lulus tanpa error (dist/index.html 1,614.98 kB).
+   - `node scripts/test_fertigation_calibration_e2e.mjs`: Semua pengujian lolos.
+   - `node scripts/test_calibration_mixing_test.mjs`: 19 passed, 0 failed.
+
+3. **Changed Files**:
+   - `src/lib/fertigationPairedRows.ts`
+   - `src/components/fertigation/FertigationTransferTable.tsx`
+   - `src/app/schedule/page.tsx`
+   - `scripts/test_fertigation_next_run_triggers.mjs`
+   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+   - `AI_PROGRESS.md`
+   - `AI_HANDOVER.md`
+
+---
+
+# AI HANDOVER - SP-SCHEDULE-RUNNING-STATE-LIFECYCLE-FIX-079
 
 1. **Pemulihan Status Running Now & Pemisahan Lifecycle `activationState` dengan Eksekusi Fisik Aktuator**:
    - **Latar Belakang**:
