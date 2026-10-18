@@ -22,8 +22,8 @@ export function GreenhouseTabs({
   alertCount?: number;
 }) {
   return (
-    <div className="sticky top-0 z-30 -mx-1 border-b border-white/10 bg-[#0b2027]/95 px-1 py-2 backdrop-blur">
-      <div className="flex gap-1 overflow-x-auto" role="tablist" aria-label="Bagian greenhouse">
+    <div className="sticky top-0 z-30 -mx-1 border-b border-white/10 bg-[#0b2027]/95 px-2 py-2 backdrop-blur">
+      <div className="flex gap-1.5 overflow-x-auto scroll-thin" role="tablist" aria-label="Bagian greenhouse">
         {TABS.map((tab) => {
           const Icon = tab.icon;
           const isActive = active === tab.id;
@@ -34,7 +34,7 @@ export function GreenhouseTabs({
               role="tab"
               aria-selected={isActive}
               onClick={() => onChange(tab.id)}
-              className={`relative flex shrink-0 cursor-pointer items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition ${
+              className={`relative flex shrink-0 cursor-pointer items-center gap-1.5 sm:gap-2 rounded-xl px-3 sm:px-4 py-2 sm:py-2.5 text-xs sm:text-sm font-semibold transition ${
                 isActive
                   ? "bg-emerald-500/20 text-emerald-200 shadow-[inset_0_0_0_1px_rgba(52,211,153,0.4)]"
                   : "text-slate-300 hover:bg-white/5 hover:text-white"

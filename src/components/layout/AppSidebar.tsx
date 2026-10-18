@@ -163,23 +163,23 @@ function SidebarInner({
     >
       {/* brand */}
       <div className="flex items-center gap-2.5 px-4 pb-4 pt-4">
-        <button
-          type="button"
-          onClick={onCloseMobile}
-          aria-label="Close navigation menu"
-          className="ml-auto flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 bg-white/[0.04] text-slate-400 transition hover:bg-white/[0.08] hover:text-white md:hidden"
-        >
-          <ChevronLeft className="h-4 w-4" />
-        </button>
         <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-400 to-green-600 shadow-[0_0_22px_rgba(16,185,129,.22)]">
           <Leaf className="h-5 w-5 text-white" />
         </span>
         {!collapsed && (
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <div className="truncate text-[15px] font-bold text-white">Chat GPT - AgroTech</div>
             <div className="truncate text-[10px] text-slate-400">Smart Greenhouse System</div>
           </div>
         )}
+        <button
+          type="button"
+          onClick={onCloseMobile}
+          aria-label="Close navigation menu"
+          className="ml-auto flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/[0.04] text-slate-400 transition hover:bg-white/[0.08] hover:text-white md:hidden"
+        >
+          <ChevronLeft className="h-4 w-4" />
+        </button>
       </div>
 
       {/* nav */}
@@ -248,7 +248,7 @@ function SidebarInner({
                                     </span>
                                   );
                                   return leaf.href ? (
-                                    <Link key={leaf.id} to={leaf.href} className="block">
+                                    <Link key={leaf.id} to={leaf.href} onClick={() => onCloseMobile?.()} className="block">
                                       {inner}
                                     </Link>
                                   ) : (
@@ -276,7 +276,7 @@ function SidebarInner({
                         </span>
                       );
                       return c.href ? (
-                        <Link key={c.id} to={c.href} className="block">
+                        <Link key={c.id} to={c.href} onClick={() => onCloseMobile?.()} className="block">
                           {inner}
                         </Link>
                       ) : (
@@ -304,7 +304,7 @@ function SidebarInner({
             </span>
           );
           return n.href ? (
-            <Link key={n.id} to={n.href} className="mt-0.5 block" title={collapsed ? n.label : undefined}>
+            <Link key={n.id} to={n.href} onClick={() => onCloseMobile?.()} className="mt-0.5 block" title={collapsed ? n.label : undefined}>
               {inner}
             </Link>
           ) : (

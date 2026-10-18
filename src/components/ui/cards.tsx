@@ -38,19 +38,21 @@ export function SectionCard({
     <section
       className={`rounded-xl border shadow-[0_1px_2px_rgba(15,23,42,0.05)] ${realtime === "problem" || realtime === "offline" ? "border-red-200 bg-red-50/35" : "border-[--color-line] bg-white"} ${className}`}
     >
-      <header className="flex items-center gap-2.5 px-5 pb-3 pt-4">
-        {Icon && (
-          <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${tones[iconTone]}`}>
-            <Icon className="h-[18px] w-[18px]" />
-          </span>
-        )}
-        <div className="min-w-0">
-          <h3 className="truncate text-[15px] font-bold text-slate-900">{title}</h3>
-          {subtitle && <p className="truncate text-xs text-slate-500">{subtitle}</p>}
+      <header className="flex flex-wrap items-center justify-between gap-2.5 px-4 pb-3 pt-4 sm:px-5">
+        <div className="flex min-w-0 items-center gap-2.5">
+          {Icon && (
+            <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${tones[iconTone]}`}>
+              <Icon className="h-[18px] w-[18px]" />
+            </span>
+          )}
+          <div className="min-w-0">
+            <h3 className="truncate text-[15px] font-bold text-slate-900">{title}</h3>
+            {subtitle && <p className="truncate text-xs text-slate-500">{subtitle}</p>}
+          </div>
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-2">{realtime && <LiveStatus state={realtime} />} {action}</div>
       </header>
-      <div className={bodyClassName || "px-5 pb-5"}>{children}</div>
+      <div className={bodyClassName || "px-4 pb-4 sm:px-5 sm:pb-5"}>{children}</div>
     </section>
   );
 }

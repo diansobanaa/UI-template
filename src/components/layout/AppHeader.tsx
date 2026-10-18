@@ -25,7 +25,7 @@ export function AppHeader({ onToggleSidebar }: { onToggleSidebar?: () => void })
   const [notifOpen, setNotifOpen] = useState(false);
 
   return (
-    <header className="sticky top-0 z-40 flex h-[64px] items-center gap-3 border-b border-white/[0.07] bg-[#07131b]/95 px-5 backdrop-blur-xl">
+    <header className="sticky top-0 z-40 flex h-[64px] items-center gap-2 sm:gap-3 border-b border-white/[0.07] bg-[#07131b]/95 px-3 sm:px-5 backdrop-blur-xl">
       <button
         type="button"
         onClick={onToggleSidebar}
@@ -40,9 +40,9 @@ export function AppHeader({ onToggleSidebar }: { onToggleSidebar?: () => void })
         <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
         <input
           placeholder="Search… (greenhouse, schedule, recipe)"
-          className="h-10 w-full rounded-xl border border-white/10 bg-white/[0.04] pl-9 pr-16 text-[13px] text-slate-100 outline-none transition placeholder:text-slate-500 focus:border-emerald-400/40 focus:bg-white/[0.055] focus:ring-2 focus:ring-emerald-400/10"
+          className="h-10 w-full rounded-xl border border-white/10 bg-white/[0.04] pl-9 pr-3 text-[13px] text-slate-100 outline-none transition placeholder:text-slate-500 focus:border-emerald-400/40 focus:bg-white/[0.055] focus:ring-2 focus:ring-emerald-400/10 sm:pr-16"
         />
-        <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 rounded-md border border-white/10 bg-white/[0.04] px-2 py-1 text-[10px] font-medium text-slate-500">
+        <span className="pointer-events-none absolute right-2 top-1/2 hidden -translate-y-1/2 rounded-md border border-white/10 bg-white/[0.04] px-2 py-1 text-[10px] font-medium text-slate-500 sm:inline-block">
           Ctrl K
         </span>
       </div>
@@ -53,7 +53,7 @@ export function AppHeader({ onToggleSidebar }: { onToggleSidebar?: () => void })
         <span className="hidden text-xs text-slate-400 xl:inline">Smart Greenhouse System</span>
       </div>
 
-      <div className="ml-auto flex items-center gap-2.5">
+      <div className="ml-auto flex items-center gap-1.5 sm:gap-2.5">
         {complexes.length === 0 ? (
           <span
             className="text-[10px] font-bold uppercase tracking-[0.08em] text-slate-500"
@@ -87,7 +87,7 @@ export function AppHeader({ onToggleSidebar }: { onToggleSidebar?: () => void })
           </button>
 
           {notifOpen && (
-            <div className="absolute right-0 top-12 z-50 w-80 rounded-2xl border border-white/10 bg-[#0b1921] p-2 shadow-2xl shadow-black/40">
+            <div className="absolute right-0 top-12 z-50 w-[calc(100vw-2rem)] max-w-xs rounded-2xl border border-white/10 bg-[#0b1921] p-2 shadow-2xl shadow-black/40 sm:w-80">
               {problemComplexes.map((complex) => (
                 <div key={complex.id} className="flex gap-2.5 rounded-xl bg-red-400/[0.07] px-2.5 py-2.5">
                   <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
@@ -111,12 +111,12 @@ export function AppHeader({ onToggleSidebar }: { onToggleSidebar?: () => void })
           )}
         </div>
 
-        <button className="flex h-10 items-center gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-2.5 text-[13px] font-medium text-slate-200 transition hover:bg-white/[0.07]">
-          <span className="flex h-6 w-6 items-center justify-center rounded-full bg-blue-400/10 text-blue-300">
+        <button className="flex h-10 items-center gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-2 sm:px-2.5 text-[13px] font-medium text-slate-200 transition hover:bg-white/[0.07]">
+          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-blue-400/10 text-blue-300">
             <UserRound className="h-3.5 w-3.5" />
           </span>
-          Admin
-          <ChevronDown className="h-3.5 w-3.5 text-slate-500" />
+          <span className="hidden sm:inline">Admin</span>
+          <ChevronDown className="hidden sm:inline h-3.5 w-3.5 text-slate-500" />
         </button>
       </div>
     </header>

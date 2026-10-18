@@ -141,7 +141,7 @@ export function GreenhouseFertigationDetail({
       <div className="pointer-events-none absolute -right-20 -bottom-20 h-64 w-64 rounded-full bg-emerald-500/10 blur-[80px]" />
 
       {/* Inner Core Container (Double-Bezel Architecture) */}
-      <div className="relative rounded-[calc(2.25rem-0.5rem)] bg-[#071424]/90 p-5 sm:p-7 backdrop-blur-2xl border border-white/[0.08] shadow-[inset_0_1px_1px_rgba(255,255,255,0.12)] space-y-6">
+      <div className="relative rounded-[calc(2.25rem-0.5rem)] bg-[#071424]/90 p-3.5 sm:p-6 backdrop-blur-2xl border border-white/[0.08] shadow-[inset_0_1px_1px_rgba(255,255,255,0.12)] space-y-6">
         
         {/* ---------------- 1. Top Executive Control Deck ---------------- */}
         <div className="flex flex-wrap items-start justify-between gap-4 border-b border-white/[0.08] pb-5">
@@ -400,7 +400,7 @@ export function GreenhouseFertigationDetail({
               </div>
 
               {/* Volume Display & Circular Flow Gauge */}
-              <div className="mt-3 flex items-center justify-between gap-4">
+              <div className="mt-3 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 sm:gap-4">
                 <div className="flex items-center gap-3.5">
                   {/* SVG Circular Meter */}
                   <div className="relative flex shrink-0 items-center justify-center" style={{ width: 72, height: 72 }}>
@@ -519,14 +519,14 @@ export function GreenhouseFertigationDetail({
 
               {/* Metric Counter & Explicit Indonesian Status */}
               <div className="mt-3">
-                <div className="flex items-baseline gap-2">
+                <div className="flex flex-wrap items-baseline gap-2">
                   <div className="text-3xl font-extrabold text-white font-mono tracking-tight">
                     {cyclesCompletedToday}
                   </div>
                   <div className="text-lg font-bold text-slate-500 font-mono">
                     / {totalCyclesToday}
                   </div>
-                  <span className="text-xs font-bold text-emerald-400 ml-1">
+                  <span className="text-xs font-bold text-emerald-400">
                     {cyclesCompletedToday === 1
                       ? "1 Siklus Selesai"
                       : cyclesCompletedToday > 1
@@ -654,7 +654,7 @@ export function GreenhouseFertigationDetail({
               <div className="mt-4 rounded-xl border border-white/[0.06] bg-black/30 p-2.5 space-y-1">
                 <div className="flex items-center justify-between text-[11px]">
                   <span className="text-slate-400">Formula Aktif:</span>
-                  <span className="font-semibold text-slate-200 truncate max-w-[130px]">
+                  <span className="font-semibold text-slate-200 truncate max-w-[120px] sm:max-w-[180px]">
                     {nextRecipeName || mixingTank.recipeName || "Nutrisi Standar"}
                   </span>
                 </div>

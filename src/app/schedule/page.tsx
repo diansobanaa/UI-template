@@ -355,28 +355,32 @@ export function ScheduleContent({
   return (
     <ScheduleFrame embedded={embedded} complexId={complex.id}>
       {/* Context / top meta */}
-      <div className="mb-5 flex flex-wrap items-end gap-3">
-        {!embedded && <ComplexSwitcher complexId={complex.id} complexes={complexes} />}
-        <div className="ml-auto flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-950/35 px-3 py-2 text-[11px] text-slate-400 shadow-[0_8px_24px_rgba(0,0,0,0.16)]">
-          <Clock className="h-3.5 w-3.5 text-slate-500" />
-          <span>{SYSTEM_NOW.label}</span>
-          <span className="text-slate-600">•</span>
-          <span className="font-semibold text-slate-300">{SYSTEM_NOW.time}</span>
+      {!embedded && (
+        <div className="mb-5 flex flex-wrap items-end gap-3">
+          <ComplexSwitcher complexId={complex.id} complexes={complexes} />
+          <div className="ml-auto flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-950/35 px-3 py-2 text-[11px] text-slate-400 shadow-[0_8px_24px_rgba(0,0,0,0.16)]">
+            <Clock className="h-3.5 w-3.5 text-slate-500" />
+            <span>{SYSTEM_NOW.label}</span>
+            <span className="text-slate-600">•</span>
+            <span className="font-semibold text-slate-300">{SYSTEM_NOW.time}</span>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Page title */}
-      <div className="mb-5 flex flex-wrap items-end gap-3">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-[25px] font-bold tracking-[-0.025em] text-slate-50">Schedule &amp; Timer</h1>
-            <LiveStatus state={realtimeState} label={`${complex.code} schedule data`} />
+      {!embedded && (
+        <div className="mb-5 flex flex-wrap items-end gap-3">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="text-[25px] font-bold tracking-[-0.025em] text-slate-50">Schedule &amp; Timer</h1>
+              <LiveStatus state={realtimeState} label={`${complex.code} schedule data`} />
+            </div>
+            <p className="mt-1 text-[12px] leading-5 text-slate-500">
+              <span className="font-medium text-slate-300">{complex.code}</span> — operational schedules across {ghs.length} greenhouses
+            </p>
           </div>
-          <p className="mt-1 text-[12px] leading-5 text-slate-500">
-            <span className="font-medium text-slate-300">{complex.code}</span> — operational schedules across {ghs.length} greenhouses
-          </p>
         </div>
-      </div>
+      )}
 
       {/* Active problem notifications & warnings */}
       {complex.emergencyStopped && (
@@ -1031,14 +1035,18 @@ function DarkSectionCard({
 
 
 function ScheduleFrame({ embedded, complexId, children }: { embedded: boolean; complexId: string; children: ReactNode }) {
-  const content = (
-    <div className="min-h-screen bg-[#07121f] text-slate-100 [background-image:radial-gradient(circle_at_top_right,rgba(37,99,235,0.12),transparent_28%),radial-gradient(circle_at_75%_85%,rgba(16,185,129,0.05),transparent_22%)]">
-      <div className="mx-auto max-w-[1680px] px-4 py-4 md:px-6 md:py-5">
-        {children}
+  if (embedded) {
+    return <div className="w-full text-slate-100">{children}</div>;
+  }
+  return (
+    <AppShell complexId={complexId}>
+      <div className="min-h-screen bg-[#07121f] text-slate-100 [background-image:radial-gradient(circle_at_top_right,rgba(37,99,235,0.12),transparent_28%),radial-gradient(circle_at_75%_85%,rgba(16,185,129,0.05),transparent_22%)]">
+        <div className="mx-auto max-w-[1680px] px-3 py-4 sm:px-4 md:px-6 md:py-5">
+          {children}
+        </div>
       </div>
-    </div>
+    </AppShell>
   );
-  return embedded ? content : <AppShell complexId={complexId}>{content}</AppShell>;
 }
 
 /* ------------------------- schedule table ------------------------- */

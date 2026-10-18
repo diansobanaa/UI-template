@@ -334,7 +334,7 @@ export function FertigationTransferTable({
         className={`relative overflow-hidden rounded-[2rem] border border-slate-800/80 bg-gradient-to-b from-[#0e1d2e] via-[#091522] to-[#060e18] p-1.5 shadow-[0_20px_60px_rgba(0,0,0,0.45)] ring-1 ring-white/5 ${className}`}
       >
         {/* Inner Core Container */}
-        <div className="rounded-[calc(2rem-0.375rem)] bg-[#0a1827]/90 p-5 sm:p-6 backdrop-blur-xl border border-white/5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.08)] space-y-5">
+        <div className="rounded-[calc(2rem-0.375rem)] bg-[#0a1827]/90 p-3.5 sm:p-6 backdrop-blur-xl border border-white/5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.08)] space-y-5">
           {/* Header */}
           <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800/80 pb-4">
             <div className="flex items-center gap-3">
@@ -355,9 +355,6 @@ export function FertigationTransferTable({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <ActionButton tone="violet" onClick={handleAddWaterTransfer}>
-                <Plus className="h-3.5 w-3.5" /> Tambah Water Transfer
-              </ActionButton>
               <ActionButton tone="blue" onClick={handleOpenAdd}>
                 <Plus className="h-3.5 w-3.5" /> Buat Jadwal Fertigasi
               </ActionButton>
@@ -366,8 +363,8 @@ export function FertigationTransferTable({
 
           {/* Search, Status Filter & Multi-GH selector */}
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <div className="relative w-56 sm:w-64">
+            <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
+              <div className="relative w-full sm:w-64">
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
                 <input
                   value={query}
@@ -377,11 +374,11 @@ export function FertigationTransferTable({
                 />
               </div>
 
-              <div className="relative">
+              <div className="relative w-full sm:w-36">
                 <select
                   value={statusFilter}
                   onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}
-                  className="h-10 w-36 appearance-none rounded-xl border border-slate-700/80 bg-[#091524] px-3.5 pr-8 text-[12px] font-medium text-slate-200 outline-none transition hover:border-slate-600 focus:border-blue-500/50 focus:ring-2 focus:ring-blue-500/10 cursor-pointer"
+                  className="h-10 w-full sm:w-36 appearance-none rounded-xl border border-slate-700/80 bg-[#091524] px-3.5 pr-8 text-[12px] font-medium text-slate-200 outline-none transition hover:border-slate-600 focus:border-blue-500/50 focus:ring-2 focus:ring-blue-500/10 cursor-pointer"
                 >
                   <option value="all">All statuses</option>
                   <option value="enabled">Enabled</option>
@@ -396,11 +393,10 @@ export function FertigationTransferTable({
                 <button
                   type="button"
                   onClick={() => setSelectedGhFilter("ALL")}
-                  className={`rounded-full px-3 py-1 font-semibold transition ${
-                    selectedGhFilter === "ALL"
+                  className={`rounded-full px-3 py-1 font-semibold transition ${selectedGhFilter === "ALL"
                       ? "bg-slate-800 text-slate-100 shadow-sm"
                       : "text-slate-400 hover:text-slate-200"
-                  }`}
+                    }`}
                 >
                   Semua GH
                 </button>
@@ -409,11 +405,10 @@ export function FertigationTransferTable({
                     key={g.id}
                     type="button"
                     onClick={() => setSelectedGhFilter(g.id)}
-                    className={`rounded-full px-3 py-1 font-semibold transition ${
-                      selectedGhFilter === g.id
+                    className={`rounded-full px-3 py-1 font-semibold transition ${selectedGhFilter === g.id
                         ? "bg-blue-600/80 text-white shadow-sm"
                         : "text-slate-400 hover:text-slate-200"
-                    }`}
+                      }`}
                   >
                     {g.code || g.id}
                   </button>
@@ -474,9 +469,8 @@ export function FertigationTransferTable({
                     return (
                       <tr
                         key={r.id}
-                        className={`transition-colors duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] hover:bg-slate-800/35 ${
-                          r.enabled ? "" : "opacity-45"
-                        } ${r.type === "water-transfer" ? "bg-indigo-950/15" : isMixing ? "bg-cyan-950/10" : ""}`}
+                        className={`transition-colors duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] hover:bg-slate-800/35 ${r.enabled ? "" : "opacity-45"
+                          } ${r.type === "water-transfer" ? "bg-indigo-950/15" : isMixing ? "bg-cyan-950/10" : ""}`}
                       >
                         <td className="px-4 py-3.5">
                           <div className="flex flex-wrap items-center gap-1.5 font-semibold text-slate-100">
@@ -528,13 +522,12 @@ export function FertigationTransferTable({
                         <td className="px-4 py-3.5 font-medium text-slate-300">{r.greenhouse}</td>
                         <td className="px-4 py-3.5">
                           <span
-                            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono text-[11px] font-bold tracking-tight shadow-sm ${
-                              r.type === "water-transfer"
+                            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono text-[11px] font-bold tracking-tight shadow-sm ${r.type === "water-transfer"
                                 ? "border-indigo-400/20 bg-indigo-500/10 text-indigo-300"
                                 : isMixing
-                                ? "border-cyan-400/25 bg-cyan-500/10 text-cyan-300 shadow-[0_0_10px_rgba(6,182,212,0.1)]"
-                                : "border-emerald-400/25 bg-emerald-500/10 text-emerald-300 shadow-[0_0_10px_rgba(16,185,129,0.1)]"
-                            }`}
+                                  ? "border-cyan-400/25 bg-cyan-500/10 text-cyan-300 shadow-[0_0_10px_rgba(6,182,212,0.1)]"
+                                  : "border-emerald-400/25 bg-emerald-500/10 text-emerald-300 shadow-[0_0_10px_rgba(16,185,129,0.1)]"
+                              }`}
                           >
                             <Clock className="h-3 w-3 stroke-[1.5]" /> {r.time}
                           </span>
@@ -565,39 +558,39 @@ export function FertigationTransferTable({
                         <td className="px-4 py-3.5">
                           <StatusPill status={r.status === "running" && (!r.nextRun || !r.nextRun.includes("Running")) ? "scheduled" : r.status} />
                         </td>
-                      <td className="px-4 py-3.5">
-                        <ScheduleToggle
-                          checked={r.enabled}
-                          onChange={(v) => handleToggle(r.scheduleId || r.id, v, r.type)}
-                          disabled={togglingId === (r.scheduleId || r.id) || isActionLoading}
-                        />
-                      </td>
-                      <td className="px-4 py-3.5 text-right">
-                        <div className="flex justify-end gap-1">
-                          {r.type === "fertigation" && (
+                        <td className="px-4 py-3.5">
+                          <ScheduleToggle
+                            checked={r.enabled}
+                            onChange={(v) => handleToggle(r.scheduleId || r.id, v, r.type)}
+                            disabled={togglingId === (r.scheduleId || r.id) || isActionLoading}
+                          />
+                        </td>
+                        <td className="px-4 py-3.5 text-right">
+                          <div className="flex justify-end gap-1">
+                            {r.type === "fertigation" && (
+                              <IconButton
+                                aria-label="Edit"
+                                title="Edit"
+                                onClick={() => handleEdit(r.scheduleId || r.id)}
+                                className="text-slate-400 hover:bg-blue-500/10 hover:text-blue-300"
+                              >
+                                <Pencil className="h-4 w-4" />
+                              </IconButton>
+                            )}
                             <IconButton
-                              aria-label="Edit"
-                              title="Edit"
-                              onClick={() => handleEdit(r.scheduleId || r.id)}
-                              className="text-slate-400 hover:bg-blue-500/10 hover:text-blue-300"
+                              aria-label="Delete"
+                              title="Delete"
+                              onClick={() => handleDeleteClick(r.scheduleId || r.id, r.name, r.type)}
+                              className="text-slate-400 hover:bg-red-500/10 hover:text-red-300"
                             >
-                              <Pencil className="h-4 w-4" />
+                              <Trash2 className="h-4 w-4" />
                             </IconButton>
-                          )}
-                          <IconButton
-                            aria-label="Delete"
-                            title="Delete"
-                            onClick={() => handleDeleteClick(r.scheduleId || r.id, r.name, r.type)}
-                            className="text-slate-400 hover:bg-red-500/10 hover:text-red-300"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </IconButton>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
               </table>
             </div>
           )}
@@ -710,9 +703,8 @@ function StatusPill({ status }: { status: FertigationSchedule["status"] }) {
   };
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-semibold ${
-        config[status] ?? config.scheduled
-      }`}
+      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-semibold ${config[status] ?? config.scheduled
+        }`}
     >
       <span className={`h-1.5 w-1.5 rounded-full ${dot[status] ?? dot.scheduled}`} />
       {labels[status] ?? status}
@@ -737,14 +729,12 @@ function ScheduleToggle({
       aria-label={checked ? "Disable schedule" : "Enable schedule"}
       disabled={disabled}
       onClick={() => onChange(!checked)}
-      className={`relative h-5 w-9 rounded-full border transition cursor-pointer ${
-        checked ? "border-blue-400/30 bg-blue-500" : "border-slate-700 bg-slate-800"
-      } disabled:opacity-40 disabled:cursor-not-allowed`}
+      className={`relative h-5 w-9 rounded-full border transition cursor-pointer ${checked ? "border-blue-400/30 bg-blue-500" : "border-slate-700 bg-slate-800"
+        } disabled:opacity-40 disabled:cursor-not-allowed`}
     >
       <span
-        className={`absolute top-0.5 h-4 w-4 rounded-full shadow-sm transition ${
-          checked ? "left-[18px] bg-white" : "left-0.5 bg-slate-500"
-        }`}
+        className={`absolute top-0.5 h-4 w-4 rounded-full shadow-sm transition ${checked ? "left-[18px] bg-white" : "left-0.5 bg-slate-500"
+          }`}
       />
     </button>
   );

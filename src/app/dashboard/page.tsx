@@ -156,7 +156,7 @@ function GlobalDashboardContent() {
         </div>
       </section>
 
-      <section className="mb-5 grid grid-cols-2 gap-3 xl:grid-cols-4">
+      <section className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {metrics.map((metric) => (
           <div
             key={metric.label}
@@ -487,7 +487,7 @@ function ComplexDashboardContent() {
       </div>
 
       {/* ---------------- KPI row ---------------- */}
-      <div className="mb-5 grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-6">
+      <div className="mb-5 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3 sm:gap-4">
         <MetricCard icon={Cpu} iconTone="blue" label="ESP32 Controllers" value={complexes.length}>
           <span className="text-xs text-emerald-600">{complexes.filter((c) => c.esp32.online).length} online</span>
         </MetricCard>
