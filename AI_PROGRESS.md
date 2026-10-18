@@ -1,3 +1,41 @@
+## SP-CALIBRATION-INTEGRITY-MODAL-TRISTATE-075
+- **Date**: 2026-10-18
+- **Commit**: `pending`
+- **Status**: `COMPLETE & BUILD-VERIFIED`
+- **Objective**: Retrieve authoritative ESP32 NVS calibration data, eliminate hardcoded 222.22 mL/s fallbacks, and fix infinite runaway timers in `MixingCycleAnalysisModal`:
+  1. Retrieve authoritative calibration from ESP32: `pump_submersible` calibrated rate restored to `150.67 mL/s` (`9,040.2 mL/min`) with ZJ-B1 flow sensor factor `661.23 pulses/L`.
+  2. Replaced static 222.22 mL/s fallbacks in `src/lib/calibration-math.ts` and `MixingCycleAnalysisModal.tsx` with 150.0 mL/s default and reactive retrieval of active ESP32 NVS records.
+  3. Fixed infinite timer runaway: In `FertigationQueueDashboard.tsx`, `isModalTargetActive` is computed reactively from controller state (`liveStatus.state === "MIXING"` and greenhouse target matching).
+  4. Implemented Tri-State Modal View Lifecycle:
+     - Standby: Displays simulation estimate from active calibration with needle parked at 0s, browser timer inactive.
+     - Live Running: Displays live controller progress, countdown estimation, animated state indicators, and synchronized elapsed needle.
+     - Selesai (Tuntas): Clamps progress needle at 100%, halts local timer, displays emerald completion banner without overflowing the container.
+- **Completed Work**:
+  - `esp32`: Restored authoritative NVS calibration record `cal-pump_submersible-v1` (150.67 mL/s) via `/api/v1/calibration/rate`.
+  - `src/lib/calibration-math.ts`: Updated raw water default rate from 222.22 to 150.0 mL/s and pulses per liter to 661.2.
+  - `src/components/fertigation/MixingCycleAnalysisModal.tsx`:
+    - Cleanly separated tri-state lifecycle (`isActuallyRunning`, `isPhaseSuccess`, standby).
+    - Replaced 222.22 mL/s with active calibration from ESP32 NVS (`cachedRates`).
+    - Handled timer stop on completion/idle and clamped progress needle between 1% and 99% (or 100% on complete).
+    - Added state-aware banners and calibration source indicator.
+  - `src/components/fertigation/FertigationQueueDashboard.tsx`: Bound `isModalTargetActive` reactively to prevent detached timer running.
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`: Added Section 65 detailing calibration integrity and modal state management.
+- **Verification Evidence**:
+  - ESP32 API query (`GET /api/v1/calibration/rate`): Confirmed `rateRawWaterPumpMlSec = 150.67 mL/s` and `flowRawPulsesPerL = 661.23`.
+  - `npm run build`: React Vite build passed cleanly (0 errors).
+  - `node scripts/test_mixing_timing_analysis.mjs`: All timing analysis tests passed.
+  - `node scripts/test_calibration_mixing_test.mjs`: 19 passed, 0 failed.
+  - `node scripts/test_fertigation_calibration_e2e.mjs`: All tests passed.
+- **Changed Files**:
+  - `src/lib/calibration-math.ts`
+  - `src/components/fertigation/MixingCycleAnalysisModal.tsx`
+  - `src/components/fertigation/FertigationQueueDashboard.tsx`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Present completed changes to user.
+
 ## SP-FLOW-METER-PULSE-CIRCULAR-METER-074
 - **Date**: 2026-10-18
 - **Commit**: `pending`

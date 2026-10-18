@@ -370,9 +370,9 @@ export interface MixingTimingAnalysisResult {
  */
 export function calculateMixingTimingAnalysis(input: MixingTimingAnalysisInput): MixingTimingAnalysisResult {
   const rawTargetMl = Math.max(0, input.rawWaterTargetMl || 0);
-  // Default calibrated rate for 12V submersible pump (pump_submersible): ~13.33 L/min = 222.22 mL/s
-  const rawRateMlSec = Math.max(0.1, input.rawWaterRateMlSec > 0 ? input.rawWaterRateMlSec : 222.22);
-  const pulsesPerL = Math.max(1, input.flowPulsesPerL || 660.0);
+  // Default calibrated rate for 12V submersible pump (pump_submersible): ~9.04 L/min = 150.67 mL/s (matching ESP32 calibration and protocol_mixing.c)
+  const rawRateMlSec = Math.max(0.1, input.rawWaterRateMlSec > 0 ? input.rawWaterRateMlSec : 150.0);
+  const pulsesPerL = Math.max(1, input.flowPulsesPerL || 661.2);
   const thresholdPct = Math.min(100, Math.max(0, input.thresholdPercent ?? 20));
   // Post-mix duration: defaults to 0 (eliminated per operational model), or user-configured
   const postMixSec = Math.max(0, input.postMixDurationSec ?? 0);

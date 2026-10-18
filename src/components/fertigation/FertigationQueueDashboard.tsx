@@ -739,6 +739,21 @@ function FertigationQueueDashboardComponent({
     return livingQueuedJobs;
   }, [activeJob, livingQueuedJobs]);
 
+  // Reactive detection of active mixing for Cycle Timing Analysis Modal
+  const isHardwareMixing = Boolean(
+    liveStatus &&
+    (liveStatus.state === "MIXING" || liveStatus.phase === "MIXING" || fwState === "MIXING" || fwState === "DOSING" || fwState === "FILLING")
+  );
+
+  const isModalTargetActive = Boolean(
+    isHardwareMixing &&
+    (
+      !selectedAnalysisTarget?.ghId ||
+      selectedAnalysisTarget.ghId === liveStatus?.ghId ||
+      (activeJob && activeJob.ghId === selectedAnalysisTarget?.ghId)
+    )
+  );
+
   // -------------------------------------------------------------------------
   // Construct Next Scheduled Operation (Section 5 & 8)
   // -------------------------------------------------------------------------
@@ -1757,19 +1772,21 @@ function FertigationQueueDashboardComponent({
             dosingBml={selectedAnalysisTarget?.dosingBml ?? liveStatus?.dosingBml ?? liveStatus?.channels?.[1]?.requestedMl ?? 0}
             thresholdPercent={selectedAnalysisTarget?.thresholdPercent || liveStatus?.thresholdPercent || 20}
             postMixDurationSec={selectedAnalysisTarget?.postMixDurationSec ?? liveStatus?.postMixDurationSec ?? 0}
-            isActive={selectedAnalysisTarget?.isActive}
-            currentPhase={liveStatus?.currentPhase || liveStatus?.mixingPhase}
-            actualWaterMl={liveStatus?.actualWaterMl ?? liveStatus?.rawWaterActualMl ?? 0}
-            rawWaterPulses={liveStatus?.rawWaterPulses}
-            flowRateLpm={liveStatus?.flowRateLpm}
-            flowRateMlSec={liveStatus?.flowRateMlSec}
+            isActive={isModalTargetActive}
+            currentPhase={isModalTargetActive ? (liveStatus?.currentPhase || liveStatus?.mixingPhase || fwState) : (fwState === "MIX_READY" ? "COMPLETE" : "IDLE")}
+            actualWaterMl={isModalTargetActive ? (liveStatus?.actualWaterMl ?? liveStatus?.rawWaterActualMl ?? 0) : 0}
+            rawWaterPulses={isModalTargetActive ? liveStatus?.rawWaterPulses : 0}
+            flowRateLpm={isModalTargetActive ? liveStatus?.flowRateLpm : 0}
+            flowRateMlSec={isModalTargetActive ? liveStatus?.flowRateMlSec : 0}
             elapsedSec={
-              typeof liveStatus?.runtimeSec === "number" && liveStatus.runtimeSec > 0
-                ? liveStatus.runtimeSec
-                : typeof liveStatus?.elapsedSec === "number" && liveStatus.elapsedSec > 0
-                ? liveStatus.elapsedSec
-                : liveStatus?.startEpoch
-                ? Math.max(0, Math.round(Date.now() / 1000 - liveStatus.startEpoch))
+              isModalTargetActive
+                ? (typeof liveStatus?.runtimeSec === "number" && liveStatus.runtimeSec > 0
+                    ? liveStatus.runtimeSec
+                    : typeof liveStatus?.elapsedSec === "number" && liveStatus.elapsedSec > 0
+                    ? liveStatus.elapsedSec
+                    : liveStatus?.startEpoch
+                    ? Math.max(0, Math.round(Date.now() / 1000 - liveStatus.startEpoch))
+                    : undefined)
                 : undefined
             }
           />
@@ -1896,19 +1913,21 @@ function FertigationQueueDashboardComponent({
           dosingBml={selectedAnalysisTarget?.dosingBml ?? liveStatus?.dosingBml ?? liveStatus?.channels?.[1]?.requestedMl ?? 0}
           thresholdPercent={selectedAnalysisTarget?.thresholdPercent || liveStatus?.thresholdPercent || 20}
           postMixDurationSec={selectedAnalysisTarget?.postMixDurationSec ?? liveStatus?.postMixDurationSec ?? 0}
-          isActive={selectedAnalysisTarget?.isActive}
-          currentPhase={liveStatus?.currentPhase || liveStatus?.mixingPhase}
-          actualWaterMl={liveStatus?.actualWaterMl ?? liveStatus?.rawWaterActualMl ?? 0}
-          rawWaterPulses={liveStatus?.rawWaterPulses}
-          flowRateLpm={liveStatus?.flowRateLpm}
-          flowRateMlSec={liveStatus?.flowRateMlSec}
+          isActive={isModalTargetActive}
+          currentPhase={isModalTargetActive ? (liveStatus?.currentPhase || liveStatus?.mixingPhase || fwState) : (fwState === "MIX_READY" ? "COMPLETE" : "IDLE")}
+          actualWaterMl={isModalTargetActive ? (liveStatus?.actualWaterMl ?? liveStatus?.rawWaterActualMl ?? 0) : 0}
+          rawWaterPulses={isModalTargetActive ? liveStatus?.rawWaterPulses : 0}
+          flowRateLpm={isModalTargetActive ? liveStatus?.flowRateLpm : 0}
+          flowRateMlSec={isModalTargetActive ? liveStatus?.flowRateMlSec : 0}
           elapsedSec={
-            typeof liveStatus?.runtimeSec === "number" && liveStatus.runtimeSec > 0
-              ? liveStatus.runtimeSec
-              : typeof liveStatus?.elapsedSec === "number" && liveStatus.elapsedSec > 0
-              ? liveStatus.elapsedSec
-              : liveStatus?.startEpoch
-              ? Math.max(0, Math.round(Date.now() / 1000 - liveStatus.startEpoch))
+            isModalTargetActive
+              ? (typeof liveStatus?.runtimeSec === "number" && liveStatus.runtimeSec > 0
+                  ? liveStatus.runtimeSec
+                  : typeof liveStatus?.elapsedSec === "number" && liveStatus.elapsedSec > 0
+                  ? liveStatus.elapsedSec
+                  : liveStatus?.startEpoch
+                  ? Math.max(0, Math.round(Date.now() / 1000 - liveStatus.startEpoch))
+                  : undefined)
               : undefined
           }
         />

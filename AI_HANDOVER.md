@@ -1,4 +1,45 @@
-# AI HANDOVER - SP-FLOW-METER-PULSE-CIRCULAR-METER-074 (latest)
+# AI HANDOVER - SP-CALIBRATION-INTEGRITY-MODAL-TRISTATE-075 (latest)
+
+## Status
+COMPLETE & BUILD-VERIFIED.
+
+1. **Integritas Data Kalibrasi Otoritatif Pompa Air Baku 12V & Pemulihan Tri-State Modal**:
+   - **Latar Belakang**:
+     - Modal Analisis Siklus Peracikan (`MixingCycleAnalysisModal.tsx`) menampilkan nilai debit fallback keras `222.22 mL/s` (360 detik untuk 80 Liter), padahal hardware fisik menggunakan data kalibrasi terukur ~`150.67 mL/s` (`9,040.2 mL/min`) dan faktor sensor alir ZJ-B1 `661.23 pulsa/L`.
+     - Timer berjalan tanpa henti (runaway timer) melampaui 100% dan jarum Gantt chart menembus batas kontainer ketika proses peracikan sudah selesai atau berstatus IDLE, karena `FertigationQueueDashboard.tsx` mem-pass snapshot `isActive` yang tidak reaktif.
+   - **Perbaikan**:
+     1. **Pemanggilan Data Kalibrasi Riil dari ESP32**:
+        - Memastikan record kalibrasi aktif di ESP32 NVS tersimpan dengan parameter riil `cal-pump_submersible-v1` (`rateMlPerSec = 150.67 mL/s`, `flowRateMlMin = 9040.2 mL/min`, pulsa ZJ-B1 `661.23 pulsa/L`).
+        - `MixingCycleAnalysisModal.tsx` secara dinamis mengambil rate aktif melalui `calibrationService.getRates()` dan memprioritaskan `cachedRates.rateRawWaterPumpMlSec` atau `cachedRates.dosingRates["pump_submersible"]`.
+        - Mengganti fallback keras `222.22 mL/s` di `src/lib/calibration-math.ts` dan modal dengan `150.0 mL/s` (selaras batas toleransi firmware `protocol_mixing.c`).
+     2. **Tri-State Lifecycle UX/UI pada Modal Analisis**:
+        - **Mode Standby (Perencanaan / Pra-Mulai)**:
+          - Ditandai badge abu-abu: `Estimasi Teoretis (Standby)`.
+          - Jarum Gantt diparkir rapi di posisi `0s`.
+          - Timer lokal tidak berdetik (`0s`).
+          - Menampilkan estimasi durasi dan kebutuhan pulsa berbasis kalibrasi aktif ESP32.
+        - **Mode Live Berjalan**:
+          - Ditandai badge berdenyut cyan: `Sedang Berjalan di Kontroler (Live)`.
+          - Jarum bergerak presisi mengikuti detik riil hardware ESP32 (`currentElapsed`).
+          - Menampilkan sisa waktu hitung mundur dan status fase aktif (Air Baku / Dosing / Post-Mix).
+        - **Mode Selesai (Tuntas)**:
+          - Ditandai badge hijau: `Siklus Selesai (Tuntas)`.
+          - Timer berhenti seketika (`clearInterval`), jarum terkunci pada 100% (tidak menembus kartu).
+          - Menampilkan banner ringkasan homogenisasi larutan berhasil.
+     3. **Reaktivitas Controller di `FertigationQueueDashboard.tsx`**:
+        - Menghitung `isModalTargetActive` dari `liveStatus.state === "MIXING"` dan kecocokan ID greenhouse.
+        - Mengisolasi props live (`actualWaterMl`, `rawWaterPulses`, `flowRateLpm`, `elapsedSec`) agar tidak bocor ke modal saat hardware dalam keadaan idle/standby.
+
+2. **Verifikasi**:
+   - `curl http://192.168.0.104/api/v1/calibration/rate`: Terverifikasi `rateRawWaterPumpMlSec = 150.67` dan `flowRawPulsesPerL = 661.23`.
+   - `npm run build`: Kompilasi Vite/TypeScript berhasil 100% tanpa error.
+   - `node scripts/test_mixing_timing_analysis.mjs`: Semua pengujian timing analysis lolos.
+   - `node scripts/test_calibration_mixing_test.mjs`: 19 passed, 0 failed.
+   - `node scripts/test_fertigation_calibration_e2e.mjs`: Semua passed.
+
+---
+
+# AI HANDOVER - SP-FLOW-METER-PULSE-CIRCULAR-METER-074
 
 ## Status
 COMPLETE & BUILD-VERIFIED.

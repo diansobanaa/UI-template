@@ -79,6 +79,21 @@ export function MixingCycleAnalysisModal({
   const [showTechnicalDetails, setShowTechnicalDetails] = useState<boolean>(false);
   const [internalElapsedSec, setInternalElapsedSec] = useState<number>(0);
 
+  // Determine current active phase description
+  const phaseUpper = (currentPhase || "").toUpperCase();
+  const isPhaseDosing = phaseUpper.includes("DOSING") || phaseUpper.includes("MIXING_AND_DOSING");
+  const isPhasePostMix = phaseUpper.includes("POST_MIX") || phaseUpper.includes("FINAL_MIXING");
+  const isPhaseRawWater = phaseUpper.includes("RAW_WATER") || phaseUpper.includes("FILLING");
+  const isPhaseSuccess = phaseUpper.includes("SUCCESS") || phaseUpper.includes("COMPLETE") || phaseUpper === "MIX_READY";
+
+  const isActuallyRunning = Boolean(
+    isActive &&
+    !isPhaseSuccess &&
+    phaseUpper !== "IDLE" &&
+    phaseUpper !== "COMPLETE" &&
+    phaseUpper !== "MIX_READY"
+  );
+
   // Fetch active calibration rates from ESP32 when modal opens
   useEffect(() => {
     if (!open) return;
@@ -109,7 +124,10 @@ export function MixingCycleAnalysisModal({
   }, [externalElapsedSec]);
 
   useEffect(() => {
-    if (!open || !isActive) {
+    if (!open || !isActuallyRunning) {
+      if (!isActuallyRunning && !isPhaseSuccess) {
+        setInternalElapsedSec(0);
+      }
       return;
     }
 
@@ -118,23 +136,31 @@ export function MixingCycleAnalysisModal({
     }, 1000);
 
     return () => clearInterval(interval);
-  }, [open, isActive]);
+  }, [open, isActuallyRunning, isPhaseSuccess]);
 
-  const currentElapsed = externalElapsedSec !== undefined && externalElapsedSec > 0
-    ? externalElapsedSec
-    : internalElapsedSec;
+  const currentElapsed = isActuallyRunning
+    ? (externalElapsedSec !== undefined && externalElapsedSec > 0
+        ? externalElapsedSec
+        : internalElapsedSec)
+    : isPhaseSuccess
+    ? (externalElapsedSec !== undefined && externalElapsedSec > 0
+        ? externalElapsedSec
+        : 0)
+    : 0;
 
   // Reactive timing analysis calculation synchronized with live controller state
   const timingAnalysis = useMemo<MixingTimingAnalysisResult>(() => {
     const rawRate =
       cachedRates?.rateRawWaterPumpMlSec && cachedRates.rateRawWaterPumpMlSec > 0
         ? cachedRates.rateRawWaterPumpMlSec
-        : 222.22; // ~13.33 L/min calibrated rate for 12V pump_submersible
+        : cachedRates?.dosingRates?.["pump_submersible"] && cachedRates.dosingRates["pump_submersible"] > 0
+        ? cachedRates.dosingRates["pump_submersible"]
+        : 150.67; // Active calibrated rate (~9.04 L/min) from ESP32 NVS
 
     const pulses =
       cachedRates?.flowRawPulsesPerL && cachedRates.flowRawPulsesPerL > 0
         ? cachedRates.flowRawPulsesPerL
-        : 666.22;
+        : 661.23; // Active calibrated pulse rate from ESP32 NVS
 
     const rateA =
       cachedRates?.dosingRates?.["pump_dosing_a"] ??
@@ -168,7 +194,7 @@ export function MixingCycleAnalysisModal({
           isCalibrated: true,
         },
       ],
-      isActive,
+      isActive: isActuallyRunning,
       currentPhase,
       actualWaterMl,
       rawWaterPulsesActual: rawWaterPulses,
@@ -183,7 +209,7 @@ export function MixingCycleAnalysisModal({
     thresholdPercent,
     postMixDurationSec,
     cachedRates,
-    isActive,
+    isActuallyRunning,
     currentPhase,
     actualWaterMl,
     rawWaterPulses,
@@ -195,22 +221,17 @@ export function MixingCycleAnalysisModal({
   if (!open) return null;
 
   const totalTime = Math.max(1, timingAnalysis.totalTheoreticalTimeSec);
-  const liveElapsedPct = Math.min(100, Math.max(0, (currentElapsed / totalTime) * 100));
+  const liveElapsedPct = isPhaseSuccess
+    ? 100
+    : Math.min(100, Math.max(0, (currentElapsed / totalTime) * 100));
 
   // Compute live liters from flow meter pulses or volume
   const liveWaterLiters = timingAnalysis.actualWaterL > 0
     ? timingAnalysis.actualWaterL
     : (timingAnalysis.rawWaterPulsesActual > 0
       ? Number(((timingAnalysis.rawWaterPulsesActual / timingAnalysis.pulsesPerLiter)).toFixed(1))
-      : (Number(actualWaterMl) / 1000 || 0));
+      : (isPhaseSuccess ? (Number(rawWaterTargetMl) / 1000 || 0) : (Number(actualWaterMl) / 1000 || 0)));
   const waterFillPct = rawWaterTargetMl > 0 ? Math.min(100, (liveWaterLiters * 1000 / rawWaterTargetMl) * 100) : 0;
-
-  // Determine current active phase description
-  const phaseUpper = (currentPhase || "").toUpperCase();
-  const isPhaseDosing = phaseUpper.includes("DOSING") || phaseUpper.includes("MIXING_AND_DOSING");
-  const isPhasePostMix = phaseUpper.includes("POST_MIX") || phaseUpper.includes("FINAL_MIXING");
-  const isPhaseRawWater = phaseUpper.includes("RAW_WATER") || phaseUpper.includes("FILLING");
-  const isPhaseSuccess = phaseUpper.includes("SUCCESS") || phaseUpper.includes("COMPLETE");
 
   return (
     <div
@@ -238,10 +259,20 @@ export function MixingCycleAnalysisModal({
                   <Zap className="h-3 w-3" />
                   Live Hardware Calculation
                 </span>
-                {isActive && (
+                {isActuallyRunning ? (
                   <span className="inline-flex items-center gap-1 text-[10px] font-bold text-cyan-300 bg-cyan-500/20 border border-cyan-500/40 px-2 py-0.5 rounded-full animate-pulse">
                     <Activity className="h-3 w-3 animate-spin text-cyan-400" />
                     Sedang Berjalan di Kontroler
+                  </span>
+                ) : isPhaseSuccess ? (
+                  <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-300 bg-emerald-500/20 border border-emerald-500/40 px-2 py-0.5 rounded-full">
+                    <CheckCircle2 className="h-3 w-3 text-emerald-400" />
+                    Siklus Selesai (Tuntas)
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 text-[10px] font-medium text-slate-300 bg-slate-800/80 border border-slate-700 px-2 py-0.5 rounded-full">
+                    <Clock className="h-3 w-3 text-slate-400" />
+                    Estimasi Teoretis (Standby)
                   </span>
                 )}
               </div>
@@ -267,8 +298,8 @@ export function MixingCycleAnalysisModal({
         {/* Modal Scrollable Body */}
         <div className="overflow-y-auto p-4 sm:p-6 space-y-5 text-slate-200 text-xs">
           
-          {/* Active Hardware State Banner (if running live) */}
-          {isActive && (
+          {/* State / Progress Banner */}
+          {isActuallyRunning ? (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-cyan-500/40 bg-gradient-to-r from-cyan-950/50 via-[#0a202c] to-[#0e1a2a] p-3.5 shadow-[0_0_20px_rgba(6,182,212,0.12)]">
               <div className="flex items-center gap-2.5">
                 <span className="relative flex h-3 w-3">
@@ -286,8 +317,6 @@ export function MixingCycleAnalysisModal({
                       ? "Tahap 2: Dosing Pupuk A & B + Pengaduk AC Aktif Simultan"
                       : isPhasePostMix
                       ? "Tahap 3: Homogenisasi Akhir (Post-Mix)"
-                      : isPhaseSuccess
-                      ? "Siklus Peracikan Tuntas!"
                       : `Fase Berjalan: ${currentPhase || "MIXING"}`}
                   </div>
                 </div>
@@ -298,6 +327,54 @@ export function MixingCycleAnalysisModal({
                 </span>
                 <div className="text-[10px] text-slate-400">
                   Sisa Est: ~{formatMinutesSeconds(timingAnalysis.estimatedRemainingSec)}
+                </div>
+              </div>
+            </div>
+          ) : isPhaseSuccess ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/40 bg-gradient-to-r from-emerald-950/40 via-[#0a201d] to-[#0e1a2a] p-3.5 shadow-[0_0_20px_rgba(16,185,129,0.12)]">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+                  <CheckCircle2 className="h-4 w-4" />
+                </div>
+                <div>
+                  <div className="text-xs font-bold text-emerald-200">
+                    Siklus Peracikan Tuntas &amp; Homogen
+                  </div>
+                  <div className="text-[11px] text-slate-300">
+                    Seluruh target air baku ({(rawWaterTargetMl / 1000).toFixed(1)} L · {timingAnalysis.rawWaterPulses.toLocaleString()} pulsa) dan nutrisi telah dicampur sempurna.
+                  </div>
+                </div>
+              </div>
+              <div className="text-right">
+                <span className="font-mono text-xs font-bold text-emerald-300">
+                  Tuntas: {formatMinutesSeconds(timingAnalysis.totalTheoreticalTimeSec)}
+                </span>
+                <div className="text-[10px] text-emerald-400/80">
+                  Siap untuk Penyaluran
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-[#0c1827]/80 p-3 shadow-inner text-slate-300">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-slate-800 text-slate-400 border border-slate-700">
+                  <Clock className="h-4 w-4 text-sky-400" />
+                </div>
+                <div>
+                  <div className="text-xs font-bold text-slate-200">
+                    Simulasi &amp; Estimasi Teoretis (Standby)
+                  </div>
+                  <div className="text-[11px] text-slate-400">
+                    Dihitung dari kalibrasi aktif ESP32 (Pompa Baku 12V: {timingAnalysis.rawWaterPump.rateMlSec.toFixed(1)} mL/s · {timingAnalysis.pulsesPerLiter.toFixed(1)} pulsa/L).
+                  </div>
+                </div>
+              </div>
+              <div className="text-right font-mono">
+                <div className="text-xs font-bold text-sky-300">
+                  Total Est: ~{formatMinutesSeconds(timingAnalysis.totalTheoreticalTimeSec)}
+                </div>
+                <div className="text-[10px] text-slate-400">
+                  Belum Dimulai
                 </div>
               </div>
             </div>
@@ -440,14 +517,18 @@ export function MixingCycleAnalysisModal({
             <div className="relative space-y-3 pt-2">
               
               {/* LIVE ELAPSED PROGRESS TRACKER (Vertical Glowing Needle) */}
-              {isActive && currentElapsed >= 0 && (
+              {(isActuallyRunning || isPhaseSuccess) && currentElapsed >= 0 && (
                 <div
                   className="absolute top-0 bottom-6 z-20 pointer-events-none transition-all duration-300"
                   style={{ left: `${Math.min(99, Math.max(1, liveElapsedPct))}%` }}
                 >
-                  <div className="h-full w-0.5 bg-cyan-400 shadow-[0_0_12px_rgba(6,182,212,1)]" />
-                  <div className="absolute -top-3.5 -translate-x-1/2 whitespace-nowrap rounded-md bg-cyan-500 px-1.5 py-0.5 text-[9px] font-bold text-slate-950 shadow-md">
-                    Live: {formatMinutesSeconds(currentElapsed)} ({currentElapsed}s)
+                  <div className={`h-full w-0.5 ${isPhaseSuccess ? "bg-emerald-400 shadow-[0_0_12px_rgba(16,185,129,1)]" : "bg-cyan-400 shadow-[0_0_12px_rgba(6,182,212,1)]"}`} />
+                  <div className={`absolute -top-3.5 -translate-x-1/2 whitespace-nowrap rounded-md px-1.5 py-0.5 text-[9px] font-bold shadow-md ${
+                    isPhaseSuccess
+                      ? "bg-emerald-500 text-slate-950"
+                      : "bg-cyan-500 text-slate-950"
+                  }`}>
+                    {isPhaseSuccess ? "Selesai" : "Live"}: {formatMinutesSeconds(currentElapsed)} ({currentElapsed}s)
                   </div>
                 </div>
               )}
@@ -462,7 +543,7 @@ export function MixingCycleAnalysisModal({
                         Bottleneck
                       </span>
                     )}
-                    {isActive && isPhaseRawWater && (
+                    {isActuallyRunning && isPhaseRawWater && (
                       <span className="h-2 w-2 rounded-full bg-sky-400 animate-ping inline-block" />
                     )}
                   </span>
@@ -500,7 +581,7 @@ export function MixingCycleAnalysisModal({
                             Bottleneck
                           </span>
                         )}
-                        {isActive && isPhaseDosing && (
+                        {isActuallyRunning && isPhaseDosing && (
                           <span className="h-2 w-2 rounded-full bg-amber-400 animate-ping inline-block" />
                         )}
                       </span>
@@ -528,7 +609,7 @@ export function MixingCycleAnalysisModal({
                 <div className="flex justify-between text-[11px] text-slate-300 mb-1">
                   <span className="font-semibold text-emerald-400 flex items-center gap-1">
                     3. Pompa Pengaduk (Mixing Pump)
-                    {isActive && (isPhaseDosing || isPhasePostMix) && (
+                    {isActuallyRunning && (isPhaseDosing || isPhasePostMix) && (
                       <span className="h-2 w-2 rounded-full bg-emerald-400 animate-ping inline-block" />
                     )}
                   </span>
@@ -555,7 +636,7 @@ export function MixingCycleAnalysisModal({
                   <div className="flex justify-between text-[11px] text-slate-300 mb-1">
                     <span className="font-semibold text-indigo-400 flex items-center gap-1">
                       4. Post-Mix Agitasi Akhir
-                      {isActive && isPhasePostMix && (
+                      {isActuallyRunning && isPhasePostMix && (
                         <span className="h-2 w-2 rounded-full bg-indigo-400 animate-ping inline-block" />
                       )}
                     </span>
@@ -638,7 +719,7 @@ export function MixingCycleAnalysisModal({
                     <td className="py-2 px-3 font-mono">{timingAnalysis.rawWaterPump.endTimeSec.toFixed(1)}s</td>
                     <td className="py-2 px-3">
                       <span className="inline-flex text-[10px] font-semibold text-sky-300 bg-sky-950/60 border border-sky-800/60 px-1.5 py-0.5 rounded">
-                        Sensor Pulsa
+                        {timingAnalysis.isFlowSensorActive ? "Sensor Pulsa Aktif" : "Terkalibrasi ESP32"}
                       </span>
                     </td>
                   </tr>

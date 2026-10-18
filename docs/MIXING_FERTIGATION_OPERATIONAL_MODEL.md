@@ -2882,6 +2882,34 @@ Sebelumnya, sistem memiliki 2 kelemahan mendasar:
    - Begitu mixing selesai, `s_mixing_running = false;` di-set seketika.
    - Jika jadwal fertigasi sudah tiba dalam jendela 35 menit dan aman dari overwatering, task langsung memicu `scheduler_start_fertigation_worker()` secara mulus.
 
+---
+
+## 65. Integritas Kalibrasi Riil Pompa Air Baku 12V (`pump_submersible`) & Pengendalian Siklus Timer Modal Analisis (SP-075)
+
+### 65.1 Akar Masalah Hardcoded Fallback & Live Timer Tak Pernah Berhenti
+1. **Fallback Debit Air Baku Statis 222.22 mL/s:**
+   - Riwayat pengujian sebelumnya menyimpan record kalibrasi versi 2 sintetik `cal-pump_submersible-v2` bernilai `222.22 mL/s` (13.333,2 mL/menit = 360 detik per 80 Liter).
+   - Di antarmuka Web UI (`MixingCycleAnalysisModal.tsx` & `calibration-math.ts`), nilai fallback default di-hardcode ke `222.22 mL/s`, sehingga saat modal terbuka selalu menampilkan proyeksi 360 detik sekalipun teks teknis menjelaskan fluktuasi debit pompa fisik berkisar 140–152 mL/s.
+2. **Timer & Jarum Gantt Berdetik Tanpa Henti:**
+   - Komponen `MixingCycleAnalysisModal` menerima props `isActive` yang di-snapshot sekali saat modal dibuka. Ketika mixing di hardware selesai dan controller kembali `IDLE`, state `isActive` tidak reaktif diperbarui.
+   - Efek `setInterval` lokal di modal terus berjalan setiap detik (360s, 500s, 1000s, ...) melampaui lebar Gantt chart.
+   - Saat ESP32 mengembalikan `runtimeSec: 0`, dashboard mengirim `elapsedSec: undefined` yang menyebabkan modal jatuh ke interval browser lokal tanpa batas akhir.
+
+### 65.2 Perbaikan Arsitektur Kalibrasi & UX/UI State Machine
+1. **Penerapan Kalibrasi Otoritatif Riil Hardware ESP32:**
+   - Record kalibrasi aktif `pump_submersible` diperbarui ke versi otoritatif fisik `cal-pump_submersible-v1`:
+     - Debit terkalibrasi: **`150.67 mL/s`** (**`9.040,2 mL/menit`** / ~9.04 L/menit).
+     - Kalibrasi pulsa sensor alir ZJ-B1: **`661.23 pulsa/L`**.
+   - Fallback default kode frontend diselaraskan dari `222.22` menjadi `150.0 mL/s` (selaras dengan batas aman fallback firmware ESP32 `protocol_mixing.c`).
+2. **Evaluasi Reaktif Active Mixing di Dashboard (`FertigationQueueDashboard.tsx`):**
+   - Menghitung `isModalTargetActive` secara reaktif dari kombinasi `liveStatus.state === "MIXING"` / `fwState === "MIXING"` dan kecocokan ID target greenhouse.
+   - Props `elapsedSec`, `actualWaterMl`, dan `rawWaterPulses` diputus secara bersih (`undefined` / `0`) saat peracikan tidak aktif, mencegah kebocoran timer hantu.
+3. **Tri-State Modal Lifecycle UX/UI (`MixingCycleAnalysisModal.tsx`):**
+   - **Mode Standby (Perencanaan):** Ditandai badge abu-abu `Estimasi Teoretis (Standby)`. Timer dan jarum berhenti di `0s`. Menampilkan simulasi kebutuhan durasi berdasarkan kalibrasi aktif ESP32.
+   - **Mode Live Berjalan:** Ditandai badge cyan `Sedang Berjalan di Kontroler (Live)`. Jarum Gantt bergerak presisi mengikuti detik riil hardware ESP32, sisa waktu hitung mundur aktif, dan interval browser hanya aktif selama proses berlangsung.
+   - **Mode Selesai (Tuntas):** Ditandai badge hijau `Siklus Selesai (Tuntas)`. Timer berhenti seketika (`clearInterval`), jarum terkunci rapi di titik 100% (tidak tembus kontainer), dan banner ringkasan menampilkan keberhasilan homogenisasi larutan.
+
+
 
 
 
