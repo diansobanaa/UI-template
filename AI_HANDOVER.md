@@ -1,7 +1,7 @@
 # AI HANDOVER - SP-TAMPER-LATCHING-ALARM-084 (latest)
 
 ## Status
-COMPLETE & FULLY VERIFIED (ESP-IDF BUILD PASS + VITE BUILD PASS + E2E TEST PASS).
+COMPLETE & FULLY VERIFIED (Commit: `86a93f5`).
 
 1. **Mekanisme Latching Alarm Tamper Loop ("Acknowledge & Close") Anti-Maling Pompa**:
    - **Kebutuhan Pengguna**:
