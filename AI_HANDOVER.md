@@ -1,4 +1,45 @@
-# AI HANDOVER - SP-SCHEDULE-TIME-WINDOW-PROTECTION-082 (latest)
+# AI HANDOVER - SP-TERMINAL-LOG-SIMPLIFICATION-083 (latest)
+
+## Status
+COMPLETE & BUILD-VERIFIED.
+
+1. **Penyederhanaan Tampilan Log Operasional Terpadu (Format Terminal Konsol / Boring Log)**:
+   - **Kebutuhan Pengguna**:
+     Pengguna meminta: *"sederhanakan tampilan Audit & Log Operasional Terpadu. cukup seperti log yang boring saja dengan text biasa seperti di terminal. isinya tentang mixing gagal/berhasil dan fertigasi gagal atau berhasil, jika gagal kenapa, tambahkan informasi informasi dasar seperti waktu dan informasi dosing lengkap"*.
+   - **Solusi & Implementasi Teknis**:
+     1. **Terminal Console View (`FertigationMixingLogContainer.tsx`)**:
+        - Mengganti seluruh kartu grafis, gradient badge, dan card chrome bertumpuk dengan tampilan konsol terminal monospasial (`bg-[#090d16] font-mono text-xs`).
+        - Header window terminal dilengkapi window control dots, judul `terminal ~ audit_operasional.log (${resolvedComplexCode})`, lencana event-driven, dan ringkasan jumlah status.
+        - Toolbar terminal mini: `$ filter:` dengan opsi `[SEMUA]`, `[MIXING]`, `[FERTIGASI]`, `[GAGAL]`, pemilih greenhouse `gh:`, dan kolom pencarian `grep:`.
+     2. **Informasi Dosing & Resep Lengkap**:
+        - Pohon teks monospasi (`├──`, `└──`) merinci:
+          - Target Volume Air Baku (`Target Air : 80 L`) dan realisasi jika ada.
+          - Injeksi Dosing Nutrisi A dan B dalam `ml` beserta rasio konsentrasi dinamis (`ml/L air baku`).
+          - Target EC ($mS/cm$), PPM, dan nama aktuator pompa (`[pump_dosing_a, pump_dosing_b]`).
+          - Penyaluran fertigasi merinci volume distribusi, identitas pompa (`pump_dist`), dan jalur pipa ke greenhouse target.
+     3. **Diagnosa Kegagalan Eksplisit ("Jika Gagal Kenapa")**:
+        - Setiap kegagalan operasi (`[GAGAL]`) memuat blok diagnosa merah:
+          `└── PENYEBAB : [KODE_ERROR] Judul Masalah`
+          `Keterangan detail dari resolveFertigationError`
+          `Komponen terdampak & rekomendasi tindakan / [Kalibrasi Sekarang]`
+        - Penanganan kejadian terlewat (`MISSED_AWAITING_DECISION`) menyajikan tombol inline terminal: `[ Lanjutkan (Late Run) ]` dan `[ Lewati (Skip) ]`.
+     4. **Kepatuhan Pengujian**:
+        - Mempertahankan tombol `Reset Log Fertigasi` dan `ConfirmDialog` sesuai dengan kontrak pengujian `scripts/test_fertigation_schedule_paired_rows.mjs`.
+
+2. **Verifikasi**:
+   - `npx tsx scripts/test_fertigation_schedule_paired_rows.mjs`: 4 passed, 0 failed.
+   - `npx tsx scripts/test_fertigation_next_run_triggers.mjs`: 19 passed, 0 failed.
+   - `npm run build`: Kompilasi React/Vite TypeScript 100% lulus tanpa error (`dist/index.html` 1,613.95 kB).
+
+3. **Changed Files**:
+   - `src/components/fertigation/FertigationMixingLogContainer.tsx`
+   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+   - `AI_PROGRESS.md`
+   - `AI_HANDOVER.md`
+
+---
+
+# AI HANDOVER - SP-SCHEDULE-TIME-WINDOW-PROTECTION-082
 
 ## Status
 COMPLETE & BUILD-VERIFIED.

@@ -1,3 +1,36 @@
+## SP-TERMINAL-LOG-SIMPLIFICATION-083
+- **Date**: 2026-10-19
+- **Status**: `COMPLETE & BUILD-VERIFIED`
+- **Objective**: Simplify "Audit & Log Operasional Terpadu" into a clean, minimalist terminal-style monospace log ("boring log") according to Ponytail minimalism:
+  1. Terminal Styling & Monospace Stream:
+     - Replaced heavy multi-nested cards, heavy glow borders, and gradient badges in `FertigationMixingLogContainer.tsx` with a dark terminal console view (`bg-[#090d16] font-mono text-xs`).
+     - Terminal header bar with window control dots, title `terminal ~ audit_operasional.log (${resolvedComplexCode})`, and active event-driven badge.
+     - Terminal toolbar with `$ filter:` prompts (`[SEMUA]`, `[MIXING]`, `[FERTIGASI]`, `[GAGAL]`), multi-GH selector, and `grep:` search input.
+  2. Complete Dosing & Recipe Metrics:
+     - Monospace tree structure (`├──`, `└──`) detailing Target Water Volume (`80 L`), Dosing Nutrisi A/B in ml and dynamic ml/L ratio (e.g. `1.88 ml/L`), Target EC/PPM, and dosing pumps (`[pump_dosing_a, pump_dosing_b]`).
+     - Fertigation distribution volume, delivery pump (`pump_dist`), and target greenhouse line.
+  3. Explicit Failure Diagnostics ("Jika Gagal Kenapa"):
+     - Clear red diagnostics tree for failed operations:
+       `└── PENYEBAB : [ERR_CODE] Title`
+       `Description text from resolveFertigationError`
+       `Component & recommendation / [Kalibrasi Sekarang]`
+     - Inline terminal buttons for missed schedules (`AWAITING_DECISION`): `[ Lanjutkan (Late Run) ]` and `[ Lewati (Skip) ]`.
+  4. Test & Verification Integrity:
+     - Maintained `Reset Log Fertigasi` button and `ConfirmDialog` required by `scripts/test_fertigation_schedule_paired_rows.mjs`.
+     - `npx tsx scripts/test_fertigation_schedule_paired_rows.mjs`: 4 passed, 0 failed.
+     - `npx tsx scripts/test_fertigation_next_run_triggers.mjs`: 19 passed, 0 failed.
+     - `npm run build`: React/Vite TypeScript compilation 100% clean (`dist/index.html` 1,613.95 kB).
+- **Completed Work**:
+  - `src/components/fertigation/FertigationMixingLogContainer.tsx`: Refactored to monospace terminal console with complete dosing metrics and diagnostic tree.
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`: Added Section 73.
+  - `AI_PROGRESS.md`: Recorded SP-083.
+  - `AI_HANDOVER.md`: Updated with SP-083.
+- **Verification Evidence**:
+  - `npx tsx scripts/test_fertigation_schedule_paired_rows.mjs`: 4 passed, 0 failed.
+  - `npm run build`: Clean compilation with 0 errors.
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Git commit and inform user.
+
 ## SP-SCHEDULE-TIME-WINDOW-PROTECTION-082
 - **Date**: 2026-10-19
 - **Status**: `COMPLETE & BUILD-VERIFIED`

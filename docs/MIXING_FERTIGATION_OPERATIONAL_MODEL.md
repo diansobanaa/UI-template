@@ -3202,3 +3202,43 @@ Setelah implementasi SP-078, seluruh jadwal aktif di tabel fertigasi mendadak me
 - `npx tsx scripts/test_fertigation_next_run_triggers.mjs`: 19 passed, 0 failed.
 - `npm run build`: Kompilasi React/Vite TypeScript 100% bersih tanpa error (`dist/index.html` 1,616.11 kB).
 
+---
+
+## 73. Penyederhanaan Log Operasional Terpadu: Format Terminal Konsol Monospaced (Boring Log)
+
+### 73.1 Latar Belakang & Kebutuhan Pengguna
+Sebelumnya, komponen `FertigationMixingLogContainer.tsx` menampilkan kartu grafis visual yang tebal dengan gradien warna, bayangan (*box-shadow*), ikon-ikon dekoratif, dan *cards-inside-cards*. Bagi operator lapangan dan teknisi, tampilan grafis yang terlalu ramai menyulitkan pemindaian cepat terhadap status kejadian operasional harian.
+
+Pengguna meminta penyederhanaan radikal mengikuti filosofi **Code & UI Minimalism (Ponytail Rule)**:
+1. Menampilkan log sederhana layaknya teks terminal konsol (*boring text log*).
+2. Memfokuskan rekaman pada mixing berhasil/gagal dan fertigasi berhasil/gagal.
+3. Menjelaskan secara eksplisit alasan kegagalan ("jika gagal kenapa").
+4. Menyertakan stempel waktu presisi dan informasi dosing lengkap (Target Air, Dosis Nutrisi A/B, rasio ml/L, dan aktuator pompa).
+
+### 73.2 Arsitektur Implementasi Terminal Log (`FertigationMixingLogContainer.tsx`)
+1. **Gaya Jendela Terminal Monospasial:**
+   - Menggunakan bingkai terminal gelap (`bg-[#090d16] border-slate-800 font-mono text-xs`).
+   - Menyertakan header title terminal `terminal ~ audit_operasional.log (${resolvedComplexCode})` dengan window dots standar.
+   - Layar konsol berbasis `bg-[#040711]` dengan scroll area mandiri (`max-h-[560px]`).
+2. **Struktur Data Dosing Lengkap:**
+   - Dosing Nutrisi A dan B diekstrak langsung dari objek kejadian atau dihitung dari rasio air baku standard ($1.875\text{ ml/L}$).
+   - Rasio konsentrasi per liter dihitung secara dinamis:
+     $$\text{Rasio} = \frac{\text{Volume Nutrisi (ml)}}{\text{Volume Air Baku (L)}} \text{ ml/L}$$
+   - Menyertakan parameter target EC ($mS/cm$), PPM, dan identitas aktuator fisik (`pump_dosing_a`, `pump_dosing_b`, `pump_dist`).
+3. **Penyajian Pohon Diagnosa Kegagalan Eksplisit:**
+   - Menggunakan karakter ASCII/Unicode terminal (`├──`, `└──`) untuk merinci parameter operasional.
+   - Pada baris status `[GAGAL]`, disajikan blok diagnosa khusus:
+     - `└── PENYEBAB : [KODE_ERROR] Judul Masalah`
+     - Deskripsi fisik kegagalan dari `resolveFertigationError` (misal flow meter macet, pompa trip, dry-run).
+     - Komponen terdampak dan rekomendasi tindakan / link tombol kalibrasi cepat `[Kalibrasi Sekarang]`.
+4. **Interaktivitas Keputusan Operator:**
+   - Pada kejadian terlewat `[TERLEWAT]` (`MISSED_AWAITING_DECISION`), tombol aksi inline terminal disediakan secara ringkas: `[ Lanjutkan (Late Run) ]` dan `[ Lewati (Skip) ]`.
+5. **Kepatuhan Terhadap Test Regresi:**
+   - Tombol `Reset Log Fertigasi` dan modal `ConfirmDialog` dipertahankan secara utuh untuk memastikan kelulusan `scripts/test_fertigation_schedule_paired_rows.mjs`.
+
+### 73.3 Bukti Verifikasi
+- `npx tsx scripts/test_fertigation_schedule_paired_rows.mjs`: 4 passed, 0 failed.
+- `npx tsx scripts/test_fertigation_next_run_triggers.mjs`: 19 passed, 0 failed.
+- `npm run build`: Kompilasi React/Vite TypeScript 100% bersih tanpa error (`dist/index.html` 1,613.95 kB).
+
+
