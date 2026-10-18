@@ -1,6 +1,6 @@
 ## SP-GHOST-DISTRIBUTING-STALE-RUN-FIX-085
 - **Date**: 2026-10-19
-- **Commit**: `pending`
+- **Commit**: `b892ae5`
 - **Status**: `COMPLETE & FULLY VERIFIED (VITE BUILD PASS + AUTOMATED TESTS PASS)`
 - **Objective**: Fix false `[BERJALAN]` status in Fertigation & Mixing Operational Log:
   1. Firmware Root Cause Resolution (`esp32/main/services/scheduler.c`):
