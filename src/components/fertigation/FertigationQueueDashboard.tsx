@@ -724,7 +724,8 @@ function FertigationQueueDashboardComponent({
         mixingDurationSec: liveStatus.mixingDurationSec || 0,
         scheduledTimeStr: sched?.time || "Sekarang",
         queuePosition: 0,
-        status: "ACTIVE",
+        status: fwState === "MIX_READY" ? ("READY" as any) : "ACTIVE",
+        phase: fwState === "MIX_READY" ? "READY" : (fwState === "DELIVERING" ? "DISTRIBUTING" : "MIXING"),
         statusLabel: fwState === "MIX_READY" ? "Siap Disalurkan" : "Sedang Berjalan",
         steps,
       };

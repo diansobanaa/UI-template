@@ -1,3 +1,36 @@
+## SP-SCHEDULE-UNIFIED-RUNNING-STATE-FIX-081
+- **Date**: 2026-10-19
+- **Commit**: `d6c4f67`
+- **Status**: `COMPLETE & BUILD-VERIFIED`
+- **Objective**: Full elimination of false "Running now" states on unstarted schedules and authoritative container title unification:
+  1. Root Cause Elimination for False "Running now":
+     - Removed static template checks `schedule.status === "running"` and `partnerSchedule?.status === "running"` from `isRunning` evaluation in `src/lib/fertigationPairedRows.ts`. Statically stored template schedule states in NVS/storage can never force unstarted schedules to display "Running now".
+     - In `src/components/fertigation/FertigationQueueDashboard.tsx`, prevented `fwState === "MIX_READY"` from generating an `activeJob` with executing state (`status: "READY"`, `phase: "READY"`). When batch is mixed in tank, actuators are off.
+     - Added strict guard in `isMatchingActiveJob` ensuring `activeJob.status !== "READY"` and `activeJob.statusLabel !== "Siap Disalurkan"`.
+     - In `src/lib/fertigationPairedRows.ts`, mapped `READY_TO_SEND` occurrences to `Today HH:MM (Siap Kirim)` with status `"scheduled"`.
+     - In `src/components/fertigation/FertigationTransferTable.tsx` and `src/app/schedule/page.tsx`, mapped water transfer schedule rows so `status` defaults to `"scheduled"` rather than false running state when idle.
+  2. Authoritative Single Container Title Unification:
+     - Unified container title in [`FertigationTransferTable.tsx`](file:///d:/agrochatgpt/src/components/fertigation/FertigationTransferTable.tsx) to **`Jadwal Fertigasi & Mixing — ${resolvedComplexCode}`**.
+     - In [`src/app/schedule/page.tsx`](file:///d:/agrochatgpt/src/app/schedule/page.tsx) Tab 5 (Semua Jadwal), updated card title to **`Jadwal Fertigasi & Mixing — ${complex.code}`** with unified subtitle *"Daftar jadwal fertigasi (distribusi nutrisi), mixing & transfer air baku"*.
+     - Eliminated duplicate/competing schedule tables across Tab 1 and Tab 5.
+  3. Verification:
+     - Updated Test 15 and added Test 17 in `scripts/test_fertigation_next_run_triggers.mjs`: 17 passed, 0 failed.
+     - `npm run build`: React/Vite TypeScript compilation 100% clean (dist/index.html 1,615.47 kB).
+- **Completed Work**:
+  - `src/lib/fertigationPairedRows.ts`: Removed static template status check from `isRunning`, guarded `isMatchingActiveJob` against `READY`/`MIX_READY`, added `(Siap Kirim)` queue suffix.
+  - `src/components/fertigation/FertigationQueueDashboard.tsx`: Set `status: "READY"` and `phase: "READY"` when `fwState === "MIX_READY"`.
+  - `src/components/fertigation/FertigationTransferTable.tsx`: Unified header title to `Jadwal Fertigasi & Mixing — ${resolvedComplexCode}`, guarded water transfer idle status.
+  - `src/app/schedule/page.tsx`: Unified Tab 5 header title to `Jadwal Fertigasi & Mixing — ${complex.code}`, imported `calculateWaterTransferNextRun`, guarded water transfer status.
+  - `scripts/test_fertigation_next_run_triggers.mjs`: Updated Test 7, Test 15, and added Test 17 regression guard.
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`: Added Section 71.
+  - `AI_PROGRESS.md`: Recorded SP-081.
+  - `AI_HANDOVER.md`: Updated with SP-081.
+- **Verification Evidence**:
+  - `npx tsx scripts/test_fertigation_next_run_triggers.mjs`: 17 passed, 0 failed.
+  - `npm run build`: Production build passed cleanly with 0 errors (dist/index.html 1,615.47 kB).
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Git commit and report to user.
+
 ## SP-SCHEDULE-TABLE-UNIFICATION-RUNNING-ELIMINATION-080
 - **Date**: 2026-10-19
 - **Commit**: `4a5bbf5`

@@ -3125,15 +3125,42 @@ Setelah implementasi SP-078, seluruh jadwal aktif di tabel fertigasi mendadak me
 - `npx tsx scripts/test_fertigation_schedule_paired_rows.mjs`: 4 passed, 0 failed.
 - `npm run build`: Kompilasi React/Vite TypeScript 100% lulus tanpa error (dist/index.html 1,614.98 kB).
 
+---
 
+## 71. Eliminasi Mutlak False "Running now" dan Unifikasi Authoritatif Tabel Jadwal Fertigasi & Mixing (SP-081)
 
+### 71.1 Akar Masalah (Root Causes)
+1. **Persistent Template `status === "running"`:**
+   - Pada evaluasi `isRunning` di `src/lib/fertigationPairedRows.ts`, kondisi sebelumnya mengikutsertakan `schedule.status === "running" || partnerSchedule?.status === "running"`.
+   - Apabila entitas jadwal dalam NVS, SPIFFS, atau memory operational snapshot menyimpan status `"running"` dari eksekusi terdahulu, jadwal tersebut terperangkap dalam status `running` permanen dan menampilkan `🟢 Running now`, meskipun waktu eksekusinya baru terjadi nanti siang, sore, atau esok hari.
+2. **Kondisi `fwState === "MIX_READY"` Masih Membawa Flag Aktif:**
+   - Pada `src/components/fertigation/FertigationQueueDashboard.tsx`, status `fwState === "MIX_READY"` (larutan sudah selesai diracik di tangki batch GH dan aktuator mixer/pompa dosing sudah mati) sebelumnya dikelompokkan sebagai `status: "ACTIVE"`.
+   - Hal ini memicu `isMatchingActiveJob` menganggap aktuator sedang berjalan secara fisik, sehingga jadwal menampilkan `Running now` sebelum jadwal penyiraman tiba.
+3. **Penyatuan Nama Kontainer & Status Water Transfer:**
+   - Operator meminta unifikasi tegas antara `Jadwal Fertigasi & Mixing — complex-01` dan `Fertigation & Transfer Schedules — complex-01` menjadi satu tabel tunggal dengan judul resmi **`Jadwal Fertigasi & Mixing — ${complex.code}`**.
+   - Pada `activeTab === "all"` (Tab 5) dan `activeTab === "fertigation"` (Tab 1), judul dan baris jadwal diselaraskan penuh.
+   - Status water transfer diamankan agar tidak menghasilkan status `"running"` ketika dalam kondisi idle.
 
+### 71.2 Solusi & Implementasi Teknis
+1. **Pemisahan Tegas Template Status vs Eksekusi Fisik Aktuator (`fertigationPairedRows.ts`):**
+   - Menghapus pengecekan statis `schedule.status === "running"` dan `partnerSchedule?.status === "running"` dari logika `isRunning`.
+   - Status `Running now` **hanya** dapat diaktifkan jika:
+     a) `isMatchingActiveJob`: `activeJob` aktif (`ACTIVE` / `RUNNING` / `DISTRIBUTING` / `MIXING`), bukan berstatus `READY`, bukan berfase `READY`, bukan berlabel `Siap Disalurkan`, dan secara spesifik cocok dengan ID jadwal atau GH + waktu terjadwal.
+     b) `isOccRunning`: Kejadian kontroler secara riil sedang mendistribusikan (`DISTRIBUTING`) atau meracik (`MIXING`) pada pompa/valve fisik.
+2. **Klarifikasi Status `READY_TO_SEND` & Antrean:**
+   - Jadwal dengan kejadian `READY_TO_SEND` menampilkan `Today HH:MM (Siap Kirim)` dengan status `"scheduled"`.
+   - Jadwal yang menunggu dalam antrean menampilkan `Today HH:MM (Antre)` dengan status `"scheduled"`.
+   - Jadwal masa depan menampilkan `Today HH:MM` dengan status `"scheduled"`.
+3. **Penyelarasan Otoritatif Judul Kontainer:**
+   - Pada `FertigationTransferTable.tsx`, judul kontainer ditetapkan menjadi **`Jadwal Fertigasi & Mixing — ${resolvedComplexCode}`**.
+   - Pada `src/app/schedule/page.tsx` Tab 5, judul kartu diselaraskan menjadi **`Jadwal Fertigasi & Mixing — ${complex.code}`** dengan deskripsi *"Daftar jadwal fertigasi (distribusi nutrisi), mixing & transfer air baku"*.
+   - Mapping baris water transfer diamankan dengan `status: s.status === "running" ? "scheduled" : s.status`.
+4. **Perluasan Test Suite (`scripts/test_fertigation_next_run_triggers.mjs`):**
+   - Test 15 diperbarui untuk memvalidasi regression guard `activeJob` riil.
+   - Test 16 memvalidasi bahwa `PREPARING`, `WAITING_BATCH`, dan `READY_TO_SEND` tidak menghasilkan `Running now`.
+   - Test 17 memvalidasi bahwa objek jadwal dengan `status: "running"` statis tidak memaksa jadwal yang belum berjalan menjadi `Running now`.
 
-
-
-
-
-
-
-
-
+### 71.3 Bukti Verifikasi
+- `npx tsx scripts/test_fertigation_next_run_triggers.mjs`: 17 passed, 0 failed.
+- `npm run build`: Kompilasi React/Vite TypeScript 100% lulus tanpa error (`dist/index.html` 1,615.47 kB).
+- Verifikasi tabel tunggal: Hanya ada satu kontainer tabel jadwal fertigasi dan transfer berorientasi multi-GH pada halaman `/schedule`.

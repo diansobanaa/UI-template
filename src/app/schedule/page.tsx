@@ -46,7 +46,7 @@ import { isDirectEsp32Enabled, isPythonBackendEnabled } from "@/lib/api/backend-
 import { PythonClient } from "@/lib/api/python-client";
 import { FertigationQueueDashboard } from "@/components/fertigation/FertigationQueueDashboard";
 import { FertigationTransferTable } from "@/components/fertigation/FertigationTransferTable";
-import { buildFertigationPairedRows } from "@/lib/fertigationPairedRows";
+import { buildFertigationPairedRows, calculateWaterTransferNextRun } from "@/lib/fertigationPairedRows";
 import { useDeviceClock } from "@/lib/device-clock";
 
 export default function SchedulePage() {
@@ -730,10 +730,10 @@ export function ScheduleContent({
 
           {/* Fertigation & Transfer Schedules */}
           <DarkSectionCard
-            title={`Fertigation & Transfer Schedules — ${complex.code}`}
+            title={`Jadwal Fertigasi & Mixing — ${complex.code}`}
             icon={Droplets}
             iconTone="blue"
-            subtitle="Greenhouse & Complex-level schedules"
+            subtitle="Daftar jadwal fertigasi (distribusi nutrisi), mixing & transfer air baku"
             action={
               <div className="flex gap-2">
                 <ActionButton tone="violet" onClick={() => { toast("Form Water Transfer belum diimplementasikan", "info"); }}>
@@ -747,7 +747,7 @@ export function ScheduleContent({
           >
             <ScheduleTable
               rows={[
-                ...buildFertigationPairedRows(fertSchedules, scheduleGreenhouses, currentMinutes),
+                ...buildFertigationPairedRows(fertSchedules, scheduleGreenhouses, currentMinutes, clock.date),
                 ...waterTransfers.map((s) => ({
                   id: s.id,
                   name: s.name,
@@ -756,13 +756,13 @@ export function ScheduleContent({
                   repeat: s.repeat,
                   detail: `Transfer: ${s.durationMin} min`,
                   lastRun: s.lastRun,
-                  nextRun: s.nextRun,
+                  nextRun: s.nextRun || calculateWaterTransferNextRun(s, clock.date, currentMinutes),
                   enabled: s.enabled,
-                  status: s.status,
+                  status: s.status === "running" ? "scheduled" : s.status,
                   activationState: s.activationState,
                   blockedReasons: s.blockedReasons,
                   type: "water-transfer" as const,
-                }))
+                })),
               ]}
               addLabel="Add Fertigation Schedule"
               onAdd={() => { setEditFert(null); setFertOpen(true); }}

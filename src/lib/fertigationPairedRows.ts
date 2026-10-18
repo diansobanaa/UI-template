@@ -161,12 +161,15 @@ export function calculateScheduleNextRun(
 
   // 1. Live Running Status on Physical Actuators
   // Actuators are running ONLY if:
-  // a) activeJob specifically matches this schedule (by scheduleId or ghId + scheduledTimeStr)
-  // b) Or controller occurrence state is actively executing on actuators
-  // c) Or schedule.status is explicitly "running"
-  // Note: schedule.activationState === "ACTIVE" is the schedule registration/lifecycle state, NOT live running execution!
+  // a) activeJob is actively executing and specifically matches this schedule (by scheduleId or ghId + scheduledTimeStr)
+  // b) Or controller occurrence state is actively distributing or mixing on physical hardware
+  // Template schedule.status or activationState MUST NEVER dictate that hardware is currently executing!
   const isMatchingActiveJob = Boolean(
     activeJob &&
+      (activeJob.status === "ACTIVE" || activeJob.status === "RUNNING" || activeJob.phase === "DISTRIBUTING" || activeJob.phase === "MIXING") &&
+      activeJob.status !== "READY" &&
+      activeJob.phase !== "READY" &&
+      activeJob.statusLabel !== "Siap Disalurkan" &&
       ((activeJob.scheduleId &&
         (activeJob.scheduleId === schedule.id ||
           (partnerSchedule && activeJob.scheduleId === partnerSchedule.id) ||
@@ -178,21 +181,17 @@ export function calculateScheduleNextRun(
           activeJob.scheduledTimeStr === timeStr))
   );
 
-  // Physical actuators are running ONLY when hardware is actively mixing/delivering for this schedule,
-  // or controller occurrence is actively distributing or mixing on physical pumps/valves.
+  // Physical actuators are running ONLY when hardware is actively mixing/delivering for this schedule.
   // PREPARING is assigned on ESP32 scheduler upon enqueuing into Global Dosing Queue (queue state PENDING).
   // WAITING_BATCH means waiting in FIFO queue. READY_TO_SEND means mixed waiting in tank.
-  // None of these mean actuators are running right now!
+  // None of these mean physical actuators are executing right now!
   const isOccRunning =
     occState === "DISTRIBUTING" ||
-    occState === "MIXING" ||
-    occState === "RUNNING";
+    occState === "MIXING";
 
   const isRunning = Boolean(
     isMatchingActiveJob ||
-    isOccRunning ||
-    schedule.status === "running" ||
-    partnerSchedule?.status === "running"
+    isOccRunning
   );
 
   if (isRunning) {
@@ -343,8 +342,9 @@ export function calculateScheduleNextRun(
     const targetDate = schedule.date || partnerSchedule?.date || todayIso;
     if (targetDate === todayIso) {
       if (isPendingToday) {
+        const queueSuffix = occState === "READY_TO_SEND" ? " (Siap Kirim)" : curMins > schedMins ? " (Antre)" : "";
         return {
-          nextRun: curMins > schedMins ? `Today ${timeStr} (Antre)` : `Today ${timeStr}`,
+          nextRun: `Today ${timeStr}${queueSuffix}`,
           nextMixRun: `Today ${mixTime}`,
           isPast: false,
           status: "scheduled",
@@ -439,8 +439,9 @@ export function calculateScheduleNextRun(
       if (targetDays.includes(checkDay)) {
         if (offset === 0) {
           if (isPendingToday) {
+            const queueSuffix = occState === "READY_TO_SEND" ? " (Siap Kirim)" : curMins > schedMins ? " (Antre)" : "";
             return {
-              nextRun: curMins > schedMins ? `Today ${timeStr} (Antre)` : `Today ${timeStr}`,
+              nextRun: `Today ${timeStr}${queueSuffix}`,
               nextMixRun: `Today ${mixTime}`,
               isPast: false,
               status: "scheduled",
@@ -513,8 +514,9 @@ export function calculateScheduleNextRun(
   const isPast = schedMins <= curMins;
 
   if (isPendingToday) {
+    const queueSuffix = occState === "READY_TO_SEND" ? " (Siap Kirim)" : curMins > schedMins ? " (Antre)" : "";
     return {
-      nextRun: curMins > schedMins ? `Today ${timeStr} (Antre)` : `Today ${timeStr}`,
+      nextRun: `Today ${timeStr}${queueSuffix}`,
       nextMixRun: `Today ${mixTime}`,
       isPast: false,
       status: "scheduled",

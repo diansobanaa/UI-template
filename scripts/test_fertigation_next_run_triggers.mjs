@@ -283,9 +283,14 @@ test("7. Disabled and Running status handling", () => {
     trigger: "specific-time",
     repeat: "Every Day",
     enabled: true,
-    status: "running",
   };
-  const resRun = calculateScheduleNextRun(sRunning, refDate, refMinutes);
+  const liveActiveJob = {
+    id: "job-run",
+    scheduleId: "s-run",
+    status: "RUNNING",
+    phase: "MIXING",
+  };
+  const resRun = calculateScheduleNextRun(sRunning, refDate, refMinutes, undefined, undefined, liveActiveJob);
   assert.strictEqual(resRun.nextRun, "Running now");
   assert.strictEqual(resRun.status, "running");
 });
@@ -515,6 +520,8 @@ test("15. Regression Guard: activationState 'ACTIVE' does NOT mark schedules as 
     id: "job-1",
     scheduleId: "s-future-active",
     ghId: "gh-1",
+    status: "RUNNING",
+    phase: "MIXING",
     scheduledTimeStr: "14:00",
   };
   const resPastWithOtherJob = calculateScheduleNextRun(schedActivePast, refDate, refMinutes, undefined, undefined, activeJobForFutureOnly);
@@ -573,12 +580,32 @@ test("16. Regression Guard: occurrences in PREPARING, WAITING_BATCH, or READY_TO
   assert.notStrictEqual(resWaiting.status, "running");
   assert.notStrictEqual(resWaiting.nextRun, "Running now");
 
-  // 4. READY_TO_SEND must display status "scheduled" and not "Running now"
+  // 4. READY_TO_SEND must display status "scheduled", "Today 06:00 (Siap Kirim)", and not "Running now"
   const occReady = [{ scheduleId: "s-past-prep", ghId: "gh-1", status: "READY_TO_SEND" }];
   const resReady = calculateScheduleNextRun(schedPastQueued, refDate, refMinutes, undefined, occReady);
   assert.strictEqual(resReady.status, "scheduled");
+  assert.strictEqual(resReady.nextRun, "Today 06:00 (Siap Kirim)");
   assert.notStrictEqual(resReady.status, "running");
   assert.notStrictEqual(resReady.nextRun, "Running now");
+});
+
+// 17. REGRESSION GUARD: Static template schedule.status = 'running' must NEVER force unstarted schedule to 'Running now'
+test("17. Regression Guard: static schedule.status = 'running' does NOT force unstarted schedule to 'Running now'", () => {
+  const schedUnstarted = {
+    id: "s-unstarted",
+    name: "Jadwal Sore",
+    ghId: "gh-1",
+    time: "16:00",
+    trigger: "specific-time",
+    repeat: "Every Day",
+    enabled: true,
+    status: "running", // Statically stored/stale status from prior command/NVS
+  };
+  const res = calculateScheduleNextRun(schedUnstarted, refDate, refMinutes);
+  assert.strictEqual(res.nextRun, "Today 16:00");
+  assert.strictEqual(res.status, "scheduled");
+  assert.notStrictEqual(res.nextRun, "Running now");
+  assert.notStrictEqual(res.status, "running");
 });
 
 console.log(`\n======================================================`);

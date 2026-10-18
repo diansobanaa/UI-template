@@ -1,7 +1,48 @@
-# AI HANDOVER - SP-SCHEDULE-TABLE-UNIFICATION-RUNNING-ELIMINATION-080 (latest)
+# AI HANDOVER - SP-SCHEDULE-UNIFIED-RUNNING-STATE-FIX-081 (latest)
 
 ## Status
 COMPLETE & BUILD-VERIFIED.
+
+1. **Eliminasi Mutlak False "Running now" dan Unifikasi Authoritatif Tabel Jadwal Fertigasi & Mixing**:
+   - **Latar Belakang & Keluhan Operator**:
+     1. Operator melaporkan bahwa jadwal yang belum berjalan masih berstatus "Running now".
+     2. Operator meminta penyatuan mutlak antara `Jadwal Fertigasi & Mixing — complex-01` dan `Fertigation & Transfer Schedules — complex-01` menjadi satu tabel tunggal karena keduanya memuat tabel jadwal yang sama.
+   - **Akar Masalah (Root Causes)**:
+     1. Pada `calculateScheduleNextRun` (`src/lib/fertigationPairedRows.ts`), boolean `isRunning` menyertakan `schedule.status === "running" || partnerSchedule?.status === "running"`. Apabila data statis jadwal membawa status `"running"` dari NVS/memory, jadwal tersebut terperangkap dalam `Running now` selamanya.
+     2. Pada `FertigationQueueDashboard.tsx`, status `fwState === "MIX_READY"` (larutan telah selesai diracik di tangki batch GH, aktuator fisik mixer/pompa dosing sudah mati) diset sebagai `status: "ACTIVE"`. Hal ini membuat `isMatchingActiveJob` mengira aktuator sedang berputar.
+     3. Pada `src/app/schedule/page.tsx` Tab 5, judul kartu masih memakai nama lama `Fertigation & Transfer Schedules — ${complex.code}` dan baris water transfer tidak mengamankan status idle dari kemungkinan status `"running"`.
+   - **Solusi & Implementasi Teknis**:
+     1. **Eliminasi Total Status Statis dari Penentu Eksekusi Hardware (`fertigationPairedRows.ts`)**:
+        - Menghapus pengecekan `schedule.status === "running"` dan `partnerSchedule?.status === "running"` dari `isRunning`.
+        - Memperketat `isMatchingActiveJob` agar mengecualikan `status === "READY"`, `phase === "READY"`, dan `statusLabel === "Siap Disalurkan"`.
+        - Menambahkan penanda `Today HH:MM (Siap Kirim)` untuk kejadian berstatus `READY_TO_SEND` dengan status `"scheduled"`.
+     2. **Penyelarasan State `activeJob` saat MIX_READY (`FertigationQueueDashboard.tsx`)**:
+        - Saat `fwState === "MIX_READY"`, `activeJob` diset dengan `status: "READY"` dan `phase: "READY"` sehingga tidak memicu flag eksekusi aktuator fisik.
+     3. **Unifikasi Authoritatif Judul Kontainer & Water Transfer Safe Status**:
+        - Memperbarui judul tabel pada `FertigationTransferTable.tsx` menjadi **`Jadwal Fertigasi & Mixing — ${resolvedComplexCode}`**.
+        - Memperbarui judul kartu pada `src/app/schedule/page.tsx` Tab 5 menjadi **`Jadwal Fertigasi & Mixing — ${complex.code}`**.
+        - Mengamankan status water transfer di kedua tabel agar default ke `"scheduled"` saat tidak sedang mentransfer air.
+     4. **Perluasan Test Suite**:
+        - Menambahkan Test 17 di `scripts/test_fertigation_next_run_triggers.mjs` yang memvalidasi bahwa objek jadwal dengan `status: "running"` statis tidak memicu `Running now`.
+        - Memperbarui Test 7 dan Test 15 agar menguji eksekusi `activeJob` riil.
+
+2. **Verifikasi**:
+   - `npx tsx scripts/test_fertigation_next_run_triggers.mjs`: 17 passed, 0 failed.
+   - `npm run build`: Kompilasi React/Vite TypeScript 100% lulus tanpa error (`dist/index.html` 1,615.47 kB).
+
+3. **Changed Files**:
+   - `src/lib/fertigationPairedRows.ts`
+   - `src/components/fertigation/FertigationQueueDashboard.tsx`
+   - `src/components/fertigation/FertigationTransferTable.tsx`
+   - `src/app/schedule/page.tsx`
+   - `scripts/test_fertigation_next_run_triggers.mjs`
+   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+   - `AI_PROGRESS.md`
+   - `AI_HANDOVER.md`
+
+---
+
+# AI HANDOVER - SP-SCHEDULE-TABLE-UNIFICATION-RUNNING-ELIMINATION-080
 
 1. **Unifikasi Tabel Jadwal Fertigasi, Mixing & Transfer dan Penuntasan False Running State Antrean**:
    - **Latar Belakang**:

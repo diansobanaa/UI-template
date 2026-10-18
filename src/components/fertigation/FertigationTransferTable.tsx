@@ -198,7 +198,7 @@ export function FertigationTransferTable({
       lastRun: t.lastRun || null,
       nextRun: t.nextRun || calculateWaterTransferNextRun(t, clock.date, currentMinutes),
       enabled: t.enabled,
-      status: t.status,
+      status: t.status === "running" ? "scheduled" : (t.status || "scheduled"),
       activationState: t.activationState,
       blockedReasons: t.blockedReasons,
       type: "water-transfer" as const,
@@ -343,7 +343,7 @@ export function FertigationTransferTable({
               </div>
               <div>
                 <h3 className="text-sm sm:text-base font-bold tracking-tight text-slate-100 flex items-center gap-2 flex-wrap">
-                  <span>Jadwal Fertigasi, Mixing &amp; Transfer — {resolvedComplexCode}</span>
+                  <span>Jadwal Fertigasi &amp; Mixing — {resolvedComplexCode}</span>
                   <span className="rounded-full border border-blue-500/30 bg-blue-500/15 px-2.5 py-0.5 text-[10px] font-semibold text-blue-300">
                     {rows.length} Jadwal
                   </span>
