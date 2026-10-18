@@ -1,4 +1,17 @@
-# AI HANDOVER - SP-GHOST-DISTRIBUTING-STALE-RUN-FIX-085 (latest)
+# AI HANDOVER - SP-UI-COMPLEX-PREMIUM-086 (latest)
+
+## Status
+COMPLETE & BUILD-VERIFIED.
+
+The complex overview now uses an editorial premium command-center hierarchy: ambient dark background texture, responsive hero, emerald island CTA, restrained metric surfaces, and nested dark complex shells. Existing operational actions and dialogs remain wired to their original handlers.
+
+Verification: `npm run build` passed; browser route loaded and rendered the new hero/metric/empty-state surfaces. No hardware/API contract behavior changed.
+
+Changed files: `src/app/complex/page.tsx`, `src/app/globals.css`, `AI_PROGRESS.md`, `AI_HANDOVER.md`.
+
+---
+
+# AI HANDOVER - SP-GHOST-DISTRIBUTING-STALE-RUN-FIX-085
 
 ## Status
 COMPLETE & FULLY VERIFIED (Commit: `b892ae5`).

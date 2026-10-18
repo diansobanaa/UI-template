@@ -1,3 +1,24 @@
+## SP-UI-COMPLEX-PREMIUM-086
+- **Date**: 2026-10-19
+- **Status**: COMPLETE & BUILD-VERIFIED
+- **Objective**: Refresh `/complex?complex=complex-01` with a premium command-center visual system while preserving existing CRUD, timeline, greenhouse cards, and modal behavior.
+- **Completed**:
+  - Replaced the generic light page heading with an editorial command-center hero and pill CTA.
+  - Restyled overview metrics and complex shells into a dark greenhouse visual language with ambient radial texture.
+  - Added lightweight page entry motion using transform/opacity and responsive single-column metric fallback.
+  - Updated the global sans stack to avoid the legacy Inter default.
+- **Verification**:
+  - `npm run build`: PASS (`tsc -b` + Vite, 0 errors; `dist/index.html` 1,619.34 kB).
+  - Browser route check: PASS at `http://localhost:5173/#/complex?complex=complex-01`.
+  - Runtime note: local fixture currently reports 0 complexes and ESP32 connection attempts are refused; empty state rendered correctly.
+- **Changed Files**:
+  - `src/app/complex/page.tsx`
+  - `src/app/globals.css`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: Existing unrelated worktree changes remain untouched.
+- **Next Safe Point / Action**: Commit only the UI safe-point files.
+
 ## SP-GHOST-DISTRIBUTING-STALE-RUN-FIX-085
 - **Date**: 2026-10-19
 - **Commit**: `b892ae5`
