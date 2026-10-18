@@ -47,6 +47,12 @@ export interface GreenhouseFertigationDetailProps {
   targetWaterL: number | null;
   cyclesCompletedToday: number;
   totalCyclesToday: number;
+  cyclesFailedToday?: number;
+  cyclesPendingToday?: number;
+  totalDeliveredLitersToday?: number;
+  totalTargetLitersToday?: number;
+  failedLitersToday?: number;
+  failedReasons?: string[];
   mixingTank: GreenhouseTankInfo;
   activeJob?: DosingQueueJob | null;
   queuedJobs?: DosingQueueJob[];
@@ -75,6 +81,12 @@ export function GreenhouseFertigationDetail({
   targetWaterL,
   cyclesCompletedToday,
   totalCyclesToday,
+  cyclesFailedToday = 0,
+  cyclesPendingToday = 0,
+  totalDeliveredLitersToday,
+  totalTargetLitersToday,
+  failedLitersToday,
+  failedReasons = [],
   mixingTank,
   activeJob,
   queuedJobs = [],
@@ -105,7 +117,20 @@ export function GreenhouseFertigationDetail({
 
   const activeStep = activeJob?.steps?.find((s) => s.status === "RUNNING");
   const dailyProgressPct = totalCyclesToday > 0 ? Math.round((cyclesCompletedToday / totalCyclesToday) * 100) : 0;
-  const estimatedDeliveredTodayL = cyclesCompletedToday * (targetWaterL || 80);
+  const failedCount = cyclesFailedToday;
+  const deliveredLiters =
+    typeof totalDeliveredLitersToday === "number"
+      ? totalDeliveredLitersToday
+      : cyclesCompletedToday * (targetWaterL || 80);
+  const targetLiters =
+    typeof totalTargetLitersToday === "number"
+      ? totalTargetLitersToday
+      : totalCyclesToday * (targetWaterL || 80);
+  const failedLiters =
+    typeof failedLitersToday === "number"
+      ? failedLitersToday
+      : failedCount * (targetWaterL || 80);
+  const failedReasonsText = failedReasons.length > 0 ? failedReasons.join(", ") : "";
 
   return (
     <div
@@ -479,12 +504,20 @@ export function GreenhouseFertigationDetail({
                   <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
                   Cadence Fertigasi Hari Ini
                 </span>
-                <span className="text-[10px] font-semibold text-emerald-400/90 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20">
+                <span
+                  className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
+                    dailyProgressPct === 100
+                      ? "text-emerald-300 bg-emerald-500/20 border-emerald-500/40"
+                      : failedCount > 0
+                      ? "text-amber-300 bg-amber-500/15 border-amber-500/30"
+                      : "text-emerald-400/90 bg-emerald-500/10 border-emerald-500/20"
+                  }`}
+                >
                   {dailyProgressPct}% Selesai
                 </span>
               </div>
 
-              {/* Metric Counter */}
+              {/* Metric Counter & Explicit Indonesian Status */}
               <div className="mt-3">
                 <div className="flex items-baseline gap-2">
                   <div className="text-3xl font-extrabold text-white font-mono tracking-tight">
@@ -493,31 +526,98 @@ export function GreenhouseFertigationDetail({
                   <div className="text-lg font-bold text-slate-500 font-mono">
                     / {totalCyclesToday}
                   </div>
-                  <span className="text-xs font-medium text-slate-400 ml-1">Siklus Tuntas</span>
+                  <span className="text-xs font-bold text-emerald-400 ml-1">
+                    {cyclesCompletedToday === 1
+                      ? "1 Siklus Selesai"
+                      : cyclesCompletedToday > 1
+                      ? `${cyclesCompletedToday} Siklus Selesai`
+                      : "0 Siklus Selesai"}
+                  </span>
                 </div>
-                <div className="text-xs text-slate-400 mt-0.5">
-                  Target: {targetWaterL ? `${targetWaterL} Liter per siklus` : "Sesuai resep aktif"}
+
+                {/* Subtitle statement */}
+                <div className="text-xs mt-1">
+                  {cyclesCompletedToday === 0 ? (
+                    <span className="text-slate-400">Belum ada siklus fertigasi yang tuntas hari ini</span>
+                  ) : cyclesCompletedToday === totalCyclesToday && totalCyclesToday > 0 ? (
+                    <span className="text-emerald-300 font-medium flex items-center gap-1">
+                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 inline shrink-0" />
+                      Semua {totalCyclesToday} siklus fertigasi selesai tuntas!
+                    </span>
+                  ) : (
+                    <span className="text-slate-300">
+                      {cyclesCompletedToday === 1
+                        ? `1 siklus selesai dari total ${totalCyclesToday} siklus terjadwal`
+                        : `${cyclesCompletedToday} siklus selesai dari total ${totalCyclesToday} siklus terjadwal`}
+                    </span>
+                  )}
                 </div>
               </div>
 
-              {/* Cadence Progress Bar */}
-              <div className="mt-4 h-2 w-full overflow-hidden rounded-full bg-slate-900/90 border border-slate-700/60">
+              {/* Status Siklus Terlewat / Gagal (Explicit Notice if any) */}
+              {failedCount > 0 ? (
+                <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-rose-500/30 bg-rose-950/30 px-3 py-2 text-xs">
+                  <div className="flex items-center gap-2 text-rose-300 font-semibold">
+                    <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
+                    <span>
+                      {failedCount === 1 ? "1 siklus terlewat / gagal" : `${failedCount} siklus terlewat / gagal`}
+                    </span>
+                  </div>
+                  {failedReasonsText && (
+                    <span className="text-[10px] text-rose-300/90 font-mono bg-rose-500/15 px-2 py-0.5 rounded border border-rose-500/25">
+                      {failedReasonsText}
+                    </span>
+                  )}
+                </div>
+              ) : totalCyclesToday > 0 && cyclesCompletedToday > 0 ? (
+                <div className="mt-2.5 flex items-center gap-1.5 text-[11px] text-emerald-400/90 font-medium">
+                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+                  0 siklus terlewat (Ketaatan jadwal 100%)
+                </div>
+              ) : null}
+
+              {/* Cadence Progress Bar (Multi-Segment) */}
+              <div className="mt-3.5 h-2.5 w-full overflow-hidden rounded-full bg-slate-900/90 border border-slate-700/60 flex">
                 <div
                   className="h-full bg-gradient-to-r from-emerald-500 to-teal-400 transition-all duration-700 ease-[cubic-bezier(0.32,0.72,0,1)] shadow-[0_0_12px_rgba(52,211,153,0.4)]"
                   style={{ width: `${Math.min(100, Math.max(0, dailyProgressPct))}%` }}
                 />
+                {failedCount > 0 && totalCyclesToday > 0 && (
+                  <div
+                    className="h-full bg-rose-500/80 transition-all duration-700"
+                    style={{
+                      width: `${Math.min(100 - dailyProgressPct, Math.max(0, (failedCount / totalCyclesToday) * 100))}%`,
+                    }}
+                  />
+                )}
               </div>
             </div>
 
-            {/* Estimated Total Volume Delivered */}
-            <div className="pt-3 border-t border-white/[0.06] flex items-center justify-between text-xs">
-              <span className="text-slate-400 flex items-center gap-1.5 text-[11px]">
-                <Droplets className="h-3 w-3 text-cyan-400" />
-                Total Larutan Tersalur:
-              </span>
-              <span className="font-extrabold text-emerald-300 font-mono">
-                ~{estimatedDeliveredTodayL} Liter
-              </span>
+            {/* Total Air Section */}
+            <div className="pt-3 border-t border-white/[0.08] space-y-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-slate-300 flex items-center gap-1.5 font-medium text-[11px]">
+                  <Droplets className="h-3.5 w-3.5 text-cyan-400" />
+                  Total Air Tersalur:
+                </span>
+                <span className="font-extrabold text-emerald-300 font-mono text-sm">
+                  {deliveredLiters} Liter
+                </span>
+              </div>
+              <div className="flex items-center justify-between text-[11px] text-slate-400">
+                <span>Target Air Harian:</span>
+                <span className="font-mono text-slate-200 font-semibold">
+                  {targetLiters} Liter ({totalCyclesToday} siklus × ~{targetWaterL || 80}L)
+                </span>
+              </div>
+              {failedCount > 0 && failedLiters > 0 && (
+                <div className="flex items-center justify-between text-[11px] text-rose-400/90 font-medium">
+                  <span>Air Tidak Tersalur (Terlewat):</span>
+                  <span className="font-mono font-bold">
+                    ~{failedLiters} Liter
+                  </span>
+                </div>
+              )}
             </div>
           </div>
 

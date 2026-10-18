@@ -1185,12 +1185,89 @@ function FertigationQueueDashboardComponent({
       }
 
       const occurrences: any[] = Array.isArray(liveStatus?.todaySchedule) ? liveStatus.todaySchedule : [];
-      const ghCompletedOccurrences = occurrences.filter(
-        (o) => (o.gh_id || o.ghId || "").toLowerCase() === gh.id.toLowerCase() && (o.state === "COMPLETED" || o.state === 5)
+      const ghOccurrences = occurrences.filter(
+        (o) => (o.gh_id || o.ghId || "").toLowerCase() === gh.id.toLowerCase()
       );
+
+      const ghCompletedOccurrences = ghOccurrences.filter(
+        (o) => o.status === "COMPLETED" || o.state === "COMPLETED" || o.state === 5
+      );
+
+      const ghFailedOccurrences = ghOccurrences.filter(
+        (o) =>
+          o.status === "FAILED" ||
+          o.state === "FAILED" ||
+          o.errorCode === "SKIPPED_BY_OPERATOR" ||
+          o.errorCode === "SCHEDULE_MISSED_STALE" ||
+          (Boolean(o.errorCode) && o.status !== "COMPLETED" && o.state !== "COMPLETED")
+      );
+
       const schedsCompleted = scheds.filter((s) => s.lastRun && (s.status === "completed" || s.lastRun.includes("Today")));
-      const cyclesCompletedToday = Math.max(ghCompletedOccurrences.length, schedsCompleted.length);
-      const totalCyclesToday = scheds.filter((s) => s.enabled).length || scheds.length;
+      const schedsFailed = scheds.filter((s) => s.status === "failed");
+
+      const cyclesCompletedToday = ghOccurrences.length > 0
+        ? ghCompletedOccurrences.length
+        : schedsCompleted.length;
+
+      const cyclesFailedToday = ghOccurrences.length > 0
+        ? ghFailedOccurrences.length
+        : schedsFailed.length;
+
+      const totalCyclesToday = ghOccurrences.length > 0
+        ? ghOccurrences.length
+        : (scheds.filter((s) => s.enabled).length || scheds.length);
+
+      const cyclesPendingToday = Math.max(0, totalCyclesToday - cyclesCompletedToday - cyclesFailedToday);
+
+      const failedReasons: string[] = [];
+      ghFailedOccurrences.forEach((o) => {
+        if (o.errorCode) {
+          const reasonLabel =
+            o.errorCode === "SKIPPED_BY_OPERATOR"
+              ? "Dilewati Operator"
+              : o.errorCode === "SCHEDULE_MISSED_STALE"
+              ? "Jadwal Kedaluwarsa"
+              : o.errorCode === "WATCHDOG_TIMEOUT"
+              ? "Watchdog Timeout"
+              : o.errorCode;
+          if (!failedReasons.includes(reasonLabel)) {
+            failedReasons.push(reasonLabel);
+          }
+        }
+      });
+      if (failedReasons.length === 0 && cyclesFailedToday > 0) {
+        failedReasons.push("Gagal Eksekusi");
+      }
+
+      const cycleWaterL = nextSched?.targetWaterL || scheds[0]?.targetWaterL || gh.recipes?.[0]?.waterL || 80;
+
+      let totalDeliveredLitersToday = 0;
+      let totalTargetLitersToday = 0;
+      let failedLitersToday = 0;
+
+      if (ghOccurrences.length > 0) {
+        ghOccurrences.forEach((occ) => {
+          const matchedSched = allSchedules.find((s) => s.id === occ.scheduleId);
+          const volL = matchedSched?.targetWaterL || cycleWaterL;
+          totalTargetLitersToday += volL;
+
+          if (occ.status === "COMPLETED" || occ.state === "COMPLETED" || occ.state === 5) {
+            totalDeliveredLitersToday += volL;
+          } else if (
+            occ.status === "FAILED" ||
+            occ.state === "FAILED" ||
+            occ.errorCode === "SKIPPED_BY_OPERATOR" ||
+            occ.errorCode === "SCHEDULE_MISSED_STALE" ||
+            (Boolean(occ.errorCode) && occ.status !== "COMPLETED")
+          ) {
+            failedLitersToday += volL;
+          }
+        });
+      } else {
+        totalTargetLitersToday = totalCyclesToday * cycleWaterL;
+        totalDeliveredLitersToday = cyclesCompletedToday * cycleWaterL;
+        failedLitersToday = cyclesFailedToday * cycleWaterL;
+      }
 
       return {
         gh,
@@ -1206,6 +1283,12 @@ function FertigationQueueDashboardComponent({
         targetWaterL: nextSched?.targetWaterL || null,
         cyclesCompletedToday,
         totalCyclesToday,
+        cyclesFailedToday,
+        cyclesPendingToday,
+        totalDeliveredLitersToday,
+        totalTargetLitersToday,
+        failedLitersToday,
+        failedReasons,
         tankLevelPct: tank?.levelPct || 0,
         volumeDisplay: tank?.volumeDisplayValue,
         canPreMix: tank?.canPreMixNow ?? false,
@@ -1717,6 +1800,12 @@ function FertigationQueueDashboardComponent({
             targetWaterL={summary.targetWaterL}
             cyclesCompletedToday={summary.cyclesCompletedToday}
             totalCyclesToday={summary.totalCyclesToday}
+            cyclesFailedToday={summary.cyclesFailedToday}
+            cyclesPendingToday={summary.cyclesPendingToday}
+            totalDeliveredLitersToday={summary.totalDeliveredLitersToday}
+            totalTargetLitersToday={summary.totalTargetLitersToday}
+            failedLitersToday={summary.failedLitersToday}
+            failedReasons={summary.failedReasons}
             mixingTank={tank}
             activeJob={ghActiveJob}
             queuedJobs={ghQueuedJobs}

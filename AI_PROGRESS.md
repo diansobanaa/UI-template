@@ -1,3 +1,34 @@
+## SP-CADENCE-REAL-STATUS-VOLUME-076
+- **Date**: 2026-10-18
+- **Commit**: `pending`
+- **Status**: `COMPLETE & BUILD-VERIFIED`
+- **Objective**: Synchronize Bento Card 2 "Cadence Fertigasi Hari Ini" with real hardware occurrences and volumes:
+  1. Explicit cycle completion statement: states "1 Siklus Selesai" when 1 cycle completes, "X Siklus Selesai" when >1, "Semua X siklus selesai tuntas" when all complete, and "0 Siklus Selesai" when none.
+  2. Explicit failure/missed cycle reporting: states "1 siklus terlewat / gagal" or "X siklus terlewat / gagal" with reason badge (e.g. "Dilewati Operator", "Jadwal Kedaluwarsa"), or "0 siklus terlewat (Ketaatan jadwal 100%)" when clean.
+  3. Authoritative water volume reporting: displays total real water delivered (e.g. 160 L), total daily target volume (e.g. 240 L for 3 cycles), and volume lost due to missed/failed cycles (e.g. ~80 L).
+  4. Multi-tone progress bar: segmented bar displaying completed cycles in emerald, failed/skipped cycles in rose, and remaining in slate.
+  5. Real controller occurrences ingestion: updated `FertigationQueueDashboard.tsx` to match both `o.status === "COMPLETED"` and `o.state === "COMPLETED"` from ESP32 `todaySchedule`.
+- **Completed Work**:
+  - `src/components/fertigation/ComplexFertigationOverview.tsx`: Added optional cycle failure and volume fields to `GreenhouseFertigationSummary`, with inline failure notification.
+  - `src/components/fertigation/GreenhouseFertigationDetail.tsx`: Rebuilt Bento Card 2 "Cadence Fertigasi Hari Ini" with explicit cycle verbal statements, failed/missed alert card, multi-segment progress bar, and comprehensive water volume metrics.
+  - `src/components/fertigation/FertigationQueueDashboard.tsx`: Derived real-world cycle metrics (`cyclesCompletedToday`, `cyclesFailedToday`, `cyclesPendingToday`, `totalDeliveredLitersToday`, `totalTargetLitersToday`, `failedLitersToday`, `failedReasons`) from `liveStatus.todaySchedule` and bound them to `GreenhouseFertigationDetail`.
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`: Added Section 66 documenting real cadence synchronization.
+- **Verification Evidence**:
+  - Live ESP32 query (`GET /api/v1/fertigation/status`): Verified `todaySchedule` with 1 failed (`SKIPPED_BY_OPERATOR`) and 2 completed occurrences correctly processed as 2 completed, 1 terlewat, 160L delivered, 240L target, 80L missed.
+  - `npm run build`: React Vite build passed cleanly (0 errors).
+  - `node scripts/test_fertigation_calibration_e2e.mjs`: All tests passed.
+  - `node scripts/test_mixing_timing_analysis.mjs`: All tests passed.
+  - `node scripts/test_calibration_mixing_test.mjs`: 19 passed, 0 failed.
+- **Changed Files**:
+  - `src/components/fertigation/ComplexFertigationOverview.tsx`
+  - `src/components/fertigation/GreenhouseFertigationDetail.tsx`
+  - `src/components/fertigation/FertigationQueueDashboard.tsx`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Report to user.
+
 ## SP-CALIBRATION-INTEGRITY-MODAL-TRISTATE-075
 - **Date**: 2026-10-18
 - **Commit**: `pending`

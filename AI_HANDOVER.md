@@ -1,4 +1,45 @@
-# AI HANDOVER - SP-CALIBRATION-INTEGRITY-MODAL-TRISTATE-075 (latest)
+# AI HANDOVER - SP-CADENCE-REAL-STATUS-VOLUME-076 (latest)
+
+## Status
+COMPLETE & BUILD-VERIFIED.
+
+1. **Sinkronisasi Riil Cadence Fertigasi Hari Ini: Siklus Selesai, Siklus Terlewat, dan Akumulasi Volume Air**:
+   - **Latar Belakang**:
+     - Bento Card 2 ("Cadence Fertigasi Hari Ini") pada `GreenhouseFertigationDetail.tsx` sebelumnya hanya menampilkan counter angka `X / Y` tanpa penegasan status kalimat verbal ("1 siklus selesai", "X siklus selesai").
+     - Kegagalan atau pembatalan jadwal (kejadian dengan status `FAILED`, `SKIPPED_BY_OPERATOR`, dsb.) tidak diinformasikan kepada operator di kartu cadence.
+     - Pengecekan di `FertigationQueueDashboard.tsx` hanya mengevaluasi `o.state === "COMPLETED"` sehingga tidak membaca data riil ESP32 yang diserialisasi sebagai `o.status === "COMPLETED"`.
+     - Metrik total air belum merinci perbandingan antara volume air riil yang tersalurkan, target total harian, dan volume air yang terlewat/hilang.
+   - **Perbaikan**:
+     1. **Pernyataan Status Siklus Verbal**:
+        - Bila 1 siklus selesai: menyatakan secara eksplisit **"1 Siklus Selesai"** (contoh: *"1 siklus selesai dari total 3 siklus terjadwal"*).
+        - Bila > 1 siklus selesai: menyatakan **"X Siklus Selesai"**.
+        - Bila semua siklus tuntas: menyatakan **"Semua X siklus fertigasi selesai tuntas!"**.
+        - Bila 0 siklus: menyatakan **"0 Siklus Selesai (Belum ada siklus fertigasi yang tuntas hari ini)"**.
+     2. **Pemberitahuan Siklus Terlewat / Gagal**:
+        - Jika terdapat jadwal yang terlewat atau dibatalkan, memunculkan alert banner merah/mawar: **"⚠️ X siklus terlewat / gagal"** beserta badge alasan kegagalan dari kontroler (misal: `Dilewati Operator`, `Jadwal Kedaluwarsa`).
+        - Jika tidak ada siklus terlewat, menampilkan konfirmasi hijau: **"✓ 0 siklus terlewat (Ketaatan jadwal 100%)"**.
+     3. **Visual Multi-Segment Progress Bar**:
+        - Segmen hijau (emerald): Persentase siklus selesai.
+        - Segmen mawar (rose): Persentase siklus terlewat/gagal.
+        - Segmen abu-abu (slate): Sisa siklus yang menunggu.
+     4. **Rincian Akumulasi Volume Air Lengkap**:
+        - **Total Air Tersalur:** Menampilkan akumulasi volume air riil yang telah disiramkan ke tanaman (misal: `160 Liter`).
+        - **Target Air Harian:** Menampilkan total kapasitas kebutuhan air harian (misal: `240 Liter (3 siklus × ~80L)`).
+        - **Air Tidak Tersalur (Terlewat):** Menghitung volume air yang hilang akibat jadwal terlewat (misal: `~80 Liter`).
+     5. **Ekstraksi Otoritatif Riil di `FertigationQueueDashboard.tsx`**:
+        - Menyaring `liveStatus.todaySchedule` dengan memeriksa `o.status` maupun `o.state`.
+        - Menghitung `cyclesCompletedToday`, `cyclesFailedToday`, `cyclesPendingToday`, `totalDeliveredLitersToday`, `totalTargetLitersToday`, dan `failedLitersToday`.
+
+2. **Verifikasi**:
+   - Live ESP32 query (`GET /api/v1/fertigation/status`): Diverifikasi `todaySchedule` memuat 1 failed (`SKIPPED_BY_OPERATOR`) dan 2 completed occurrences yang diproses tepat: 2 selesai, 1 terlewat, 160L tersalur, 240L target, 80L terlewat.
+   - `npm run build`: Kompilasi React/Vite TypeScript 100% lulus tanpa error.
+   - `node scripts/test_fertigation_calibration_e2e.mjs`: Semua pengujian lolos.
+   - `node scripts/test_mixing_timing_analysis.mjs`: Semua pengujian lolos.
+   - `node scripts/test_calibration_mixing_test.mjs`: 19 passed, 0 failed.
+
+---
+
+# AI HANDOVER - SP-CALIBRATION-INTEGRITY-MODAL-TRISTATE-075
 
 ## Status
 COMPLETE & BUILD-VERIFIED.

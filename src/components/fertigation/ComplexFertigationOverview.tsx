@@ -42,6 +42,12 @@ export interface GreenhouseFertigationSummary {
   targetWaterL: number | null;
   cyclesCompletedToday: number;
   totalCyclesToday: number;
+  cyclesFailedToday?: number;
+  cyclesPendingToday?: number;
+  totalDeliveredLitersToday?: number;
+  totalTargetLitersToday?: number;
+  failedLitersToday?: number;
+  failedReasons?: string[];
   tankLevelPct: number | null;
   volumeDisplay?: string;
   activeBatchPhase?: string;
@@ -260,6 +266,9 @@ export function ComplexFertigationOverview({
                       <div className="text-[10px] font-medium text-slate-500">Siraman Hari Ini</div>
                       <div className="mt-0.5 text-xs font-bold text-slate-200">
                         {item.cyclesCompletedToday} / {item.totalCyclesToday} Siklus Selesai
+                        {item.cyclesFailedToday ? (
+                          <span className="text-rose-400 font-normal ml-1">({item.cyclesFailedToday} terlewat)</span>
+                        ) : null}
                       </div>
                     </div>
                     <div>

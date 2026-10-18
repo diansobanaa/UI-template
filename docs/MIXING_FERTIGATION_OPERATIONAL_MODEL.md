@@ -2884,7 +2884,48 @@ Sebelumnya, sistem memiliki 2 kelemahan mendasar:
 
 ---
 
-## 65. Integritas Kalibrasi Riil Pompa Air Baku 12V (`pump_submersible`) & Pengendalian Siklus Timer Modal Analisis (SP-075)
+---
+
+## 66. Sinkronisasi Riil Cadence Fertigasi Hari Ini: Pelacakan Siklus Selesai, Siklus Terlewat, dan Akumulasi Volume Air (SP-076)
+
+### 66.1 Latar Belakang & Masalah
+Sebelum perbaikan ini:
+1. Kartu Bento *"Cadence Fertigasi Hari Ini"* (`GreenhouseFertigationDetail.tsx`) hanya menampilkan counter rasio angka mentah (`cyclesCompletedToday / totalCyclesToday`) tanpa penjelasan verbal status siklus secara eksplisit (*"1 siklus selesai"*, *"2 siklus selesai"*, dsb.).
+2. Pengecekan siklus tuntas di `FertigationQueueDashboard.tsx` hanya memeriksa `o.state === "COMPLETED" || o.state === 5`, sehingga tidak mendeteksi record kejadian dari controller ESP32 yang diserialisasi sebagai `o.status === "COMPLETED"`.
+3. Siklus yang terlewat atau gagal (misal dengan `status: "FAILED"`, `errorCode: "SKIPPED_BY_OPERATOR"`, atau `SCHEDULE_MISSED_STALE`) sama sekali tidak dilaporkan kepada operator pada kartu cadence.
+4. Total air yang disajikan hanya estimasi kasar tanpa merinci akumulasi volume air riil yang tersalurkan vs target total air harian vs volume air yang terlewat/hilang akibat pembatalan jadwal.
+
+### 66.2 Arsitektur Sinkronisasi Otoritatif
+1. **Ekstraksi Kejadian Riil Kontroler (`FertigationQueueDashboard.tsx`):**
+   - Mengambil array kejadian harian `todaySchedule` dari `liveStatus`.
+   - Mengklasifikasikan kejadian greenhouse secara presisi:
+     - **Selesai:** `o.status === "COMPLETED" || o.state === "COMPLETED" || o.state === 5`.
+     - **Terlewat / Gagal:** `o.status === "FAILED" || o.state === "FAILED" || o.errorCode === "SKIPPED_BY_OPERATOR" || o.errorCode === "SCHEDULE_MISSED_STALE"`.
+     - **Menunggu / Sedang Berjalan:** `o.status === "PENDING" || o.status === "PREPARING" || o.status === "DISTRIBUTING"`.
+   - Menghitung akumulasi volume air secara terpisah:
+     - $V_{\text{tersalur}} = \sum \text{Volume}(\text{Siklus Selesai})$
+     - $V_{\text{target\_harian}} = \sum \text{Volume}(\text{Seluruh Siklus Terjadwal})$
+     - $V_{\text{terlewat}} = \sum \text{Volume}(\text{Siklus Gagal/Terlewat})$
+   - Menyusun alasan kegagalan (`failedReasons`) dari `errorCode` ESP32 (misal: *"Dilewati Operator"*, *"Jadwal Kedaluwarsa"*, *"Watchdog Timeout"*).
+
+2. **Penyajian Komponen Cadence yang Jelas & Informatif (`GreenhouseFertigationDetail.tsx`):**
+   - **Pernyataan Status Siklus Verbal:**
+     - Jika 1 siklus selesai: menyatakan secara tegas **"1 Siklus Selesai"** (misal: *"1 siklus selesai dari total 3 siklus terjadwal"*).
+     - Jika > 1 siklus selesai: menyatakan **"X Siklus Selesai"**.
+     - Jika seluruh siklus tuntas: menyatakan **"Semua X siklus fertigasi selesai tuntas!"**.
+     - Jika belum ada siklus: menyatakan **"0 Siklus Selesai (Belum ada siklus fertigasi yang tuntas hari ini)"**.
+   - **Pemberitahuan Siklus Terlewat / Gagal:**
+     - Jika ada siklus yang terlewat/gagal, banner peringatan mawar/merah langsung dimunculkan: **"⚠️ X siklus terlewat / gagal"** disertai badge alasan kegagalan.
+     - Jika tidak ada siklus yang terlewat, ditampilkan konfirmasi hijau: **"✓ 0 siklus terlewat (Ketaatan jadwal 100%)"**.
+   - **Visual Multi-Segment Progress Bar:**
+     - Bagian hijau emerald: persentase siklus selesai.
+     - Bagian mawar (rose): persentase siklus terlewat/gagal.
+     - Bagian abu-abu (slate): siklus tersisa/menunggu.
+   - **Rincian Akumulasi Volume Air Lengkap:**
+     - **Total Air Tersalur:** Menampilkan volume air riil yang telah disiramkan ke tanaman (misal: `160 Liter`).
+     - **Target Air Harian:** Menampilkan total kapasitas kebutuhan air harian (misal: `240 Liter (3 siklus × ~80L)`).
+     - **Air Tidak Tersalur (Terlewat):** Jika ada jadwal terlewat, menghitung dan menampilkan selisih volume air yang hilang (misal: `~80 Liter`).
+
 
 ### 65.1 Akar Masalah Hardcoded Fallback & Live Timer Tak Pernah Berhenti
 1. **Fallback Debit Air Baku Statis 222.22 mL/s:**
