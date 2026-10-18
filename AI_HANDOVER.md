@@ -1,7 +1,7 @@
 # AI HANDOVER - SP-TERMINAL-LOG-SIMPLIFICATION-083 (latest)
 
 ## Status
-COMPLETE & BUILD-VERIFIED.
+COMPLETE & BUILD-VERIFIED (Commit: `58b9a8c`).
 
 1. **Penyederhanaan Tampilan Log Operasional Terpadu (Format Terminal Konsol / Boring Log)**:
    - **Kebutuhan Pengguna**:
