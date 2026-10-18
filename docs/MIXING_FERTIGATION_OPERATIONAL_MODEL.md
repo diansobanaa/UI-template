@@ -3164,3 +3164,41 @@ Setelah implementasi SP-078, seluruh jadwal aktif di tabel fertigasi mendadak me
 - `npx tsx scripts/test_fertigation_next_run_triggers.mjs`: 17 passed, 0 failed.
 - `npm run build`: Kompilasi React/Vite TypeScript 100% lulus tanpa error (`dist/index.html` 1,615.47 kB).
 - Verifikasi tabel tunggal: Hanya ada satu kontainer tabel jadwal fertigasi dan transfer berorientasi multi-GH pada halaman `/schedule`.
+
+---
+
+## 72. Perlindungan Jendela Waktu Fisik (Time-Window Protection) untuk Jadwal Masa Depan (Kasus 15:14) (SP-082)
+
+### 72.1 Akar Masalah (Root Causes)
+1. **Absennya Validasi Jendela Waktu Riil pada Logika `isRunning`:**
+   - Pada `calculateScheduleNextRun` (`src/lib/fertigationPairedRows.ts`), evaluasi `isRunning` sebelumnya hanya memeriksa kecocokan ID jadwal (`activeJob.scheduleId === schedule.id` atau kejadian `matchedOcc` dengan status `DISTRIBUTING` / `MIXING`) tanpa membandingkan waktu sekarang (`curMins`) dengan waktu jadwal (`schedMins = 914` / 15:14).
+   - Akibatnya, jika kontroler atau snapshot operasional memiliki `activeJob` lama, sisa ID batch, atau kejadian basi/premature di `todaySchedule`, jadwal jam 15:14 dievaluasi sebagai `isRunning = true` dan menampilkan `🟢 Running now` meskipun waktu sebenarnya masih dini hari (01:46) atau pagi hari, berjam-jam sebelum jam 15:14.
+2. **Ketiadaan Validasi Timestamp pada Pencocokan ID Kejadian:**
+   - Pada pencocokan `todaySchedule.find()`, cabang ID langsung sebelumnya langsung mengembalikan `true` begitu `scheduleId` cocok tanpa memeriksa `scheduledTimestamp`. Kejadian dari eksekusi pagi (misal 06:00) yang tersisa dalam state `DISTRIBUTING` otomatis tertaut ke jadwal 15:14.
+3. **Pemberian Lencana "Running now" Buta pada Komponen Tabel:**
+   - Pada `FertigationTransferTable.tsx` dan `src/app/schedule/page.tsx`, kolom Next Run merender lencana `Running now` semata-mata berdasarkan kondisi `r.status === "running"` tanpa memverifikasi string `r.nextRun`. Jika status objek tertinggal `"running"`, waktu `Today 15:14` tertimpa oleh lencana `Running now`.
+
+### 72.2 Solusi & Implementasi Teknis
+1. **Penerapan Jendela Waktu Fisik Riil (`fertigationPairedRows.ts`):**
+   - Mendefinisikan batas fisik operasional:
+     - Distribusi ke tanaman **hanya dapat aktif** pada menit jadwal atau maksimal 60 menit setelahnya:
+       `isWithinDistributionWindow = curMins >= schedMins - 2 && curMins <= schedMins + 60`
+     - Peracikan nutrisi (mixing) di central dosing **hanya dapat aktif** dalam jendela JIT lead-time:
+       `isWithinMixingWindow = curMins >= mixMins - 5 && curMins <= schedMins + 15`
+   - `isDistributingActive` dan `isMixingActive` dipersyaratkan harus berada di dalam jendela waktu fisiknya masing-masing.
+   - Di luar jendela waktu tersebut, jadwal masa depan (seperti jam 15:14) **secara mutlak tidak dapat berstatus "running" atau menampilkan "Running now"**.
+2. **Validasi Timestamp Kejadian (`matchedOcc`):**
+   - Jika `scheduledTimestamp` tersedia pada objek kejadian `todaySchedule`, pencocokan mensyaratkan selisih waktu tidak lebih dari 15 menit dari `schedMins`.
+   - Kejadian berstatus `DISTRIBUTING` yang berada di masa mendatang (`schedMins > curMins`) diperlakukan secara jujur sebagai `isPremixReady`, menampilkan **`Today HH:MM (Siap Kirim)`** dengan status `"scheduled"`.
+3. **Double Guard pada Rendering Tabel (`FertigationTransferTable.tsx` & `schedule/page.tsx`):**
+   - Lencana hijau berkedip `Running now` hanya ditampilkan jika:
+     `r.status === "running" && (r.nextRun === "Running now" || r.nextRun?.includes("Running"))`.
+   - Jika `r.nextRun` menampilkan waktu terjadwal (misal `Today 15:14`), sel Next Run menampilkan waktu tersebut beserta detail mix, dan status dinormalkan ke `"scheduled"`.
+4. **Perluasan Test Suite Otomatis (`scripts/test_fertigation_next_run_triggers.mjs`):**
+   - **Test 18 (Regression Guard 15:14):** Memvalidasi bahwa jadwal jam 15:14 yang dievaluasi di luar jendela waktu eksekusi (misal jam 09:30 atau 01:46) tidak pernah menampilkan `Running now` dan menghasilkan status `"scheduled"`, baik dengan `activeJob` maupun kejadian `DISTRIBUTING`.
+   - **Test 19 (Valid Execution Window):** Memvalidasi bahwa pada jam 15:14 yang sesungguhnya saat hardware aktif mendistribusikan, jadwal secara sah menampilkan `Running now` dengan status `"running"`.
+
+### 72.3 Bukti Verifikasi
+- `npx tsx scripts/test_fertigation_next_run_triggers.mjs`: 19 passed, 0 failed.
+- `npm run build`: Kompilasi React/Vite TypeScript 100% bersih tanpa error (`dist/index.html` 1,616.11 kB).
+

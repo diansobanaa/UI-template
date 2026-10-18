@@ -1,3 +1,36 @@
+## SP-SCHEDULE-TIME-WINDOW-PROTECTION-082
+- **Date**: 2026-10-19
+- **Status**: `COMPLETE & BUILD-VERIFIED`
+- **Objective**: Full physical time-window protection for future schedules (e.g. 15:14) preventing false "Running now" display outside valid execution windows:
+  1. Physical Execution Window Enforcement:
+     - In `src/lib/fertigationPairedRows.ts`, added strict time window guards:
+       `isWithinDistributionWindow = curMins >= schedMins - 2 && curMins <= schedMins + 60`
+       `isWithinMixingWindow = curMins >= mixMins - 5 && curMins <= schedMins + 15`
+     - Physical distribution and mixing can ONLY be evaluated as running if the current minute is within their respective physical windows.
+     - A future schedule (e.g. 15:14 evaluated at 01:46, 09:30, or anytime before its JIT window) can NEVER be evaluated as `Running now` or status `running`.
+  2. Timestamp Correlation Guard in `todaySchedule`:
+     - In `todaySchedule.find()`, verified that any occurrence with `scheduledTimestamp` must correspond to `schedMins` within 15 minutes, preventing stale morning/earlier occurrences from binding to a future schedule.
+     - Occurrences with status `DISTRIBUTING` that are in the future (`schedMins > curMins`) are treated as `isPremixReady`, displaying `Today HH:MM (Siap Kirim)` with status `"scheduled"`.
+  3. UI Table Rendering Double Guard:
+     - In `src/components/fertigation/FertigationTransferTable.tsx` and `src/app/schedule/page.tsx`, guarded the `Running now` badge so it only renders if `r.status === "running" && (r.nextRun === "Running now" || r.nextRun?.includes("Running"))`.
+     - Future schedules displaying `Today 15:14` always render their scheduled time and mix subtext, with status normalized to `"scheduled"`.
+  4. Test Suite & Verification:
+     - Added Regression Tests 18 & 19 to `scripts/test_fertigation_next_run_triggers.mjs`: 19 passed, 0 failed.
+     - `npm run build`: React/Vite TypeScript build passed cleanly with 0 errors (`dist/index.html` 1,616.11 kB).
+- **Completed Work**:
+  - `src/lib/fertigationPairedRows.ts`: Added `isWithinDistributionWindow`, `isWithinMixingWindow`, `mixMins`, timestamp correlation in `matchedOcc`, `isPremixReady`, and guarded `fertRow.status`.
+  - `src/components/fertigation/FertigationTransferTable.tsx`: Added double guard on Next Run cell and normalized Status cell.
+  - `src/app/schedule/page.tsx`: Added double guard on Next Run cell and normalized Status cell in ScheduleTable.
+  - `scripts/test_fertigation_next_run_triggers.mjs`: Added Test 18 (future 15:14 guard) and Test 19 (valid execution window).
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`: Added Section 72.
+  - `AI_PROGRESS.md`: Recorded SP-082.
+  - `AI_HANDOVER.md`: Updated with SP-082.
+- **Verification Evidence**:
+  - `npx tsx scripts/test_fertigation_next_run_triggers.mjs`: 19 passed, 0 failed.
+  - `npm run build`: Production bundle built cleanly with 0 errors (`dist/index.html` 1,616.11 kB).
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Git commit and inform user.
+
 ## SP-SCHEDULE-UNIFIED-RUNNING-STATE-FIX-081
 - **Date**: 2026-10-19
 - **Commit**: `d6c4f67`

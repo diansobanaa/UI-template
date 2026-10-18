@@ -528,9 +528,15 @@ test("15. Regression Guard: activationState 'ACTIVE' does NOT mark schedules as 
   assert.strictEqual(resPastWithOtherJob.nextRun, "Tomorrow 06:00");
   assert.strictEqual(resPastWithOtherJob.status, "missed");
 
-  const resFutureWithOwnJob = calculateScheduleNextRun(schedActiveFuture, refDate, refMinutes, undefined, undefined, activeJobForFutureOnly);
-  assert.strictEqual(resFutureWithOwnJob.nextRun, "Running now");
-  assert.strictEqual(resFutureWithOwnJob.status, "running");
+  // At 09:30 (outside window), future 14:00 schedule must NOT show "Running now"
+  const resFutureAt930 = calculateScheduleNextRun(schedActiveFuture, refDate, refMinutes, undefined, undefined, activeJobForFutureOnly);
+  assert.strictEqual(resFutureAt930.nextRun, "Today 14:00");
+  assert.strictEqual(resFutureAt930.status, "scheduled");
+
+  // At 14:00 (within window), it genuinely shows "Running now"
+  const resFutureAt1400 = calculateScheduleNextRun(schedActiveFuture, refDate, 14 * 60, undefined, undefined, activeJobForFutureOnly);
+  assert.strictEqual(resFutureAt1400.nextRun, "Running now");
+  assert.strictEqual(resFutureAt1400.status, "running");
 });
 
 // 16. REGRESSION GUARD: PREPARING, WAITING_BATCH, and READY_TO_SEND must NOT show 'Running now'
@@ -608,6 +614,85 @@ test("17. Regression Guard: static schedule.status = 'running' does NOT force un
   assert.notStrictEqual(res.status, "running");
 });
 
+// 18. REGRESSION GUARD: Future schedule at 15:14 evaluated before execution window (e.g. 09:30 or 01:46)
+// must NEVER display 'Running now' even if activeJob or todaySchedule has DISTRIBUTING/MIXING state
+test("18. Future 15:14 schedule outside physical execution window NEVER shows 'Running now'", () => {
+  const sched1514 = {
+    id: "fert-15-14",
+    name: "Jadwal Fertigasi 15:14",
+    ghId: "gh-1",
+    time: "15:14",
+    trigger: "specific-time",
+    repeat: "Every Day",
+    enabled: true,
+    status: "scheduled",
+    mixingLeadTimeMinutes: 15,
+  };
+
+  // 1. With an activeJob matching scheduleId (e.g. from prior test or Central Dosing)
+  const activeJobStale = {
+    id: "batch-15-14",
+    scheduleId: "fert-15-14",
+    status: "RUNNING",
+    phase: "MIXING",
+  };
+  const resActiveJob = calculateScheduleNextRun(sched1514, refDate, refMinutes, undefined, undefined, activeJobStale);
+  assert.strictEqual(resActiveJob.nextRun, "Today 15:14");
+  assert.strictEqual(resActiveJob.status, "scheduled");
+  assert.notStrictEqual(resActiveJob.nextRun, "Running now");
+  assert.notStrictEqual(resActiveJob.status, "running");
+
+  // 2. With an occurrence in todaySchedule in DISTRIBUTING state
+  const occDistributing = [{ scheduleId: "fert-15-14", ghId: "gh-1", status: "DISTRIBUTING" }];
+  const resOccDist = calculateScheduleNextRun(sched1514, refDate, refMinutes, undefined, occDistributing);
+  assert.strictEqual(resOccDist.nextRun, "Today 15:14 (Siap Kirim)");
+  assert.strictEqual(resOccDist.status, "scheduled");
+  assert.notStrictEqual(resOccDist.nextRun, "Running now");
+  assert.notStrictEqual(resOccDist.status, "running");
+
+  // 3. In buildFertigationPairedRows: row status must be 'scheduled', nextRun must be 'Today 15:14'
+  const rows = buildFertigationPairedRows(
+    [sched1514],
+    [{ id: "gh-1", code: "GH-1", name: "Greenhouse 1" }],
+    refMinutes,
+    refDate,
+    occDistributing,
+    activeJobStale
+  );
+  assert.strictEqual(rows.length, 1);
+  assert.strictEqual(rows[0].status, "scheduled");
+  assert.strictEqual(rows[0].nextRun, "Today 15:14 (Siap Kirim)");
+  assert.notStrictEqual(rows[0].status, "running");
+  assert.notStrictEqual(rows[0].nextRun, "Running now");
+});
+
+// 19. Valid physical execution window at 15:14 genuinely shows 'Running now'
+test("19. Valid execution window at 15:14 genuinely shows 'Running now'", () => {
+  const sched1514 = {
+    id: "fert-15-14",
+    name: "Jadwal Fertigasi 15:14",
+    ghId: "gh-1",
+    time: "15:14",
+    trigger: "specific-time",
+    repeat: "Every Day",
+    enabled: true,
+    status: "scheduled",
+    mixingLeadTimeMinutes: 15,
+  };
+  const activeDelivery = {
+    id: "job-live",
+    scheduleId: "fert-15-14",
+    status: "RUNNING",
+    phase: "DISTRIBUTING",
+  };
+  // Evaluated at 15:14 (914 mins)
+  const resLive = calculateScheduleNextRun(sched1514, refDate, 15 * 60 + 14, undefined, undefined, activeDelivery);
+  assert.strictEqual(resLive.nextRun, "Running now");
+  assert.strictEqual(resLive.status, "running");
+  assert.strictEqual(resLive.phase, "distribution");
+});
+
 console.log(`\n======================================================`);
 console.log(`TEST RESULTS: ${passed} PASSED, ${failed} FAILED`);
 if (failed > 0) process.exit(1);
+

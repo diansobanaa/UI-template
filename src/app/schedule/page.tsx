@@ -1236,7 +1236,7 @@ const ScheduleTable = memo(function ScheduleTable({
                     <td className="py-3.5 pr-3 text-slate-300">{r.repeat}</td>
                     <td className="py-3.5 pr-3 text-slate-500 font-mono text-[11px]">{r.lastRun ?? "–"}</td>
                     <td className="py-3.5 pr-3 font-medium text-slate-300 font-mono text-[11px]">
-                      {r.status === "running" ? (
+                      {r.status === "running" && (r.nextRun === "Running now" || r.nextRun?.includes("Running")) ? (
                         <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-0.5 font-semibold text-emerald-300 animate-pulse">
                           <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
                           Running now
@@ -1252,7 +1252,7 @@ const ScheduleTable = memo(function ScheduleTable({
                         </div>
                       )}
                     </td>
-                    <td className="py-3.5 pr-3"><StatusPill status={r.status} /></td>
+                    <td className="py-3.5 pr-3"><StatusPill status={r.status === "running" && (!r.nextRun || !r.nextRun.includes("Running")) ? "scheduled" : r.status} /></td>
                     <td className="py-3.5 pr-3">
                       <ScheduleToggle checked={r.enabled} onChange={(v) => onToggle(r.scheduleId || r.id, v)} disabled={togglingId === (r.scheduleId || r.id)} />
                     </td>

@@ -1,43 +1,42 @@
-# AI HANDOVER - SP-SCHEDULE-UNIFIED-RUNNING-STATE-FIX-081 (latest)
+# AI HANDOVER - SP-SCHEDULE-TIME-WINDOW-PROTECTION-082 (latest)
 
 ## Status
 COMPLETE & BUILD-VERIFIED.
 
-1. **Eliminasi Mutlak False "Running now" dan Unifikasi Authoritatif Tabel Jadwal Fertigasi & Mixing**:
+1. **Perlindungan Jendela Waktu Fisik (Time-Window Protection) untuk Jadwal Masa Depan (Kasus 15:14)**:
    - **Latar Belakang & Keluhan Operator**:
-     1. Operator melaporkan bahwa jadwal yang belum berjalan masih berstatus "Running now".
-     2. Operator meminta penyatuan mutlak antara `Jadwal Fertigasi & Mixing — complex-01` dan `Fertigation & Transfer Schedules — complex-01` menjadi satu tabel tunggal karena keduanya memuat tabel jadwal yang sama.
+     Operator melaporkan: *"tampilan di Jadwal Fertigasi & Mixing masih ada yang statusnya Running now padahal berjalan nanti jam 15:14"*.
    - **Akar Masalah (Root Causes)**:
-     1. Pada `calculateScheduleNextRun` (`src/lib/fertigationPairedRows.ts`), boolean `isRunning` menyertakan `schedule.status === "running" || partnerSchedule?.status === "running"`. Apabila data statis jadwal membawa status `"running"` dari NVS/memory, jadwal tersebut terperangkap dalam `Running now` selamanya.
-     2. Pada `FertigationQueueDashboard.tsx`, status `fwState === "MIX_READY"` (larutan telah selesai diracik di tangki batch GH, aktuator fisik mixer/pompa dosing sudah mati) diset sebagai `status: "ACTIVE"`. Hal ini membuat `isMatchingActiveJob` mengira aktuator sedang berputar.
-     3. Pada `src/app/schedule/page.tsx` Tab 5, judul kartu masih memakai nama lama `Fertigation & Transfer Schedules — ${complex.code}` dan baris water transfer tidak mengamankan status idle dari kemungkinan status `"running"`.
+     1. Evaluasi `isRunning` pada `calculateScheduleNextRun` (`src/lib/fertigationPairedRows.ts`) tidak membandingkan menit sekarang (`curMins`) dengan menit eksekusi jadwal (`schedMins = 914` / 15:14). Kecocokan ID jadwal pada `activeJob` lama atau kejadian basi dalam `todaySchedule` (misal state `DISTRIBUTING` dari eksekusi pagi) menyebabkan jadwal masa depan jam 15:14 langsung dievaluasi sebagai `isRunning = true` pada jam 01:46 atau pagi hari.
+     2. Pada pencocokan `todaySchedule.find()`, cabang ID langsung tidak memverifikasi apakah `scheduledTimestamp` cocok dengan `schedMins`.
+     3. Pada komponen tabel `FertigationTransferTable.tsx` dan `src/app/schedule/page.tsx`, kolom Next Run merender lencana `Running now` semata-mata berdasarkan `r.status === "running"` tanpa memvalidasi string `r.nextRun`.
    - **Solusi & Implementasi Teknis**:
-     1. **Eliminasi Total Status Statis dari Penentu Eksekusi Hardware (`fertigationPairedRows.ts`)**:
-        - Menghapus pengecekan `schedule.status === "running"` dan `partnerSchedule?.status === "running"` dari `isRunning`.
-        - Memperketat `isMatchingActiveJob` agar mengecualikan `status === "READY"`, `phase === "READY"`, dan `statusLabel === "Siap Disalurkan"`.
-        - Menambahkan penanda `Today HH:MM (Siap Kirim)` untuk kejadian berstatus `READY_TO_SEND` dengan status `"scheduled"`.
-     2. **Penyelarasan State `activeJob` saat MIX_READY (`FertigationQueueDashboard.tsx`)**:
-        - Saat `fwState === "MIX_READY"`, `activeJob` diset dengan `status: "READY"` dan `phase: "READY"` sehingga tidak memicu flag eksekusi aktuator fisik.
-     3. **Unifikasi Authoritatif Judul Kontainer & Water Transfer Safe Status**:
-        - Memperbarui judul tabel pada `FertigationTransferTable.tsx` menjadi **`Jadwal Fertigasi & Mixing — ${resolvedComplexCode}`**.
-        - Memperbarui judul kartu pada `src/app/schedule/page.tsx` Tab 5 menjadi **`Jadwal Fertigasi & Mixing — ${complex.code}`**.
-        - Mengamankan status water transfer di kedua tabel agar default ke `"scheduled"` saat tidak sedang mentransfer air.
+     1. **Penerapan Jendela Waktu Fisik Riil (`fertigationPairedRows.ts`)**:
+        - `isWithinDistributionWindow = curMins >= schedMins - 2 && curMins <= schedMins + 60`
+        - `isWithinMixingWindow = curMins >= mixMins - 5 && curMins <= schedMins + 15`
+        - Distribusi dan mixing hanya dapat aktif jika menit saat ini berada dalam jendela fisiknya masing-masing. Jadwal jam 15:14 di luar jendela (misal 01:46 atau 09:30) secara mutlak menghasilkan status `"scheduled"` dan waktu terjadwal `Today 15:14`.
+     2. **Pencocokan Timestamp Kejadian & Pengalihan Premix Ready**:
+        - Pengecekan `Math.abs(occMinutes - schedMins) <= 15` ditambahkan pada `todaySchedule.find()` jika terdapat `scheduledTimestamp`.
+        - Kejadian berstatus `DISTRIBUTING` yang berada di masa mendatang dialihkan ke `isPremixReady`, menampilkan **`Today 15:14 (Siap Kirim)`** dengan status `"scheduled"`.
+     3. **Double Guard pada Sel Tabel (`FertigationTransferTable.tsx` & `schedule/page.tsx`)**:
+        - Lencana hijau `Running now` hanya dirender jika `r.status === "running" && (r.nextRun === "Running now" || r.nextRun?.includes("Running"))`.
+        - Jika jadwal menampilkan `Today 15:14`, sel menampilkan waktu jadwal tersebut dan status dinormalkan ke `"scheduled"`.
      4. **Perluasan Test Suite**:
-        - Menambahkan Test 17 di `scripts/test_fertigation_next_run_triggers.mjs` yang memvalidasi bahwa objek jadwal dengan `status: "running"` statis tidak memicu `Running now`.
-        - Memperbarui Test 7 dan Test 15 agar menguji eksekusi `activeJob` riil.
+        - Test 18 (Regression Guard 15:14): Memvalidasi bahwa jadwal jam 15:14 tidak pernah menampilkan `Running now` saat dievaluasi di luar jendela waktu eksekusi.
+        - Test 19 (Valid Execution Window): Memvalidasi bahwa pada jam 15:14 saat hardware aktif mendistribusikan, jadwal secara sah menampilkan `Running now`.
 
 2. **Verifikasi**:
-   - `npx tsx scripts/test_fertigation_next_run_triggers.mjs`: 17 passed, 0 failed.
-   - `npm run build`: Kompilasi React/Vite TypeScript 100% lulus tanpa error (`dist/index.html` 1,615.47 kB).
+   - `npx tsx scripts/test_fertigation_next_run_triggers.mjs`: 19 passed, 0 failed.
+   - `npm run build`: Kompilasi React/Vite TypeScript 100% lulus tanpa error (`dist/index.html` 1,616.11 kB).
 
 3. **Changed Files**:
    - `src/lib/fertigationPairedRows.ts`
-   - `src/components/fertigation/FertigationQueueDashboard.tsx`
    - `src/components/fertigation/FertigationTransferTable.tsx`
    - `src/app/schedule/page.tsx`
    - `scripts/test_fertigation_next_run_triggers.mjs`
    - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
    - `AI_PROGRESS.md`
+   - `AI_HANDOVER.md`
    - `AI_HANDOVER.md`
 
 ---

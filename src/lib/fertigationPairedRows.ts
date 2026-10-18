@@ -125,6 +125,7 @@ export function calculateScheduleNextRun(
   const leadMinutes = schedule.mixingLeadTimeMinutes || partnerSchedule?.mixingLeadTimeMinutes || 15;
   const mixTime = subtractMinutes(timeStr, leadMinutes);
   const schedMins = parseTimeToMinutes(timeStr);
+  const mixMins = Math.max(0, schedMins - leadMinutes);
   const curMins =
     typeof currentMinutes === "number"
       ? currentMinutes
@@ -134,11 +135,18 @@ export function calculateScheduleNextRun(
   const matchedOcc = Array.isArray(todaySchedule)
     ? todaySchedule.find((o) => {
         if (!o) return false;
-        // 1. Direct Schedule ID match
+        // 1. Direct Schedule ID match (if timestamp present, must correspond to this schedule within 15 min)
         if (
           (o.scheduleId && (o.scheduleId === schedule.id || (partnerSchedule && o.scheduleId === partnerSchedule.id) || (schedule.linkedScheduleId && o.scheduleId === schedule.linkedScheduleId))) ||
           (o.schedule_id && (o.schedule_id === schedule.id || (partnerSchedule && o.schedule_id === partnerSchedule.id) || (schedule.linkedScheduleId && o.schedule_id === schedule.linkedScheduleId)))
         ) {
+          if (typeof o.scheduledTimestamp === "number" && o.scheduledTimestamp > 0) {
+            const occDate = new Date(o.scheduledTimestamp * 1000);
+            const occMinutes = occDate.getHours() * 60 + occDate.getMinutes();
+            if (Math.abs(occMinutes - schedMins) > 15) {
+              return false;
+            }
+          }
           return true;
         }
         // 2. Greenhouse ID + specific scheduled time match within 5 minutes
@@ -159,11 +167,17 @@ export function calculateScheduleNextRun(
 
   const occState = (matchedOcc?.status || matchedOcc?.state || "").toUpperCase();
 
+  // Physical execution window guards:
+  // - Distribution cannot physically run before its scheduled minute (with 2m early trigger tolerance), or >60m after.
+  // - Mixing cannot physically run before its JIT lead-time window, or after distribution window starts.
+  const isWithinDistributionWindow = curMins >= schedMins - 2 && curMins <= schedMins + 60;
+  const isWithinMixingWindow = curMins >= mixMins - 5 && curMins <= schedMins + 15;
+
   // 1. Live Running Status on Physical Actuators
   // Actuators are running ONLY if:
-  // a) activeJob is actively executing and specifically matches this schedule (by scheduleId or ghId + scheduledTimeStr)
-  // b) Or controller occurrence state is actively distributing or mixing on physical hardware
-  // Template schedule.status or activationState MUST NEVER dictate that hardware is currently executing!
+  // a) activeJob is actively executing and specifically matches this schedule within its valid physical time window
+  // b) Or controller occurrence state is actively distributing/mixing within its valid physical time window
+  // A schedule scheduled in the future (e.g. 15:14 when current time is 01:46) CANNOT be 'Running now'!
   const isMatchingActiveJob = Boolean(
     activeJob &&
       (activeJob.status === "ACTIVE" || activeJob.status === "RUNNING" || activeJob.phase === "DISTRIBUTING" || activeJob.phase === "MIXING") &&
@@ -181,24 +195,22 @@ export function calculateScheduleNextRun(
           activeJob.scheduledTimeStr === timeStr))
   );
 
-  // Physical actuators are running ONLY when hardware is actively mixing/delivering for this schedule.
-  // PREPARING is assigned on ESP32 scheduler upon enqueuing into Global Dosing Queue (queue state PENDING).
-  // WAITING_BATCH means waiting in FIFO queue. READY_TO_SEND means mixed waiting in tank.
-  // None of these mean physical actuators are executing right now!
-  const isOccRunning =
-    occState === "DISTRIBUTING" ||
-    occState === "MIXING";
-
-  const isRunning = Boolean(
-    isMatchingActiveJob ||
-    isOccRunning
+  const isDistributingActive = Boolean(
+    ((isMatchingActiveJob && (activeJob?.phase === "DISTRIBUTING" || activeJob?.status === "DISTRIBUTING")) ||
+     occState === "DISTRIBUTING") &&
+    isWithinDistributionWindow
   );
 
+  const isMixingActive = Boolean(
+    ((isMatchingActiveJob && (activeJob?.phase === "MIXING" || activeJob?.status === "MIXING")) ||
+     occState === "MIXING") &&
+    isWithinMixingWindow &&
+    !isDistributingActive
+  );
+
+  const isRunning = isDistributingActive || isMixingActive;
+
   if (isRunning) {
-    const isDistributing =
-      occState === "DISTRIBUTING" ||
-      activeJob?.phase === "DISTRIBUTING" ||
-      activeJob?.status === "DISTRIBUTING";
     return {
       nextRun: "Running now",
       isPast: false,
@@ -207,7 +219,7 @@ export function calculateScheduleNextRun(
       mixingLeadTimeMinutes: leadMinutes,
       mixingTime: mixTime,
       nextMixRun: "Running now",
-      phase: isDistributing ? "distribution" : "mixing",
+      phase: isDistributingActive ? "distribution" : "mixing",
       realOccurrenceState: occState || "RUNNING",
     };
   }
@@ -226,13 +238,16 @@ export function calculateScheduleNextRun(
   }
 
   // 3. Pending Occurrence queued on ESP32 today (Even if clock is past scheduled minute)
+  // If occState is DISTRIBUTING but distribution window hasn't arrived yet (e.g. 15:14 premixed ready in tank),
+  // treat honestly as READY_TO_SEND waiting in tank!
+  const isPremixReady = occState === "READY_TO_SEND" || (occState === "DISTRIBUTING" && schedMins > curMins);
   const isPendingToday = Boolean(
     matchedOcc &&
     (occState === "PENDING" ||
      occState === "QUEUED" ||
      occState === "PREPARING" ||
      occState === "WAITING_BATCH" ||
-     occState === "READY_TO_SEND") &&
+     isPremixReady) &&
     occState !== "COMPLETED" &&
     occState !== "FAILED"
   );
@@ -342,7 +357,7 @@ export function calculateScheduleNextRun(
     const targetDate = schedule.date || partnerSchedule?.date || todayIso;
     if (targetDate === todayIso) {
       if (isPendingToday) {
-        const queueSuffix = occState === "READY_TO_SEND" ? " (Siap Kirim)" : curMins > schedMins ? " (Antre)" : "";
+        const queueSuffix = isPremixReady ? " (Siap Kirim)" : curMins > schedMins ? " (Antre)" : "";
         return {
           nextRun: `Today ${timeStr}${queueSuffix}`,
           nextMixRun: `Today ${mixTime}`,
@@ -439,7 +454,7 @@ export function calculateScheduleNextRun(
       if (targetDays.includes(checkDay)) {
         if (offset === 0) {
           if (isPendingToday) {
-            const queueSuffix = occState === "READY_TO_SEND" ? " (Siap Kirim)" : curMins > schedMins ? " (Antre)" : "";
+            const queueSuffix = isPremixReady ? " (Siap Kirim)" : curMins > schedMins ? " (Antre)" : "";
             return {
               nextRun: `Today ${timeStr}${queueSuffix}`,
               nextMixRun: `Today ${mixTime}`,
@@ -514,7 +529,7 @@ export function calculateScheduleNextRun(
   const isPast = schedMins <= curMins;
 
   if (isPendingToday) {
-    const queueSuffix = occState === "READY_TO_SEND" ? " (Siap Kirim)" : curMins > schedMins ? " (Antre)" : "";
+    const queueSuffix = isPremixReady ? " (Siap Kirim)" : curMins > schedMins ? " (Antre)" : "";
     return {
       nextRun: `Today ${timeStr}${queueSuffix}`,
       nextMixRun: `Today ${mixTime}`,
@@ -904,11 +919,11 @@ export function buildFertigationPairedRows(
       nextMixRun: fertRun.nextMixRun,
       enabled: fertRun.isEnabled,
       status:
-        fertRun.status === "running"
+        fertRun.status === "running" && (fertRun.nextRun === "Running now" || fertRun.nextRun?.includes("Running"))
           ? "running"
           : (fertSched?.status === "blocked" || primarySched.status === "blocked" || fertSched?.activationState === "BLOCKED" || primarySched.activationState === "BLOCKED")
           ? "blocked"
-          : fertRun.status,
+          : (fertRun.status === "running" ? "scheduled" : fertRun.status),
       activationState: fertSched?.activationState || primarySched.activationState,
       blockedReasons: fertSched?.blockedReasons || primarySched.blockedReasons,
       type: "fertigation",
