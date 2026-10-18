@@ -463,6 +463,8 @@ export interface TelemetryHistoryResponse {
   ghId?: string | null;
   samples: TelemetrySample[];
   dailyHistory?: DailyHistorySlot[];
+  range?: "24H" | "7D" | "30D";
+  rangeSlots?: number;
   date?: number;
   dailySlots?: number;
   source?: "ESP32" | "HISTORY" | "UNAVAILABLE";

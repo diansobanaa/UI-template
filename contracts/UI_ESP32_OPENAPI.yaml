@@ -957,6 +957,16 @@ paths:
         - name: afterSequence
           in: query
           schema: { type: integer, minimum: 0 }
+        - name: range
+          in: query
+          required: false
+          schema: { type: string, enum: [24H, 7D, 30D], default: 24H }
+          description: "History range. 24H = 288 slots (5 min); 7D = 168 slots (1 hr); 30D = 90 slots (3 pts/day)."
+        - name: date
+          in: query
+          required: false
+          schema: { type: string }
+          description: "Optional calendar date YYYYMMDD or YYYY-MM-DD for past single-day queries in 24H mode."
       responses:
         "200":
           description: Bounded history query

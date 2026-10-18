@@ -696,16 +696,39 @@ export class LocalStoreClient {
     } as unknown as TelemetrySnapshot;
   }
 
-  async getTelemetryHistory(complexId: string, greenhouseId?: string): Promise<TelemetryHistoryResponse> {
+  async getTelemetryHistory(
+    complexId: string,
+    greenhouseId?: string,
+    options?: { range?: "24H" | "7D" | "30D"; date?: string }
+  ): Promise<TelemetryHistoryResponse> {
     if (isDirectEsp32Enabled()) {
       try {
-        return await esp32Client.getTelemetryHistory();
+        return await esp32Client.getTelemetryHistory(greenhouseId, undefined, 50, options);
       } catch {
         // Fall back
       }
     }
+    const range = options?.range || "24H";
+    const totalSlots = range === "30D" ? 90 : range === "7D" ? 168 : 288;
+    const mockDaily = Array.from({ length: totalSlots }, (_, i) => ({
+      slot: i,
+      time:
+        range === "30D"
+          ? `D-${30 - Math.floor(i / 3)} ${String((i % 3) * 8 + 4).padStart(2, "0")}:00`
+          : range === "7D"
+          ? `D-${7 - Math.floor(i / 24)} ${String(i % 24).padStart(2, "0")}:00`
+          : `${String(Math.floor((i * 5) / 60)).padStart(2, "0")}:${String((i * 5) % 60).padStart(2, "0")}`,
+      valid: true,
+      temperatureC: Number((24.0 + Math.sin(i / 5) * 5).toFixed(1)),
+      temperatureAirC: Number((24.0 + Math.sin(i / 5) * 5).toFixed(1)),
+      temperatureWaterC: Number((22.0 + Math.cos(i / 5) * 2).toFixed(1)),
+      humidityPct: Number((70.0 + Math.sin(i / 7) * 10).toFixed(1)),
+    }));
     return {
       complexId,
+      range,
+      rangeSlots: totalSlots,
+      dailyHistory: mockDaily,
       samples: [],
       hasMore: false,
     } as unknown as TelemetryHistoryResponse;

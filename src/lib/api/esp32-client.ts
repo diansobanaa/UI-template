@@ -283,11 +283,18 @@ export class Esp32Client {
     return this.getTelemetry(greenhouseId);
   }
 
-  async getTelemetryHistory(greenhouseId?: string, afterSequence?: number, limit = 50): Promise<TelemetryHistoryResponse> {
+  async getTelemetryHistory(
+    greenhouseId?: string,
+    afterSequence?: number,
+    limit = 50,
+    options?: { range?: "24H" | "7D" | "30D"; date?: string }
+  ): Promise<TelemetryHistoryResponse> {
     const params = new URLSearchParams();
     if (greenhouseId) params.set("ghId", greenhouseId);
     if (afterSequence !== undefined) params.set("afterSequence", String(afterSequence));
     params.set("limit", String(limit));
+    if (options?.range) params.set("range", options.range);
+    if (options?.date) params.set("date", options.date);
     const res = await this.getEnveloped<any>(`/api/v1/telemetry/history?${params.toString()}`);
     if (res) {
       if (Array.isArray(res.items) && !Array.isArray(res.samples)) {

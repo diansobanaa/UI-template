@@ -1,4 +1,95 @@
-# AI HANDOVER - SP-UI-CARD-RESPONSIVE-087 (latest)
+# AI HANDOVER - SP-TELEM-ROLLUP-90PT-089 (latest)
+
+## Status
+COMPLETE & BUILD-VERIFIED.
+
+Implemented multi-day telemetry compression and historical day retrieval across ESP32-S3 firmware and React/Vite UI. Specifically:
+- **30 Days (30D)**: Compressed into exactly 90 data points (3 data points per day: morning ~04:00, midday ~12:00, evening ~20:00).
+- **7 Days (7D)**: Compressed into 168 data points (1 data point per hour: 24 points/day × 7 days).
+- **Past Day (Calendar Date Picker)**: Single-day 24H view via date picker (`?date=YYYYMMDD`, 24 hourly averages).
+- **Today (24H)**: Preserved existing 288-slot (5-minute resolution) live RAM ring buffer.
+
+### Firmware Design (Lightweight & Resource-Efficient):
+1. **Packed Binary Rollup**: `telemetry_day_rollup_t` (324 bytes) stored in `/sdcard/telemetry/tlm_rollup.dat` with magic `0x524F4C50`. A full month of history is under 10 KB on MicroSD; 1 year is ~116 KB.
+2. **Zero Runtime Crunching / No Heap Exhaustion**: Rollups are computed once at midnight or generated on-the-fly for the current day from RAM. When serving `?range=30D`, the ESP32 samples 3 slots per record, producing a compact JSON payload (~8-10 KB), well within FreeRTOS heap safety margins and avoiding watchdog timeouts.
+
+### UI & Presentation:
+- UI charts now display range-adaptive milestone gridlines and X-axis labels (90 slots: `D-30`, `D-25`, `D-20`, `D-15`, `D-10`, `D-5`, `Today`; 168 slots: `D-7` through `D-1`, `Today`).
+- Environment metrics mapping (`src/lib/telemetry-presentation.ts`) dynamically accepts arbitrary slot lengths (24, 90, 168, 288).
+- Range toggle (`24H`, `7D`, `30D`) and Date Picker with reset button integrated on both Dashboard overview and Greenhouse detail pages.
+
+### Verification:
+- Firmware compile: `pwsh -File scripts/build_esp32.ps1` -> PASS.
+- E2E & OpenAPI tests: `npm test` -> PASS (28/28 endpoints).
+- Range verification script: `npx tsx scripts/test_telemetry_multiday_ranges.mjs` -> PASS (30D=90 slots, 7D=168 slots, 24H=288 slots).
+- Production build: `npm run build` -> PASS (`tsc -b` + Vite singlefile, 0 errors, `dist/index.html` 1,624.97 kB).
+
+### Changed Files:
+- `esp32/main/storage/telemetry_store.h`
+- `esp32/main/storage/telemetry_store.c`
+- `esp32/main/services/telemetry_mgr.h`
+- `esp32/main/services/telemetry_mgr.c`
+- `esp32/main/http/api_telemetry_handlers.c`
+- `contracts/UI_ESP32_OPENAPI.yaml`
+- `docs/ESP32_UI_TELEMETRY_CRUD_ARCHITECTURE.md`
+- `src/lib/api/contracts.ts`
+- `src/lib/api/esp32-client.ts`
+- `src/lib/api/local-store-client.ts`
+- `src/lib/services.ts`
+- `src/lib/telemetry-presentation.ts`
+- `src/components/ui/charts.tsx`
+- `src/app/page.tsx`
+- `src/app/greenhouse/[ghId]/page.tsx`
+- `scripts/test_telemetry_multiday_ranges.mjs`
+- `AI_PROGRESS.md`
+- `AI_HANDOVER.md`
+
+---
+
+# AI HANDOVER - SP-UI-RESPONSIVE-GREENHOUSE-LAYOUT-088
+
+## Status
+COMPLETE & BUILD-VERIFIED.
+
+Comprehensive mobile, tablet, and PC responsiveness and anti-collision refactoring implemented across the application, with primary emphasis on the greenhouse detail view (`/greenhouse/:ghId`) and its subcomponents.
+
+### Summary of Enhancements:
+1. **Greenhouse Hero Section**:
+   - Replaced fixed `max-w-[46%]` constraint with `w-full lg:max-w-[48%]`, adaptive container padding (`p-4 sm:p-6`), and flex-wrapped action island (`justify-start sm:justify-end`).
+2. **`CropCycleTimeline` Cards**:
+   - Changed fixed `grid-cols-3` to `grid-cols-1 sm:grid-cols-3` to prevent card content compression on phone screens.
+3. **Actuator & Control Panels**:
+   - Converted Lighting and Blower control panels to stack on mobile (`flex-col sm:flex-row`), allowing buttons to take full width on phone screens without crushing relay status text.
+4. **Plant & Fruit Data**:
+   - Changed 2-card stats grid to `grid-cols-1 sm:grid-cols-2`, observation items to `flex-wrap sm:flex-nowrap`, and donut overview to `flex-col sm:flex-row`.
+5. **Global Navigation (`AppHeader` & `AppSidebar`)**:
+   - Set header padding to `px-3 sm:px-5`, hid Ctrl K badge on phones, collapsed Admin text on narrow viewports, fixed mobile sidebar close button ordering, and added auto-close drawer behavior on navigation link clicks.
+6. **Embedded Schedule Component**:
+   - In `ScheduleFrame`, stripped duplicate `min-h-screen`, background gradient, and outer margins when `embedded={true}` inside greenhouse view.
+7. **Component Card Polish**:
+   - `SectionCard`: Added responsive flex-wrapping to header icon/title and actions to prevent title truncation on mobile.
+   - `GreenhouseTabs`: Added smooth horizontal touch scrolling.
+   - `GreenhouseFertigationDetail` & `FertigationTransferTable`: Optimized inner card padding and filter input wrapping.
+   - `Dashboard`: Improved KPI and metric cards to `grid-cols-1 sm:grid-cols-2`.
+
+Verification: `npm run build` (`tsc -b && vite build`) PASS with 0 errors.
+
+Changed files:
+- `src/components/ui/cards.tsx`
+- `src/components/layout/AppHeader.tsx`
+- `src/components/layout/AppSidebar.tsx`
+- `src/app/greenhouse/[ghId]/page.tsx`
+- `src/app/schedule/page.tsx`
+- `src/components/greenhouse/GreenhouseTabs.tsx`
+- `src/components/fertigation/GreenhouseFertigationDetail.tsx`
+- `src/components/fertigation/FertigationTransferTable.tsx`
+- `src/app/dashboard/page.tsx`
+- `AI_PROGRESS.md`
+- `AI_HANDOVER.md`
+
+---
+
+# AI HANDOVER - SP-UI-CARD-RESPONSIVE-087
 
 ## Status
 COMPLETE & BUILD-VERIFIED.

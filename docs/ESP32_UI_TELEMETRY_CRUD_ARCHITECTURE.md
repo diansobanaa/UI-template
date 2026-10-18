@@ -675,6 +675,22 @@ To provide instant UI chart rendering without reading thousands of raw records f
 - Midnight rollover (23:59:59 → 00:00:00) rotates to a fresh daily segment file (`tlm_YYYYMMDD.dat`) and resets the 288 RAM slots for the new day, preserving the previous day on microSD.
 - The on-device ST7735 TFT display (Screen 0) and the REST endpoint `GET /api/v1/telemetry/history` read directly from this 288-slot RAM cache.
 
+## 9.5 Multi-Day Pre-Aggregated Rollups (30D = 90 Points, 7D = 168 Points, Past Days)
+
+To support long-range environmental trend analysis (7 Days, 30 Days) and arbitrary past calendar day inspection without parsing gigabytes of raw records or stalling the ESP32 CPU:
+- **Pre-Aggregation at Midnight:** Just before midnight rollover (`00:00:00`), `telemetry_store_build_today_rollup()` aggregates the in-memory 288 5-minute slots into a compact 324-byte record (`telemetry_day_rollup_t`):
+  - 24 hourly averages for air temperature, water temperature, and humidity.
+  - Daily minimum and maximum values.
+  - Packed bitmask (`valid_mask`) recording active hourly slots.
+- **Durable Rollup Ledger (`/sdcard/telemetry/tlm_rollup.dat`):**
+  - Each day takes only 324 bytes (~9.6 KB for 30 days, ~116 KB for an entire year).
+  - Stored sequentially and updated in-place via `telemetry_store_record_daily_rollup()`.
+- **Query Resolution:**
+  - **30 Days (`range=30D`):** Produces exactly **90 points** (3 points per day: Morning ~04:00, Midday ~12:00, Evening ~20:00). Delivers full 30-day thermal dynamics in < 7 KB JSON payload.
+  - **7 Days (`range=7D`):** Produces **168 points** (1 hourly average per hour × 24 hours × 7 days).
+  - **Past Date (`range=24H&date=YYYYMMDD`):** Retrieves the 24 hourly averages from the durable rollup ledger.
+  - **Current Day (`range=24H`):** Direct 288-slot 5-minute RAM resolution.
+
 ---
 
 # 10. Persistence Trigger Policy

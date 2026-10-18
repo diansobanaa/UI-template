@@ -113,6 +113,38 @@ esp_err_t telemetry_store_get_status(telemetry_store_status_t *out_status);
 /** Trigger an immediate flush cycle (e.g. on critical events). */
 void telemetry_store_trigger_flush(void);
 
+#define TELEMETRY_ROLLUP_MAGIC   0x524F4C50U /* 'ROLP' */
+#define TELEMETRY_ROLLUP_VERSION 1
+
+/* Packed daily summary of 24 hourly averages (324 bytes) */
+typedef struct __attribute__((packed)) {
+    uint32_t magic;             /* 0x524F4C50 */
+    uint16_t version;           /* 1 */
+    uint16_t reserved;
+    uint32_t date_int;          /* YYYYMMDD */
+    float    temp_air_min;
+    float    temp_air_max;
+    float    temp_water_min;
+    float    temp_water_max;
+    float    temp_air[24];      /* 24 hourly averages */
+    float    temp_water[24];    /* 24 hourly averages */
+    float    humidity[24];      /* 24 hourly averages */
+    uint32_t valid_mask;        /* bit 0..23 indicating valid hourly slots */
+    uint32_t crc32;
+} telemetry_day_rollup_t;
+
+/** Build 24-hour rollup structure from today's in-memory 288-slot cache. */
+esp_err_t telemetry_store_build_today_rollup(telemetry_day_rollup_t *out_rollup);
+
+/** Persist or update a daily rollup record into /sdcard/telemetry/tlm_rollup.dat. */
+esp_err_t telemetry_store_record_daily_rollup(const telemetry_day_rollup_t *rollup);
+
+/** Read up to max_days recent daily rollups from microSD. */
+esp_err_t telemetry_store_get_rollups(telemetry_day_rollup_t *out_rollups, size_t max_days, size_t *out_count);
+
+/** Find and read rollup for a specific date (YYYYMMDD) from microSD. */
+esp_err_t telemetry_store_get_rollup_for_date(int date_int, telemetry_day_rollup_t *out_rollup);
+
 #ifdef __cplusplus
 }
 #endif

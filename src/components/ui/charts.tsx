@@ -104,6 +104,26 @@ export function AreaChart({
     { slot: 287, label: "23:59" },
   ];
 
+  const is30D = points.length === 90;
+  const is7D = points.length === 168;
+
+  let milestones: { slot: number; label: string }[] = [];
+  if (isDaily288) {
+    milestones = dailyMilestones;
+  } else if (is30D) {
+    const slots = [0, 15, 30, 45, 60, 75, 89];
+    milestones = slots.map((s) => ({
+      slot: s,
+      label: points[s]?.label ? points[s].label.split(" ")[0] : `D-${Math.round((89 - s) / 3)}`,
+    }));
+  } else if (is7D) {
+    const slots = [0, 24, 48, 72, 96, 120, 144, 167];
+    milestones = slots.map((s) => ({
+      slot: s,
+      label: points[s]?.label ? points[s].label.split(" ")[0] : `D-${Math.round((167 - s) / 24)}`,
+    }));
+  }
+
   const lastPoint = validPoints[validPoints.length - 1];
 
   return (
@@ -129,10 +149,16 @@ export function AreaChart({
           );
         })}
 
-      {/* Vertical Day Milestone Guides (omitted in compact mode) */}
+      {/* Vertical Milestone Guides (omitted in compact mode) */}
       {!isCompact &&
-        isDaily288 &&
-        [72, 144, 216].map((slot) => (
+        (isDaily288
+          ? [72, 144, 216]
+          : is30D
+          ? [15, 30, 45, 60, 75]
+          : is7D
+          ? [24, 48, 72, 96, 120, 144]
+          : []
+        ).map((slot) => (
           <line
             key={`vgrid-${slot}`}
             x1={x(slot)}
@@ -187,22 +213,24 @@ export function AreaChart({
               )}
             </>
           ) : (
-            validPoints.map((p, i) => (
-              <circle key={i} cx={x(p.origIdx)} cy={y(p.value)} r="3.4" fill={color} stroke="#fff" strokeWidth="1.6" />
-            ))
+            validPoints
+              .filter((_, idx) => (is30D ? idx % 3 === 0 : is7D ? idx % 6 === 0 : true))
+              .map((p, i) => (
+                <circle key={i} cx={x(p.origIdx)} cy={y(p.value)} r="3.4" fill={color} stroke="#fff" strokeWidth="1.6" />
+              ))
           )}
         </>
       )}
 
       {/* X-Axis Milestone Labels (omitted in compact mode) */}
-      {!isCompact &&
-        (isDaily288
-          ? dailyMilestones.map((m) => (
+      {!isCompact && (
+        milestones.length > 0
+          ? milestones.map((m) => (
               <text
                 key={`x-milestone-${m.slot}`}
                 x={x(m.slot)}
                 y={H - 8}
-                textAnchor={m.slot === 0 ? "start" : m.slot === 287 ? "end" : "middle"}
+                textAnchor={m.slot === 0 ? "start" : m.slot >= (points.length - 2) ? "end" : "middle"}
                 fontSize="11"
                 fontWeight="500"
                 fill="#64748b"
@@ -216,7 +244,8 @@ export function AreaChart({
                   {p.label}
                 </text>
               ) : null
-            ))}
+            )
+      )}
 
       {/* Metric Unit Indicator in Top-Left */}
       {!isCompact && unit && (

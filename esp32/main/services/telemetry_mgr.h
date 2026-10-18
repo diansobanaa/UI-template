@@ -64,6 +64,9 @@ cJSON *telemetry_mgr_to_json(const char *greenhouse_id);
 /** Return durable telemetry history after a device sequence cursor. */
 cJSON *telemetry_mgr_get_history_json(const char *greenhouse_id, const char *after_sequence, int limit);
 
+/** Return durable telemetry history with optional range ("24H", "7D", "30D") and optional past date YYYYMMDD. */
+cJSON *telemetry_mgr_get_history_range_json(const char *greenhouse_id, const char *range, const char *date_str, const char *after_sequence, int limit);
+
 /** Get current active process status and adaptive cadence. */
 esp_err_t telemetry_mgr_get_active_process(telemetry_active_process_t *out_proc);
 

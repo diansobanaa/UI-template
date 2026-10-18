@@ -826,8 +826,11 @@ export const telemetryService = {
   getCachedCurrent(complexId: string, ghId: string): TelemetrySnapshot | undefined {
     return latestTelemetryCache.get(`${complexId}:${ghId}`);
   },
-  getCachedHistory(complexId: string, ghId: string): TelemetryHistoryResponse | undefined {
-    return telemetryHistoryCache.get(`${complexId}:${ghId}`);
+  getCachedHistory(complexId: string, ghId: string, range = "24H", date = ""): TelemetryHistoryResponse | undefined {
+    return (
+      telemetryHistoryCache.get(`${complexId}:${ghId}:${range}:${date}`) ||
+      (range === "24H" && !date ? telemetryHistoryCache.get(`${complexId}:${ghId}`) : undefined)
+    );
   },
   async syncCurrent(complexId: string, ghId: string, force = false): Promise<TelemetrySnapshot> {
     const key = `${complexId}:${ghId}`;
@@ -841,16 +844,25 @@ export const telemetryService = {
     if (complexId) latestTelemetryCache.set(`${complexId}:`, snapshot);
     return snapshot;
   },
-  async syncHistory(complexId: string, ghId: string, options: { limit?: number; force?: boolean } = {}): Promise<TelemetryHistoryResponse> {
-    const key = `${complexId}:${ghId}`;
+  async syncHistory(
+    complexId: string,
+    ghId: string,
+    options: { limit?: number; force?: boolean; range?: "24H" | "7D" | "30D"; date?: string } = {}
+  ): Promise<TelemetryHistoryResponse> {
+    const range = options.range || "24H";
+    const date = options.date || "";
+    const key = `${complexId}:${ghId}:${range}:${date}`;
     if (!options.force && telemetryHistoryCache.has(key)) {
       return telemetryHistoryCache.get(key)!;
     }
     const history = isDirectEsp32Enabled()
-      ? await esp32Client.getTelemetryHistory(undefined, undefined, options.limit ?? 200)
+      ? await esp32Client.getTelemetryHistory(undefined, undefined, options.limit ?? 200, { range, date })
       : await operationalPythonClient.getTelemetryHistory(complexId, ghId, { limit: options.limit ?? 200 });
     telemetryHistoryCache.set(key, history);
-    if (complexId) telemetryHistoryCache.set(`${complexId}:`, history);
+    if (range === "24H" && !date) {
+      telemetryHistoryCache.set(`${complexId}:${ghId}`, history);
+      if (complexId) telemetryHistoryCache.set(`${complexId}:`, history);
+    }
     return history;
   },
   clearSessionCache(): void {

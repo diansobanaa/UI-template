@@ -1,3 +1,87 @@
+## SP-TELEM-ROLLUP-90PT-089
+- **Date**: 2026-10-19
+- **Status**: COMPLETE & BUILD-VERIFIED
+- **Objective**: Implement 30-day telemetry compression to exactly 90 points (3 points/day: morning ~04:00, midday ~12:00, evening ~20:00), 7-day to 168 points (1 point/hour), and single-day calendar date picker for historical telemetry without ESP32 CPU/RAM overload.
+- **Completed**:
+  - Firmware Storage (`esp32/main/storage/telemetry_store.h`, `.c`):
+    - Added packed 324-byte daily rollup record struct (`telemetry_day_rollup_t`, magic `0x524F4C50`) containing 24 hourly average slots for air temp, water temp, humidity, min/max metrics, and a valid hour bitmask.
+    - Added `telemetry_store_build_today_rollup()` to compute today's hourly averages from 288 RAM slots on demand.
+    - Added `telemetry_store_record_daily_rollup()` to write daily summaries to `/sdcard/telemetry/tlm_rollup.dat` at midnight before `reset_daily_history()`.
+    - Added `telemetry_store_get_rollups()` and `telemetry_store_get_rollup_for_date()` for indexed O(1) multi-day and single-day binary retrieval.
+  - Firmware Service & HTTP Handlers (`esp32/main/services/telemetry_mgr.h`, `.c`, `esp32/main/http/api_telemetry_handlers.c`):
+    - Implemented `telemetry_mgr_get_history_range_json()` supporting `range` (`24H`, `7D`, `30D`) and `date` (`YYYYMMDD`).
+    - Handled 30D resolution yielding exactly 90 points by extracting 3 representative slots per day (hours 4, 12, 20 with nearest valid neighbor fallback).
+    - Handled 7D resolution yielding 168 hourly points.
+    - Handled historical single-day retrieval yielding 24 hourly points.
+    - Updated `handler_get_telemetry_history` in `api_telemetry_handlers.c` to parse `range` and `date` query strings.
+  - API Contracts & Frontend Models (`contracts/UI_ESP32_OPENAPI.yaml`, `src/lib/api/contracts.ts`):
+    - Documented `range` and `date` query parameters on `GET /api/v1/telemetry/history`.
+    - Added `range` and `rangeSlots` to `TelemetryHistoryResponse`.
+  - Frontend Services & UI (`src/lib/api/esp32-client.ts`, `src/lib/api/local-store-client.ts`, `src/lib/services.ts`, `src/lib/telemetry-presentation.ts`, `src/components/ui/charts.tsx`, `src/app/page.tsx`, `src/app/greenhouse/[ghId]/page.tsx`):
+    - Partitioned telemetry history client cache keys by `${complexId}:${ghId}:${range}:${date}`.
+    - Added mock generator in `local-store-client.ts` delivering 90 slots for 30D and 168 slots for 7D.
+    - Updated `pointsFromSlots` in `telemetry-presentation.ts` to map 90-slot, 168-slot, and 24-slot history arrays.
+    - Upgraded `AreaChart` with milestone guides and labels for 90 points and 168 points.
+    - Added range change handler and past-date calendar picker input to telemetry chart panels in both overview and greenhouse detail views.
+  - Canonical Technical Documentation:
+    - Updated `docs/ESP32_UI_TELEMETRY_CRUD_ARCHITECTURE.md` (Section 9.5) with full architecture, binary record sizing, and endpoint query specification.
+- **Verification**:
+  - Firmware build: `pwsh -File scripts/build_esp32.ps1` -> PASS (`agrotech_esp32.bin` 0x19b510 bytes, 46% partition free).
+  - Test suite: `npm test` -> PASS (28/28 endpoints verified).
+  - Range verification script: `npx tsx scripts/test_telemetry_multiday_ranges.mjs` -> PASS (30D 90 slots, 7D 168 slots, 24H 288 slots).
+  - UI build: `npm run build` -> PASS (`tsc -b && vite build`, `dist/index.html` 1,624.97 kB).
+- **Changed Files**:
+  - `esp32/main/storage/telemetry_store.h`
+  - `esp32/main/storage/telemetry_store.c`
+  - `esp32/main/services/telemetry_mgr.h`
+  - `esp32/main/services/telemetry_mgr.c`
+  - `esp32/main/http/api_telemetry_handlers.c`
+  - `contracts/UI_ESP32_OPENAPI.yaml`
+  - `docs/ESP32_UI_TELEMETRY_CRUD_ARCHITECTURE.md`
+  - `src/lib/api/contracts.ts`
+  - `src/lib/api/esp32-client.ts`
+  - `src/lib/api/local-store-client.ts`
+  - `src/lib/services.ts`
+  - `src/lib/telemetry-presentation.ts`
+  - `src/components/ui/charts.tsx`
+  - `src/app/page.tsx`
+  - `src/app/greenhouse/[ghId]/page.tsx`
+  - `scripts/test_telemetry_multiday_ranges.mjs`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Commit all verified changes to git repository.
+
+## SP-UI-RESPONSIVE-GREENHOUSE-LAYOUT-088
+- **Date**: 2026-10-19
+- **Status**: COMPLETE & BUILD-VERIFIED
+- **Objective**: Fix mobile, tablet, and PC responsiveness and eliminate UI collisions across greenhouse detail (`/greenhouse/:ghId`), navigation header/sidebar, fertigation views, schedule embedding, and dashboard grids.
+- **Completed**:
+  - Greenhouse hero: Removed rigid `max-w-[46%]` constraint in favor of `w-full lg:max-w-[48%]`, adaptive container padding (`p-4 sm:p-6`), and flex-wrapped action island (`justify-start sm:justify-end`).
+  - `CropCycleTimeline`: Switched info cards from fixed `grid-cols-3` to responsive `grid-cols-1 sm:grid-cols-3` to prevent card crushing on small mobile viewports.
+  - Actuators & equipment: Updated Lighting and Blower control panels to stack on mobile (`flex-col sm:flex-row`), preventing buttons from squeezing reported relay status into tiny slivers.
+  - Plant & fruit data: Changed plant/fruit stat cards to `grid-cols-1 sm:grid-cols-2`, observation items to `flex-wrap sm:flex-nowrap`, and donut overview to `flex-col sm:flex-row`.
+  - `AppHeader` & `AppSidebar`: Set header padding to `px-3 sm:px-5`, hid Ctrl K badge on phones, collapsed Admin text, fixed mobile sidebar close button ordering, and added auto-close drawer behavior on navigation links.
+  - `ScheduleFrame`: Stripped duplicate `min-h-screen`, background gradient, and outer margins when `embedded={true}` inside greenhouse view.
+  - `SectionCard`: Added responsive flex-wrapping to header icon/title and actions to prevent title truncation on mobile.
+  - Fertigation views & Dashboard: Enhanced `GreenhouseFertigationDetail` and `FertigationTransferTable` padding and filter input wrapping; improved dashboard metric cards to `grid-cols-1 sm:grid-cols-2`.
+- **Verification**:
+  - `npm run build`: PASS (`tsc -b` + Vite singlefile, 0 errors; `dist/index.html` 1,621.59 kB).
+- **Changed Files**:
+  - `src/components/ui/cards.tsx`
+  - `src/components/layout/AppHeader.tsx`
+  - `src/components/layout/AppSidebar.tsx`
+  - `src/app/greenhouse/[ghId]/page.tsx`
+  - `src/app/schedule/page.tsx`
+  - `src/components/greenhouse/GreenhouseTabs.tsx`
+  - `src/components/fertigation/GreenhouseFertigationDetail.tsx`
+  - `src/components/fertigation/FertigationTransferTable.tsx`
+  - `src/app/dashboard/page.tsx`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Ready for deployment and live testing.
+
 ## SP-UI-CARD-RESPONSIVE-087
 - **Date**: 2026-10-19
 - **Status**: COMPLETE & BUILD-VERIFIED

@@ -561,7 +561,7 @@ export function CropCycleTimeline({
           </div>
 
           {/* ── 3 Compact info cards ── */}
-          <div className="mt-3 grid grid-cols-3 gap-2.5">
+          <div className="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-2.5">
             {/* TANAM */}
             <div className="relative overflow-hidden rounded-xl border border-emerald-500/25 bg-emerald-900/40 p-3.5 backdrop-blur-sm">
               <div className="flex items-center justify-between">
@@ -1100,6 +1100,7 @@ function GreenhouseContent() {
   const go = (id: string) => router(complex ? `/greenhouse/${id}?complex=${complex.id}` : `/greenhouse/${id}`, { replace: true });
 
   const [range, setRange] = useState<RangeId>("24H");
+  const [selectedDate, setSelectedDate] = useState<string>("");
   const [metric, setMetric] = useState<(typeof METRIC_TABS)[number]["id"]>("temperature");
   const [chartViewMode, setChartViewMode] = useState<"matrix" | "single">("matrix");
   const [metricCarouselLocked, setMetricCarouselLocked] = useState(false);
@@ -1110,13 +1111,49 @@ function GreenhouseContent() {
     complex?.id && gh?.id ? (telemetryService.getCachedCurrent(complex.id, gh.id) ?? null) : null
   );
   const [telemetryHistory, setTelemetryHistory] = useState<TelemetryHistoryResponse | null>(() =>
-    complex?.id && gh?.id ? (telemetryService.getCachedHistory(complex.id, gh.id) ?? null) : null
+    complex?.id && gh?.id ? (telemetryService.getCachedHistory(complex.id, gh.id, "24H") ?? null) : null
   );
+
+  const handleRangeChange = async (newRange: RangeId) => {
+    setRange(newRange);
+    if (!complex?.id || !gh?.id) return;
+    const cached = telemetryService.getCachedHistory(complex.id, gh.id, newRange, selectedDate);
+    if (cached) {
+      setTelemetryHistory(cached);
+      return;
+    }
+    try {
+      const history = await telemetryService.syncHistory(complex.id, gh.id, {
+        range: newRange,
+        date: selectedDate ? selectedDate.replace(/[^0-9]/g, "") : undefined,
+        limit: 200,
+      });
+      setTelemetryHistory(history);
+    } catch {
+      // Keep cached state if available
+    }
+  };
+
+  const handleDateChange = async (dateStr: string) => {
+    setSelectedDate(dateStr);
+    if (!complex?.id || !gh?.id) return;
+    try {
+      const history = await telemetryService.syncHistory(complex.id, gh.id, {
+        range: "24H",
+        date: dateStr ? dateStr.replace(/[^0-9]/g, "") : undefined,
+        limit: 200,
+      });
+      setRange("24H");
+      setTelemetryHistory(history);
+    } catch {
+      // Keep cached state if available
+    }
+  };
 
   useEffect(() => {
     if (!complex?.id || !gh?.id) return;
     const cachedCurrent = telemetryService.getCachedCurrent(complex.id, gh.id);
-    const cachedHistory = telemetryService.getCachedHistory(complex.id, gh.id);
+    const cachedHistory = telemetryService.getCachedHistory(complex.id, gh.id, range, selectedDate);
     if (cachedCurrent) setTelemetrySnapshot(cachedCurrent);
     if (cachedHistory) setTelemetryHistory(cachedHistory);
 
@@ -1128,7 +1165,11 @@ function GreenhouseContent() {
       try {
         const [current, history] = await Promise.all([
           telemetryService.syncCurrent(complex.id, gh.id),
-          telemetryService.syncHistory(complex.id, gh.id, { limit: 200 }),
+          telemetryService.syncHistory(complex.id, gh.id, {
+            range,
+            date: selectedDate ? selectedDate.replace(/[^0-9]/g, "") : undefined,
+            limit: 200,
+          }),
         ]);
         if (!cancelled) {
           setTelemetrySnapshot(current);
@@ -1607,8 +1648,8 @@ function GreenhouseContent() {
           <div className="absolute inset-0 bg-gradient-to-r from-[#173b2e] via-[#173b2e]/92 from-0% via-45% to-[#173b2e]/25" />
           <div className="absolute inset-0 bg-gradient-to-t from-[#173b2e]/70 via-transparent to-[#173b2e]/15" />
         </div>
-        <div className="relative z-10 flex min-h-[340px] flex-col justify-between gap-5 p-6 lg:flex-row lg:items-center lg:gap-8">
-          <div className="min-w-0 max-w-[46%] text-white">
+        <div className="relative z-10 flex min-h-[340px] flex-col justify-between gap-5 p-4 sm:p-6 lg:flex-row lg:items-center lg:gap-8">
+          <div className="min-w-0 w-full text-white lg:max-w-[48%]">
             <div className="flex items-center gap-2.5">
               <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-[#0b2027]/15 backdrop-blur">
                 <Sprout className="h-6 w-6 text-emerald-300" />
@@ -1645,8 +1686,8 @@ function GreenhouseContent() {
             </div>
           </div>
 
-          <div className="ml-auto flex w-full min-w-0 flex-col gap-5 lg:max-w-[60%]">
-            <div className="flex flex-wrap items-center justify-end gap-2.5">
+          <div className="flex w-full min-w-0 flex-col gap-4 sm:gap-5 lg:ml-auto lg:max-w-[48%]">
+            <div className="flex flex-wrap items-center justify-start sm:justify-end gap-2 sm:gap-2.5">
               {gh.cropCycle?.status === "ACTIVE" && (
                 <Button
                   variant="secondary"
@@ -1787,20 +1828,45 @@ function GreenhouseContent() {
           subtitle={`Real-time monitoring • Measured telemetry from ${gh.code}`}
           className="gh-surface overflow-hidden !rounded-b-2xl !rounded-t-none !border-x !border-b !border-t-0 !border-emerald-400/30 !bg-[#071c25] !shadow-[0_18px_55px_rgba(2,6,23,0.40)] text-slate-100"
           action={
-            <div className="flex overflow-hidden rounded-xl border border-white/10 bg-black/10 p-0.5">
-              {RANGE_OPTIONS.map((r) => (
-                <button
-                  key={r.id}
-                  onClick={() => setRange(r.id)}
-                  className={`cursor-pointer rounded-lg px-3.5 py-2 text-[11px] font-semibold transition ${
-                    range === r.id
-                      ? "bg-emerald-400/100 text-white shadow-[0_4px_16px_rgba(16,185,129,.32)]"
-                      : "text-slate-300 hover:bg-[#0b2027]/5 hover:text-white"
-                  }`}
-                >
-                  {r.label}
-                </button>
-              ))}
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex overflow-hidden rounded-xl border border-white/10 bg-black/10 p-0.5">
+                {RANGE_OPTIONS.map((r) => (
+                  <button
+                    key={r.id}
+                    onClick={() => void handleRangeChange(r.id)}
+                    className={`cursor-pointer rounded-lg px-3.5 py-2 text-[11px] font-semibold transition ${
+                      range === r.id && !selectedDate
+                        ? "bg-emerald-400/100 text-white shadow-[0_4px_16px_rgba(16,185,129,.32)]"
+                        : "text-slate-300 hover:bg-[#0b2027]/5 hover:text-white"
+                    }`}
+                  >
+                    {r.label}
+                  </button>
+                ))}
+              </div>
+              <div className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-black/20 px-2 py-1">
+                <input
+                  type="date"
+                  value={selectedDate}
+                  max={new Date().toISOString().slice(0, 10)}
+                  onChange={(e) => void handleDateChange(e.target.value)}
+                  title="Pilih Hari Lain (Past Date)"
+                  className="bg-transparent text-[10px] text-slate-300 outline-none cursor-pointer"
+                />
+                {selectedDate && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedDate("");
+                      void handleRangeChange("24H");
+                    }}
+                    className="text-[10px] font-bold text-amber-400 hover:underline cursor-pointer"
+                    title="Kembali ke Hari Ini"
+                  >
+                    ✕
+                  </button>
+                )}
+              </div>
             </div>
           }
         >
@@ -2078,11 +2144,29 @@ function GreenhouseContent() {
                       </div>
 
                       <div className="mt-1 flex items-center justify-between border-t border-white/5 pt-1.5 text-[9px] text-slate-500">
-                        <span>00:00</span>
-                        <span>06:00</span>
-                        <span>12:00</span>
-                        <span>18:00</span>
-                        <span>23:59</span>
+                        {range === "30D" ? (
+                          <>
+                            <span>-30d</span>
+                            <span>-20d</span>
+                            <span>-10d</span>
+                            <span>Today</span>
+                          </>
+                        ) : range === "7D" ? (
+                          <>
+                            <span>-6d</span>
+                            <span>-4d</span>
+                            <span>-2d</span>
+                            <span>Today</span>
+                          </>
+                        ) : (
+                          <>
+                            <span>00:00</span>
+                            <span>06:00</span>
+                            <span>12:00</span>
+                            <span>18:00</span>
+                            <span>23:59</span>
+                          </>
+                        )}
                       </div>
                     </div>
                   );
@@ -2093,11 +2177,11 @@ function GreenhouseContent() {
                 <div className="min-w-0 rounded-xl border border-white/5 bg-[#06171f] p-3">
                   <div className="flex items-center justify-between px-1 text-[10px] text-slate-400">
                     <span>{active.unit === "°C" ? "°C" : active.unit}</span>
-                    <span>24 Hours</span>
+                    <span>{range === "30D" ? "30 Days (90 pts)" : range === "7D" ? "7 Days (168 pts)" : selectedDate ? `Date: ${selectedDate}` : "24 Hours"}</span>
                   </div>
                   <div className="mt-1 h-[245px]">
                     <AreaChart
-                      key={`${gh.id}-${metric}-${range}`}
+                      key={`${gh.id}-${metric}-${range}-${selectedDate}`}
                       points={activePoints}
                       color="#22d3a1"
                       height={245}
@@ -2105,7 +2189,11 @@ function GreenhouseContent() {
                     />
                   </div>
                   <div className="mt-1 grid grid-cols-6 text-[9px] text-slate-500">
-                    {['00:00','04:00','08:00','12:00','16:00','20:00'].map((t) => <span key={t}>{t}</span>)}
+                    {range === "30D"
+                      ? ['-30d', '-24d', '-18d', '-12d', '-6d', 'Today'].map((t) => <span key={t}>{t}</span>)
+                      : range === "7D"
+                      ? ['-6d', '-5d', '-4d', '-3d', '-2d', 'Today'].map((t) => <span key={t}>{t}</span>)
+                      : ['00:00','04:00','08:00','12:00','16:00','20:00'].map((t) => <span key={t}>{t}</span>)}
                   </div>
                 </div>
 
@@ -2259,7 +2347,7 @@ function GreenhouseContent() {
             </Button>
           }
         >
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="rounded-xl border border-[--color-line] bg-[#0b2027]/70 p-4">
               <div className="flex items-center gap-2 text-xs font-medium text-slate-500">
                 <Sprout className="h-4 w-4 text-emerald-500" /> Plants
@@ -2293,11 +2381,11 @@ function GreenhouseContent() {
             <div className="mt-3 space-y-1.5">
               <div className="text-[11px] font-medium uppercase tracking-wide text-slate-500">Recent Observations</div>
               {observations.slice(0, 3).map((o) => (
-                <div key={o.observationId} className="flex items-center gap-2 rounded-lg border border-white/8 bg-[#0b2027] px-2.5 py-2 text-xs">
-                  <span className="font-semibold text-slate-200">{o.plantId}</span>
+                <div key={o.observationId} className="flex flex-wrap sm:flex-nowrap items-center gap-2 rounded-lg border border-white/8 bg-[#0b2027] px-2.5 py-2 text-xs">
+                  <span className="font-semibold text-slate-200 shrink-0">{o.plantId}</span>
                   <span className="text-slate-500">{o.heightCm} cm • {o.leafCount} leaves • {o.fruitCount} fruits</span>
-                  <span className="ml-auto text-slate-500">{new Date(o.observedAt).toLocaleString("id-ID")}</span>
-                  <button aria-label="Delete observation" title="Delete observation" onClick={() => setObsDeleteTarget(o)} className="cursor-pointer text-slate-300 transition hover:text-red-500">
+                  <span className="text-slate-500 sm:ml-auto text-[11px]">{new Date(o.observedAt).toLocaleString("id-ID")}</span>
+                  <button aria-label="Delete observation" title="Delete observation" onClick={() => setObsDeleteTarget(o)} className="cursor-pointer text-slate-300 transition hover:text-red-500 ml-auto sm:ml-0">
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
                 </div>
@@ -2311,7 +2399,7 @@ function GreenhouseContent() {
 
       {/* ---------------- Sensor row ---------------- */}
       {activeTab === "lingkungan" && (
-      <div className="mb-5 grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-6">
+      <div className="mb-5 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3 sm:gap-4">
         <div className="group rounded-none border-0 border-l-2 border-red-400 bg-[#0b2027]/85 p-4 shadow-none transition hover:bg-red-400/[0.06]">
           <div className="flex items-center justify-between">
             <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-red-400/10 text-red-500">
@@ -2497,7 +2585,7 @@ function GreenhouseContent() {
       {activeTab === "tanaman" && (
       <div className="mb-5 grid grid-cols-1 gap-4 xl:grid-cols-2">
         <SectionCard className="gh-surface !border-0 !shadow-none bg-[#0b2027]" title="Plant Overview" icon={Sprout} iconTone="green">
-          <div className="flex items-center gap-6">
+          <div className="flex flex-col sm:flex-row items-center gap-4 sm:gap-6">
             <Donut
               total={gh.plants.total}
               label="Plants"
@@ -2506,7 +2594,7 @@ function GreenhouseContent() {
                 { value: gh.plants.dead, color: "#ef4444" },
               ]}
             />
-            <div className="flex-1 space-y-2.5">
+            <div className="w-full flex-1 space-y-2.5">
               {[
                 { label: "Alive", value: gh.plants.alive, color: "bg-emerald-400/100", pct: Math.round((gh.plants.alive / Math.max(1, gh.plants.total)) * 100) },
                 { label: "Dead", value: gh.plants.dead, color: "bg-red-400/100", pct: Math.round((gh.plants.dead / Math.max(1, gh.plants.total)) * 100) },
@@ -2557,7 +2645,7 @@ function GreenhouseContent() {
           subtitle="Relay CH3 · reported by ESP32"
         >
           <div className="space-y-4">
-            <div className="flex items-center justify-between gap-4 rounded-xl border border-white/10 bg-slate-900/50 p-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-xl border border-white/10 bg-slate-900/50 p-4">
               <div className="flex items-center gap-3">
                 <div
                   className={`grid h-11 w-11 place-items-center rounded-xl border transition-colors duration-300 ${
@@ -2626,6 +2714,7 @@ function GreenhouseContent() {
                 variant={lampReportedState === "ON" ? "danger" : lampReportedState === "OFF" ? "primary" : "ghost"}
                 onClick={handleLightingToggle}
                 disabled={lampReportedState === "SYNCING" || lampReportedState === "UNKNOWN" || !gh?.online}
+                className="w-full sm:w-auto shrink-0 font-semibold"
               >
                 {lampReportedState === "ON"
                   ? "Turn Lighting OFF"

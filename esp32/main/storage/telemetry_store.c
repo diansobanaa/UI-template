@@ -26,6 +26,8 @@ static const char *TAG = "TELEM_STORE";
 #define TELEM_DIR_PRIMARY "/sdcard/telemetry"
 #define TELEM_PATH_PRIMARY "/sdcard/telemetry/tlm_%08d.dat"
 #define TELEM_PATH_FALLBACK "/sdcard/tlm_%08d.dat"
+#define TELEM_PATH_ROLLUP "/sdcard/telemetry/tlm_rollup.dat"
+#define TELEM_PATH_ROLLUP_FALLBACK "/sdcard/tlm_rollup.dat"
 
 /* Static semaphore allocations to prevent heap corruption */
 static StaticSemaphore_t s_store_mutex_buf;
@@ -60,6 +62,18 @@ static void get_segment_path(int date_int, char *out_path, size_t max_len) {
     snprintf(out_path, max_len, TELEM_PATH_PRIMARY, date_int);
   } else {
     snprintf(out_path, max_len, TELEM_PATH_FALLBACK, date_int);
+  }
+}
+
+static void get_rollup_path(char *out_path, size_t max_len) {
+  struct stat st;
+  if (stat(TELEM_DIR_PRIMARY, &st) != 0) {
+    mkdir(TELEM_DIR_PRIMARY, 0777);
+  }
+  if (stat(TELEM_DIR_PRIMARY, &st) == 0 && S_ISDIR(st.st_mode)) {
+    snprintf(out_path, max_len, "%s", TELEM_PATH_ROLLUP);
+  } else {
+    snprintf(out_path, max_len, "%s", TELEM_PATH_ROLLUP_FALLBACK);
   }
 }
 
@@ -162,6 +176,12 @@ static void update_daily_cache_from_record(const telemetry_record_t *rec) {
                  tm_buf.tm_mday;
 
   if (date_int != s_daily_history.date_int) {
+    if (s_daily_history.has_data && s_daily_history.date_int > 0) {
+      telemetry_day_rollup_t prev_rollup;
+      if (telemetry_store_build_today_rollup(&prev_rollup) == ESP_OK) {
+        (void)telemetry_store_record_daily_rollup(&prev_rollup);
+      }
+    }
     reset_daily_history(date_int);
   }
 
@@ -594,6 +614,167 @@ void telemetry_store_trigger_flush(void) {
   if (s_store_task_handle) {
     xTaskNotifyGive(s_store_task_handle);
   }
+}
+
+esp_err_t telemetry_store_build_today_rollup(telemetry_day_rollup_t *out_rollup) {
+  if (!out_rollup)
+    return ESP_ERR_INVALID_ARG;
+  memset(out_rollup, 0, sizeof(*out_rollup));
+  out_rollup->magic = TELEMETRY_ROLLUP_MAGIC;
+  out_rollup->version = TELEMETRY_ROLLUP_VERSION;
+
+  if (!s_cache_mutex || xSemaphoreTake(s_cache_mutex, pdMS_TO_TICKS(100)) != pdTRUE) {
+    return ESP_ERR_TIMEOUT;
+  }
+
+  out_rollup->date_int = (uint32_t)s_daily_history.date_int;
+  out_rollup->temp_air_min = s_daily_history.temp_air_min;
+  out_rollup->temp_air_max = s_daily_history.temp_air_max;
+  out_rollup->temp_water_min = s_daily_history.temp_water_min;
+  out_rollup->temp_water_max = s_daily_history.temp_water_max;
+
+  for (int h = 0; h < 24; h++) {
+    float sum_air = 0.0f, sum_water = 0.0f, sum_hum = 0.0f;
+    int cnt_air = 0, cnt_water = 0, cnt_hum = 0;
+
+    for (int s = 0; s < 12; s++) {
+      int slot = h * 12 + s;
+      const telemetry_daily_bucket_t *b = &s_daily_history.buckets[slot];
+      if (b->valid) {
+        if (b->temp_air_valid) {
+          sum_air += b->temp_air;
+          cnt_air++;
+        }
+        if (b->temp_water_valid) {
+          sum_water += b->temp_water;
+          cnt_water++;
+        }
+        if (b->humidity_valid) {
+          sum_hum += b->humidity;
+          cnt_hum++;
+        }
+      }
+    }
+
+    if (cnt_air > 0 || cnt_water > 0 || cnt_hum > 0) {
+      out_rollup->valid_mask |= (1U << h);
+      out_rollup->temp_air[h] = cnt_air > 0 ? (sum_air / cnt_air) : 0.0f;
+      out_rollup->temp_water[h] = cnt_water > 0 ? (sum_water / cnt_water) : 0.0f;
+      out_rollup->humidity[h] = cnt_hum > 0 ? (sum_hum / cnt_hum) : 0.0f;
+    }
+  }
+
+  xSemaphoreGive(s_cache_mutex);
+  out_rollup->crc32 = esp_rom_crc32_le(0, (const uint8_t *)out_rollup,
+                                       offsetof(telemetry_day_rollup_t, crc32));
+  return ESP_OK;
+}
+
+esp_err_t telemetry_store_record_daily_rollup(const telemetry_day_rollup_t *rollup) {
+  if (!rollup || rollup->date_int == 0)
+    return ESP_ERR_INVALID_ARG;
+  if (!microsd_hal_is_mounted())
+    return ESP_ERR_NOT_FOUND;
+
+  char path[128];
+  get_rollup_path(path, sizeof(path));
+
+  microsd_hal_lock();
+  FILE *f = fopen(path, "r+b");
+  if (!f) {
+    f = fopen(path, "w+b");
+  }
+  if (!f) {
+    microsd_hal_unlock();
+    return ESP_FAIL;
+  }
+
+  telemetry_day_rollup_t existing;
+  bool found = false;
+  long pos = 0;
+  while (fread(&existing, sizeof(telemetry_day_rollup_t), 1, f) == 1) {
+    if (existing.magic == TELEMETRY_ROLLUP_MAGIC && existing.date_int == rollup->date_int) {
+      found = true;
+      fseek(f, pos, SEEK_SET);
+      fwrite(rollup, sizeof(telemetry_day_rollup_t), 1, f);
+      break;
+    }
+    pos = ftell(f);
+  }
+
+  if (!found) {
+    fseek(f, 0, SEEK_END);
+    fwrite(rollup, sizeof(telemetry_day_rollup_t), 1, f);
+  }
+
+  fflush(f);
+  fclose(f);
+  microsd_hal_unlock();
+  return ESP_OK;
+}
+
+esp_err_t telemetry_store_get_rollups(telemetry_day_rollup_t *out_rollups, size_t max_days, size_t *out_count) {
+  if (!out_rollups || max_days == 0 || !out_count)
+    return ESP_ERR_INVALID_ARG;
+  *out_count = 0;
+  if (!microsd_hal_is_mounted())
+    return ESP_ERR_NOT_FOUND;
+
+  char path[128];
+  get_rollup_path(path, sizeof(path));
+
+  microsd_hal_lock();
+  FILE *f = fopen(path, "rb");
+  if (!f) {
+    microsd_hal_unlock();
+    return ESP_OK; /* No historical rollups file yet */
+  }
+
+  fseek(f, 0, SEEK_END);
+  long fsize = ftell(f);
+  size_t rec_size = sizeof(telemetry_day_rollup_t);
+  size_t total_recs = fsize / rec_size;
+  size_t to_read = (total_recs > max_days) ? max_days : total_recs;
+  long start_pos = (total_recs > max_days) ? (long)((total_recs - max_days) * rec_size) : 0;
+
+  fseek(f, start_pos, SEEK_SET);
+  size_t n = fread(out_rollups, rec_size, to_read, f);
+  fclose(f);
+  microsd_hal_unlock();
+
+  *out_count = n;
+  return ESP_OK;
+}
+
+esp_err_t telemetry_store_get_rollup_for_date(int date_int, telemetry_day_rollup_t *out_rollup) {
+  if (date_int == 0 || !out_rollup)
+    return ESP_ERR_INVALID_ARG;
+  if (!microsd_hal_is_mounted())
+    return ESP_ERR_NOT_FOUND;
+
+  char path[128];
+  get_rollup_path(path, sizeof(path));
+
+  microsd_hal_lock();
+  FILE *f = fopen(path, "rb");
+  if (!f) {
+    microsd_hal_unlock();
+    return ESP_ERR_NOT_FOUND;
+  }
+
+  telemetry_day_rollup_t rec;
+  bool found = false;
+  while (fread(&rec, sizeof(telemetry_day_rollup_t), 1, f) == 1) {
+    if (rec.magic == TELEMETRY_ROLLUP_MAGIC && (int)rec.date_int == date_int) {
+      *out_rollup = rec;
+      found = true;
+      break;
+    }
+  }
+
+  fclose(f);
+  microsd_hal_unlock();
+  return found ? ESP_OK : ESP_ERR_NOT_FOUND;
 }
 
 static void telemetry_store_task(void *pvParameters) {

@@ -152,6 +152,23 @@ function pointsForRange(samples: TelemetrySample[], metricId: EnvironmentMetric[
     .slice(-200);
 }
 
+function pointsFromSlots(slots: DailyHistorySlot[] | undefined, metricId: EnvironmentMetric["id"]): SeriesPoint[] {
+  if (!Array.isArray(slots) || slots.length === 0) return [];
+  return slots.map((s, idx) => {
+    let val: number | null = null;
+    if (s.valid) {
+      if (metricId === "temperature") val = s.temperatureAirC ?? s.temperatureC ?? null;
+      else if (metricId === "waterTemperature") val = s.temperatureWaterC ?? null;
+      else if (metricId === "humidity") val = s.humidityPct ?? null;
+    }
+    return {
+      label: s.time || `${idx}`,
+      value: val,
+      slot: idx,
+    };
+  });
+}
+
 export function currentForMetric(samples: TelemetrySample[], metricId: EnvironmentMetric["id"], currentObj?: TelemetrySnapshot | null): number | null {
   const candidates = samplesForMetric(samples, metricId).filter(usable).sort((a, b) => b.sequence - a.sequence);
   if (candidates.length) return valueForMetric(candidates[0], metricId);
@@ -192,14 +209,28 @@ export function environmentMetrics(
     ...(current?.samples ?? []),
   ].filter((sample, index, all) => all.findIndex((x) => x.componentId === sample.componentId && x.sequence === sample.sequence) === index);
 
+  const historyRange = history?.range || "24H";
+  const historySlots = history?.dailyHistory;
+
   return METRIC_DEFS.map((spec) => {
     const currentValue = current ? currentForMetric(samples.length ? samples : (current.samples ?? []), spec.id, current) : null;
-    const ranges = {
-      "24H": daily24hPoints(samples, spec.id, history?.dailyHistory, deviceDate),
-      "7D": pointsForRange(samples, spec.id, 24 * 7),
-      "30D": pointsForRange(samples, spec.id, 24 * 30),
+    
+    const points24H = daily24hPoints(samples, spec.id, historyRange === "24H" ? historySlots : undefined, deviceDate);
+    const points7D = (historyRange === "7D" && historySlots && historySlots.length > 0)
+      ? pointsFromSlots(historySlots, spec.id)
+      : pointsForRange(samples, spec.id, 24 * 7);
+    const points30D = (historyRange === "30D" && historySlots && historySlots.length > 0)
+      ? pointsFromSlots(historySlots, spec.id)
+      : pointsForRange(samples, spec.id, 24 * 30);
+
+    const ranges: Record<RangeId, SeriesPoint[]> = {
+      "24H": points24H,
+      "7D": points7D,
+      "30D": points30D,
     };
-    const stat = stats(ranges["24H"], currentValue);
+
+    const activeRangeKey: RangeId = historyRange === "30D" ? "30D" : historyRange === "7D" ? "7D" : "24H";
+    const stat = stats(ranges[activeRangeKey], currentValue);
     return {
       ...spec,
       color:
@@ -215,7 +246,7 @@ export function environmentMetrics(
           ? "#6366f1"
           : "#10b981",
       ...stat,
-      points: ranges["24H"],
+      points: ranges[activeRangeKey],
       ranges,
       source: current?.source ?? history?.source ?? "UNAVAILABLE",
       stale: current?.stale ?? history?.stale ?? true,

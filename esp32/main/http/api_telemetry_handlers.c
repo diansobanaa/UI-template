@@ -63,19 +63,24 @@ esp_err_t handler_get_telemetry_history(httpd_req_t *req) {
   char gh_id[40] = {0};
   char after[32] = {0};
   char limit_buf[16] = {0};
+  char range_buf[16] = {0};
+  char date_buf[16] = {0};
   const char *gh = query_value(req, "ghId", gh_id, sizeof(gh_id));
   const char *cursor = query_value(req, "afterSequence", after, sizeof(after));
   if (!cursor)
     cursor = query_value(req, "cursor", after, sizeof(after));
   const char *limit_text =
       query_value(req, "limit", limit_buf, sizeof(limit_buf));
+  const char *range = query_value(req, "range", range_buf, sizeof(range_buf));
+  const char *date = query_value(req, "date", date_buf, sizeof(date_buf));
   int limit = limit_text ? atoi(limit_text) : 50;
   if (limit <= 0)
     limit = 50;
   if (limit > 100)
     limit = 100;
 
-  cJSON *history = telemetry_mgr_get_history_json(gh, cursor, limit);
+  cJSON *history =
+      telemetry_mgr_get_history_range_json(gh, range, date, cursor, limit);
   return http_send_enveloped_response(req, 200, NULL, history);
 }
 

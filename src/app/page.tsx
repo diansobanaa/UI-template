@@ -1112,6 +1112,7 @@ function GreenhouseContent() {
   const nextGh = ghs[(idx + 1) % ghs.length];
   const go = (id: string) => router(`/greenhouse/${id}?complex=${complex.id}`, { replace: true });
   const [range, setRange] = useState<RangeId>("24H");
+  const [selectedDate, setSelectedDate] = useState<string>("");
   const [metric, setMetric] = useState<(typeof METRIC_TABS)[number]["id"]>("temperature");
   const [chartViewMode, setChartViewMode] = useState<"matrix" | "single">("matrix");
   const [metricCarouselLocked, setMetricCarouselLocked] = useState(false);
@@ -1122,13 +1123,49 @@ function GreenhouseContent() {
     complex?.id && gh?.id ? (telemetryService.getCachedCurrent(complex.id, gh.id) ?? null) : null
   );
   const [telemetryHistory, setTelemetryHistory] = useState<TelemetryHistoryResponse | null>(() =>
-    complex?.id && gh?.id ? (telemetryService.getCachedHistory(complex.id, gh.id) ?? null) : null
+    complex?.id && gh?.id ? (telemetryService.getCachedHistory(complex.id, gh.id, "24H") ?? null) : null
   );
+
+  const handleRangeChange = async (newRange: RangeId) => {
+    setRange(newRange);
+    if (!complex?.id || !gh?.id) return;
+    const cached = telemetryService.getCachedHistory(complex.id, gh.id, newRange, selectedDate);
+    if (cached) {
+      setTelemetryHistory(cached);
+      return;
+    }
+    try {
+      const history = await telemetryService.syncHistory(complex.id, gh.id, {
+        range: newRange,
+        date: selectedDate ? selectedDate.replace(/[^0-9]/g, "") : undefined,
+        limit: 200,
+      });
+      setTelemetryHistory(history);
+    } catch {
+      // Keep cached state if available
+    }
+  };
+
+  const handleDateChange = async (dateStr: string) => {
+    setSelectedDate(dateStr);
+    if (!complex?.id || !gh?.id) return;
+    try {
+      const history = await telemetryService.syncHistory(complex.id, gh.id, {
+        range: "24H",
+        date: dateStr ? dateStr.replace(/[^0-9]/g, "") : undefined,
+        limit: 200,
+      });
+      setRange("24H");
+      setTelemetryHistory(history);
+    } catch {
+      // Keep cached state if available
+    }
+  };
 
   useEffect(() => {
     if (!complex?.id || !gh?.id) return;
     const cachedCurrent = telemetryService.getCachedCurrent(complex.id, gh.id);
-    const cachedHistory = telemetryService.getCachedHistory(complex.id, gh.id);
+    const cachedHistory = telemetryService.getCachedHistory(complex.id, gh.id, range, selectedDate);
     if (cachedCurrent) setTelemetrySnapshot(cachedCurrent);
     if (cachedHistory) setTelemetryHistory(cachedHistory);
 
@@ -1140,7 +1177,11 @@ function GreenhouseContent() {
       try {
         const [current, history] = await Promise.all([
           telemetryService.syncCurrent(complex.id, gh.id),
-          telemetryService.syncHistory(complex.id, gh.id, { limit: 200 }),
+          telemetryService.syncHistory(complex.id, gh.id, {
+            range,
+            date: selectedDate ? selectedDate.replace(/[^0-9]/g, "") : undefined,
+            limit: 200,
+          }),
         ]);
         if (!cancelled) {
           setTelemetrySnapshot(current);
@@ -1439,20 +1480,45 @@ function GreenhouseContent() {
           subtitle={`Real-time monitoring • Measured telemetry from ${gh.code}`}
           className="gh-surface overflow-hidden !rounded-b-2xl !rounded-t-none !border-x !border-b !border-t-0 !border-emerald-400/30 !bg-[#071c25] !shadow-[0_18px_55px_rgba(2,6,23,0.40)] text-slate-100"
           action={
-            <div className="flex overflow-hidden rounded-xl border border-white/10 bg-black/10 p-0.5">
-              {RANGE_OPTIONS.map((r) => (
-                <button
-                  key={r.id}
-                  onClick={() => setRange(r.id)}
-                  className={`cursor-pointer rounded-lg px-3.5 py-2 text-[11px] font-semibold transition ${
-                    range === r.id
-                      ? "bg-emerald-500 text-white shadow-[0_4px_16px_rgba(16,185,129,.32)]"
-                      : "text-slate-300 hover:bg-white/5 hover:text-white"
-                  }`}
-                >
-                  {r.label}
-                </button>
-              ))}
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex overflow-hidden rounded-xl border border-white/10 bg-black/10 p-0.5">
+                {RANGE_OPTIONS.map((r) => (
+                  <button
+                    key={r.id}
+                    onClick={() => void handleRangeChange(r.id)}
+                    className={`cursor-pointer rounded-lg px-3.5 py-2 text-[11px] font-semibold transition ${
+                      range === r.id && !selectedDate
+                        ? "bg-emerald-500 text-white shadow-[0_4px_16px_rgba(16,185,129,.32)]"
+                        : "text-slate-300 hover:bg-white/5 hover:text-white"
+                    }`}
+                  >
+                    {r.label}
+                  </button>
+                ))}
+              </div>
+              <div className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-black/20 px-2 py-1">
+                <input
+                  type="date"
+                  value={selectedDate}
+                  max={new Date().toISOString().slice(0, 10)}
+                  onChange={(e) => void handleDateChange(e.target.value)}
+                  title="Pilih Hari Lain (Past Date)"
+                  className="bg-transparent text-[10px] text-slate-300 outline-none cursor-pointer"
+                />
+                {selectedDate && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedDate("");
+                      void handleRangeChange("24H");
+                    }}
+                    className="text-[10px] font-bold text-amber-400 hover:underline cursor-pointer"
+                    title="Kembali ke Hari Ini"
+                  >
+                    ✕
+                  </button>
+                )}
+              </div>
             </div>
           }
         >
@@ -1732,11 +1798,29 @@ function GreenhouseContent() {
                       </div>
 
                       <div className="mt-1 flex items-center justify-between border-t border-white/5 pt-1.5 text-[9px] text-slate-500">
-                        <span>00:00</span>
-                        <span>06:00</span>
-                        <span>12:00</span>
-                        <span>18:00</span>
-                        <span>23:59</span>
+                        {range === "30D" ? (
+                          <>
+                            <span>-30d</span>
+                            <span>-20d</span>
+                            <span>-10d</span>
+                            <span>Today</span>
+                          </>
+                        ) : range === "7D" ? (
+                          <>
+                            <span>-6d</span>
+                            <span>-4d</span>
+                            <span>-2d</span>
+                            <span>Today</span>
+                          </>
+                        ) : (
+                          <>
+                            <span>00:00</span>
+                            <span>06:00</span>
+                            <span>12:00</span>
+                            <span>18:00</span>
+                            <span>23:59</span>
+                          </>
+                        )}
                       </div>
                     </div>
                   );
@@ -1747,11 +1831,11 @@ function GreenhouseContent() {
                 <div className="min-w-0 rounded-xl border border-white/5 bg-[#06171f] p-3">
                   <div className="flex items-center justify-between px-1 text-[10px] text-slate-400">
                     <span>{active.unit === "°C" ? "°C" : active.unit}</span>
-                    <span>24 Hours</span>
+                    <span>{range === "30D" ? "30 Days (90 pts)" : range === "7D" ? "7 Days (168 pts)" : selectedDate ? `Date: ${selectedDate}` : "24 Hours"}</span>
                   </div>
                   <div className="mt-1 h-[245px]">
                     <AreaChart
-                      key={`${gh.id}-${metric}-${range}`}
+                      key={`${gh.id}-${metric}-${range}-${selectedDate}`}
                       points={activePoints}
                       color="#22d3a1"
                       height={245}
@@ -1759,7 +1843,11 @@ function GreenhouseContent() {
                     />
                   </div>
                   <div className="mt-1 grid grid-cols-6 text-[9px] text-slate-500">
-                    {['00:00','04:00','08:00','12:00','16:00','20:00'].map((t) => <span key={t}>{t}</span>)}
+                    {range === "30D"
+                      ? ['-30d', '-24d', '-18d', '-12d', '-6d', 'Today'].map((t) => <span key={t}>{t}</span>)
+                      : range === "7D"
+                      ? ['-6d', '-5d', '-4d', '-3d', '-2d', 'Today'].map((t) => <span key={t}>{t}</span>)
+                      : ['00:00','04:00','08:00','12:00','16:00','20:00'].map((t) => <span key={t}>{t}</span>)}
                   </div>
                 </div>
 
