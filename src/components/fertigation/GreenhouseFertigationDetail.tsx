@@ -389,14 +389,33 @@ export function GreenhouseFertigationDetail({
           {/* Bento Card 1: Physical Tank Reactor (Tangki Pencampur GH) */}
           <div className="rounded-2xl border border-white/[0.08] bg-gradient-to-b from-[#0c2333]/90 via-[#081824] to-[#05101a] p-5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.08)] flex flex-col justify-between space-y-4">
             <div>
-              <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                 <span className="flex items-center gap-1.5 text-cyan-300">
                   <Beaker className="h-3.5 w-3.5 text-cyan-400" />
                   {mixingTank.tankName}
                 </span>
-                <span className="text-[10px] font-mono text-slate-400">
-                  Kapasitas: {mixingTank.capacityL} L
-                </span>
+                <div className="flex items-center gap-2">
+                  {mixingTank.isDry || mixingTank.floatLowerOk === false ? (
+                    <span
+                      title="Lower Float Switch: Pelampung bawah kering (dasar tangki kosong/titik nol)"
+                      className="rounded-full border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-300 flex items-center gap-1 cursor-default normal-case"
+                    >
+                      <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+                      Pelampung: Kering
+                    </span>
+                  ) : (
+                    <span
+                      title="Lower Float Switch: Pelampung bawah terendam aman"
+                      className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-300 flex items-center gap-1 cursor-default normal-case"
+                    >
+                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                      Pelampung: Aman
+                    </span>
+                  )}
+                  <span className="text-[10px] font-mono text-slate-400">
+                    Kapasitas: {mixingTank.capacityL} L
+                  </span>
+                </div>
               </div>
 
               {/* Volume Display & Circular Flow Gauge */}
@@ -444,7 +463,7 @@ export function GreenhouseFertigationDetail({
                       {isTankReady
                         ? "Larutan Siap Didistribusikan"
                         : isTankFillingOrMixing
-                        ? "Sedang Proses Peracikan (Sensor Flow Aktif)"
+                        ? "Sedang Proses Peracikan (Sensor Pulsa ZJ-B1)"
                         : "Volume Terukur Sensor"}
                     </div>
                   </div>

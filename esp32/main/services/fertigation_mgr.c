@@ -2,6 +2,8 @@
 #include "services/scheduler.h"
 #include "services/protocol_mixing.h"
 #include "services/alarm_mgr.h"
+#include "config/pin_config.h"
+#include "driver/gpio.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -274,6 +276,54 @@ esp_err_t fertigation_mgr_get_active_snapshot(cJSON **out_json) {
     cJSON_AddArrayToObject(root, "queuedBatches");
     cJSON_AddArrayToObject(root, "activeDeliveries");
 
+    bool float_lower_ok = (gpio_get_level(PIN_IN_FLOAT_LOWER) == FLOAT_LEVEL_OK);
+    bool is_dry = !float_lower_ok;
+    cJSON_AddBoolToObject(root, "floatLowerOk", float_lower_ok);
+    cJSON_AddBoolToObject(root, "isDry", is_dry);
+
+    const char *mt_status = "EMPTY";
+    float mt_volume_l = 0.0f;
+    float mt_target_l = (float)target_water_ml / 1000.0f;
+    float mt_capacity_l = 300.0f;
+    float mt_level_pct = 0.0f;
+
+    if (is_dry) {
+        mt_status = "EMPTY";
+        mt_volume_l = 0.0f;
+        mt_level_pct = 0.0f;
+    } else if (is_mix) {
+        mt_status = "FILLING";
+        mt_volume_l = (float)actual_water_ml / 1000.0f;
+        if (target_water_ml > 0) {
+            mt_level_pct = ((float)actual_water_ml / (float)target_water_ml) * 100.0f;
+            if (mt_level_pct > 100.0f) mt_level_pct = 100.0f;
+        }
+    } else if (mix_gh_id && mix_gh_id[0] && scheduler_is_batch_ready(mix_gh_id)) {
+        mt_status = "READY_TO_FERTIGATE";
+        if (target_water_ml > 0) {
+            mt_volume_l = (float)target_water_ml / 1000.0f;
+        } else {
+            mt_volume_l = 80.0f;
+            mt_target_l = 80.0f;
+        }
+        mt_level_pct = (mt_volume_l / mt_capacity_l) * 100.0f;
+    } else if (float_lower_ok) {
+        mt_status = "STANDBY";
+        mt_volume_l = (float)actual_water_ml / 1000.0f;
+        mt_level_pct = (mt_volume_l / mt_capacity_l) * 100.0f;
+    }
+
+    cJSON *mt_obj = cJSON_AddObjectToObject(root, "mixingTank");
+    cJSON_AddStringToObject(mt_obj, "status", mt_status);
+    cJSON_AddNumberToObject(mt_obj, "volumeL", mt_volume_l);
+    cJSON_AddNumberToObject(mt_obj, "actualWaterL", mt_volume_l);
+    cJSON_AddNumberToObject(mt_obj, "targetWaterL", mt_target_l);
+    cJSON_AddNumberToObject(mt_obj, "capacityL", mt_capacity_l);
+    cJSON_AddNumberToObject(mt_obj, "levelPct", mt_level_pct);
+    cJSON_AddBoolToObject(mt_obj, "floatLowerOk", float_lower_ok);
+    cJSON_AddBoolToObject(mt_obj, "isDry", is_dry);
+    cJSON_AddNumberToObject(mt_obj, "rawWaterPulses", raw_water_pulses);
+
     if (rec_req || is_mix) {
         cJSON *pool_json = NULL;
         if (mixing_pool_get_status_json(&pool_json) == ESP_OK && pool_json) {
@@ -340,8 +390,16 @@ esp_err_t fertigation_mgr_get_queue_summary(fertigation_queue_summary_t *out_sum
 }
 
 mixing_tank_state_t fertigation_mgr_get_mixing_tank_state(const char *gh_id) {
-    (void)gh_id;
-    if (scheduler_is_mixing_running()) return MIXING_TANK_FILLING;
+    bool float_lower_ok = (gpio_get_level(PIN_IN_FLOAT_LOWER) == FLOAT_LEVEL_OK);
+    if (!float_lower_ok) {
+        return MIXING_TANK_EMPTY;
+    }
+    if (scheduler_is_mixing_running()) {
+        return MIXING_TANK_FILLING;
+    }
+    if (gh_id && gh_id[0] && scheduler_is_batch_ready(gh_id)) {
+        return MIXING_TANK_READY_TO_FERTIGATE;
+    }
     return MIXING_TANK_EMPTY;
 }
 

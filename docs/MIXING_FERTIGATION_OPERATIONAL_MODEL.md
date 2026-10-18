@@ -3276,5 +3276,59 @@ Operator mengidentifikasi anomali pada log terminal:
 - `npx tsx scripts/test_fertigation_next_run_triggers.mjs`: 19 passed, 0 failed.
 - `npm run build`: Kompilasi React/Vite TypeScript 100% bersih tanpa error (`dist/index.html` 1,619.46 kB).
 
+---
+
+## 75. Model Telemetri Tangki Pencampur (Mixing Tank Telemetry: Lower Float Switch + Flow Meter ZJ-B1)
+
+### 75.1 Latar Belakang & Prinsip Kesederhanaan (Ponytail)
+Untuk memantau volume dan status tangki pencampur (*mixing tank*) secara andal tanpa memerlukan sensor ketinggian cairan kontinu yang mahal dan rentan korosi garam nutrisi (seperti transduser ultrasonik atau probe tekanan hidrostatik), sistem memanfaatkan fusi dua sensor fisik yang telah terpasang:
+1. **Lower Float Switch (Reed Switch Batas Bawah / Kering, GPIO 16/38):**
+   - Berfungsi sebagai **Titik Nol Fisik (*Zero Datum Reference*)** dan **Interlock Proteksi Putaran Kering (*Dry-Run Safety Lockout*)**.
+   - Saat pelampung jatuh (`DRY`, kontak tertutup ke GND), firmware dan UI secara mutlak menetapkan volume tangki sebagai `0.0 L` dan persentase level `0%`, melakukan *auto-zero recalibration* terhadap potensi akumulasi *drift* pulsa.
+   - Mengunci pompa pengaduk (GPIO 40) dan pompa distribusi (GPIO 2) agar tidak berputar kering.
+2. **Flow Meter Hall-Effect ZJ-B1 (GPIO 15):**
+   - Terpasang pada jalur pipa pengisian air baku dari toren menuju tangki pencampur.
+   - Mengukur total volume air baku yang disuntikkan secara presisi berbasis akumulasi pulsa interrupt ($V = \frac{\text{Pulsa}}{K} \times 1000\text{ mL}$).
+   - Nilai volume aktual bertambah stabil dan tenang selama proses pengisian aktif.
+3. **Peniadaan Laju Debit Pengisian Saat Pengisian Aktif:**
+   - Sesuai arahan operator, telemetri **TIDAK** menyajikan metrik laju debit pengisian ($L/\text{min}$ atau $mL/\text{s}$) pada pengisian aktif. Peniadaan ini mengeliminasi fluktuasi angka yang tidak perlu pada antarmuka operator dan menyajikan tampilan yang tenang, bersih, serta fokus pada volume Liter aktual dan keterisian level persentase.
+
+### 75.2 Arsitektur Telemetri & State Machine Tangki
+| State Tangki | Lower Float | Pulsa ZJ-B1 | Nilai Volume Tangki | Lencana UI |
+| :--- | :---: | :---: | :--- | :--- |
+| **`EMPTY`** | `DRY` (0) | 0 | `0.0 L (0%)` | `KOSONG` · `Pelampung: Kering` |
+| **`FILLING`** | `OK` (1) | Bertambah ($N > 0$) | $V_{\text{actual}} = \frac{N}{K} \text{ L}$ | `SEDANG DIISI` · `Pelampung: Aman` |
+| **`READY_TO_FERTIGATE`**| `OK` (1) | Berhenti (Target tercapai) | $V_{\text{target}} \text{ L}$ (misal $80.0\text{ L}$) | `READY TO FERTIGATE` · `Pelampung: Aman` |
+| **`DISTRIBUTING`** | `OK` $\to$ `DRY` | 0 | Larutan disiramkan hingga float jatuh ke `DRY` $\to$ auto-reset `0.0 L` | `DISTRIBUSI` $\to$ `KOSONG` |
+
+### 75.3 Integrasi Firmware & Endpoint REST
+1. **Endpoint `GET /api/v1/fertigation/status`:**
+   - Menambahkan field `floatLowerOk` (boolean) dan `isDry` (boolean) pada root object snapshot.
+   - Menambahkan sub-object `mixingTank`:
+     ```json
+     "mixingTank": {
+       "status": "READY_TO_FERTIGATE",
+       "volumeL": 80.0,
+       "actualWaterL": 80.0,
+       "targetWaterL": 80.0,
+       "capacityL": 300.0,
+       "levelPct": 80.0,
+       "floatLowerOk": true,
+       "isDry": false,
+       "rawWaterPulses": 53030
+     }
+     ```
+2. **Evaluasi State Otoritatif (`fertigation_mgr.c`):**
+   - Fungsi `fertigation_mgr_get_mixing_tank_state()` memvalidasi sakelar pelampung fisik. Jika `!float_lower_ok`, tangki dipaksa berstatus `MIXING_TANK_EMPTY`. Jika peracikan aktif $\to$ `MIXING_TANK_FILLING`. Jika racikan selesai disiapkan $\to$ `MIXING_TANK_READY_TO_FERTIGATE`.
+
+### 75.4 Presentasi Web UI
+1. **Kartu Tangki Pencampur Tiap Greenhouse (`GreenhouseMixingTanks.tsx`):**
+   - Menampilkan Circular Meter SVG berbasis Liter aktual (`XX.X Liter`) dan `% Level`.
+   - Menampilkan lencana status pelampung bawah: `Pelampung: Terendam` (hijau) vs `Pelampung: Kering` (amber).
+2. **Bento Card 1 Tangki Pencampur (`GreenhouseFertigationDetail.tsx`):**
+   - Menampilkan status pelampung bawah terendam / kering pada header kartu.
+   - Menampilkan volume terukur sensor pulsa ZJ-B1 tanpa metrik laju debit alir $L/\text{min}$.
+
+
 
 

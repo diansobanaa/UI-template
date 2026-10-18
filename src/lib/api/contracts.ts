@@ -649,6 +649,38 @@ export interface FertigationPrepareResponse {
   run?: FertigationRun;
 }
 
+export interface MixingTankTelemetry {
+  status: "EMPTY" | "FILLING" | "READY_TO_FERTIGATE" | "STANDBY" | string;
+  volumeL: number;
+  actualWaterL?: number;
+  targetWaterL?: number;
+  capacityL: number;
+  levelPct: number;
+  floatLowerOk: boolean;
+  isDry: boolean;
+  rawWaterPulses?: number;
+}
+
+export interface FertigationStatusData {
+  state: string;
+  phase: string;
+  runId?: string;
+  complexId?: string;
+  ghId?: string;
+  recipeId?: string;
+  targetWaterMl?: number;
+  actualWaterMl?: number;
+  rawWaterActualMl?: number;
+  rawWaterPulses?: number;
+  floatLowerOk?: boolean;
+  isDry?: boolean;
+  mixingTank?: MixingTankTelemetry;
+  todaySchedule?: any[];
+  queuedBatches?: any[];
+  activeDeliveries?: any[];
+  recoveryRequired?: boolean;
+}
+
 export interface ClockSyncRequest {
   timestamp: string;
   timezone: string;

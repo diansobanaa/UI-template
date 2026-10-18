@@ -971,32 +971,39 @@ function FertigationQueueDashboardComponent({
       }
 
       // Volume calculation & sensor availability check (Section 7 Spec)
-      // NOTE: Do NOT use gh.telemetry?.tankL because tankL is the 1000L raw water reservoir!
-      const mixingTankMeasuredL = (gh.telemetry as any)?.mixingTankL ?? null;
-      const isSensorAvailable = typeof mixingTankMeasuredL === "number" && !isNaN(mixingTankMeasuredL);
-      let measuredVolumeL = isSensorAvailable ? mixingTankMeasuredL : null;
+      // Lower Float Switch (GPIO 16/38) and ZJ-B1 Flow Meter (GPIO 15)
+      const isDry = Boolean(liveStatus?.isDry || (liveStatus?.floatLowerOk === false));
+      const floatLowerOk = liveStatus?.floatLowerOk !== undefined ? liveStatus.floatLowerOk : !isDry;
+      const rawWaterPulses = liveStatus?.rawWaterPulses ?? liveStatus?.mixingTank?.rawWaterPulses ?? 0;
       const targetWaterL = nextSched?.targetWaterL || scheds[0]?.targetWaterL || 50;
+      const isSensorAvailable = true;
 
-      let volumeDisplayLabel = "Target Pencampuran";
+      let measuredVolumeL: number | null = null;
+      let volumeDisplayLabel = "Volume Tangki Batch";
       let volumeDisplayValue = `Target: ${targetWaterL} L (Kapasitas: ${capacityL} L)`;
       let levelPct = 0;
 
-      if (isSensorAvailable && measuredVolumeL !== null) {
-        levelPct = capacityL > 0 ? (measuredVolumeL / capacityL) * 100 : 0;
-        volumeDisplayLabel = "Volume Aktual Terukur";
-        volumeDisplayValue = `${measuredVolumeL} / ${capacityL} L (${levelPct.toFixed(0)}%)`;
-      } else if (status === "Ready for fertigation") {
-        levelPct = Math.min(100, (targetWaterL / capacityL) * 100);
-        volumeDisplayLabel = "Volume Larutan Siap";
-        volumeDisplayValue = `${targetWaterL} L (Siap Disiram · Pelampung Aman)`;
+      if (isDry) {
+        // Lower Float Switch indicates tank is completely empty (0L zero datum)
+        measuredVolumeL = 0;
+        levelPct = 0;
+        volumeDisplayLabel = "Volume Tangki (Sensor Float)";
+        volumeDisplayValue = `0.0 / ${capacityL} L (Dasar Kering · Titik Nol)`;
       } else if (isTargetActive) {
+        // Active filling via ZJ-B1 pulse accumulation (clean volume without flow rate)
         const liveMl = liveStatus?.actualWaterMl ?? liveStatus?.rawWaterActualMl ?? 0;
         const actualWaterL = Number((liveMl / 1000).toFixed(1));
         measuredVolumeL = actualWaterL;
-        levelPct = Math.min(100, (actualWaterL / capacityL) * 100);
+        levelPct = targetWaterL > 0 ? Math.min(100, (actualWaterL / targetWaterL) * 100) : 0;
         volumeDisplayLabel = "Volume Terisi (Flow Meter ZJ-B1)";
         volumeDisplayValue = `${actualWaterL} / ${targetWaterL} L (Sensor Pulsa)`;
+      } else if (status === "Ready for fertigation") {
+        measuredVolumeL = targetWaterL;
+        levelPct = Math.min(100, (targetWaterL / capacityL) * 100);
+        volumeDisplayLabel = "Volume Larutan Siap";
+        volumeDisplayValue = `${targetWaterL} L (Siap Disiram · Pelampung Aman)`;
       } else {
+        measuredVolumeL = 0;
         levelPct = 0;
         volumeDisplayLabel = "Volume Tangki Batch";
         volumeDisplayValue = `0 / ${capacityL} L (0%) · Target: ${targetWaterL} L`;
@@ -1108,6 +1115,9 @@ function FertigationQueueDashboardComponent({
         canPreMixNow,
         isActionDisabled,
         actionDisabledReason,
+        floatLowerOk,
+        isDry,
+        rawWaterPulses,
       };
     });
   }, [ghs, activeJob, fwState, liveStatus, liveQueue, allSchedules, currentMinutes, clock.date]);

@@ -1516,6 +1516,21 @@ paths:
                           actualDeliveredMl: { type: integer }
                           actualFlowLpm: { type: number }
                           targetFlowLpm: { type: number }
+                          floatLowerOk: { type: boolean, description: "Lower float status (true=submerged/liquid present, false=dry/empty)" }
+                          isDry: { type: boolean, description: "True if mixing tank is dry/empty" }
+                          mixingTank:
+                            type: object
+                            description: "Authoritative telemetry and state of the mixing tank based on Lower Float and ZJ-B1 flow meter"
+                            properties:
+                              status: { type: string, enum: [EMPTY, FILLING, READY_TO_FERTIGATE, STANDBY] }
+                              volumeL: { type: number, description: "Volume in Liters computed from ZJ-B1 pulses or recipe target" }
+                              actualWaterL: { type: number, description: "Actual water volume in Liters" }
+                              targetWaterL: { type: number, description: "Target water volume in Liters" }
+                              capacityL: { type: number, description: "Tank capacity in Liters" }
+                              levelPct: { type: number, description: "Fill percentage (0-100)" }
+                              floatLowerOk: { type: boolean }
+                              isDry: { type: boolean }
+                              rawWaterPulses: { type: integer, description: "Raw water ZJ-B1 pulses counted" }
                           mixing:
                             type: object
                             properties:

@@ -69,6 +69,9 @@ export interface GreenhouseTankInfo {
   // delivery slot yang berstatus READY. Opsional agar kompatibel mundur.
   readyOccurrenceId?: string;
   readyBatchId?: string;
+  floatLowerOk?: boolean;
+  isDry?: boolean;
+  rawWaterPulses?: number;
 }
 
 interface GreenhouseMixingTanksProps {
@@ -190,6 +193,23 @@ export function GreenhouseMixingTanks({
                         >
                           <span className="h-1.5 w-1.5 rounded-full bg-slate-500" />
                           KOSONG
+                        </span>
+                      )}
+                      {tank.isDry || tank.floatLowerOk === false ? (
+                        <span
+                          title="Lower Float Switch (GPIO 16/38): Pelampung bawah kering (dasar tangki kosong/titik nol aman)"
+                          className="rounded-full border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-300 flex items-center gap-1 cursor-default"
+                        >
+                          <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+                          Pelampung: Kering
+                        </span>
+                      ) : (
+                        <span
+                          title="Lower Float Switch (GPIO 16/38): Pelampung bawah terendam aman (ada cairan di dasar tangki)"
+                          className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300 flex items-center gap-1 cursor-default"
+                        >
+                          <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                          Pelampung: Terendam
                         </span>
                       )}
                       {tank.targetScheduleTime && (

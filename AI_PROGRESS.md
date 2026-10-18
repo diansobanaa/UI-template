@@ -1,3 +1,44 @@
+## SP-MIXING-TANK-TELEMETRY-FLOAT-FLOW-090
+- **Date**: 2026-10-19
+- **Status**: COMPLETE & BUILD-VERIFIED
+- **Objective**: Implement clean, minimal mixing tank telemetry based exclusively on Lower Float Switch (GPIO 16/38, zero datum & dry lockout) and Flow Meter Hall-Effect ZJ-B1 (GPIO 15, pulse accumulator), without filling flow rate metrics per operator specification.
+- **Completed**:
+  - Firmware ESP32 (`esp32/main/services/fertigation_mgr.c`):
+    - Added `floatLowerOk` (boolean) and `isDry` (boolean) to the `/api/v1/fertigation/status` active snapshot payload based on `gpio_get_level(PIN_IN_FLOAT_LOWER) == FLOAT_LEVEL_OK`.
+    - Added structured `mixingTank` object (`status`, `volumeL`, `actualWaterL`, `targetWaterL`, `capacityL`, `levelPct`, `floatLowerOk`, `isDry`, `rawWaterPulses`) to `/api/v1/fertigation/status` snapshot. Flow rate ($L/\text{min}$) is excluded from mixing tank telemetry per user directive.
+    - Updated `fertigation_mgr_get_mixing_tank_state()` to evaluate physical lower float state: returns `MIXING_TANK_EMPTY` if float is dry, `MIXING_TANK_FILLING` if mixing is running, and `MIXING_TANK_READY_TO_FERTIGATE` if a prepared batch is ready.
+  - API Contracts & Frontend Models (`contracts/UI_ESP32_OPENAPI.yaml`, `src/lib/api/contracts.ts`):
+    - Documented `floatLowerOk`, `isDry`, and `mixingTank` object in `UI_ESP32_OPENAPI.yaml` under `/api/v1/fertigation/status`.
+    - Added `MixingTankTelemetry` and `FertigationStatusData` TypeScript interfaces in `src/lib/api/contracts.ts`.
+  - Frontend Web UI Presentation (`src/components/fertigation/GreenhouseMixingTanks.tsx`, `FertigationQueueDashboard.tsx`, `GreenhouseFertigationDetail.tsx`):
+    - Extended `GreenhouseTankInfo` with `floatLowerOk`, `isDry`, and `rawWaterPulses`.
+    - Added Lower Float Switch badge to `GreenhouseMixingTanks.tsx`: `Pelampung: Terendam` (emerald) vs `Pelampung: Kering` (amber).
+    - Added Lower Float Switch badge to Bento Card 1 header in `GreenhouseFertigationDetail.tsx`.
+    - Updated volume calculation in `FertigationQueueDashboard.tsx`: Lower Float Switch acts as zero-datum reset (`isDry` sets volume to `0.0 L`), while ZJ-B1 pulses provide actual filling volume.
+    - Omitted filling flow rate ($L/\text{min}$) entirely from active filling UI to keep the interface focused, quiet, and stable.
+  - Canonical Technical Documentation:
+    - Added Section 75 ("Model Telemetri Tangki Pencampur (Mixing Tank Telemetry: Lower Float Switch + Flow Meter ZJ-B1)") to `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`.
+- **Verification**:
+  - Firmware build: `pwsh -File scripts/build_esp32.ps1` -> PASS (`agrotech_esp32.bin` 0x19b7d0 bytes, 46% partition free).
+  - Test suite: `npm test` -> PASS (28/28 endpoints verified).
+  - Next-run trigger test: `npx tsx scripts/test_fertigation_next_run_triggers.mjs` -> PASS (19 passed, 0 failed).
+  - Paired-row test: `npx tsx scripts/test_fertigation_schedule_paired_rows.mjs` -> PASS (4 passed, 0 failed).
+  - Cycle analysis test: `node scripts/test_mixing_timing_analysis.mjs` -> PASS.
+  - UI build: `npm run build` -> PASS (`tsc -b && vite build`, `dist/index.html` 1,626.70 kB, 0 errors).
+- **Changed Files**:
+  - `esp32/main/services/fertigation_mgr.c`
+  - `contracts/UI_ESP32_OPENAPI.yaml`
+  - `src/lib/api/contracts.ts`
+  - `src/components/fertigation/GreenhouseMixingTanks.tsx`
+  - `src/components/fertigation/FertigationQueueDashboard.tsx`
+  - `src/components/fertigation/GreenhouseFertigationDetail.tsx`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Git Commit**: `dfc457a`
+- **Next Safe Point / Action**: SP-090 verified and ready for hardware testing on physical ESP32 test rig.
+
 ## SP-TELEM-ROLLUP-90PT-089
 - **Date**: 2026-10-19
 - **Status**: COMPLETE & BUILD-VERIFIED
