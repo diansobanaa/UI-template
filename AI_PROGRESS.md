@@ -50,11 +50,13 @@
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
 - **Known Issues**: None.
-- **Next Safe Point / Action**: Commit all verified changes to git repository.
+- **Git Commit**: `9c56e6f`
+- **Next Safe Point / Action**: Completed and verified. Ready for deployment and field telemetry testing.
 
 ## SP-UI-RESPONSIVE-GREENHOUSE-LAYOUT-088
 - **Date**: 2026-10-19
 - **Status**: COMPLETE & BUILD-VERIFIED
+- **Git Commit**: `a5455a8`
 - **Objective**: Fix mobile, tablet, and PC responsiveness and eliminate UI collisions across greenhouse detail (`/greenhouse/:ghId`), navigation header/sidebar, fertigation views, schedule embedding, and dashboard grids.
 - **Completed**:
   - Greenhouse hero: Removed rigid `max-w-[46%]` constraint in favor of `w-full lg:max-w-[48%]`, adaptive container padding (`p-4 sm:p-6`), and flex-wrapped action island (`justify-start sm:justify-end`).
