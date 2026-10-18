@@ -1,3 +1,23 @@
+## SP-UI-CARD-RESPONSIVE-087
+- **Date**: 2026-10-19
+- **Status**: COMPLETE & BUILD-VERIFIED
+- **Objective**: Prevent GreenhouseOverviewCard content collisions across phone, tablet, and desktop widths.
+- **Completed**:
+  - Made card header stack on narrow widths and wrap long greenhouse codes/tags.
+  - Kept edit/delete controls in a dedicated non-overlapping action row on mobile.
+  - Changed camera strip to one column until very wide layouts, preventing tiny camera tiles.
+  - Allowed camera status text and footer metadata to wrap without horizontal overflow.
+  - Added `min-w-0`/truncation guards to telemetry slides and values.
+- **Verification**:
+  - `npm run build`: PASS (`tsc -b` + Vite, 0 errors; `dist/index.html` 1,619.75 kB).
+  - Browser viewport check at 390x844: PASS, `document.documentElement.scrollWidth` equals viewport width.
+- **Changed Files**:
+  - `src/components/ui/GreenhouseOverviewCard.tsx`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: Existing unrelated worktree changes remain untouched.
+- **Next Safe Point / Action**: Commit only the responsive card and handover files.
+
 ## SP-UI-COMPLEX-PREMIUM-086
 - **Date**: 2026-10-19
 - **Status**: COMPLETE & BUILD-VERIFIED

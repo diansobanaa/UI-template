@@ -176,13 +176,13 @@ export function GreenhouseOverviewCard({
     >
       <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(25,213,145,.09),transparent_33%),radial-gradient(circle_at_bottom_left,rgba(34,197,94,.05),transparent_32%)]" />
       <div className="relative min-w-0">
-        <header className="flex min-w-0 items-start justify-between gap-3">
+        <header className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0">
-            <div className="flex items-center gap-2 whitespace-nowrap">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
               <Link
                 to={`/greenhouse/${greenhouse.id}?complex=${complex.id}`}
                 onClick={(event) => event.stopPropagation()}
-                className="text-[27px] font-extrabold leading-none tracking-[-0.04em] text-white transition hover:text-emerald-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
+                className="max-w-full break-all text-[27px] font-extrabold leading-none tracking-[-0.04em] text-white transition hover:text-emerald-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
               >
                 {greenhouse.code}
               </Link>
@@ -283,7 +283,7 @@ export function GreenhouseOverviewCard({
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex shrink-0 items-center gap-1.5 self-end sm:self-start">
             {onEdit && (
               <button
                 type="button"
@@ -312,7 +312,7 @@ export function GreenhouseOverviewCard({
         {/* Camera strip */}
         <section className="mt-4" aria-label="Greenhouse camera snapshots">
           <div className="relative">
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-2.5 2xl:grid-cols-2">
               <div className="relative h-[136px] overflow-hidden rounded-[18px] border border-white/10 bg-[#0c171c]">
                 <GreenhouseArt
                   crop={greenhouse.crop}
@@ -401,10 +401,10 @@ export function GreenhouseOverviewCard({
             )}
           </div>
 
-          <div className="mt-2 flex min-h-9 items-center justify-between gap-3 rounded-xl border border-emerald-300/8 bg-emerald-400/[0.035] px-3 py-2 text-[10px] text-slate-400 sm:text-[11px]">
+          <div className="mt-2 flex min-h-9 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 rounded-xl border border-emerald-300/8 bg-emerald-400/[0.035] px-3 py-2 text-[10px] text-slate-400 sm:text-[11px]">
             <span className="flex min-w-0 items-center gap-1.5">
               <Camera className="h-3.5 w-3.5 shrink-0 text-emerald-300/80" />
-              <span>Images updated every 15 minutes</span>
+              <span className="truncate">Images updated every 15 minutes</span>
             </span>
             <span className="flex shrink-0 items-center gap-1.5">
               <span className={`h-2 w-2 rounded-full ${greenhouse.online ? "bg-emerald-300" : "bg-red-400"}`} />
@@ -433,7 +433,7 @@ export function GreenhouseOverviewCard({
               style={{ transform: `translateX(-${viewMode * (100 / 3)}%)` }}
             >
               {/* Sensors */}
-              <div className="w-1/3 shrink-0 p-2.5">
+              <div className="w-1/3 min-w-0 shrink-0 p-2.5">
                 <div className="mb-2 flex items-center justify-between px-1">
                   <span className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500">Sensors</span>
                   <span className="text-[10px] text-slate-600">{activeSensors} active</span>
@@ -466,7 +466,7 @@ export function GreenhouseOverviewCard({
                           <Icon className="h-3.5 w-3.5" />
                         </div>
                         <div className="truncate text-[10px] text-slate-500">{sensor.label}</div>
-                        <div className={`mt-0.5 whitespace-nowrap text-[19px] font-extrabold leading-tight tracking-tight ${usable ? "text-white" : "text-slate-600"}`}>
+                        <div className={`mt-0.5 truncate text-[19px] font-extrabold leading-tight tracking-tight ${usable ? "text-white" : "text-slate-600"}`}>
                           {usable ? sensor.value(greenhouse) : "--"}
                         </div>
                         <div className={`mt-1 truncate text-[9px] ${usable ? "text-emerald-300" : "text-slate-600"}`}>
@@ -479,7 +479,7 @@ export function GreenhouseOverviewCard({
               </div>
 
               {/* Actions */}
-              <div className="w-1/3 shrink-0 p-2.5">
+              <div className="w-1/3 min-w-0 shrink-0 p-2.5">
                 <div className="mb-2 flex items-center justify-between px-1">
                   <span className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500">Scheduled actions</span>
                   <span className="text-[10px] text-slate-600">Today</span>
@@ -534,7 +534,7 @@ export function GreenhouseOverviewCard({
               </div>
 
               {/* Live telemetry matrix */}
-              <div className="w-1/3 shrink-0 p-2.5">
+              <div className="w-1/3 min-w-0 shrink-0 p-2.5">
                 <div className="mb-2 flex items-center justify-between px-1">
                   <span className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500">Live Telemetry Matrix</span>
                   <span className="text-[10px] text-slate-600">{greenhouse.online ? "Online" : "Offline"}</span>
@@ -669,7 +669,7 @@ export function GreenhouseOverviewCard({
               {healthy ? "All Systems Normal" : "System attention required"}
             </strong>
           </div>
-          <div className="ml-auto flex items-center gap-1.5 text-slate-600">
+          <div className="flex w-full items-center justify-end gap-1.5 text-slate-600 sm:ml-auto sm:w-auto">
             <span className={`h-1.5 w-1.5 rounded-full ${greenhouse.online ? "bg-emerald-300" : "bg-red-400"}`} />
             Last updated: now
           </div>

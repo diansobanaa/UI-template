@@ -1,4 +1,17 @@
-# AI HANDOVER - SP-UI-COMPLEX-PREMIUM-086 (latest)
+# AI HANDOVER - SP-UI-CARD-RESPONSIVE-087 (latest)
+
+## Status
+COMPLETE & BUILD-VERIFIED.
+
+`GreenhouseOverviewCard` now avoids collisions on narrow screens: header metadata wraps, actions move below the identity block on mobile, camera tiles remain readable, telemetry values truncate safely, and footer metadata can wrap. Browser validation at 390x844 reported no horizontal overflow.
+
+Verification: `npm run build` passed. No API, hardware, or operational behavior changed.
+
+Changed files: `src/components/ui/GreenhouseOverviewCard.tsx`, `AI_PROGRESS.md`, `AI_HANDOVER.md`.
+
+---
+
+# AI HANDOVER - SP-UI-COMPLEX-PREMIUM-086
 
 ## Status
 COMPLETE & BUILD-VERIFIED.
