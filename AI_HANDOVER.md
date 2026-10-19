@@ -1,4 +1,104 @@
-# AI HANDOVER - SP-TELEMETRY-ROUTING-FIX-093 (latest)
+# AI HANDOVER - SP-FERTIGATION-TRIGGER-SCHEDULE-TIME-COLUMN-096 (latest)
+
+## Status
+COMPLETE & BUILD-VERIFIED.
+
+Membuat dan menstandardisasi kolom "Trigger / Schedule Time" pada tabel *Jadwal Fertigasi & Mixing* (`FertigationTransferTable.tsx`), menyelaraskan tampilan tabel dengan Bagian 2 Drawer Pembuatan Jadwal ("Trigger / Schedule Time") untuk menyajikan status pemicu (Interval, Specific Time, Days of Week, Specific Date, Standby Flush) beserta kapsul jam pelaksanaan dan jendela eksekusi.
+
+### 1. Perubahan & Fitur:
+1. **Penyelarasan Model Data Baris Terpadu (`src/lib/fertigationPairedRows.ts`)**:
+   - `FertigationPairedRow` kini menyertakan `trigger?: TriggerType; endTime?: string; date?: string; intervalMin?: number; intervalHours?: number;`.
+   - `buildFertigationPairedRows()` memetakan tipe pemicu, rentang jam interval, dan tanggal khusus dari jadwal primer.
+2. **Standardisasi Kolom Tabel (`src/components/fertigation/FertigationTransferTable.tsx`)**:
+   - Kolom `Time` diperbarui menjadi **`Trigger / Schedule Time`** dengan lebar minimal tabel ditingkatkan ke `min-w-[980px]`.
+   - Menampilkan lencana tipe pemicu yang mencolok dan informatif:
+     - `INTERVAL`: Sky blue + ikon `RefreshCw`
+     - `SPECIFIC TIME`: Emerald green + ikon `Clock`
+     - `DAYS OF WEEK`: Purple + ikon `Calendar`
+     - `SPECIFIC DATE`: Amber + ikon `CalendarDays`
+     - `STANDBY FLUSH`: Rose red + ikon `Droplets`
+   - Kapsul jam pelaksanaan `<Clock /> {r.time}` dengan keterangan rentang jendela (`s/d {r.endTime}`) pada mode interval dan badge tanggal kalender pada mode tanggal spesifik.
+   - Kolom `Repeat` tetap berdampingan untuk mendeskripsikan siklus repetisi (`Tiap 1 Jam 30 Menit`, `Every Day`, dll).
+   - Filter `query` diperluas untuk mendukung pencarian tipe trigger dan pengulangan.
+3. **Harmonisasi ScheduleTable (`src/app/schedule/page.tsx`)**:
+   - Seluruh tab jadwal (termasuk Well Pump & Fan) kini menampilkan kolom `Trigger / Schedule Time` secara seragam.
+4. **Dokumentasi Canonical (`docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`)**:
+   - Bagian 76 ditambahkan mencakup arsitektur dan spesifikasi visual kolom "Trigger / Schedule Time".
+
+### 2. Verifikasi:
+- `npx tsx scripts/test_fertigation_schedule_paired_rows.mjs` -> PASS (6/6 tests passed).
+- `npx tsx scripts/test_fertigation_next_run_triggers.mjs` -> PASS (19/19 tests passed).
+- `npx tsx scripts/test_superuser_schedule_delete.mjs` -> PASS (3/3 tests passed).
+- `npx tsc --noEmit` -> PASS (0 type errors).
+- `npm run build` -> PASS (`dist/index.html` built successfully in 10.43s).
+
+---
+
+# AI HANDOVER - SP-FERTIGATION-SUPERUSER-SCHEDULE-DELETE-095
+
+## Status
+COMPLETE & BUILD-VERIFIED.
+
+Mengimplementasikan kemampuan super-user untuk penghapusan jadwal fertigasi (terutama interval) agar tidak diblokir oleh error `Schedule has an active occurrence (... state: PREPARING)`, melainkan secara otomatis menghentikan/membersihkan sisa batch aktif, marker, antrean dosing, dan occurrence terkait.
+
+### 1. Perubahan & Fitur:
+1. **Frontend Service Super-User Cleanup (`src/lib/services.ts`)**:
+   - Ditambahkan helper `cleanupAndAbortScheduleInFlight(ghId, scheduleId, linkedId)` untuk mendeteksi occurrence aktif (`PREPARING`, `WAITING_BATCH`, `READY_TO_SEND`, `DISTRIBUTING`, `AWAITING_DECISION`) serta batch antrean `queuedBatches`.
+   - Menghapus marker `READY_TO_SEND` via `clearReadyMarker()`.
+   - Menghentikan dan mendiscard batch fisik yang sedang berjalan atau antre via `esp32Client.stopFertigation()` & `esp32Client.discardFertigation()`.
+   - Mengubah `scheduleService.deleteFertigation` agar menjalankan pembersihan super-user ini alih-alih melempar error `CONFLICT`, memastikan jadwal dan pasangannya dapat dihapus kapan saja dengan bersih tanpa memblokir operator.
+   - Tetap menjaga `assertScheduleNotInFlight` pada `updateFertigation` agar mutasi resep/volume di tengah dosing tetap terlindungi (AC2 & spec §3/§4).
+2. **ESP32 Firmware Scheduler Cleanup (`esp32/main/services/scheduler.h`, `esp32/main/services/scheduler.c`)**:
+   - Ditambahkan fungsi `scheduler_purge_occurrences_for_schedule(schedule_id, linked_id)` untuk mem-purge antrean dosing (`s_dosing_queue`), uncompleted occurrences di `s_today_occurrences`, resource locks (`s_resource_locks`), dan compiled markers (`s_markers`) serta membatalkan batch fisik bila berjalan.
+   - Pada `materialize_today_schedule()`, jika parent schedule telah dihapus dari `s_runtime` (`find_schedule_by_id == NULL`), cegah retensi zombie occurrence uncompleted dan hanya simpan rekaman yang telah `OCC_STATE_COMPLETED`.
+3. **ESP32 Schedule API Handler (`esp32/main/http/api_schedule_handlers.c`)**:
+   - Memanggil `scheduler_purge_occurrences_for_schedule(intent_id, linked_id)` sebelum `scheduler_sync_intents()` dan `scheduler_trigger_daily_now()` saat endpoint `DELETE /api/v1/schedule-intents/:id` dieksekusi.
+4. **Dokumentasi Canonical (`docs/ESP32_UI_TELEMETRY_CRUD_ARCHITECTURE.md`, `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`)**:
+   - Menambahkan penjelasan mengenai siklus penghapusan jadwal super-user dan pembersihan residu in-flight secara menyeluruh.
+
+### 2. Verifikasi:
+- `npx tsx scripts/test_superuser_schedule_delete.mjs` -> PASS (3/3 tests passed).
+- `npx tsx scripts/test_fertigation_next_run_triggers.mjs` -> PASS (19/19 tests passed).
+- `npx tsx scripts/test_fertigation_schedule_paired_rows.mjs` -> PASS (4/4 tests passed).
+- `npx tsc --noEmit` -> PASS (0 type errors).
+- `npm run build` -> PASS (`dist/index.html` built successfully in 11.89s).
+
+---
+
+# AI HANDOVER - SP-FERTIGATION-INTERVAL-HOURS-MINUTES-094
+
+## Status
+COMPLETE & BUILD-VERIFIED.
+
+Mengizinkan konfigurasi jadwal fertigasi mode interval untuk mengisi Jam dan Menit secara bersamaan:
+
+### 1. Perubahan & Fitur:
+1. **Frontend Drawer (`src/components/schedule/AddFertigationDrawer.tsx`)**:
+   - Ditambahkan field input Jam dan Menit yang berdampingan (side-by-side) saat memilih mode Interval.
+   - Quick preset selector (`30m`, `1j`, `1j 30m`, `2j`, `3j`, `4j`) untuk pemilihan cepat.
+   - Live frequency badge kalkulasi total durasi (misal: "Tiap 1 jam 30 menit (90m)").
+   - Validasi ketat: jam bulat ≥ 0, menit 0..59, dan total interval akumulasi ≥ 1 menit.
+   - Pengiriman `intervalMin` (menit absolut) dan `intervalHours` (desimal) ke service dan evaluator next run.
+2. **Perhitungan Next Run & Paired Rows (`src/lib/fertigationPairedRows.ts`)**:
+   - `calculateScheduleNextRun()` mengevaluasi interval menggunakan `schedule.intervalMin` (atau `intervalHours * 60`).
+   - Tampilan kolom tabel repeat diperjelas secara ramah pengguna (misal: "Tiap 1 Jam 30 Menit").
+3. **Data Model & Services (`src/lib/types.ts`, `src/lib/services.ts`, `src/lib/operational-state.ts`)**:
+   - `FertigationSchedule` ditambahkan field `intervalMin?: number`.
+   - Sinkronisasi save, update, dan load `intervalMin` dan `intervalHours`.
+4. **Timeline & Viewers (`TodayScheduleTimeline.tsx`, `FertigationScheduleManager.tsx`)**:
+   - Menghitung rentang waktu berulang dan label interval dengan presisi jam & menit.
+5. **Dokumentasi (`docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`)**:
+   - Bagian 67.2 poin 3 Trigger Interval diperbarui untuk mencatat dukungan kombinasi jam dan menit bersamaan.
+
+### 2. Verifikasi:
+- `npx tsx scripts/test_fertigation_next_run_triggers.mjs` -> PASS (19 tests passed, termasuk interval presisi menit).
+- `npx tsx scripts/test_synchronized_fertigation_edit.mjs` -> PASS (2 tests passed).
+- `npx tsc --noEmit` -> PASS (0 type errors).
+- `npm run build` -> PASS (`tsc -b && vite build` sukses menghasilkan single bundle).
+
+---
+
+# AI HANDOVER - SP-TELEMETRY-ROUTING-FIX-093
 
 ## Status
 COMPLETE & HARDWARE-VERIFIED.

@@ -524,6 +524,8 @@ export function ScheduleContent({
                   name: s.task,
                   greenhouse: "Complex",
                   time: s.time,
+                  trigger: s.trigger || "time",
+                  endTime: s.endTime,
                   repeat: s.trigger === "interval" && s.intervalMin ? `Tiap ${s.intervalMin}m` : s.repeat,
                   detail: `${s.durationSec ? (s.durationSec < 60 ? `${s.durationSec}s` : `${Math.round(s.durationSec / 60)} min`) : (s.durationMin < 1 ? `${Math.round(s.durationMin * 60)}s` : `${s.durationMin} min`)} run${s.trigger === 'interval' && s.intervalMin ? ` • Window: ${s.time}–${s.endTime || '...'}` : ''}`,
                   lastRun: s.lastRun,
@@ -576,6 +578,7 @@ export function ScheduleContent({
                 name: s.mode === "time" ? `Fan — ${s.time}` : "Fan — Temperature",
                 greenhouse: greenhouseService.get(s.ghId)?.code ?? "–",
                 time: s.mode === "time" ? s.time : "Auto",
+                trigger: s.mode === "time" ? "time" : "sensor-temp",
                 repeat: s.mode === "time" ? s.repeat : `ON > ${s.onAboveC}°C / OFF < ${s.offBelowC}°C`,
                 detail: s.mode === "time" ? `${s.durationMin} min run` : "Hysteresis control",
                 lastRun: s.lastRun,
@@ -1057,6 +1060,9 @@ interface Row {
   name: string;
   greenhouse: string;
   time: string | undefined;
+  trigger?: string;
+  endTime?: string;
+  date?: string;
   repeat: string;
   detail: string;
   lastRun: string | null;
@@ -1158,12 +1164,12 @@ const ScheduleTable = memo(function ScheduleTable({
         </div>
       ) : (
         <div className="scroll-thin overflow-x-auto">
-          <table className="w-full min-w-[900px] text-[12px]">
+          <table className="w-full min-w-[960px] text-[12px]">
             <thead>
               <tr className="border-b border-slate-800/90 text-left text-[9px] uppercase tracking-[0.14em] text-slate-600">
                 <th className="pb-2.5 font-semibold">Task</th>
                 <th className="pb-2.5 font-semibold">Greenhouse</th>
-                <th className="pb-2.5 font-semibold">Time</th>
+                <th className="pb-2.5 font-semibold">Trigger / Schedule Time</th>
                 <th className="pb-2.5 font-semibold">Repeat</th>
                 <th className="pb-2.5 font-semibold">Last Run</th>
                 <th className="pb-2.5 font-semibold">Next Run</th>
@@ -1229,17 +1235,34 @@ const ScheduleTable = memo(function ScheduleTable({
                     </td>
                     <td className="py-3.5 pr-3 font-medium text-slate-300">{r.greenhouse}</td>
                     <td className="py-3.5 pr-3">
-                      <span className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono text-[11px] font-bold tracking-tight shadow-sm ${
-                        r.type === "water-transfer"
-                          ? "border-indigo-400/20 bg-indigo-500/10 text-indigo-300"
-                          : isMixing
-                          ? "border-cyan-400/25 bg-cyan-500/10 text-cyan-300 shadow-[0_0_10px_rgba(6,182,212,0.1)]"
-                          : r.type === "fertigation"
-                          ? "border-emerald-400/25 bg-emerald-500/10 text-emerald-300 shadow-[0_0_10px_rgba(16,185,129,0.1)]"
-                          : accentClasses
-                      }`}>
-                        <Clock className="h-3 w-3 stroke-[1.5]" /> {r.time}
-                      </span>
+                      <div className="flex flex-col gap-1.5 items-start">
+                        {r.trigger && (
+                          <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[9px] font-bold tracking-wider uppercase ${
+                            r.trigger === "interval"
+                              ? "border-sky-400/30 bg-sky-500/15 text-sky-300"
+                              : r.trigger === "days" || r.trigger === "days-of-week"
+                              ? "border-purple-400/30 bg-purple-500/15 text-purple-300"
+                              : r.trigger === "sensor-temp"
+                              ? "border-amber-400/30 bg-amber-500/15 text-amber-300"
+                              : "border-emerald-400/30 bg-emerald-500/15 text-emerald-300"
+                          }`}>
+                            {r.trigger === "interval" && <RefreshCw className="h-2.5 w-2.5 text-sky-300 shrink-0" />}
+                            {r.trigger === "interval" ? "INTERVAL" : r.trigger === "sensor-temp" ? "SENSOR TEMP" : r.trigger === "days" || r.trigger === "days-of-week" ? "DAYS" : "SPECIFIC TIME"}
+                          </span>
+                        )}
+                        <span className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono text-[11px] font-bold tracking-tight shadow-sm ${
+                          r.type === "water-transfer"
+                            ? "border-indigo-400/20 bg-indigo-500/10 text-indigo-300"
+                            : isMixing
+                            ? "border-cyan-400/25 bg-cyan-500/10 text-cyan-300 shadow-[0_0_10px_rgba(6,182,212,0.1)]"
+                            : r.type === "fertigation"
+                            ? "border-emerald-400/25 bg-emerald-500/10 text-emerald-300 shadow-[0_0_10px_rgba(16,185,129,0.1)]"
+                            : accentClasses
+                        }`}>
+                          <Clock className="h-3 w-3 stroke-[1.5]" /> {r.time}
+                          {r.endTime && r.trigger === "interval" && <span className="text-slate-400 font-normal">s/d {r.endTime}</span>}
+                        </span>
+                      </div>
                     </td>
                     <td className="py-3.5 pr-3 text-slate-300">{r.repeat}</td>
                     <td className="py-3.5 pr-3 text-slate-500 font-mono text-[11px]">{r.lastRun ?? "–"}</td>

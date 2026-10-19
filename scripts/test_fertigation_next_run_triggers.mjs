@@ -216,6 +216,29 @@ test("5. Interval trigger: step progression within daily window", () => {
   // At 23:00 (1380 mins): all today's slots have passed -> Tomorrow 06:00
   const resIntervalNight = calculateScheduleNextRun(sInterval, refDate, 23 * 60);
   assert.strictEqual(resIntervalNight.nextRun, "Tomorrow 06:00");
+
+  // Combined Hours and Minutes: 1 hour 30 minutes (90 minutes) starting at 06:00
+  // Slots: 06:00 (360), 07:30 (450), 09:00 (540), 10:30 (630)...
+  const sIntervalCustom = {
+    id: "s-interval-custom",
+    name: "Interval Jam & Menit (90m)",
+    ghId: "gh-1",
+    time: "06:00",
+    trigger: "interval",
+    intervalMin: 90,
+    intervalHours: 1.5,
+    enabled: true,
+    status: "scheduled",
+  };
+  // At 08:00 (480 mins): next slot is 09:00 (540 mins)
+  const resCustomMorning = calculateScheduleNextRun(sIntervalCustom, refDate, 8 * 60);
+  assert.strictEqual(resCustomMorning.nextRun, "Today 09:00");
+  assert.strictEqual(resCustomMorning.nextExecutionMinutes, 540);
+
+  // At 09:10 (550 mins): next slot is 10:30 (630 mins)
+  const resCustomMid = calculateScheduleNextRun(sIntervalCustom, refDate, 9 * 60 + 10);
+  assert.strictEqual(resCustomMid.nextRun, "Today 10:30");
+  assert.strictEqual(resCustomMid.nextExecutionMinutes, 630);
 });
 
 // 6. SPECIFIC-DATE TRIGGER: Calendar Matching

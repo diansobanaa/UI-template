@@ -140,8 +140,14 @@ export function FertigationScheduleManager({
         return `Setiap Hari pukul ${s.time}`;
       case "days-of-week":
         return `${s.repeat || "Hari Tertentu"} pukul ${s.time}`;
-      case "interval":
-        return `Tiap ${s.intervalHours || 3} Jam (${s.time} s/d ${s.endTime || "Selesai"})`;
+      case "interval": {
+        const mins = s.intervalMin ?? (s.intervalHours ? Math.round(s.intervalHours * 60) : 180);
+        const h = Math.floor(mins / 60);
+        const m = mins % 60;
+        const parts = [h > 0 ? `${h} Jam` : "", m > 0 ? `${m} Menit` : ""].filter(Boolean);
+        const label = parts.join(" ") || `${mins} Menit`;
+        return `Tiap ${label} (${s.time} s/d ${s.endTime || "Selesai"})`;
+      }
       case "specific-date":
         return `Tanggal ${s.date || "Hari Ini"} pukul ${s.time}`;
       default:

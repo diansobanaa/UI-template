@@ -212,6 +212,13 @@ esp_err_t scheduler_sync_intents(void);
  * schedules, empty today occurrences, clear dosing queue, and discard batch.
  */
 esp_err_t scheduler_clear_all_intents_and_compiled(void);
+
+/**
+ * Super-user purge: purge all uncompleted today occurrences, queued dosing entries,
+ * resource locks, and markers belonging to a specific schedule (and optional linked partner)
+ * when the schedule intent is deleted. Also halts physical batch if currently executing.
+ */
+esp_err_t scheduler_purge_occurrences_for_schedule(const char *schedule_id, const char *linked_id);
 bool scheduler_is_mixing_running(void);
 bool scheduler_is_fertigation_running(void);
 esp_err_t scheduler_resume_mixing_from_pool(const mixing_pool_t *pool);

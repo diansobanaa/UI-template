@@ -276,7 +276,7 @@ function TodayScheduleTimelineComponent({
         const occTimes = expandIntervalTimes(
           s.time,
           s.endTime,
-          s.intervalHours ? Math.round(s.intervalHours * 60) : undefined
+          s.intervalMin ?? (s.intervalHours ? Math.round(s.intervalHours * 60) : undefined)
         );
 
         const recipe =
@@ -327,7 +327,13 @@ function TodayScheduleTimelineComponent({
             targetWaterL: s.targetWaterL || 80,
             dosingAml: s.dosingAml || 120,
             dosingBml: s.dosingBml || 120,
-            repeatRule: s.repeat || (s.trigger === "interval" ? `Setiap ${s.intervalHours || 4} Jam` : "Setiap Hari"),
+            repeatRule: s.repeat || (s.trigger === "interval" ? (() => {
+              const mins = s.intervalMin ?? (s.intervalHours ? Math.round(s.intervalHours * 60) : 240);
+              const h = Math.floor(mins / 60);
+              const m = mins % 60;
+              const parts = [h > 0 ? `${h} Jam` : "", m > 0 ? `${m} Menit` : ""].filter(Boolean);
+              return `Setiap ${parts.join(" ") || `${mins} Menit`}`;
+            })() : "Setiap Hari"),
             occurrenceIndex: oIdx + 1,
             totalOccurrences: occTimes.length,
             isFertigationDelivery: !isMixing,

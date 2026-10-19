@@ -51,6 +51,7 @@ export function AddFertigationDrawer({
   const [repeat, setRepeat] = useState<RepeatMode>("Every Day");
   const [days, setDays] = useState<string[]>(["Mon", "Wed", "Fri"]);
   const [intervalH, setIntervalH] = useState("4");
+  const [intervalM, setIntervalM] = useState("0");
   const [date, setDate] = useState(() => toIsoDateString(getSystemDate()));
   const [targetMode, setTargetMode] = useState<"volume" | "ppm">("volume");
   const [water, setWater] = useState("80");
@@ -88,7 +89,11 @@ export function AddFertigationDrawer({
       const r = initial.repeat || "Every Day";
       setRepeat(r as any);
       setDays(r.split(", ").filter((d) => DAY_OPTIONS.includes(d)));
-      setIntervalH(String(initial.intervalHours ?? 4));
+      const totalMin = initial.intervalMin != null
+        ? initial.intervalMin
+        : (initial.intervalHours != null ? Math.round(initial.intervalHours * 60) : 240);
+      setIntervalH(String(Math.floor(totalMin / 60)));
+      setIntervalM(String(totalMin % 60));
       setDate(initial.date ?? toIsoDateString(getSystemDate()));
       setTargetMode(initial.targetMode);
       setWater(String(initial.targetWaterL));
@@ -110,6 +115,7 @@ export function AddFertigationDrawer({
       setRepeat("Every Day");
       setDays(["Mon", "Wed", "Fri"]);
       setIntervalH("4");
+      setIntervalM("0");
       setDate(toIsoDateString(getSystemDate()));
       setTargetMode("volume");
       setWater(isFallbackMode ? "40" : "80");
@@ -142,12 +148,18 @@ export function AddFertigationDrawer({
     if (!initial) {
       return Boolean(name || notes || recipeId);
     }
+    const initialMin = initial.intervalMin != null
+      ? initial.intervalMin
+      : (initial.intervalHours != null ? Math.round(initial.intervalHours * 60) : 240);
+    const curMin = (Math.max(0, parseInt(intervalH, 10) || 0) * 60) + Math.max(0, parseInt(intervalM, 10) || 0);
+
     return (
       name !== initial.name ||
       recipeId !== (initial.recipeId || "") ||
       enabled !== initial.enabled ||
       trigger !== initial.trigger ||
       time !== initial.time ||
+      (trigger === "interval" && curMin !== initialMin) ||
       repeat !== initial.repeat ||
       targetMode !== initial.targetMode ||
       water !== String(initial.targetWaterL) ||
@@ -170,6 +182,11 @@ export function AddFertigationDrawer({
   })();
 
   // Live trigger-aware Next Run evaluator matching modal state in real-time
+  const currentIntervalMin = !isFallbackMode && trigger === "interval"
+    ? Math.max(1, ((intervalH.trim() === "" ? 0 : Number(intervalH)) * 60) + (intervalM.trim() === "" ? 0 : Number(intervalM)))
+    : undefined;
+  const currentIntervalHours = currentIntervalMin != null ? currentIntervalMin / 60 : undefined;
+
   const previewNextRun = calculateScheduleNextRun(
     {
       id: initial?.id || "preview",
@@ -184,7 +201,8 @@ export function AddFertigationDrawer({
         : trigger === "days-of-week"
         ? (days.join(", ") as RepeatMode)
         : repeat,
-      intervalHours: !isFallbackMode && trigger === "interval" ? Number(intervalH) || 4 : undefined,
+      intervalHours: currentIntervalHours,
+      intervalMin: currentIntervalMin,
       date: !isFallbackMode && trigger === "specific-date" ? date : undefined,
       mixingLeadTimeMinutes: Number(mixingLeadTimeMinutes) || 15,
       onlyToday,
@@ -290,10 +308,29 @@ export function AddFertigationDrawer({
         water: number(water, { label: "Target water", positive: true, max: maxCapacity }),
       };
     }
+    let intervalError: string | null = null;
+    if (trigger === "interval") {
+      const hStr = intervalH.trim();
+      const mStr = intervalM.trim();
+      if (hStr === "" && mStr === "") {
+        intervalError = "Jam atau menit interval harus diisi.";
+      } else {
+        const h = hStr === "" ? 0 : Number(hStr);
+        const m = mStr === "" ? 0 : Number(mStr);
+        if (isNaN(h) || h < 0 || !Number.isInteger(h)) {
+          intervalError = "Jam interval harus berupa bilangan bulat ≥ 0.";
+        } else if (isNaN(m) || m < 0 || m > 59 || !Number.isInteger(m)) {
+          intervalError = "Menit interval harus bernilai antara 0 sampai 59.";
+        } else if (h * 60 + m < 1) {
+          intervalError = "Interval total minimal 1 menit (isi jam atau menit).";
+        }
+      }
+    }
+
     const errs: FieldErrors = {
       name: required(name, "Schedule name"),
       time: timeValid(time),
-      intervalH: trigger === "interval" ? number(intervalH, { label: "Interval", positive: true, integer: true }) : null,
+      intervalH: intervalError,
       date: trigger === "specific-date" ? required(date, "Date") : null,
       water: number(water, { label: "Target water", positive: true, max: maxCapacity }),
       rawWaterStartThresholdPercent: number(rawWaterStartThresholdPercent, { label: "Threshold (%)", positive: true, min: 1, max: 100 }),
@@ -362,7 +399,10 @@ export function AddFertigationDrawer({
         : trigger === "days-of-week"
         ? (days.join(", ") as RepeatMode)
         : repeat;
-      const finalIntervalHours = !isFallbackMode && trigger === "interval" ? Number(intervalH) || undefined : undefined;
+      const finalIntervalMin = !isFallbackMode && trigger === "interval"
+        ? Math.max(1, ((intervalH.trim() === "" ? 0 : Number(intervalH)) * 60) + (intervalM.trim() === "" ? 0 : Number(intervalM)))
+        : undefined;
+      const finalIntervalHours = finalIntervalMin != null ? finalIntervalMin / 60 : undefined;
       const finalDate = !isFallbackMode && trigger === "specific-date" ? date : undefined;
 
       let computedNextRun: string | null = null;
@@ -378,6 +418,7 @@ export function AddFertigationDrawer({
             time: finalTime,
             repeat: finalRepeat,
             intervalHours: finalIntervalHours,
+            intervalMin: finalIntervalMin,
             date: finalDate,
             mixingLeadTimeMinutes: Number(mixingLeadTimeMinutes) || 15,
             onlyToday,
@@ -400,6 +441,7 @@ export function AddFertigationDrawer({
           time: finalTime,
           repeat: finalRepeat,
           intervalHours: finalIntervalHours,
+          intervalMin: finalIntervalMin,
           date: finalDate,
           targetMode,
           targetWaterL: targetW,
@@ -560,7 +602,7 @@ export function AddFertigationDrawer({
                 <div className="grid grid-cols-2 gap-3">
                   <RadioCard selected={trigger === "specific-time"} onSelect={() => setTrigger("specific-time")} title="Specific Time" subtitle="Run at a chosen time" />
                   <RadioCard selected={trigger === "days-of-week"} onSelect={() => setTrigger("days-of-week")} title="Days of Week" subtitle="Repeat on selected days" />
-                  <RadioCard selected={trigger === "interval"} onSelect={() => setTrigger("interval")} title="Interval" subtitle="Every N hours" />
+                  <RadioCard selected={trigger === "interval"} onSelect={() => setTrigger("interval")} title="Interval" subtitle="Setiap X jam Y menit" />
                   <RadioCard selected={trigger === "specific-date"} onSelect={() => setTrigger("specific-date")} title="Specific Date" subtitle="Run once on a date" />
                 </div>
                 <div className="grid grid-cols-2 gap-3.5">
@@ -704,11 +746,90 @@ export function AddFertigationDrawer({
                   </div>
                 )}
                 {trigger === "interval" && (
-                  <div className="grid grid-cols-2 gap-3.5">
+                  <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3.5 space-y-3">
                     <div>
-                      <Label required>Interval (hours)</Label>
-                      <Input type="number" min={1} value={intervalH} onChange={(e) => setIntervalH(e.target.value)} unit="hour" />
-                      <FieldError>{errors.intervalH}</FieldError>
+                      <Label required>Interval Pengulangan</Label>
+                      <p className="text-[11px] text-slate-500 mb-2">
+                        Atur jeda waktu pengulangan jadwal dengan mengisi jam dan menit secara bersamaan.
+                      </p>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3.5">
+                      <div>
+                        <Label className="text-xs text-slate-600 font-medium">Jam</Label>
+                        <Input
+                          type="number"
+                          min={0}
+                          value={intervalH}
+                          onChange={(e) => setIntervalH(e.target.value)}
+                          unit="jam"
+                          placeholder="0"
+                        />
+                      </div>
+                      <div>
+                        <Label className="text-xs text-slate-600 font-medium">Menit</Label>
+                        <Input
+                          type="number"
+                          min={0}
+                          max={59}
+                          value={intervalM}
+                          onChange={(e) => setIntervalM(e.target.value)}
+                          unit="menit"
+                          placeholder="0"
+                        />
+                      </div>
+                    </div>
+
+                    {errors.intervalH && <FieldError>{errors.intervalH}</FieldError>}
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-200/60">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[10px] font-mono text-slate-400 uppercase mr-1">Preset:</span>
+                        {[
+                          { label: "30m", h: "0", m: "30" },
+                          { label: "1j", h: "1", m: "0" },
+                          { label: "1j 30m", h: "1", m: "30" },
+                          { label: "2j", h: "2", m: "0" },
+                          { label: "3j", h: "3", m: "0" },
+                          { label: "4j", h: "4", m: "0" },
+                        ].map((p) => {
+                          const isActive = intervalH === p.h && intervalM === p.m;
+                          return (
+                            <button
+                              key={p.label}
+                              type="button"
+                              onClick={() => {
+                                setIntervalH(p.h);
+                                setIntervalM(p.m);
+                              }}
+                              className={`rounded-full px-2.5 py-0.5 font-mono text-[11px] font-medium transition ${
+                                isActive
+                                  ? "border border-blue-600 bg-blue-50 text-blue-700 font-semibold"
+                                  : "border border-slate-200 bg-white text-slate-600 hover:border-slate-300"
+                              }`}
+                            >
+                              {p.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="inline-flex items-center gap-1.5 rounded-lg border border-blue-500/20 bg-blue-50/60 px-2.5 py-1 text-xs">
+                        <span className="text-slate-500">Frekuensi:</span>
+                        <span className="font-mono font-bold text-blue-700">
+                          {(() => {
+                            const h = intervalH.trim() === "" ? 0 : Number(intervalH);
+                            const m = intervalM.trim() === "" ? 0 : Number(intervalM);
+                            if (isNaN(h) || isNaN(m) || (h <= 0 && m <= 0)) {
+                              return "Belum diatur";
+                            }
+                            const parts = [];
+                            if (h > 0) parts.push(`${h} jam`);
+                            if (m > 0) parts.push(`${m} menit`);
+                            return `Tiap ${parts.join(" ")} (${h * 60 + m}m)`;
+                          })()}
+                        </span>
+                      </div>
                     </div>
                   </div>
                 )}

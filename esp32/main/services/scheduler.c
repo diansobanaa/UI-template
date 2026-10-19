@@ -2130,6 +2130,95 @@ esp_err_t scheduler_clear_all_intents_and_compiled(void) {
   return ESP_OK;
 }
 
+static inline bool sched_intent_id_matches(const char *candidate, const char *id1, const char *id2) {
+  if (!candidate || !candidate[0]) return false;
+  if (id1 && id1[0] && strcmp(candidate, id1) == 0) return true;
+  if (id2 && id2[0] && strcmp(candidate, id2) == 0) return true;
+  return false;
+}
+
+esp_err_t scheduler_purge_occurrences_for_schedule(const char *schedule_id, const char *linked_id) {
+  if (!schedule_id || !schedule_id[0]) return ESP_ERR_INVALID_ARG;
+  if (!s_mutex) return ESP_ERR_INVALID_STATE;
+  if (xSemaphoreTake(s_mutex, pdMS_TO_TICKS(1000)) != pdTRUE) return ESP_FAIL;
+
+  ESP_LOGI(TAG, "Super-user purge: purging occurrences, queues, and locks for schedule '%s' (linked='%s')",
+           schedule_id, (linked_id && linked_id[0]) ? linked_id : "none");
+
+  char comp_id1[80] = {0};
+  char comp_id2[80] = {0};
+  if (schedule_id && schedule_id[0]) snprintf(comp_id1, sizeof(comp_id1), "int-%s", schedule_id);
+  if (linked_id && linked_id[0]) snprintf(comp_id2, sizeof(comp_id2), "int-%s", linked_id);
+
+  /* 1. Purge unstarted/pending entries from dosing queue */
+  size_t q_idx = 0;
+  while (q_idx < s_dosing_queue_count) {
+    dosing_queue_entry_t *q = &s_dosing_queue[q_idx];
+    if (sched_intent_id_matches(q->schedule_id, schedule_id, linked_id)) {
+      char cancel_cmd_id[48];
+      snprintf(cancel_cmd_id, sizeof(cancel_cmd_id), "cmd-%.30s", q->queue_id);
+      (void)command_mgr_cancel(cancel_cmd_id);
+      for (size_t k = q_idx + 1; k < s_dosing_queue_count; k++) {
+        s_dosing_queue[k - 1] = s_dosing_queue[k];
+      }
+      s_dosing_queue_count--;
+    } else {
+      q_idx++;
+    }
+  }
+
+  /* 2. Purge uncompleted today occurrences */
+  size_t occ_idx = 0;
+  while (occ_idx < s_today_occurrence_count) {
+    today_occurrence_t *occ = &s_today_occurrences[occ_idx];
+    if (sched_intent_id_matches(occ->schedule_id, schedule_id, linked_id)) {
+      if (occ->state != OCC_STATE_COMPLETED) {
+        for (size_t k = occ_idx + 1; k < s_today_occurrence_count; k++) {
+          s_today_occurrences[k - 1] = s_today_occurrences[k];
+        }
+        s_today_occurrence_count--;
+        continue;
+      }
+    }
+    occ_idx++;
+  }
+
+  /* 3. Invalidate resource locks belonging to this schedule */
+  for (size_t i = 0; i < MAX_RUNTIME_RESOURCES; ++i) {
+    if (s_resource_locks[i].valid) {
+      if ((schedule_id && strcmp(s_resource_locks[i].exclusive_owner, schedule_id) == 0) ||
+          (linked_id && linked_id[0] && strcmp(s_resource_locks[i].exclusive_owner, linked_id) == 0) ||
+          (comp_id1[0] && strcmp(s_resource_locks[i].exclusive_owner, comp_id1) == 0) ||
+          (comp_id2[0] && strcmp(s_resource_locks[i].exclusive_owner, comp_id2) == 0)) {
+        s_resource_locks[i].valid = false;
+        memset(&s_resource_locks[i], 0, sizeof(s_resource_locks[i]));
+      }
+    }
+  }
+
+  /* 4. Invalidate markers */
+  for (size_t i = 0; i < MAX_COMPILED_SCHEDULES; i++) {
+    if (s_markers[i].valid) {
+      if ((comp_id1[0] && strcmp(s_markers[i].compiled_id, comp_id1) == 0) ||
+          (comp_id2[0] && strcmp(s_markers[i].compiled_id, comp_id2) == 0)) {
+        s_markers[i].valid = false;
+        memset(&s_markers[i], 0, sizeof(s_markers[i]));
+      }
+    }
+  }
+
+  /* 5. Stop and discard active physical batch if currently executing */
+  fertigation_state_t f_st = fertigation_mgr_get_state();
+  if (f_st != FERT_STATE_IDLE && f_st != FERT_STATE_COMPLETE &&
+      f_st != FERT_STATE_FAULTED && f_st != FERT_STATE_ABORTED) {
+    (void)fertigation_mgr_cancel_batch();
+    (void)fertigation_mgr_discard();
+  }
+
+  xSemaphoreGive(s_mutex);
+  return ESP_OK;
+}
+
 static scheduler_resource_lock_t *find_resource_lock(const char *resource_id) {
   if (!resource_id || !resource_id[0])
     return NULL;
@@ -2922,7 +3011,7 @@ static void materialize_today_schedule(time_t now) {
       }
     } else {
       /* Same day: preserve completed, active, distributing, or holding
-       * occurrences */
+       * occurrences. If parent schedule was deleted, only preserve COMPLETED history. */
       if (occ->state == OCC_STATE_COMPLETED ||
           occ->state == OCC_STATE_DISTRIBUTING ||
           occ->state == OCC_STATE_READY_TO_SEND ||
@@ -2930,8 +3019,11 @@ static void materialize_today_schedule(time_t now) {
           occ->state == OCC_STATE_PREPARING ||
           occ->state == OCC_STATE_AWAITING_DECISION ||
           occ->state == OCC_STATE_FAILED) {
-        if (preserved_count < MAX_TODAY_OCCURRENCES) {
-          preserved[preserved_count++] = *occ;
+        runtime_schedule_t *rs = find_schedule_by_id(occ->schedule_id);
+        if (rs != NULL || occ->state == OCC_STATE_COMPLETED) {
+          if (preserved_count < MAX_TODAY_OCCURRENCES) {
+            preserved[preserved_count++] = *occ;
+          }
         }
       }
     }

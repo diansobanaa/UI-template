@@ -2115,7 +2115,7 @@ Sesuai arahan operator/user, arsitektur dirombak total menjadi model **Just-In-T
 2. **Service Penjadwalan & Algoritma Resolver (`src/lib/services.ts`):**
    - Mengimplementasikan `resolveCollisionFreeMixingTime()` yang melakukan kalkulasi tumpang-tindih interval pada Central Dosing complex saat simpan jadwal (`createFertigation` dan `updateFertigation`).
    - Menyimpan kedua entitas jadwal berpasangan ke ESP32 NVS/SPIFFS dan state RAM dengan `linkedScheduleId`.
-   - Memastikan penghapusan (`deleteFertigation`) membersihkan kedua jadwal berpasangan agar tidak meninggalkan jadwal yatim.
+   - Memastikan penghapusan (`deleteFertigation`) bertindak sebagai super-user: membersihkan kedua jadwal berpasangan, menghentikan batch fisik aktif (`stopFertigation`/`discardFertigation`), menghapus penanda `READY_TO_SEND` (`clearReadyMarker`), serta mem-purge antrean dosing dan occurrence di ESP32 (`scheduler_purge_occurrences_for_schedule`) tanpa memblokir operator dengan error `Schedule has an active occurrence`.
 3. **Tampilan Kartu Jadwal (`FertigationScheduleManager.tsx` & `DailyFertigationList.tsx`):**
    - Kartu jadwal membedakan entri `MIXING` (badge cyan dengan icon `FlaskConical` dan label peracikan) dan `FERTIGATION` (badge emerald dengan icon `Droplets` dan label penyaluran).
    - Menghapus status usang `pre-mix (T-3)`.
@@ -2976,8 +2976,9 @@ Diimplementasikan engine evaluasi jadwal deterministik di `src/lib/fertigationPa
    - Mem-parsing token hari (misal `Mon, Wed, Fri` atau `Tue, Thu`).
    - Melakukan loop modular 7-hari ke depan untuk menentukan hari berikutnya secara presisi (misal `Wed 06:00`, `Fri 06:00`).
 3. **Trigger `interval`:**
-   - Menghitung rentang slot waktu mulai dari `startTime` dengan penambahan `intervalHours * 60` menit hingga batas `endTime`.
-   - Mengambil slot pertama hari ini yang nilainya $> T_{\text{now}}$ (misal jam 09:30 dengan interval 4 jam menghasilkan `Today 10:00`).
+   - Mendukung input jam dan menit secara bersamaan (`intervalMin` otoritatif, kompatibel mundur dengan `intervalHours`).
+   - Menghitung rentang slot waktu mulai dari `startTime` dengan penambahan `stepMin` (`intervalMin` atau `intervalHours * 60` menit) hingga batas `endTime`.
+   - Mengambil slot pertama hari ini yang nilainya $> T_{\text{now}}$ (misal jam 09:30 dengan interval 4 jam menghasilkan `Today 10:00`; jam 08:00 dengan interval 1 jam 30 menit menghasilkan `Today 09:00`).
    - Jika seluruh slot hari ini telah selesai, menjadwalkan ke `Tomorrow HH:MM` (jam mulai awal).
 4. **Trigger `specific-date`:**
    - Membandingkan tanggal kalender ISO (`YYYY-MM-DD`) terhadap tanggal hari ini.
@@ -3328,6 +3329,52 @@ Untuk memantau volume dan status tangki pencampur (*mixing tank*) secara andal t
 2. **Bento Card 1 Tangki Pencampur (`GreenhouseFertigationDetail.tsx`):**
    - Menampilkan status pelampung bawah terendam / kering pada header kartu.
    - Menampilkan volume terukur sensor pulsa ZJ-B1 tanpa metrik laju debit alir $L/\text{min}$.
+
+---
+
+## 76. Standardisasi Kolom "Trigger / Schedule Time" pada Tabel Jadwal Fertigasi & Mixing (SP-096)
+
+### 76.1 Latar Belakang & Kebutuhan Pengguna
+Sebelumnya, tabel terpadu *Jadwal Fertigasi & Mixing* (`FertigationTransferTable.tsx`) hanya menampilkan kolom waktu sederhana berjudul `Time` yang berisi jam eksekusi (misal `06:00`). Operator tidak dapat membedakan secara langsung di tabel apakah jadwal tersebut bertipe `Interval` (berulang tiap X jam/menit), `Specific Time` (waktu tetap harian), `Days of Week` (hari tertentu), `Specific Date` (tanggal spesifik), atau `Standby Flush` (Plan B darurat).
+
+Padahal pada modal pembuat/pengubah jadwal (`AddFertigationDrawer.tsx`), bagian konfigurasi waktu dinamai secara eksplisit sebagai **"Trigger / Schedule Time"** (Bagian 2). Pengguna meminta agar tabel memiliki kolom terpadu **"Trigger / Schedule Time"** yang menampilkan status tipe pemicu (trigger) beserta jam jadwal secara serasi dan komprehensif.
+
+### 76.2 Implementasi & Desain Presentasi
+1. **Pembaruan Data Model Baris Terpadu (`src/lib/fertigationPairedRows.ts`):**
+   - Interface `FertigationPairedRow` diperluas dengan field:
+     - `trigger?: TriggerType;` (`"specific-time" | "days-of-week" | "interval" | "specific-date"`)
+     - `endTime?: string;` (jendela selesai eksekusi untuk interval)
+     - `date?: string;` (tanggal eksekusi spesifik)
+     - `intervalMin?: number;` & `intervalHours?: number;`
+   - Fungsi `buildFertigationPairedRows()` secara otomatis menyematkan field-field pemicu dari jadwal primer ke setiap baris terpadu.
+
+2. **Pembaruan Tabel Terpadu (`src/components/fertigation/FertigationTransferTable.tsx`):**
+   - Header tabel diperbarui dari `Time` menjadi:
+     `<th className="px-4 py-3 font-semibold">Trigger / Schedule Time</th>`
+   - Setiap sel merender dua komponen visual berorientasi kejelasan tinggi:
+     a) **Lencana Tipe Pemicu (Trigger Badge):**
+        - `INTERVAL`: Lencana sky/biru dengan ikon `RefreshCw` (`border-sky-400/30 bg-sky-500/15 text-sky-300`).
+        - `SPECIFIC TIME`: Lencana hijau emerald dengan ikon `Clock` (`border-emerald-400/30 bg-emerald-500/15 text-emerald-300`).
+        - `DAYS OF WEEK`: Lencana ungu dengan ikon `Calendar` (`border-purple-400/30 bg-purple-500/15 text-purple-300`).
+        - `SPECIFIC DATE`: Lencana amber dengan ikon `CalendarDays` (`border-amber-400/30 bg-amber-500/15 text-amber-300`).
+        - `STANDBY FLUSH`: Lencana rose dengan ikon `Droplets` (`border-rose-400/30 bg-rose-500/15 text-rose-300`).
+     b) **Kapsul Waktu Jadwal (Schedule Time Pill):**
+        - Waktu mulai dalam kapsul monospaced berbezel: `<Clock /> {r.time}`.
+        - Jika pemicu `interval` memiliki batas jendela, menampilkan rentang: `{r.time} s/d {r.endTime}`.
+        - Jika pemicu `specific-date`, menampilkan badge tanggal kalender `{r.date}`.
+   - Kolom `Repeat` tetap mendampingi untuk menerangkan pola frekuensi (misal: `Tiap 1 Jam 30 Menit`, `Every Day`, dsb.).
+   - Filter pencarian (`query`) diperluas untuk mencocokkan kata kunci tipe pemicu (misal: mencari `"interval"` menyaring semua jadwal interval).
+
+3. **Harmonisasi Tabel Terkait (`src/app/schedule/page.tsx`):**
+   - Header kolom pada `ScheduleTable` (tab Well Pump & Fan) juga diselaraskan menjadi `Trigger / Schedule Time` untuk menjaga konsistensi antarmuka di seluruh tab jadwal.
+
+### 76.3 Verifikasi & Pengujian
+- `npx tsx scripts/test_fertigation_schedule_paired_rows.mjs`: PASS (6/6 tests passed).
+- `npx tsx scripts/test_fertigation_next_run_triggers.mjs`: PASS (19/19 tests passed).
+- `npx tsx scripts/test_superuser_schedule_delete.mjs`: PASS (3/3 tests passed).
+- `npx tsc --noEmit`: PASS (0 type errors).
+- `npm run build`: PASS (`dist/index.html` built successfully).
+
 
 
 

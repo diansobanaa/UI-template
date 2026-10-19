@@ -95,6 +95,34 @@ test("4. Reset Log Fertigasi button & confirm dialog is present in FertigationMi
   assert.match(file, /localStorage\.removeItem\(STORAGE_KEY\)/, "Must remove storage key on reset");
 });
 
+// 5. Trigger / Schedule Time column is present in FertigationTransferTable
+test("5. Column 'Trigger / Schedule Time' is present in FertigationTransferTable", () => {
+  const file = fs.readFileSync(path.resolve("src/components/fertigation/FertigationTransferTable.tsx"), "utf8");
+  assert.match(file, /<th[^>]*>Trigger \/ Schedule Time<\/th>/, "Must contain 'Trigger / Schedule Time' table header");
+  assert.match(file, /INTERVAL/, "Must render INTERVAL badge");
+  assert.match(file, /SPECIFIC TIME/, "Must render SPECIFIC TIME badge");
+});
+
+// 6. buildFertigationPairedRows carries trigger information
+test("6. buildFertigationPairedRows populates trigger field", () => {
+  const dummyGreenhouses = [{ id: "gh-1", code: "GH-1", name: "Greenhouse 1" }];
+  const intervalSched = {
+    id: "fert-002",
+    name: "Sore Interval",
+    ghId: "gh-1",
+    time: "14:00",
+    trigger: "interval",
+    intervalMin: 90,
+    repeat: "Every Day",
+    targetWaterL: 60,
+    enabled: true,
+    status: "scheduled",
+  };
+  const rows = buildFertigationPairedRows([intervalSched], dummyGreenhouses, 300);
+  assert.strictEqual(rows[0].trigger, "interval");
+  assert.strictEqual(rows[0].intervalMin, 90);
+});
+
 console.log(`\n======================================================`);
 console.log(`TEST RESULTS: ${passed} PASSED, ${failed} FAILED`);
 if (failed > 0) process.exit(1);

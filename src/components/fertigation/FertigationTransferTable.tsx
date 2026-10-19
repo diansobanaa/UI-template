@@ -3,6 +3,8 @@
 import React, { useState, useMemo, useEffect, type ReactNode } from "react";
 import {
   ArrowRight,
+  Calendar,
+  CalendarDays,
   Clock,
   Droplets,
   FlaskConical,
@@ -17,6 +19,7 @@ import type {
   Greenhouse,
   ScheduleActivationState,
   ScheduleBlockedReason,
+  TriggerType,
   WaterTransferSchedule,
 } from "@/lib/types";
 import { formatGreenhouseName } from "@/lib/format";
@@ -69,6 +72,11 @@ interface ScheduleRow {
   greenhouse: string;
   ghId?: string;
   time: string | undefined;
+  trigger?: TriggerType;
+  endTime?: string;
+  date?: string;
+  intervalMin?: number;
+  intervalHours?: number;
   repeat: string;
   detail: string;
   lastRun: string | null;
@@ -197,6 +205,7 @@ export function FertigationTransferTable({
       name: t.name,
       greenhouse: "Complex",
       time: t.time,
+      trigger: (t.trigger as TriggerType) || "specific-time",
       repeat: t.repeat || "Daily",
       detail: `Transfer: ${t.durationMin} min`,
       lastRun: t.lastRun || null,
@@ -214,7 +223,15 @@ export function FertigationTransferTable({
   // Apply Search Query and Status Filter
   const filteredRows = useMemo(() => {
     return rows
-      .filter((r) => r.name.toLowerCase().includes(query.trim().toLowerCase()))
+      .filter((r) => {
+        const q = query.trim().toLowerCase();
+        if (!q) return true;
+        return (
+          r.name.toLowerCase().includes(q) ||
+          (r.trigger && r.trigger.toLowerCase().includes(q)) ||
+          (r.repeat && r.repeat.toLowerCase().includes(q))
+        );
+      })
       .filter((r) => (statusFilter === "all" ? true : statusFilter === "enabled" ? r.enabled : !r.enabled))
       .sort((a, b) => {
         if (a.sortKey && b.sortKey) return a.sortKey.localeCompare(b.sortKey);
@@ -473,12 +490,12 @@ export function FertigationTransferTable({
             </div>
           ) : (
             <div className="scroll-thin overflow-x-auto rounded-xl border border-slate-800/80 bg-[#08121e]/50">
-              <table className="w-full min-w-[900px] text-[12px]">
+              <table className="w-full min-w-[980px] text-[12px]">
                 <thead>
                   <tr className="border-b border-slate-800/90 text-left text-[9px] uppercase tracking-[0.14em] text-slate-500 bg-slate-900/50">
                     <th className="px-4 py-3 font-semibold">Task</th>
                     <th className="px-4 py-3 font-semibold">Greenhouse</th>
-                    <th className="px-4 py-3 font-semibold">Time</th>
+                    <th className="px-4 py-3 font-semibold">Trigger / Schedule Time</th>
                     <th className="px-4 py-3 font-semibold">Repeat</th>
                     <th className="px-4 py-3 font-semibold">Last Run</th>
                     <th className="px-4 py-3 font-semibold">Next Run</th>
@@ -545,16 +562,56 @@ export function FertigationTransferTable({
                         </td>
                         <td className="px-4 py-3.5 font-medium text-slate-300">{r.greenhouse}</td>
                         <td className="px-4 py-3.5">
-                          <span
-                            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono text-[11px] font-bold tracking-tight shadow-sm ${r.type === "water-transfer"
-                                ? "border-indigo-400/20 bg-indigo-500/10 text-indigo-300"
-                                : isMixing
-                                  ? "border-cyan-400/25 bg-cyan-500/10 text-cyan-300 shadow-[0_0_10px_rgba(6,182,212,0.1)]"
-                                  : "border-emerald-400/25 bg-emerald-500/10 text-emerald-300 shadow-[0_0_10px_rgba(16,185,129,0.1)]"
-                              }`}
-                          >
-                            <Clock className="h-3 w-3 stroke-[1.5]" /> {r.time}
-                          </span>
+                          <div className="flex flex-col gap-1.5 items-start">
+                            {r.rawSchedule?.isFallback ? (
+                              <span className="inline-flex items-center gap-1 rounded-full border border-rose-400/30 bg-rose-500/15 px-2 py-0.5 font-mono text-[9px] font-bold text-rose-300 tracking-wider uppercase">
+                                <Droplets className="h-2.5 w-2.5 text-rose-300 shrink-0" /> STANDBY FLUSH
+                              </span>
+                            ) : r.type === "water-transfer" ? (
+                              <span className="inline-flex items-center gap-1 rounded-full border border-indigo-400/30 bg-indigo-500/15 px-2 py-0.5 font-mono text-[9px] font-bold text-indigo-300 tracking-wider uppercase">
+                                <Clock className="h-2.5 w-2.5 text-indigo-300 shrink-0" /> SPECIFIC TIME
+                              </span>
+                            ) : r.trigger === "interval" ? (
+                              <span className="inline-flex items-center gap-1 rounded-full border border-sky-400/30 bg-sky-500/15 px-2 py-0.5 font-mono text-[9px] font-bold text-sky-300 tracking-wider uppercase">
+                                <RefreshCw className="h-2.5 w-2.5 text-sky-300 shrink-0" /> INTERVAL
+                              </span>
+                            ) : r.trigger === "days-of-week" ? (
+                              <span className="inline-flex items-center gap-1 rounded-full border border-purple-400/30 bg-purple-500/15 px-2 py-0.5 font-mono text-[9px] font-bold text-purple-300 tracking-wider uppercase">
+                                <Calendar className="h-2.5 w-2.5 text-purple-300 shrink-0" /> DAYS OF WEEK
+                              </span>
+                            ) : r.trigger === "specific-date" ? (
+                              <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/30 bg-amber-500/15 px-2 py-0.5 font-mono text-[9px] font-bold text-amber-300 tracking-wider uppercase">
+                                <CalendarDays className="h-2.5 w-2.5 text-amber-300 shrink-0" /> SPECIFIC DATE
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/30 bg-emerald-500/15 px-2 py-0.5 font-mono text-[9px] font-bold text-emerald-300 tracking-wider uppercase">
+                                <Clock className="h-2.5 w-2.5 text-emerald-300 shrink-0" /> SPECIFIC TIME
+                              </span>
+                            )}
+
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span
+                                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono text-[11px] font-bold tracking-tight shadow-sm ${
+                                  r.type === "water-transfer"
+                                    ? "border-indigo-400/20 bg-indigo-500/10 text-indigo-300"
+                                    : isMixing
+                                      ? "border-cyan-400/25 bg-cyan-500/10 text-cyan-300 shadow-[0_0_10px_rgba(6,182,212,0.1)]"
+                                      : "border-emerald-400/25 bg-emerald-500/10 text-emerald-300 shadow-[0_0_10px_rgba(16,185,129,0.1)]"
+                                }`}
+                              >
+                                <Clock className="h-3 w-3 stroke-[1.5]" />
+                                <span>{r.time || "--:--"}</span>
+                                {r.trigger === "interval" && r.endTime && (
+                                  <span className="text-slate-400 font-normal">s/d {r.endTime}</span>
+                                )}
+                              </span>
+                              {r.trigger === "specific-date" && r.date && (
+                                <span className="rounded-md border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[10px] text-amber-200">
+                                  {r.date}
+                                </span>
+                              )}
+                            </div>
+                          </div>
                         </td>
                         <td className="px-4 py-3.5 text-slate-300">{r.repeat}</td>
                         <td className="px-4 py-3.5 text-slate-500 font-mono text-[11px]">{r.lastRun ?? "–"}</td>

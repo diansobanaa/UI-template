@@ -270,6 +270,7 @@ export interface FertigationSchedule {
   endTime?: string; // "12:00" for interval window
   repeat: RepeatMode;
   intervalHours?: number;
+  intervalMin?: number;
   date?: string;
   targetMode: "volume" | "ppm";
   targetWaterL: number;

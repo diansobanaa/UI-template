@@ -22,6 +22,7 @@ import { saveBootstrapIp } from "./bootstrap-address";
 import { CANONICAL_GPIO_PIN_MAP } from "./data/gpioPinMap";
 import { calibrationReference, categoryFilterMap } from "./data/calibration-reference";
 import { stripPrefixes } from "./fertigationPairedRows";
+import { clearReadyMarker } from "./api/fertigation-clear";
 
 
 /** Simulated network latency removed for production hardening (defaults to 0ms). */
@@ -1462,6 +1463,75 @@ async function assertScheduleNotInFlight(ghId: string, scheduleId: string): Prom
   }
 }
 
+/**
+ * Super-user cleanup helper for schedule deletion:
+ * If a schedule (or its linked pair) has active in-flight occurrences, queued batches,
+ * or running hardware batches (PREPARING, WAITING_BATCH, READY_TO_SEND, DISTRIBUTING),
+ * this gracefully cancels and aborts all leftover residue instead of blocking the operator.
+ */
+async function cleanupAndAbortScheduleInFlight(ghId: string, scheduleId: string, linkedId?: string): Promise<void> {
+  if (!isDirectEsp32Enabled()) return;
+
+  try {
+    const status = await esp32Client.getFertigationStatus({ timeoutMs: 3000 }).catch(() => null);
+    if (!status) return;
+
+    const matchesTarget = (targetSchedId?: string, targetGhId?: string) => {
+      const sId = targetSchedId || "";
+      const gId = targetGhId || "";
+      const matchesId = sId === scheduleId || Boolean(linkedId && sId === linkedId);
+      const matchesGh = !gId || !ghId || gId.toLowerCase() === ghId.toLowerCase();
+      return matchesId && matchesGh;
+    };
+
+    // 1. Clean up active occurrences (READY_TO_SEND markers, PREPARING / DISTRIBUTING runs)
+    const todaySchedule: any[] = Array.isArray(status.todaySchedule) ? status.todaySchedule : [];
+    const activeOccurrences = todaySchedule.filter((occ: any) => {
+      const sId = occ.scheduleId || occ.schedule_id;
+      const gId = occ.ghId || occ.gh_id;
+      const state = (occ.state || occ.status || "").toUpperCase();
+      return matchesTarget(sId, gId) &&
+        ["PREPARING", "WAITING_BATCH", "READY_TO_SEND", "DISTRIBUTING", "AWAITING_DECISION"].includes(state);
+    });
+
+    for (const occ of activeOccurrences) {
+      const occId = occ.occurrenceId || occ.occurrence_id;
+      const batchId = occ.batchId || occ.batch_id;
+      const state = (occ.state || occ.status || "").toUpperCase();
+
+      console.info(`[scheduleService] Super-user clearing in-flight occurrence ${occId} (${state}) for schedule ${scheduleId}`);
+
+      if (state === "READY_TO_SEND" && (occId || batchId)) {
+        await clearReadyMarker({ occurrenceId: occId, batchId }).catch((e) =>
+          console.warn("[scheduleService] Super-user clearReadyMarker warning:", e)
+        );
+      }
+
+      if (["PREPARING", "DISTRIBUTING"].includes(state)) {
+        await esp32Client.stopFertigation().catch(() => {});
+        await esp32Client.discardFertigation().catch(() => {});
+      }
+    }
+
+    // 2. Clean up queued batches
+    const queuedBatches: any[] = Array.isArray(status.queuedBatches) ? status.queuedBatches : [];
+    const activeQueue = queuedBatches.filter((q: any) => {
+      const sId = q.scheduleId || q.schedule_id;
+      const gId = q.ghId || q.gh_id;
+      return matchesTarget(sId, gId);
+    });
+
+    if (activeQueue.length > 0) {
+      console.info(`[scheduleService] Super-user clearing ${activeQueue.length} queued batch(es) for schedule ${scheduleId}`);
+      await esp32Client.stopFertigation().catch(() => {});
+      await esp32Client.discardFertigation().catch(() => {});
+    }
+  } catch (err) {
+    console.warn("[scheduleService] Super-user cleanup warning (proceeding with deletion):", err);
+  }
+}
+
+
 export const scheduleService = {
   async refreshSchedulesFromEsp32(complexId?: string): Promise<{
     wellPump: WellPumpSchedule[];
@@ -1554,7 +1624,8 @@ export const scheduleService = {
             time: parsedTime,
             endTime: item.endTime as string | undefined,
             repeat: (item.repeat as any) || "Every Day",
-            intervalHours: item.intervalHours !== undefined ? Number(item.intervalHours) : undefined,
+            intervalHours: item.intervalHours !== undefined ? Number(item.intervalHours) : (item.intervalMin !== undefined ? Number(item.intervalMin) / 60 : undefined),
+            intervalMin: item.intervalMin !== undefined ? Number(item.intervalMin) : (item.intervalHours !== undefined ? Math.round(Number(item.intervalHours) * 60) : undefined),
             date: item.date as string | undefined,
             targetMode: (item.targetMode as any) || "volume",
             targetWaterL: item.targetWaterL !== undefined ? Number(item.targetWaterL) : (item.targetWaterVolumeMl !== undefined ? Number(item.targetWaterVolumeMl) / 1000 : 50),
@@ -2025,6 +2096,7 @@ export const scheduleService = {
 
     const repeat = patch.repeat ?? fertSched.repeat ?? existing.repeat ?? "Every Day";
     const trigger = patch.trigger ?? fertSched.trigger ?? existing.trigger ?? "specific-time";
+    const intervalMin = patch.intervalMin !== undefined ? patch.intervalMin : fertSched.intervalMin;
     const intervalHours = patch.intervalHours !== undefined ? patch.intervalHours : fertSched.intervalHours;
     const date = patch.date !== undefined ? patch.date : fertSched.date;
     const onlyToday = patch.onlyToday !== undefined ? patch.onlyToday : (fertSched.onlyToday ?? existing.onlyToday ?? true);
@@ -2052,6 +2124,7 @@ export const scheduleService = {
       repeat,
       trigger,
       intervalHours,
+      intervalMin,
       date,
       onlyToday,
       enabled,
@@ -2081,6 +2154,7 @@ export const scheduleService = {
         repeat,
         trigger,
         intervalHours,
+        intervalMin,
         date,
         onlyToday,
         enabled,
@@ -2143,16 +2217,19 @@ export const scheduleService = {
     const greenhouse = getOperationalSnapshot().greenhouses.find((g) => g.fertigationSchedules.some((s) => s.id === id));
     const existing = assertFound(greenhouse?.fertigationSchedules.find((s) => s.id === id), "Schedule");
     const gh = assertFound(greenhouseService.get(existing.ghId), "Greenhouse");
-
-    // ITEM-2/LAYER-J: In-flight protection — block delete if schedule has active occurrence.
-    await assertScheduleNotInFlight(existing.ghId, id);
-
     const linkedId = existing.linkedScheduleId;
+
+    // Super-user force cleanup: Instead of throwing CONFLICT when in-flight,
+    // gracefully abort and clean up all in-flight residue (running runs, ready markers, queue entries).
+    await cleanupAndAbortScheduleInFlight(existing.ghId, id, linkedId);
+
     const remaining = gh.fertigationSchedules.filter((s) => s.id !== id && s.id !== linkedId);
 
     // 1. Authoritative atomic deletion from ESP32 NVS/SPIFFS (single flash write & sync pass)
     if (isDirectEsp32Enabled()) {
       await esp32Client.deleteScheduleIntent(id, linkedId);
+      // Trigger background status reconcile so live occurrences immediately disappear from timeline/status
+      esp32Client.getFertigationStatus({ timeoutMs: 2000 }).catch(() => {});
     }
     if (isPythonBackendEnabled() && !isDirectEsp32Enabled()) {
       operationalPythonClient.deleteSchedule(id).catch(() => { });

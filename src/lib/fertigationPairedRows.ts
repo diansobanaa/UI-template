@@ -3,6 +3,7 @@ import type {
   Greenhouse,
   ScheduleActivationState,
   ScheduleBlockedReason,
+  TriggerType,
 } from "./types";
 import { formatGreenhouseName } from "./format";
 
@@ -14,6 +15,11 @@ export interface FertigationPairedRow {
   greenhouse: string;
   ghId?: string;
   time: string;
+  trigger?: TriggerType;
+  endTime?: string;
+  date?: string;
+  intervalMin?: number;
+  intervalHours?: number;
   repeat: string;
   detail: string;
   lastRun: string | null;
@@ -287,11 +293,18 @@ export function calculateScheduleNextRun(
   const curDayOfWeek = currentDate.getDay(); // 0 = Sun ... 6 = Sat
 
   // -------------------------------------------------------------
-  // 1. TRIGGER: INTERVAL (e.g. Every N hours from startTime)
+  // 1. TRIGGER: INTERVAL (e.g. Every N hours / minutes from startTime)
   // -------------------------------------------------------------
   if (trigger === "interval") {
-    const intervalH = Math.max(1, schedule.intervalHours || partnerSchedule?.intervalHours || 4);
-    const stepMin = intervalH * 60;
+    const stepMin = Math.max(
+      1,
+      schedule.intervalMin ??
+      (schedule.intervalHours ? Math.round(schedule.intervalHours * 60) : (
+        partnerSchedule?.intervalMin ??
+        (partnerSchedule?.intervalHours ? Math.round(partnerSchedule.intervalHours * 60) : 240)
+      ))
+    );
+    const intervalH = stepMin / 60;
     const startMin = schedMins;
     const endMin = schedule.endTime ? parseTimeToMinutes(schedule.endTime) : 1439;
 
@@ -912,7 +925,20 @@ export function buildFertigationPairedRows(
       greenhouse: ghName,
       ghId: primarySched.ghId,
       time: fertTime,
-      repeat: primarySched.repeat || "Every Day",
+      trigger: primarySched.trigger || "specific-time",
+      endTime: primarySched.endTime,
+      date: primarySched.date,
+      intervalMin: primarySched.intervalMin,
+      intervalHours: primarySched.intervalHours,
+      repeat: primarySched.trigger === "interval"
+        ? (() => {
+            const mins = primarySched.intervalMin ?? (primarySched.intervalHours ? Math.round(primarySched.intervalHours * 60) : 240);
+            const h = Math.floor(mins / 60);
+            const m = mins % 60;
+            const parts = [h > 0 ? `${h} Jam` : "", m > 0 ? `${m} Menit` : ""].filter(Boolean);
+            return `Tiap ${parts.join(" ") || `${mins} Menit`}`;
+          })()
+        : (primarySched.repeat || "Every Day"),
       detail: `Distribusi Nutrisi • ${formulaDetail}`,
       lastRun: lastRunDisplay,
       nextRun: fertRun.nextRun,
