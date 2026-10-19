@@ -2927,7 +2927,9 @@ static void materialize_today_schedule(time_t now) {
           occ->state == OCC_STATE_DISTRIBUTING ||
           occ->state == OCC_STATE_READY_TO_SEND ||
           occ->state == OCC_STATE_WAITING_BATCH ||
-          occ->state == OCC_STATE_PREPARING) {
+          occ->state == OCC_STATE_PREPARING ||
+          occ->state == OCC_STATE_AWAITING_DECISION ||
+          occ->state == OCC_STATE_FAILED) {
         if (preserved_count < MAX_TODAY_OCCURRENCES) {
           preserved[preserved_count++] = *occ;
         }
@@ -4575,6 +4577,73 @@ esp_err_t scheduler_get_today_occurrences(today_occurrence_t *out_occurrences,
  *   alur normal mengeksekusinya sebagai late run. Idempoten.
  * - Skip: occurrence -> FAILED/SKIPPED_BY_OPERATOR, marker SKIPPED permanen.
  * Tidak ada aktuator yang digerakkan di sini; tidak ada auto-execute. */
+static today_occurrence_t *find_occurrence_for_decision(const char *clean_id,
+                                                        const char *raw_id,
+                                                        bool do_continue) {
+  /* 1. Exact match */
+  for (size_t i = 0; i < s_today_occurrence_count; i++) {
+    if (strcmp(s_today_occurrences[i].occurrence_id, clean_id) == 0 ||
+        strcmp(s_today_occurrences[i].occurrence_id, raw_id) == 0) {
+      return &s_today_occurrences[i];
+    }
+  }
+
+  /* 2. Secondary match: match by schedule_id or substring */
+  for (size_t i = 0; i < s_today_occurrence_count; i++) {
+    if ((s_today_occurrences[i].schedule_id[0] &&
+         (strcmp(s_today_occurrences[i].schedule_id, clean_id) == 0 ||
+          strstr(clean_id, s_today_occurrences[i].schedule_id) != NULL)) ||
+        strstr(s_today_occurrences[i].occurrence_id, clean_id) != NULL ||
+        strstr(clean_id, s_today_occurrences[i].occurrence_id) != NULL) {
+      return &s_today_occurrences[i];
+    }
+  }
+
+  /* 3. Tertiary match: match occurrence awaiting decision by greenhouse */
+  today_occurrence_t *awaiting_match = NULL;
+  size_t awaiting_count = 0;
+  for (size_t i = 0; i < s_today_occurrence_count; i++) {
+    if (s_today_occurrences[i].state == OCC_STATE_AWAITING_DECISION) {
+      awaiting_count++;
+      if (clean_id[0] && s_today_occurrences[i].gh_id[0] &&
+          strstr(clean_id, s_today_occurrences[i].gh_id) != NULL) {
+        return &s_today_occurrences[i];
+      }
+      awaiting_match = &s_today_occurrences[i];
+    }
+  }
+  if (awaiting_match && (awaiting_count == 1 || (awaiting_match->gh_id[0] && strstr(clean_id, awaiting_match->gh_id)))) {
+    return awaiting_match;
+  }
+
+  /* 4. Quaternary match: recreate occurrence from runtime schedule if continuing */
+  if (do_continue) {
+    runtime_schedule_t *rs_match = NULL;
+    for (size_t i = 0; i < s_runtime_count; i++) {
+      if (!s_runtime[i].valid) continue;
+      if (strcmp(s_runtime[i].schedule_id, clean_id) == 0 ||
+          strstr(clean_id, s_runtime[i].schedule_id) != NULL ||
+          (s_runtime[i].gh_id[0] && strstr(clean_id, s_runtime[i].gh_id) != NULL)) {
+        rs_match = &s_runtime[i];
+        break;
+      }
+    }
+    if (rs_match && s_today_occurrence_count < MAX_TODAY_OCCURRENCES) {
+      today_occurrence_t *new_occ = &s_today_occurrences[s_today_occurrence_count++];
+      memset(new_occ, 0, sizeof(*new_occ));
+      copy_string(new_occ->occurrence_id, sizeof(new_occ->occurrence_id), clean_id);
+      copy_string(new_occ->schedule_id, sizeof(new_occ->schedule_id), rs_match->schedule_id);
+      copy_string(new_occ->complex_id, sizeof(new_occ->complex_id), rs_match->complex_id);
+      copy_string(new_occ->gh_id, sizeof(new_occ->gh_id), rs_match->gh_id);
+      new_occ->scheduled_timestamp = (int64_t)time(NULL);
+      new_occ->state = OCC_STATE_AWAITING_DECISION;
+      return new_occ;
+    }
+  }
+
+  return NULL;
+}
+
 esp_err_t scheduler_decide_occurrence(const char *occurrence_id,
                                       bool do_continue, char *err_code,
                                       size_t err_len) {
@@ -4583,12 +4652,13 @@ esp_err_t scheduler_decide_occurrence(const char *occurrence_id,
   if (!s_mutex) return ESP_ERR_INVALID_STATE;
   if (xSemaphoreTake(s_mutex, portMAX_DELAY) != pdTRUE) return ESP_FAIL;
 
-  today_occurrence_t *occ = NULL;
-  for (size_t i = 0; i < s_today_occurrence_count; i++) {
-    if (strcmp(s_today_occurrences[i].occurrence_id, occurrence_id) == 0) {
-      occ = &s_today_occurrences[i];
-      break;
-    }
+  const char *clean_id = occurrence_id;
+  while (strncmp(clean_id, "sched-", 6) == 0) clean_id += 6;
+
+  today_occurrence_t *occ = find_occurrence_for_decision(clean_id, occurrence_id, do_continue);
+  if (!occ && !do_continue) {
+    xSemaphoreGive(s_mutex);
+    return ESP_OK;
   }
   if (!occ) {
     xSemaphoreGive(s_mutex);
@@ -4606,7 +4676,11 @@ esp_err_t scheduler_decide_occurrence(const char *occurrence_id,
     xSemaphoreGive(s_mutex);
     return ESP_OK;
   }
-  if (occ->state != OCC_STATE_AWAITING_DECISION) {
+  bool is_awaiting = (occ->state == OCC_STATE_AWAITING_DECISION);
+  bool is_stale_failed = (occ->state == OCC_STATE_FAILED &&
+                         (strcmp(occ->error_code, "SCHEDULE_MISSED_STALE") == 0 ||
+                          strcmp(occ->error_code, "MISSED_AWAITING_DECISION") == 0));
+  if (!is_awaiting && !is_stale_failed) {
     if (err_code && err_len > 0) copy_string(err_code, err_len, "DECISION_NOT_APPLICABLE");
     xSemaphoreGive(s_mutex);
     return ESP_ERR_INVALID_STATE;
