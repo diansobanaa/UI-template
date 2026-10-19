@@ -1411,7 +1411,7 @@ async function assertScheduleNotInFlight(ghId: string, scheduleId: string): Prom
     return;
   }
   try {
-    const status = await esp32Client.getFertigationStatus();
+    const status = await esp32Client.getFertigationStatus({ timeoutMs: 3000 });
     if (!status) return;
 
     const todaySchedule: any[] = Array.isArray(status.todaySchedule) ? status.todaySchedule : [];
@@ -2150,12 +2150,9 @@ export const scheduleService = {
     const linkedId = existing.linkedScheduleId;
     const remaining = gh.fertigationSchedules.filter((s) => s.id !== id && s.id !== linkedId);
 
-    // 1. Authoritative deletion from ESP32 NVS/SPIFFS
+    // 1. Authoritative atomic deletion from ESP32 NVS/SPIFFS (single flash write & sync pass)
     if (isDirectEsp32Enabled()) {
-      await esp32Client.deleteScheduleIntent(id);
-      if (linkedId) {
-        await esp32Client.deleteScheduleIntent(linkedId).catch(() => {});
-      }
+      await esp32Client.deleteScheduleIntent(id, linkedId);
     }
     if (isPythonBackendEnabled() && !isDirectEsp32Enabled()) {
       operationalPythonClient.deleteSchedule(id).catch(() => { });

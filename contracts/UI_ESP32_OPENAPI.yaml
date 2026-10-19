@@ -626,9 +626,27 @@ paths:
           in: path
           required: true
           schema: { type: string }
+        - name: linkedId
+          in: query
+          required: false
+          description: Optional linked paired schedule intent ID to delete atomically in the same flash write operation
+          schema: { type: string }
       responses:
         "200":
-          description: Schedule intent deleted from NVS
+          description: Schedule intent(s) deleted from NVS/SPIFFS
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      status: { type: string, example: "DELETED" }
+                      id: { type: string }
+                      linkedId: { type: string }
+                      deletedCount: { type: integer, example: 2 }
+                      revision: { type: integer }
         "401":
           $ref: "#/components/responses/UnauthorizedError"
         "404":

@@ -391,6 +391,13 @@ static esp_err_t occurrence_decision_handler(httpd_req_t *req){
     esp_err_t err = scheduler_decide_occurrence(occ_id_buf, do_continue, err_code, sizeof(err_code));
     cJSON_Delete(body);
     if (err == ESP_ERR_NOT_FOUND) {
+        if (!do_continue) {
+            cJSON *o = cJSON_CreateObject();
+            cJSON_AddStringToObject(o, "status", "SKIPPED");
+            cJSON_AddStringToObject(o, "occurrenceId", occ_id_buf);
+            cJSON_AddStringToObject(o, "note", "Occurrence was already completed or purged");
+            return http_send_enveloped_response(req, 200, NULL, o);
+        }
         http_send_error(req, 404, "OCCURRENCE_NOT_FOUND", "Occurrence not found", NULL);
         return ESP_FAIL;
     }

@@ -90,24 +90,61 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
   const [decisionInProgress, setDecisionInProgress] = useState<string | null>(null);
 
   const handleLogDecision = async (occurrenceId: string, decision: "continue" | "skip") => {
+    const cleanId = occurrenceId.replace(/^(sched-)+/, "");
     setDecisionInProgress(occurrenceId);
+    let decisionSuccess = false;
     try {
       if (onOccurrenceDecision) {
-        await onOccurrenceDecision(occurrenceId, decision);
+        await onOccurrenceDecision(cleanId, decision);
+        decisionSuccess = true;
       } else {
-        await esp32Client.decideOccurrence(occurrenceId, decision);
+        await esp32Client.decideOccurrence(cleanId, decision);
         toast(
           decision === "continue"
             ? "Jadwal terlewat dilanjutkan sebagai late run."
             : "Jadwal terlewat dilewati secara permanen.",
           decision === "continue" ? "success" : "warning"
         );
+        decisionSuccess = true;
       }
-      await fetchEsp32Events(true);
     } catch (err: any) {
-      toast(`Gagal memproses keputusan: ${err?.message || "Kesalahan kontroler"}`, "error");
+      const errMsg = err?.message || "";
+      if (decision === "skip" && (errMsg.toLowerCase().includes("not found") || errMsg.includes("404"))) {
+        toast("Jadwal terlewat dilewati (sudah tidak aktif di kontroler).", "warning");
+        decisionSuccess = true;
+      } else {
+        toast(`Gagal memproses keputusan: ${errMsg || "Kesalahan kontroler"}`, "error");
+      }
     } finally {
+      if (decisionSuccess) {
+        setStoredLogs((prev) => {
+          const updated = prev.map((item) => {
+            const rawId = item.occurrenceId || item.id;
+            const itemCleanId = rawId.replace(/^(sched-)+/, "");
+            if (
+              rawId === occurrenceId ||
+              rawId === cleanId ||
+              itemCleanId === cleanId ||
+              item.id === occurrenceId ||
+              item.id === `sched-${cleanId}` ||
+              item.id === `sched-${occurrenceId}`
+            ) {
+              return {
+                ...item,
+                status: decision === "continue" ? ("RUNNING" as OperationStatus) : ("SKIPPED" as OperationStatus),
+                errorCode: decision === "continue" ? undefined : "SKIPPED_BY_OPERATOR",
+              };
+            }
+            return item;
+          });
+          try {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(updated.slice(0, 100)));
+          } catch {}
+          return updated;
+        });
+      }
       setDecisionInProgress(null);
+      void fetchEsp32Events(true);
     }
   };
 
@@ -793,6 +830,7 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
               const isRunning = item.status === "RUNNING";
               const isPaused = item.status === "PAUSED";
               const diag = item.diagnostic || (item.errorCode ? resolveFertigationError(item.errorCode, item.affectedComponent) : undefined);
+              const targetOccId = (item.occurrenceId || item.id).replace(/^(sched-)+/, "");
 
               const waterVol = item.actualWaterL || item.targetWaterL || 80;
               const dosA = item.dosingAml ?? (isMixing ? Math.round(waterVol * 1.875) : undefined);
@@ -913,11 +951,11 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
                         <span className="text-amber-500 font-bold">└── PILIHAN AKSI:</span>
                         <button
                           type="button"
-                          onClick={() => handleLogDecision(item.occurrenceId || item.id.replace("sched-", ""), "continue")}
+                          onClick={() => handleLogDecision(targetOccId, "continue")}
                           disabled={decisionInProgress !== null}
                           className="inline-flex items-center gap-1 rounded bg-emerald-600/30 border border-emerald-500/50 px-2 py-0.5 text-[11px] font-bold text-emerald-300 hover:bg-emerald-600/50 hover:text-white transition disabled:opacity-50"
                         >
-                          {decisionInProgress === (item.occurrenceId || item.id.replace("sched-", "")) ? (
+                          {decisionInProgress === targetOccId || decisionInProgress === item.id ? (
                             <>
                               <RefreshCw className="h-2.5 w-2.5 animate-spin" /> [ Memproses... ]
                             </>
@@ -929,7 +967,7 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleLogDecision(item.occurrenceId || item.id.replace("sched-", ""), "skip")}
+                          onClick={() => handleLogDecision(targetOccId, "skip")}
                           disabled={decisionInProgress !== null}
                           className="inline-flex items-center gap-1 rounded bg-slate-800 border border-slate-700 px-2 py-0.5 text-[11px] font-semibold text-slate-300 hover:bg-slate-700 hover:text-white transition disabled:opacity-50"
                         >

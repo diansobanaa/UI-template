@@ -113,6 +113,7 @@ export function FertigationTransferTable({
   const [editFert, setEditFert] = useState<FertigationSchedule | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string; type: "fertigation" | "water-transfer" } | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [optimisticDeletedIds, setOptimisticDeletedIds] = useState<Set<string>>(new Set());
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [dosingComponents, setDosingComponents] = useState<DosingComponentInfo[]>(DEFAULT_DOSING_COMPONENTS);
 
@@ -166,11 +167,14 @@ export function FertigationTransferTable({
     };
   }, [effectiveComplexId]);
 
-  // Filter raw fertigation schedules based on greenhouse selector
+  // Filter raw fertigation schedules based on greenhouse selector and optimistic deletions
   const filteredSchedules = useMemo(() => {
-    if (selectedGhFilter === "ALL") return schedules;
-    return schedules.filter((s) => s.ghId === selectedGhFilter);
-  }, [schedules, selectedGhFilter]);
+    const active = optimisticDeletedIds.size === 0
+      ? schedules
+      : schedules.filter((s) => !optimisticDeletedIds.has(s.id) && (!s.linkedScheduleId || !optimisticDeletedIds.has(s.linkedScheduleId)));
+    if (selectedGhFilter === "ALL") return active;
+    return active.filter((s) => s.ghId === selectedGhFilter);
+  }, [schedules, selectedGhFilter, optimisticDeletedIds]);
 
   // Build combined schedule rows (Fertigation + Water Transfer)
   const rows: ScheduleRow[] = useMemo(() => {
@@ -245,19 +249,39 @@ export function FertigationTransferTable({
 
   const handleDeleteConfirm = async () => {
     if (!deleteTarget) return;
-    setDeleting(true);
-    try {
-      if (deleteTarget.type === "fertigation") {
-        await scheduleService.deleteFertigation(deleteTarget.id);
-        toast(`Jadwal "${deleteTarget.name}" berhasil dihapus`, "info");
-      } else {
-        toast("Penghapusan Water Transfer belum didukung", "warning");
+    const target = deleteTarget;
+    setDeleteTarget(null);
+
+    if (target.type === "fertigation") {
+      const targetSched = schedules.find((s) => s.id === target.id);
+      const linkedId = targetSched?.linkedScheduleId;
+
+      // Optimistically hide immediately from UI (0ms perceived latency)
+      setOptimisticDeletedIds((prev) => {
+        const next = new Set(prev);
+        next.add(target.id);
+        if (linkedId) next.add(linkedId);
+        return next;
+      });
+
+      setDeleting(true);
+      try {
+        await scheduleService.deleteFertigation(target.id);
+        toast(`Jadwal "${target.name}" berhasil dihapus`, "info");
+      } catch (err: any) {
+        // Rollback optimistic removal if deletion was rejected or failed
+        setOptimisticDeletedIds((prev) => {
+          const next = new Set(prev);
+          next.delete(target.id);
+          if (linkedId) next.delete(linkedId);
+          return next;
+        });
+        toast(errorMessage(err), "error");
+      } finally {
+        setDeleting(false);
       }
-      setDeleteTarget(null);
-    } catch (err: any) {
-      toast(errorMessage(err), "error");
-    } finally {
-      setDeleting(false);
+    } else {
+      toast("Penghapusan Water Transfer belum didukung", "warning");
     }
   };
 

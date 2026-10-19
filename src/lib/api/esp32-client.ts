@@ -636,8 +636,9 @@ export class Esp32Client {
     return this.postEnveloped<ScheduleIntentMutationResponse>("/api/v1/schedule-intents", intent);
   }
 
-  async deleteScheduleIntent(id: string): Promise<ScheduleIntentMutationResponse> {
-    return this.deleteEnveloped<ScheduleIntentMutationResponse>(`/api/v1/schedule-intents/${encodeURIComponent(id)}`);
+  async deleteScheduleIntent(id: string, linkedId?: string): Promise<ScheduleIntentMutationResponse> {
+    const query = linkedId ? `?linkedId=${encodeURIComponent(linkedId)}` : "";
+    return this.deleteEnveloped<ScheduleIntentMutationResponse>(`/api/v1/schedule-intents/${encodeURIComponent(id)}${query}`);
   }
 
   /* -------------------------- Schedules (NVS) -------------------------- */
@@ -663,8 +664,8 @@ export class Esp32Client {
    *          actualFlowLpm, targetFlowLpm, mixing.status, delivery.status,
    *          queuedBatches[], todaySchedule[], activeDeliveries[], dailyStats (ITEM-4)
    */
-  async getFertigationStatus(): Promise<any> {
-    return this.getEnveloped<any>("/api/v1/fertigation/status");
+  async getFertigationStatus(options?: { timeoutMs?: number; endpoint?: string; signal?: AbortSignal }): Promise<any> {
+    return this.getEnveloped<any>("/api/v1/fertigation/status", options);
   }
 
   /**

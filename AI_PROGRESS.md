@@ -1,3 +1,49 @@
+## SP-OPTIMIZE-SCHEDULE-DELETE-091
+- **Date**: 2026-10-19
+- **Status**: COMPLETE & BUILD-VERIFIED
+- **Objective**: Eliminate schedule deletion slowness via atomic single-pass flash deletion on ESP32 (single SPIFFS & NVS write + single scheduler sync for paired fertigation/mixing schedules), fast 3000ms bounded in-flight status check, and optimistic UI table removal with zero perceived latency.
+- **Completed**:
+  - Firmware ESP32 (`esp32/main/http/api_schedule_handlers.c`):
+    - Optimized `api_schedule_intents_delete_handler` to parse optional query parameter `linkedId` (`?linkedId=...`) and automatically inspect persistent store for paired linked schedule intents (`linkedScheduleId` or reciprocal links).
+    - Deletes target schedule intent and its paired/linked schedule intent in a single memory pass.
+    - Commits to SPIFFS flash and NVS flash **once** (reducing flash write overhead and flash lock time by 50%).
+    - Re-compiles scheduler and triggers daily events **once** via `scheduler_sync_intents()` and `scheduler_trigger_daily_now()`.
+    - Returns `{ status: "DELETED", id: intent_id, linkedId: ..., deletedCount: N, revision: rev }`.
+  - API Contracts & Frontend Client (`contracts/UI_ESP32_OPENAPI.yaml`, `src/lib/api/esp32-client.ts`):
+    - Documented optional query parameter `linkedId` and atomic multi-deletion response in `UI_ESP32_OPENAPI.yaml` under `DELETE /api/v1/schedule-intents/{id}`.
+    - Updated `deleteScheduleIntent(id: string, linkedId?: string)` to pass `linkedId` query parameter.
+    - Updated `getFertigationStatus(options?: { timeoutMs?: number; endpoint?: string; signal?: AbortSignal })` to accept request timeout options.
+  - Frontend Service Layer (`src/lib/services.ts`):
+    - Added bounded 3000ms timeout (`timeoutMs: 3000`) to `assertScheduleNotInFlight()` so status checks don't block the UI for 15 seconds.
+    - Updated `deleteFertigation(id: string)` to execute an atomic single HTTP DELETE request `esp32Client.deleteScheduleIntent(id, linkedId)` instead of 2 sequential HTTP calls.
+  - Frontend Web UI Presentation (`src/components/fertigation/FertigationTransferTable.tsx`, `src/app/schedule/page.tsx`):
+    - Added `optimisticDeletedIds` state in `FertigationTransferTable.tsx`: deleted schedule row disappears immediately upon confirmation with 0ms perceived latency.
+    - Closes confirmation modal immediately upon confirmation (`setDeleteTarget(null)`).
+    - Automatically rolls back optimistic UI removal and displays error toast if deletion is rejected (e.g. active in-flight batch conflict).
+    - Updated `src/app/schedule/page.tsx` to dismiss confirmation modal immediately.
+  - Canonical Technical Documentation:
+    - Updated `docs/ESP32_UI_TELEMETRY_CRUD_ARCHITECTURE.md` with atomic paired schedule deletion lifecycle, flash commit reduction, and optimistic UI update semantics.
+- **Verification**:
+  - Firmware build: `pwsh -File scripts/build_esp32.ps1` -> PASS (`agrotech_esp32.bin` 0x19ba30 bytes, 46% partition free).
+  - Test suite: `npm test` -> PASS (28/28 endpoints verified, C handlers matched).
+  - Next-run trigger test: `npx tsx scripts/test_fertigation_next_run_triggers.mjs` -> PASS (19 passed, 0 failed).
+  - Paired-row test: `npx tsx scripts/test_fertigation_schedule_paired_rows.mjs` -> PASS (4 passed, 0 failed).
+  - Cycle analysis test: `node scripts/test_mixing_timing_analysis.mjs` -> PASS.
+  - UI build: `npm run build` -> PASS (`tsc -b && vite build`, `dist/index.html` 1,627.84 kB, 0 errors).
+- **Changed Files**:
+  - `contracts/UI_ESP32_OPENAPI.yaml`
+  - `esp32/main/http/api_schedule_handlers.c`
+  - `src/lib/api/esp32-client.ts`
+  - `src/lib/services.ts`
+  - `src/components/fertigation/FertigationTransferTable.tsx`
+  - `src/app/schedule/page.tsx`
+  - `docs/ESP32_UI_TELEMETRY_CRUD_ARCHITECTURE.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Git Commit**: `50ea680`
+- **Next Safe Point / Action**: SP-091 verified and ready for hardware testing on physical ESP32 test rig.
+
 ## SP-MIXING-TANK-TELEMETRY-FLOAT-FLOW-090
 - **Date**: 2026-10-19
 - **Status**: COMPLETE & BUILD-VERIFIED

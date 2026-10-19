@@ -321,6 +321,7 @@ export function ScheduleContent({
   const handleDelete = async () => {
     const target = deleteTarget;
     if (!target) return;
+    setDeleteTarget(null);
     setDeleting(true);
     try {
       if (target.kind === "fert") await scheduleService.deleteFertigation(target.id);
@@ -328,7 +329,6 @@ export function ScheduleContent({
       if (target.kind === "fan") await scheduleService.deleteFan(target.id);
       if (target.kind === "light") await scheduleService.deleteLighting(target.id);
       toast(`Schedule "${target.name}" deleted`, "info");
-      setDeleteTarget(null);
     } catch (e) {
       // nothing was removed — the schedule stays in the table
       toast(errorMessage(e), "error");

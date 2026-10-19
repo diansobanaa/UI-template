@@ -1358,18 +1358,30 @@ function FertigationQueueDashboardComponent({
 
   /* P2.3-final: keputusan operator Lanjutkan/Lewati untuk jadwal terlewat. */
   const handleOccurrenceDecision = async (occurrenceId: string, decision: "continue" | "skip") => {
+    const cleanId = occurrenceId.replace(/^(sched-)+/, "");
     setActionInProgress(`decision-${occurrenceId}`);
     try {
-      await esp32Client.decideOccurrence(occurrenceId, decision);
+      await esp32Client.decideOccurrence(cleanId, decision);
       toast(
         decision === "continue"
           ? "Jadwal terlewat dilanjutkan sebagai late run."
           : "Jadwal terlewat dilewati secara permanen.",
         decision === "continue" ? "success" : "warning"
       );
+      if (decision === "skip") {
+        setDismissedJobIds((prev) => new Set([...prev, occurrenceId, cleanId]));
+      }
       await fetchStatus(true);
     } catch (err: any) {
-      toast(`Gagal memproses keputusan: ${err?.message || "Kesalahan kontroler"}`, "error");
+      const errMsg = err?.message || "";
+      if (decision === "skip" && (errMsg.toLowerCase().includes("not found") || errMsg.includes("404"))) {
+        toast("Jadwal terlewat dilewati (sudah tidak aktif di kontroler).", "warning");
+        setDismissedJobIds((prev) => new Set([...prev, occurrenceId, cleanId]));
+        await fetchStatus(true);
+      } else {
+        toast(`Gagal memproses keputusan: ${errMsg || "Kesalahan kontroler"}`, "error");
+        throw err;
+      }
     } finally {
       setActionInProgress(null);
     }

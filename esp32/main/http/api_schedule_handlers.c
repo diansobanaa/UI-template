@@ -482,6 +482,8 @@ static esp_err_t api_schedule_intents_delete_handler(httpd_req_t *req)
     const char *prefix = "/api/v1/schedule-intents/";
     const char *pos = strstr(req->uri, prefix);
     char intent_id[64] = {0};
+    char linked_id[64] = {0};
+
     if (pos) {
         pos += strlen(prefix);
         const char *query_pos = strchr(pos, '?');
@@ -489,6 +491,18 @@ static esp_err_t api_schedule_intents_delete_handler(httpd_req_t *req)
         if (copy_len >= sizeof(intent_id)) copy_len = sizeof(intent_id) - 1;
         memcpy(intent_id, pos, copy_len);
         intent_id[copy_len] = '\0';
+
+        if (query_pos) {
+            const char *l_param = strstr(query_pos, "linkedId=");
+            if (l_param) {
+                l_param += strlen("linkedId=");
+                const char *amp = strchr(l_param, '&');
+                size_t l_len = amp ? (size_t)(amp - l_param) : strlen(l_param);
+                if (l_len >= sizeof(linked_id)) l_len = sizeof(linked_id) - 1;
+                memcpy(linked_id, l_param, l_len);
+                linked_id[l_len] = '\0';
+            }
+        }
     }
 
     if (strlen(intent_id) == 0 || strcmp(intent_id, "*") == 0 || strcmp(intent_id, "all") == 0) {
@@ -527,23 +541,55 @@ static esp_err_t api_schedule_intents_delete_handler(httpd_req_t *req)
 
     cJSON *items = cJSON_GetObjectItem(store, "items");
     int size = items && cJSON_IsArray(items) ? cJSON_GetArraySize(items) : 0;
-    int found_idx = -1;
+
+    /* 1. Discover linked partner if not provided in query parameter */
     for (int i = 0; i < size; i++) {
         cJSON *it = cJSON_GetArrayItem(items, i);
         cJSON *it_id = cJSON_GetObjectItem(it, "id");
-        if (it_id && cJSON_IsString(it_id) && strcmp(it_id->valuestring, intent_id) == 0) {
-            found_idx = i;
-            break;
+        if (it_id && cJSON_IsString(it_id) && it_id->valuestring) {
+            if (strcmp(it_id->valuestring, intent_id) == 0) {
+                if (linked_id[0] == '\0') {
+                    cJSON *link_field = cJSON_GetObjectItem(it, "linkedScheduleId");
+                    if (!link_field) link_field = cJSON_GetObjectItem(it, "linkedId");
+                    if (link_field && cJSON_IsString(link_field) && link_field->valuestring) {
+                        strncpy(linked_id, link_field->valuestring, sizeof(linked_id) - 1);
+                    }
+                }
+            } else if (linked_id[0] == '\0') {
+                /* Check if this other item points to intent_id */
+                cJSON *link_field = cJSON_GetObjectItem(it, "linkedScheduleId");
+                if (!link_field) link_field = cJSON_GetObjectItem(it, "linkedId");
+                if (link_field && cJSON_IsString(link_field) && link_field->valuestring &&
+                    strcmp(link_field->valuestring, intent_id) == 0) {
+                    strncpy(linked_id, it_id->valuestring, sizeof(linked_id) - 1);
+                }
+            }
         }
     }
 
-    if (found_idx < 0) {
+    /* 2. Remove all matching items in reverse order to prevent indexing shift */
+    int deleted_count = 0;
+    for (int i = size - 1; i >= 0; i--) {
+        cJSON *it = cJSON_GetArrayItem(items, i);
+        cJSON *it_id = cJSON_GetObjectItem(it, "id");
+        if (!it_id || !cJSON_IsString(it_id) || !it_id->valuestring) continue;
+
+        bool match = (strcmp(it_id->valuestring, intent_id) == 0);
+        if (!match && linked_id[0] != '\0' && strcmp(it_id->valuestring, linked_id) == 0) {
+            match = true;
+        }
+        if (match) {
+            cJSON_DeleteItemFromArray(items, i);
+            deleted_count++;
+        }
+    }
+
+    if (deleted_count == 0) {
         cJSON_Delete(store);
         return http_send_error(req, 404, "NOT_FOUND", "Schedule intent not found", NULL);
     }
 
-    cJSON_DeleteItemFromArray(items, found_idx);
-    ESP_LOGI(TAG, "Deleted schedule intent '%s'", intent_id);
+    ESP_LOGI(TAG, "Deleted %d schedule intent(s): main='%s' linked='%s'", deleted_count, intent_id, linked_id);
 
     esp_err_t err = save_schedule_intents_to_nvs(store);
     if (err != ESP_OK) {
@@ -558,6 +604,10 @@ static esp_err_t api_schedule_intents_delete_handler(httpd_req_t *req)
     cJSON *response = cJSON_CreateObject();
     cJSON_AddStringToObject(response, "status", "DELETED");
     cJSON_AddStringToObject(response, "id", intent_id);
+    if (linked_id[0] != '\0') {
+        cJSON_AddStringToObject(response, "linkedId", linked_id);
+    }
+    cJSON_AddNumberToObject(response, "deletedCount", deleted_count);
     cJSON *rev_item = cJSON_GetObjectItem(store, "revision");
     cJSON_AddNumberToObject(response, "revision", rev_item && cJSON_IsNumber(rev_item) ? rev_item->valueint : 1);
     cJSON_Delete(store);
