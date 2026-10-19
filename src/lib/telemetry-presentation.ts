@@ -70,7 +70,8 @@ function daily24hPoints(
   samples: TelemetrySample[],
   metricId: EnvironmentMetric["id"],
   dailyHistory?: DailyHistorySlot[],
-  deviceDate = deviceClock.getTime()
+  deviceDate = deviceClock.getTime(),
+  currentValue?: number | null
 ): SeriesPoint[] {
   const currentSlot = Math.min(287, Math.max(0, Math.floor((deviceDate.getHours() * 60 + deviceDate.getMinutes()) / 5)));
   const result: SeriesPoint[] = new Array(288);
@@ -97,6 +98,14 @@ function daily24hPoints(
         slot: i,
       };
     }
+    if (typeof currentValue === "number" && Number.isFinite(currentValue) && (result[currentSlot]?.value === null || result[currentSlot]?.value === undefined)) {
+      result[currentSlot] = {
+        label: result[currentSlot]?.label || `${String(Math.floor((currentSlot * 5) / 60)).padStart(2, "0")}:${String((currentSlot * 5) % 60).padStart(2, "0")}`,
+        value: Number(currentValue.toFixed(1)),
+        slot: currentSlot,
+      };
+      hasBackendValues = true;
+    }
     if (hasBackendValues && (metricId === "temperature" || metricId === "waterTemperature" || metricId === "humidity")) {
       return result;
     }
@@ -110,7 +119,7 @@ function daily24hPoints(
   for (const s of metricSamples) {
     const sDate = new Date(s.deviceTimestamp);
     if (isNaN(sDate.getTime())) continue;
-    if (sDate.toISOString().slice(0, 10) !== todayStr) continue;
+    if (sDate.toISOString().slice(0, 10) !== todayStr && sDate.toDateString() !== deviceDate.toDateString()) continue;
     const slot = Math.floor((sDate.getHours() * 60 + sDate.getMinutes()) / 5);
     if (slot >= 0 && slot < 288) {
       const v = valueForMetric(s, metricId);
@@ -128,6 +137,8 @@ function daily24hPoints(
       result[i] = { label: timeStr, value: null, slot: i };
     } else if (buckets[i].count > 0) {
       result[i] = { label: timeStr, value: Number((buckets[i].sum / buckets[i].count).toFixed(1)), slot: i };
+    } else if (i === currentSlot && typeof currentValue === "number" && Number.isFinite(currentValue)) {
+      result[i] = { label: timeStr, value: Number(currentValue.toFixed(1)), slot: i };
     } else {
       result[i] = { label: timeStr, value: null, slot: i };
     }
@@ -136,9 +147,9 @@ function daily24hPoints(
   return result;
 }
 
-function pointsForRange(samples: TelemetrySample[], metricId: EnvironmentMetric["id"], hours: number): SeriesPoint[] {
+function pointsForRange(samples: TelemetrySample[], metricId: EnvironmentMetric["id"], hours: number, currentValue?: number | null): SeriesPoint[] {
   const cutoff = Date.now() - hours * 60 * 60 * 1000;
-  return samplesForMetric(samples, metricId)
+  const pts = samplesForMetric(samples, metricId)
     .filter((sample) => {
       const time = Date.parse(sample.deviceTimestamp);
       return Number.isFinite(time) && time >= cutoff;
@@ -150,6 +161,15 @@ function pointsForRange(samples: TelemetrySample[], metricId: EnvironmentMetric[
       slot: idx,
     }))
     .slice(-200);
+
+  if (pts.length === 0 && typeof currentValue === "number" && Number.isFinite(currentValue)) {
+    return [{
+      label: "Now",
+      value: Number(currentValue.toFixed(1)),
+      slot: 0,
+    }];
+  }
+  return pts;
 }
 
 function pointsFromSlots(slots: DailyHistorySlot[] | undefined, metricId: EnvironmentMetric["id"]): SeriesPoint[] {
@@ -215,13 +235,13 @@ export function environmentMetrics(
   return METRIC_DEFS.map((spec) => {
     const currentValue = current ? currentForMetric(samples.length ? samples : (current.samples ?? []), spec.id, current) : null;
     
-    const points24H = daily24hPoints(samples, spec.id, historyRange === "24H" ? historySlots : undefined, deviceDate);
+    const points24H = daily24hPoints(samples, spec.id, historyRange === "24H" ? historySlots : undefined, deviceDate, currentValue);
     const points7D = (historyRange === "7D" && historySlots && historySlots.length > 0)
       ? pointsFromSlots(historySlots, spec.id)
-      : pointsForRange(samples, spec.id, 24 * 7);
+      : pointsForRange(samples, spec.id, 24 * 7, currentValue);
     const points30D = (historyRange === "30D" && historySlots && historySlots.length > 0)
       ? pointsFromSlots(historySlots, spec.id)
-      : pointsForRange(samples, spec.id, 24 * 30);
+      : pointsForRange(samples, spec.id, 24 * 30, currentValue);
 
     const ranges: Record<RangeId, SeriesPoint[]> = {
       "24H": points24H,

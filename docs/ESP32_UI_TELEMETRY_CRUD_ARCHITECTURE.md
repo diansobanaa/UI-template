@@ -984,6 +984,15 @@ Need historical telemetry
 → GET /telemetry/history?afterSequence=...
 ```
 
+### 18.1 Telemetry Delivery, Routing, and Non-Blocking History Serialization
+- **Routing & Endpoints**: Canonical OpenAPI endpoints `/api/v1/telemetry`, `/api/v1/telemetry/current`, and `/api/v1/telemetry/history` are fully supported across both direct ESP32 mode and Python backend mode. The Python backend inspects and proxies to the active ESP32 or serves persisted history from `HISTORY_STORE`.
+- **UI Hydration Resilience**: The UI synchronizes current telemetry and historical rollup via `Promise.allSettled`. This decouples the live measurement snapshot (`temperatureWaterC: 32.4°C`, `waterLevelPct: 100`, float switches) from the 288-slot / 90-slot historical series, ensuring live metrics render immediately without being aborted or delayed by history requests.
+- **Firmware Memory & Concurrency Safety**:
+  - `telemetry_mgr_get_history_range_json` dynamically allocates multi-day rollup arrays on the heap (`calloc`/`free`) rather than on the FreeRTOS HTTP task stack, strictly preventing stack overflow.
+  - Ring buffer items are copied out in a short lock window (under 50ms) into a bounded local buffer, releasing `s_ring_mutex` before cJSON construction.
+  - Snapshot serialization for history items uses lightweight serialization without re-querying hardware HAL descriptors or taking secondary sensor mutexes.
+- **Presentation Rendering Policy**: When valid measured telemetry is present in the active snapshot, `daily24hPoints` places the live reading at `currentSlot`, ensuring charts render live curves immediately without triggering the "No measured telemetry available." fallback.
+
 Do not use `/context` as a universal "give me everything" endpoint.
 
 ---

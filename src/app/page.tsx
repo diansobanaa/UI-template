@@ -1175,7 +1175,7 @@ function GreenhouseContent() {
     let cancelled = false;
     const refreshTelemetry = async () => {
       try {
-        const [current, history] = await Promise.all([
+        const [currentRes, historyRes] = await Promise.allSettled([
           telemetryService.syncCurrent(complex.id, gh.id),
           telemetryService.syncHistory(complex.id, gh.id, {
             range,
@@ -1184,8 +1184,12 @@ function GreenhouseContent() {
           }),
         ]);
         if (!cancelled) {
-          setTelemetrySnapshot(current);
-          setTelemetryHistory(history);
+          if (currentRes.status === "fulfilled" && currentRes.value) {
+            setTelemetrySnapshot(currentRes.value);
+          }
+          if (historyRes.status === "fulfilled" && historyRes.value) {
+            setTelemetryHistory(historyRes.value);
+          }
         }
       } catch {
         // Keep cached state if available

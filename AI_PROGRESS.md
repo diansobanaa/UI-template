@@ -1,3 +1,53 @@
+## SP-TELEMETRY-ROUTING-FIX-093
+- **Date**: 2026-10-19
+- **Status**: COMPLETE & HARDWARE-VERIFIED
+- **Objective**: Fix missing telemetry routing and elimination of "No measured telemetry available." fallback across environmental dashboard charts and metric cards.
+- **Root Causes**:
+  1. `.env.local` had stale IP `http://192.168.0.110`. Active ESP32-S3 hardware is on DHCP IP `http://192.168.0.120`.
+  2. `backend/server.py` lacked canonical OpenAPI routing for `/api/v1/telemetry`, `/api/v1/telemetry/current`, and `/api/v1/telemetry/history` (only legacy `/api/complexes/{cid}/telemetry` was mapped).
+  3. ESP32 firmware crashed on `GET /api/v1/telemetry/history` due to:
+     - Stack overflow in `telemetry_mgr_get_history_range_json()`: `telemetry_day_rollup_t rollups[32]` (10,368 bytes) exceeded FreeRTOS task stack (10,240 bytes).
+     - Heavy HAL queries and thousands of cJSON heap allocations inside `s_ring_mutex` loop in `telemetry_mgr_get_history_json()`.
+  4. Frontend UI used fragile `Promise.all([syncCurrent, syncHistory])`. When history timed out or reset, live snapshot measurements (`temp_ds18b20 = 32.4°C`, `floatLowerOk = true`) were discarded.
+  5. `daily24hPoints` in `telemetry-presentation.ts` did not map live measurements into `currentSlot` when historical 5-minute buckets had not yet accumulated, causing 288 null slots and triggering the fallback empty message.
+- **Completed**:
+  - Environment & Network:
+    - Updated `.env.local` `VITE_ESP32_API_BASE` to `http://192.168.0.120`.
+  - Backend Routing (`backend/server.py`):
+    - Added routes for `["api", "v1", "telemetry"]`, `["api", "v1", "telemetry", "current"]`, and `["api", "v1", "telemetry", "history"]` with ESP32 forwarding and `HISTORY_STORE` fallback.
+  - Firmware ESP32 (`esp32/main/services/telemetry_mgr.c`):
+    - Replaced stack rollup arrays with dynamic heap allocations (`calloc`/`free`).
+    - Added lightweight `build_history_snapshot_json()` and non-blocking ring buffer snapshot copying, eliminating sensor HAL descriptor queries and mutex blocking during history requests.
+    - Built firmware (`scripts/build_esp32.ps1`) and flashed to ESP32 on COM3 (`scripts/flash_esp32.ps1`). Verified `GET /api/v1/telemetry/history` returns 200 OK without crash.
+  - Frontend Web UI (`src/app/page.tsx`, `src/app/greenhouse/[ghId]/page.tsx`, `src/lib/telemetry-presentation.ts`):
+    - Switched `refreshTelemetry` to `Promise.allSettled`, decoupling live telemetry snapshots from history queries.
+    - Updated `daily24hPoints` and `pointsForRange` to place live measured values directly into `currentSlot`, allowing charts to render immediately.
+  - Canonical Technical Documentation:
+    - Updated `docs/ESP32_UI_TELEMETRY_CRUD_ARCHITECTURE.md` Section 18.1.
+- **Verification**:
+  - Firmware build: `pwsh -File scripts/build_esp32.ps1` -> PASS (`agrotech_esp32.bin` 0x19c590 bytes).
+  - ESP32 flash: `pwsh -File scripts/flash_esp32.ps1` -> PASS (COM3 460800 baud).
+  - Live HTTP API:
+    - `curl http://192.168.0.120/api/v1/health` -> 200 OK.
+    - `curl http://192.168.0.120/api/v1/telemetry/current` -> 200 OK (`temperatureWaterC: 32.375`, `floatLowerOk: true`).
+    - `curl http://192.168.0.120/api/v1/telemetry/history` -> 200 OK (288 slots, 0 crash, exit code 0).
+  - Test suite: `npm test` -> PASS (28/28 endpoints verified, C handlers matched).
+  - TypeScript build: `npx tsc --noEmit` -> PASS (0 errors).
+  - UI build: `npm run build` -> PASS (`dist/index.html` 1,628.41 kB).
+- **Changed Files**:
+  - `.env.local`
+  - `backend/server.py`
+  - `esp32/main/services/telemetry_mgr.c`
+  - `src/app/page.tsx`
+  - `src/app/greenhouse/[ghId]/page.tsx`
+  - `src/lib/telemetry-presentation.ts`
+  - `docs/ESP32_UI_TELEMETRY_CRUD_ARCHITECTURE.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Git Commit**: `465e2f0`
+- **Next Safe Point / Action**: SP-093 complete, committed, and hardware-verified. Ready for next task.
+
 ## SP-MISSED-OCCURRENCE-DECISION-FIX-092
 - **Date**: 2026-10-19
 - **Status**: COMPLETE & BUILD-VERIFIED

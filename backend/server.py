@@ -1173,6 +1173,55 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._json(200, {"complexId": active_cid, "version": 0, "components": [], "assignments": [], "schedules": [], "recipes": [], "topology": [], "settings": {}})
             return
+        if parts in (["api", "v1", "telemetry", "history"], ["api", "telemetry", "history"]):
+            all_complexes = OPERATIONAL_STORE.context().get("complexes", [])
+            cid = all_complexes[0]["id"] if all_complexes else "complex-01"
+            query = parse_qs(urlparse(self.path).query)
+            gh_id = (query.get("ghId") or [None])[0]
+            limit = max(1, min(int((query.get("limit") or [200])[0] or 200), 200))
+            after_raw = (query.get("afterSequence") or [None])[0]
+            after = int(after_raw or 0)
+            bounds = HISTORY_STORE.telemetry_bounds(cid, gh_id=gh_id)
+            pull_query = dict(query)
+            pull_query["ghId"] = [gh_id] if gh_id else []
+            pull_query["afterSequence"] = [str(bounds["latestSequence"] or 0)] if after_raw in (None, "") else [str(after)]
+            pull_query["limit"] = [str(limit)]
+            live_ok = False
+            live_error: Exception | None = None
+            try:
+                live_ok = self._pull_esp32_history(cid, "telemetry", pull_query)
+            except Exception as exc:
+                live_error = exc
+            if after_raw in (None, ""):
+                history = HISTORY_STORE.latest_telemetry_history(cid, gh_id=gh_id, limit=limit)
+            else:
+                history = HISTORY_STORE.list_telemetry(cid, gh_id=gh_id, after_sequence=after, limit=limit)
+            bounds = HISTORY_STORE.telemetry_bounds(cid, gh_id=gh_id)
+            self._json(200, {"complexId": cid, "ghId": gh_id, "samples": history["samples"],
+                             "nextSequence": history["nextSequence"], "hasMore": history["hasMore"],
+                             "earliestSequence": bounds["earliestSequence"], "latestSequence": bounds["latestSequence"],
+                             "source": "ESP32" if live_ok else "HISTORY", "stale": not live_ok,
+                             "historyGap": bool(after_raw not in (None, "") and bounds["earliestSequence"] is not None and after < int(bounds["earliestSequence"]) - 1),
+                             "error": None if live_ok else (str(live_error) if live_error else None)})
+            return
+        if parts in (["api", "v1", "telemetry"], ["api", "telemetry"], ["api", "v1", "telemetry", "current"], ["api", "telemetry", "current"]):
+            all_complexes = OPERATIONAL_STORE.context().get("complexes", [])
+            cid = all_complexes[0]["id"] if all_complexes else "complex-01"
+            query = parse_qs(urlparse(self.path).query)
+            esp32_base = self._get_esp32_endpoint_for_complex(cid) or os.environ.get("VITE_ESP32_API_BASE", "").rstrip("/")
+            if esp32_base:
+                try:
+                    gh_query = f"?ghId={query.get('ghId')[0]}" if query.get("ghId") else ""
+                    raw_data = self._esp32_get_json(esp32_base, f"/api/v1/telemetry/current{gh_query}", expected_complex_id=cid)
+                    if isinstance(raw_data, dict):
+                        HISTORY_STORE.ingest_telemetry_snapshot(raw_data)
+                        self._json(200, raw_data)
+                        return
+                except Exception:
+                    pass
+            payload = self._telemetry_response(cid, query)
+            self._json(200, payload)
+            return
         if len(parts) == 5 and parts[0] == "api" and parts[1] == "complexes" and parts[3] == "telemetry" and parts[4] == "history":
             complex_id = parts[2]
             if not OPERATIONAL_STORE.get_complex(complex_id):

@@ -1,4 +1,47 @@
-# AI HANDOVER - SP-MISSED-OCCURRENCE-DECISION-FIX-092 (latest)
+# AI HANDOVER - SP-TELEMETRY-ROUTING-FIX-093 (latest)
+
+## Status
+COMPLETE & HARDWARE-VERIFIED.
+
+Fixed missing telemetry routing and eliminated "No measured telemetry available." fallback across environmental dashboard charts and metric cards:
+
+### 1. Root Cause Summary:
+1. `.env.local` pointed to stale IP `http://192.168.0.110`. The active physical ESP32-S3 hardware is assigned DHCP IP `http://192.168.0.120`.
+2. `backend/server.py` lacked canonical OpenAPI routing for `/api/v1/telemetry`, `/api/v1/telemetry/current`, and `/api/v1/telemetry/history` (only legacy complex paths were routed).
+3. ESP32 firmware crashed on `GET /api/v1/telemetry/history` due to:
+   - Stack overflow in `telemetry_mgr_get_history_range_json()`: stack allocation `telemetry_day_rollup_t rollups[32]` (10,368 bytes) exceeded the FreeRTOS HTTP task stack size (10,240 bytes).
+   - Sensor HAL descriptor queries and repeated cJSON allocations inside `s_ring_mutex` loop in `telemetry_mgr_get_history_json()`.
+4. Frontend UI used `Promise.all([syncCurrent, syncHistory])`. When history timed out or failed, live snapshot measurements (`temperatureWaterC = 32.375°C`, `floatLowerOk = true`) were discarded.
+5. `daily24hPoints` in `telemetry-presentation.ts` did not map live measurements into `currentSlot` when historical 5-minute buckets had not yet accumulated, causing 288 null slots and triggering the fallback empty message.
+
+### 2. Implementation:
+- **Environment & IP**:
+  - Updated `.env.local` to point `VITE_ESP32_API_BASE=http://192.168.0.120`.
+- **Backend Routing (`backend/server.py`)**:
+  - Implemented OpenAPI routes `["api", "v1", "telemetry"]`, `["api", "v1", "telemetry", "current"]`, and `["api", "v1", "telemetry", "history"]` with live ESP32 forwarding and `HISTORY_STORE` fallback.
+- **Firmware ESP32 (`esp32/main/services/telemetry_mgr.c`)**:
+  - Replaced large stack rollup arrays with dynamic heap allocations (`calloc`/`free`).
+  - Added lightweight `build_history_snapshot_json()` and non-blocking ring buffer snapshot copying, eliminating sensor HAL descriptor queries and mutex blocking during history requests.
+  - Rebuilt firmware (`scripts/build_esp32.ps1`) and flashed to ESP32 on COM3 (`scripts/flash_esp32.ps1`). Verified `GET /api/v1/telemetry/history` returns 200 OK without crash.
+- **Frontend Web UI (`src/app/page.tsx`, `src/app/greenhouse/[ghId]/page.tsx`, `src/lib/telemetry-presentation.ts`)**:
+  - Switched `refreshTelemetry` to `Promise.allSettled`, decoupling live telemetry snapshots from history queries.
+  - Updated `daily24hPoints` and `pointsForRange` to place live measured values directly into `currentSlot`, allowing charts to render immediately.
+- **Canonical Technical Documentation**:
+  - Updated `docs/ESP32_UI_TELEMETRY_CRUD_ARCHITECTURE.md` Section 18.1 with complete routing and non-blocking history serialization architecture.
+
+### 3. Verification:
+- `pwsh -File scripts/build_esp32.ps1` -> PASS (`agrotech_esp32.bin` 0x19c590 bytes).
+- `pwsh -File scripts/flash_esp32.ps1` -> PASS (COM3 460800 baud).
+- `curl http://192.168.0.120/api/v1/health` -> 200 OK.
+- `curl http://192.168.0.120/api/v1/telemetry/current` -> 200 OK (`temperatureWaterC: 32.375`, `floatLowerOk: true`).
+- `curl http://192.168.0.120/api/v1/telemetry/history` -> 200 OK (288 slots, 0 crash, exit code 0).
+- `npm test` -> PASS (28/28 endpoints verified, C handlers matched).
+- `npx tsc --noEmit` -> PASS (0 errors).
+- `npm run build` -> PASS (`dist/index.html` 1,628.41 kB).
+
+---
+
+# AI HANDOVER - SP-MISSED-OCCURRENCE-DECISION-FIX-092
 
 ## Status
 COMPLETE & BUILD-VERIFIED.
