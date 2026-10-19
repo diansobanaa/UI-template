@@ -520,6 +520,7 @@ function FertigationQueueDashboardComponent({
       const ghName = formatGreenhouseName(gh, ghIndex >= 0 ? ghIndex : 0);
 
       const sched = allSchedules.find((s) => s.id === schedId);
+      if (!sched) return;
       const dosingInfo = resolveDosingTargets(sched, gh, 80, o);
 
       const isAwaitingDecision =
@@ -1184,9 +1185,16 @@ function FertigationQueueDashboardComponent({
       }
 
       const occurrences: any[] = Array.isArray(liveStatus?.todaySchedule) ? liveStatus.todaySchedule : [];
-      const ghOccurrences = occurrences.filter(
-        (o) => (o.gh_id || o.ghId || "").toLowerCase() === gh.id.toLowerCase()
-      );
+      const ghOccurrences = occurrences.filter((o) => {
+        if ((o.gh_id || o.ghId || "").toLowerCase() !== gh.id.toLowerCase()) return false;
+        const occSchedId = o.schedule_id || o.scheduleId;
+        const isCompleted = o.status === "COMPLETED" || o.state === "COMPLETED" || o.state === 5;
+        // If parent schedule was deleted from allSchedules, do not count non-completed zombie occurrences
+        if (!isCompleted && occSchedId && !allSchedules.some((s) => s.id === occSchedId)) {
+          return false;
+        }
+        return true;
+      });
 
       const ghCompletedOccurrences = ghOccurrences.filter(
         (o) => o.status === "COMPLETED" || o.state === "COMPLETED" || o.state === 5

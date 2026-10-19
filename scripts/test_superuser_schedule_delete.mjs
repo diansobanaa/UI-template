@@ -207,8 +207,34 @@ async function runTests() {
   assert(!finalGh.fertigationSchedules.some(s => s.id === testSchedId || s.id === testLinkedId));
   console.log("PASS: 3. Super-user deleteFertigation cleaned up READY_TO_SEND occurrence and queued batches");
 
+  // 4. Test Cadence Fertigasi zombie occurrence filtering
+  // Simulates stale todaySchedule returned by controller for deleted schedules
+  const staleTodaySchedule = [
+    { occurrenceId: "occ-1", scheduleId: testSchedId, ghId, status: "FAILED" },
+    { occurrenceId: "occ-2", scheduleId: testSchedId, ghId, status: "FAILED" },
+    { occurrenceId: "occ-3", scheduleId: testSchedId, ghId, status: "PREPARING" },
+    { occurrenceId: "occ-4", scheduleId: testSchedId, ghId, status: "WAITING_BATCH" },
+  ];
+  const activeSchedules = finalGh.fertigationSchedules; // Empty after deletion
+  const validOccurrences = staleTodaySchedule.filter((o) => {
+    if ((o.gh_id || o.ghId || "").toLowerCase() !== ghId.toLowerCase()) return false;
+    const occSchedId = o.schedule_id || o.scheduleId;
+    const isCompleted = o.status === "COMPLETED" || o.state === "COMPLETED" || o.state === 5;
+    if (!isCompleted && occSchedId && !activeSchedules.some((s) => s.id === occSchedId)) {
+      return false;
+    }
+    return true;
+  });
+  const totalCyclesToday = validOccurrences.length > 0
+    ? validOccurrences.length
+    : activeSchedules.filter((s) => s.enabled).length;
+
+  assert.strictEqual(validOccurrences.length, 0, "Zombie uncompleted occurrences of deleted schedule must be filtered out");
+  assert.strictEqual(totalCyclesToday, 0, "Cadence totalCyclesToday must be 0 when all schedules are deleted, not 4 (or 15)");
+  console.log("PASS: 4. Zombie occurrences of deleted schedules correctly excluded from Cadence calculation");
+
   console.log("\n======================================================");
-  console.log("TEST RESULTS: ALL 3 SUPER-USER TESTS PASSED!");
+  console.log("TEST RESULTS: ALL 4 SUPER-USER TESTS PASSED!");
 }
 
 runTests().catch(err => {

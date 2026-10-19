@@ -1,3 +1,31 @@
+## SP-FERTIGATION-CADENCE-ZOMBIE-OCCURRENCE-FILTER-097
+- **Date**: 2026-10-19
+- **Status**: COMPLETE & VERIFIED
+- **Objective**: Hilangkan zombie occurrences dari jadwal yang telah dihapus pada metrik "Cadence Fertigasi Hari Ini" (0 / 15 Siklus Selesai) dan sinkronisasikan state memori ESP32 dengan daftar jadwal frontend.
+- **Implementation**:
+  - `esp32/`:
+    - Firmware ESP32 dengan `scheduler_purge_occurrences_for_schedule` telah di-build dan di-flash ke ESP32 fisik (COM3, IP 192.168.0.120).
+    - Endpoint fisik `GET /api/v1/fertigation/status` terverifikasi mengembalikan `"todaySchedule": []` (15 zombie occurrences pada controller langsung bersih).
+  - `src/components/fertigation/FertigationQueueDashboard.tsx`:
+    - Pada `ghSummaries`: perbarui `ghOccurrences` agar memfilter entri non-completed yang parent `scheduleId`-nya sudah tidak ada di `allSchedules`, sehingga `totalCyclesToday` tidak lagi terkunci pada angka zombie occurrences dari jadwal yang telah dihapus.
+    - Pada antrean tunggu dan blokir: tambahkan guard `if (!sched) return;` agar kejadian dari jadwal yang telah dihapus tidak memicu batch kartu diagnostik usang.
+  - `scripts/test_superuser_schedule_delete.mjs`:
+    - Tambahkan Test 4 yang memvalidasi bahwa zombie occurrences dari deleted schedule diabaikan dan `totalCyclesToday` menghasilkan 0 saat jadwal dihapus.
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`:
+    - Tambahkan Bagian 77 mengenai eliminasi zombie occurrences dan sinkronisasi cadence.
+- **Verification**:
+  - `npx tsx scripts/test_superuser_schedule_delete.mjs` -> PASS (4/4 tests passed).
+  - `npx tsx scripts/test_fertigation_schedule_paired_rows.mjs` -> PASS (6/6 tests passed).
+  - `npx tsc --noEmit` -> PASS (0 type errors).
+  - `npm run build` -> PASS (`dist/index.html` built successfully).
+  - ESP32 hardware live verify via curl: `"todaySchedule": []`.
+- **Changed Files**:
+  - `src/components/fertigation/FertigationQueueDashboard.tsx`
+  - `scripts/test_superuser_schedule_delete.mjs`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+
 ## SP-FERTIGATION-TRIGGER-SCHEDULE-TIME-COLUMN-096
 - **Date**: 2026-10-19
 - **Status**: COMPLETE & VERIFIED

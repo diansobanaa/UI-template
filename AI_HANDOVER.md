@@ -1,4 +1,37 @@
-# AI HANDOVER - SP-FERTIGATION-TRIGGER-SCHEDULE-TIME-COLUMN-096 (latest)
+# AI HANDOVER - SP-FERTIGATION-CADENCE-ZOMBIE-OCCURRENCE-FILTER-097 (latest)
+
+## Status
+COMPLETE & HARDWARE-VERIFIED.
+
+Menghilangkan zombie occurrences dari jadwal yang telah dihapus pada metrik "Cadence Fertigasi Hari Ini" (kasus `0 / 15 0 Siklus Selesai`), serta menyinkronisasikan state memori ESP32 dan penghitungan frontend secara deterministik.
+
+### 1. Masalah & Akar Penyebab:
+- Pengguna melihat status `0 / 15 0 Siklus Selesai` pada *Cadence Fertigasi Hari Ini* setelah menghapus jadwal interval yang tadinya memiliki 15 siklus.
+- **Penyebab 1 (Hardware ESP32 RAM):** Board ESP32 pada COM3 sebelumnya berjalan dengan firmware lama (SP-093) sebelum purge super-user diflash. Saat jadwal dihapus, intent dihapus dari storage tapi 15 occurrence (13 FAILED, 1 PREPARING, 1 WAITING_BATCH) tetap mengendap di RAM `s_today_occurrences` ESP32 dan terus direturn oleh `/api/v1/fertigation/status` pada field `todaySchedule`.
+- **Penyebab 2 (Frontend UI Logic):** Pada `FertigationQueueDashboard.tsx` (`ghSummaries`), `ghOccurrences` menghitung semua item di `liveStatus.todaySchedule` murni berdasarkan `ghId` tanpa mencocokkan apakah `scheduleId` masih terdaftar di `allSchedules`. Akibatnya, `totalCyclesToday = ghOccurrences.length` mengunci angka 15 siklus padahal jadwal asalnya sudah tidak ada.
+
+### 2. Solusi & Perubahan:
+1. **Flashing Firmware ESP32 Terkini:**
+   - ESP32-S3 pada COM3 di-build dan di-flash dengan firmware yang memuat `scheduler_purge_occurrences_for_schedule`.
+   - Verifikasi langsung via `curl http://192.168.0.120/api/v1/fertigation/status` mengonfirmasi `"todaySchedule": []` (15 sisa occurrence di controller sudah bersih).
+2. **Filtering Zombie Occurrence di Frontend (`FertigationQueueDashboard.tsx`)**:
+   - `ghOccurrences` kini memfilter zombie occurrences: entri non-completed yang parent `scheduleId`-nya sudah tidak ada di `allSchedules` otomatis diabaikan dari metrik cadence hari ini.
+   - Status `COMPLETED` tetap dipertahankan jika ada, sehingga data penyiraman fisik yang benar-benar terlaksana tidak hilang dari riwayat harian.
+   - Ditambahkan guard `if (!sched) return;` pada loop antrean tunggu/blokir agar tidak memunculkan kartu diagnostik dari jadwal yang telah dihapus.
+3. **Dokumentasi & Pengujian**:
+   - Bagian 77 ditambahkan pada `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`.
+   - Test 4 ditambahkan pada `scripts/test_superuser_schedule_delete.mjs` untuk memvalidasi filtering zombie occurrences dan memastikan `totalCyclesToday = 0` saat semua jadwal dihapus.
+
+### 3. Verifikasi:
+- `npx tsx scripts/test_superuser_schedule_delete.mjs` -> PASS (4/4 tests passed).
+- `npx tsx scripts/test_fertigation_schedule_paired_rows.mjs` -> PASS (6/6 tests passed).
+- `npx tsc --noEmit` -> PASS (0 type errors).
+- `npm run build` -> PASS (`dist/index.html` built successfully).
+- Physical ESP32 Live Check: `curl http://192.168.0.120/api/v1/fertigation/status` -> `"todaySchedule": []`.
+
+---
+
+# AI HANDOVER - SP-FERTIGATION-TRIGGER-SCHEDULE-TIME-COLUMN-096
 
 ## Status
 COMPLETE & BUILD-VERIFIED.

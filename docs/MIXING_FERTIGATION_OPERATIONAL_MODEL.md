@@ -3375,6 +3375,68 @@ Padahal pada modal pembuat/pengubah jadwal (`AddFertigationDrawer.tsx`), bagian 
 - `npx tsc --noEmit`: PASS (0 type errors).
 - `npm run build`: PASS (`dist/index.html` built successfully).
 
+---
+
+## 77. Sinkronisasi Cadence Fertigasi Hari Ini & Eliminasi Zombie Occurrences Jadwal yang Dihapus (SP-097)
+
+### 77.1 Latar Belakang & Masalah (0 / 15 Siklus Tertinggal)
+Ketika operator menghapus jadwal fertigasi berulang (interval), misalnya jadwal interval dengan 15 siklus dalam sehari, muncul anomali pada kartu ringkasan antarmuka:
+> **Cadence Fertigasi Hari Ini**: `0 / 15 0 Siklus Selesai`
+padahal jadwal asalnya sudah dihapus dari sistem.
+
+**Akar Masalah Teknis:**
+1. **Pemisahan Lapisan State (ESP32 RAM vs Persistent Storage):**
+   - Saat jadwal dihapus, intent jadwal dihapus dari NVS/SPIFFS flash controller dan daftar jadwal UI (`allSchedules`).
+   - Namun, pada memori kerja (RAM) mikrokontroler ESP32, array kejadian harian (`s_today_occurrences`) yang sudah di-generate di awal hari (15 entri berstatus `FAILED`, `PREPARING`, atau `WAITING_BATCH`) tetap tersimpan di RAM hingga controller direboot atau dibersihkan.
+   - Endpoint `GET /api/v1/fertigation/status` terus mengembalikan 15 entri tersebut dalam field `todaySchedule`.
+2. **Ketiadaan Validasi Parent Schedule di UI Dashboard:**
+   - Komponen `FertigationQueueDashboard.tsx` (`ghSummaries`) sebelumnya menghitung kejadian (`ghOccurrences`) murni berdasarkan `ghId`:
+     ```typescript
+     const ghOccurrences = occurrences.filter((o) => (o.gh_id || o.ghId || "").toLowerCase() === gh.id.toLowerCase());
+     ```
+   - Total siklus dihitung dengan rumus:
+     ```typescript
+     const totalCyclesToday = ghOccurrences.length > 0 ? ghOccurrences.length : (scheds.filter((s) => s.enabled).length || scheds.length);
+     ```
+   - Karena array `ghOccurrences` berisi 15 zombie occurrence dari jadwal yang sudah tidak ada, penyebut `totalCyclesToday` terkunci pada angka 15, meskipun `scheds.length` sudah 0.
+
+### 77.2 Arsitektur Pembersihan & Solusi Dua Lapis (Two-Tier Defense)
+
+Untuk menjamin keandalan agronomi dan integritas metrik di seluruh kondisi operasional, diterapkan perlindungan dua lapis:
+
+1. **Lapisan 1: Pembersihan RAM Mikrokontroler ESP32 Firmware (`scheduler_purge_occurrences_for_schedule`):**
+   - Ketika endpoint `DELETE /api/v1/schedule-intents/:id` dipanggil, ESP32 firmware secara proaktif memanggil `scheduler_purge_occurrences_for_schedule(intent_id, linked_id)`.
+   - Fungsi ini memindai `s_today_occurrences[]` dan membuang semua kejadian yang belum selesai (`!OCC_STATE_COMPLETED`) yang terikat dengan jadwal yang dihapus.
+   - Antrean dosing `s_dosing_queue[]` dan kunci sumber daya `s_resource_locks[]` terkait juga segera dibersihkan.
+   - Dengan demikian, endpoint `GET /api/v1/fertigation/status` langsung mengembalikan array `todaySchedule: []` yang bersih.
+
+2. **Lapisan 2: Filtering Zombie Occurrence pada Frontend Web UI (`FertigationQueueDashboard.tsx`):**
+   - Meskipun firmware diperbarui, browser operator atau cache polling HTTP mungkin masih menyimpan snapshot lama controller.
+   - Frontend menerapkan filter integritas relasional:
+     ```typescript
+     const ghOccurrences = occurrences.filter((o) => {
+       if ((o.gh_id || o.ghId || "").toLowerCase() !== gh.id.toLowerCase()) return false;
+       const occSchedId = o.schedule_id || o.scheduleId;
+       const isCompleted = o.status === "COMPLETED" || o.state === "COMPLETED" || o.state === 5;
+       // Jika jadwal induk sudah dihapus dari allSchedules, abaikan kejadian zombie yang belum selesai
+       if (!isCompleted && occSchedId && !allSchedules.some((s) => s.id === occSchedId)) {
+         return false;
+       }
+       return true;
+     });
+     ```
+   - **Perlindungan Riwayat Fisik (Historical Invariant):** Kejadian yang berstatus `COMPLETED` tetap dipertahankan agar catatan volume air dan pupuk yang benar-benar telah tersiram ke tanaman hari itu tidak hilang dari rekap harian operator.
+   - Pada antrean tunggu dan antrean blokir (`livingQueuedJobs` / `blockedBatches`), ditambahkan guard `if (!sched) return;` agar kejadian dari jadwal yang telah dihapus tidak memicu pembuatan kartu peringatan diagnostik usang.
+
+### 77.3 Hasil & Verifikasi
+- Saat jadwal dihapus, metrik *Cadence Fertigasi Hari Ini* langsung sinkron:
+  - Jika tidak ada jadwal aktif lain: `0 / 0 0 Siklus Selesai` (atau jumlah siklus dari jadwal aktif lainnya).
+  - Tidak ada lagi sisa angka zombie (seperti `0 / 15`) yang tertinggal di layar.
+- Verifikasi pengujian:
+  - `scripts/test_superuser_schedule_delete.mjs` (Test 4): PASS (validasi zombie occurrences terfilter dan totalCyclesToday = 0 saat jadwal dihapus).
+  - Firmware ESP32 ter-flash dan terverifikasi live via `curl http://192.168.0.120/api/v1/fertigation/status` dengan `todaySchedule: []`.
+
+
 
 
 
