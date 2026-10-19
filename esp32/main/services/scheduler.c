@@ -4686,7 +4686,30 @@ esp_err_t scheduler_decide_occurrence(const char *occurrence_id,
     return ESP_ERR_INVALID_STATE;
   }
 
-  if (!do_continue) {
+  /* Continue: validasi keselamatan & resource */
+  if (do_continue) {
+    if (actuator_hal_is_emergency_stopped() || !safety_monitor_allows_commands()) {
+      if (err_code && err_len > 0) copy_string(err_code, err_len, "SAFETY_BLOCKED");
+      xSemaphoreGive(s_mutex);
+      return ESP_ERR_INVALID_STATE;
+    }
+    if (is_gh_occupied(occ->gh_id)) {
+      if (err_code && err_len > 0) copy_string(err_code, err_len, "GH_OCCUPIED");
+      xSemaphoreGive(s_mutex);
+      return ESP_ERR_INVALID_STATE;
+    }
+    if (rs) {
+      int m_idx = find_marker(rs->compiled_id);
+      if (m_idx >= 0 && s_markers[m_idx].state == MARKER_RECOVERY_HOLD) {
+        mixing_pool_t p_chk;
+        if (mixing_pool_load(&p_chk) != ESP_OK || !p_chk.is_active || p_chk.is_test) {
+          if (err_code && err_len > 0) copy_string(err_code, err_len, "RECOVERY_HOLD");
+          xSemaphoreGive(s_mutex);
+          return ESP_ERR_INVALID_STATE;
+        }
+      }
+    }
+  } else {
     occ->state = OCC_STATE_FAILED;
     copy_string(occ->error_code, sizeof(occ->error_code), "SKIPPED_BY_OPERATOR");
     if (rs) {
@@ -4702,29 +4725,6 @@ esp_err_t scheduler_decide_occurrence(const char *occurrence_id,
     (void)event_mgr_log(LOG_LEVEL_INFO, "SCHEDULER", "OCCURRENCE_SKIPPED_BY_OPERATOR", "Skipped", occ->gh_id);
     xSemaphoreGive(s_mutex);
     return ESP_OK;
-  }
-
-  /* Continue: validasi keselamatan & resource */
-  if (actuator_hal_is_emergency_stopped() || !safety_monitor_allows_commands()) {
-    if (err_code && err_len > 0) copy_string(err_code, err_len, "SAFETY_BLOCKED");
-    xSemaphoreGive(s_mutex);
-    return ESP_ERR_INVALID_STATE;
-  }
-  if (is_gh_occupied(occ->gh_id)) {
-    if (err_code && err_len > 0) copy_string(err_code, err_len, "GH_OCCUPIED");
-    xSemaphoreGive(s_mutex);
-    return ESP_ERR_INVALID_STATE;
-  }
-  if (rs) {
-    int m_idx = find_marker(rs->compiled_id);
-    if (m_idx >= 0 && s_markers[m_idx].state == MARKER_RECOVERY_HOLD) {
-      mixing_pool_t p_chk;
-      if (mixing_pool_load(&p_chk) != ESP_OK || !p_chk.is_active || p_chk.is_test) {
-        if (err_code && err_len > 0) copy_string(err_code, err_len, "RECOVERY_HOLD");
-        xSemaphoreGive(s_mutex);
-        return ESP_ERR_INVALID_STATE;
-      }
-    }
   }
 
   mixing_pool_t pool;

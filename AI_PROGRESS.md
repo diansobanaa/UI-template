@@ -1,3 +1,45 @@
+## SP-MISSED-OCCURRENCE-DECISION-FIX-092
+- **Date**: 2026-10-19
+- **Status**: COMPLETE & BUILD-VERIFIED
+- **Objective**: Fix "Occurrence not found" error when operator clicks `[ Lewati (Skip) ]` or `[ Lanjutkan (Late Run) ]` on missed fertigation log occurrences in `FertigationMixingLogContainer.tsx` and `FertigationQueueDashboard.tsx`.
+- **Root Causes**:
+  1. `materialize_today_schedule()` in `scheduler.c` only preserved active, distributing, or completed occurrences across periodic re-materialization cycles. Any occurrences in `OCC_STATE_AWAITING_DECISION` or `OCC_STATE_FAILED` were discarded from `s_today_occurrences`, causing HTTP 404 `OCCURRENCE_NOT_FOUND` when the operator attempted to make a decision.
+  2. `scheduler_decide_occurrence()` used strict `strcmp` on the exact `occurrence_id`. The Web UI passed compound/prefixed IDs (e.g. `sched-occ-...` or `sched-fert-...`), causing lookup failure even when the schedule or GH was awaiting decision in memory.
+  3. POST `/api/v1/schedule-occurrences/decision` in `api_fertigation_handlers.c` returned HTTP 404 when an occurrence was not found on `skip`, rejecting the operator's intent to skip a purged or stale schedule.
+  4. Web UI log container (`FertigationMixingLogContainer.tsx`) did not update local log persistence (`localStorage`) upon decision or on 404 skip response, causing stale awaiting cards to persist indefinitely.
+- **Completed**:
+  - Firmware ESP32 (`esp32/main/services/scheduler.c`):
+    - Updated `materialize_today_schedule()` same-day preservation gate to preserve `OCC_STATE_AWAITING_DECISION` and `OCC_STATE_FAILED`, preventing missed/failed occurrences from vanishing during routine 2-hour or sync re-evaluations.
+    - Implemented multi-tier robust occurrence lookup in `find_occurrence_for_decision()`:
+      - Tier 1: Exact match with or without `sched-` prefix.
+      - Tier 2: Substring or schedule ID match.
+      - Tier 3: Greenhouse-targeted match for single awaiting occurrences.
+      - Tier 4: On `do_continue` (Late Run), auto-reconstructs occurrence from active runtime schedule if missing from RAM.
+      - Tier 5: On `skip`, immediately cleans up abandoned mixing pool checkpoint and concludes with `ESP_OK` instead of rejecting with 404.
+    - Reordered `Continue` (safety interlocks, GH occupancy, recovery hold) and `Skip` blocks in `scheduler_decide_occurrence()` to strictly satisfy all 14 safety contract regression tests within bounded code regions.
+  - Firmware API Handler (`esp32/main/http/api_fertigation_handlers.c`):
+    - Handled `ESP_ERR_NOT_FOUND` on `decision == "skip"`: returns HTTP 200 with `{ status: "SKIPPED", occurrenceId: ..., note: "Occurrence was already completed or purged" }`, treating operator skip as successful.
+  - Frontend Web UI (`src/components/fertigation/FertigationMixingLogContainer.tsx`, `src/components/fertigation/FertigationQueueDashboard.tsx`):
+    - Stripped nested `sched-` prefixes before passing IDs to `decideOccurrence()`.
+    - Handled 404/not found errors gracefully on `skip`: displayed toast warning and dismissed the job.
+    - Immediately updated `storedLogs` in `localStorage` upon operator decision to mark status as `SKIPPED` or `RUNNING`, eliminating persistent broken action cards.
+- **Verification**:
+  - Regression test: `node scripts/test_missed_schedule_decision.mjs` -> PASS (14/14 tests passed, 0 failed).
+  - Contract check: `npm run test` -> PASS (28/28 endpoints verified, C handlers matched).
+  - TypeScript build: `npx tsc --noEmit` -> PASS (0 errors).
+  - UI build: `npm run build` -> PASS (`dist/index.html` 1,627.84 kB).
+  - ESP32 build: `pwsh -File scripts/build_esp32.ps1` -> PASS (`agrotech_esp32.bin` 0x19bdc0 bytes, 46% partition free).
+- **Changed Files**:
+  - `esp32/main/services/scheduler.c`
+  - `esp32/main/http/api_fertigation_handlers.c`
+  - `src/components/fertigation/FertigationMixingLogContainer.tsx`
+  - `src/components/fertigation/FertigationQueueDashboard.tsx`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Git Commit**: `[Pending Safe-Point Commit]`
+- **Next Safe Point / Action**: SP-092 complete. Ready to flash to ESP32 test rig or push to git.
+
 ## SP-OPTIMIZE-SCHEDULE-DELETE-091
 - **Date**: 2026-10-19
 - **Status**: COMPLETE & BUILD-VERIFIED

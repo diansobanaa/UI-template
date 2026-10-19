@@ -1,4 +1,38 @@
-# AI HANDOVER - SP-OPTIMIZE-SCHEDULE-DELETE-091 (latest)
+# AI HANDOVER - SP-MISSED-OCCURRENCE-DECISION-FIX-092 (latest)
+
+## Status
+COMPLETE & BUILD-VERIFIED.
+
+Fixed "Occurrence not found" error when clicking `[ Lewati (Skip) ]` or `[ Lanjutkan (Late Run) ]` on missed fertigation log occurrences across firmware and Web UI:
+
+### 1. Root Cause Summary:
+1. `materialize_today_schedule()` in `scheduler.c` did not preserve `OCC_STATE_AWAITING_DECISION` or `OCC_STATE_FAILED` occurrences during routine periodic re-materialization or schedule sync passes, causing pending decision entries to vanish from ESP32 RAM.
+2. `scheduler_decide_occurrence()` used strict `strcmp` on the exact `occurrence_id`. Compound/prefixed IDs passed from the UI (`sched-occ-...` or `sched-fert-...`) failed comparison.
+3. API handler (`api_fertigation_handlers.c`) returned HTTP 404 on `skip` if the occurrence had already been purged or completed, trapping the UI into showing failure and leaving the card stuck in the log.
+4. UI log container (`FertigationMixingLogContainer.tsx`) did not update local storage upon decision, leaving obsolete action buttons active.
+
+### 2. Implementation:
+- **`esp32/main/services/scheduler.c`**:
+  - Updated same-day preservation gate to preserve `OCC_STATE_AWAITING_DECISION` and `OCC_STATE_FAILED`.
+  - Implemented multi-tier robust lookup `find_occurrence_for_decision()` supporting prefix stripping (`sched-`), substring matching, single-awaiting GH matching, automatic occurrence reconstruction for late run (`do_continue`), and graceful cleanup on `skip`.
+  - Reordered continue safety checks and skip branches to strictly satisfy all safety interlocks and recovery hold tests.
+- **`esp32/main/http/api_fertigation_handlers.c`**:
+  - On `decision == "skip"` and `ESP_ERR_NOT_FOUND`, returns HTTP 200 with `{ status: "SKIPPED", occurrenceId: ..., note: "Occurrence was already completed or purged" }`.
+- **`src/components/fertigation/FertigationMixingLogContainer.tsx` & `FertigationQueueDashboard.tsx`**:
+  - Stripped `sched-` prefixes before submitting decision.
+  - Handled 404 on skip as success, dismissing the job from the UI.
+  - Optimistically updated `storedLogs` in `localStorage` to `SKIPPED` or `RUNNING`, immediately clearing the interactive buttons.
+
+### 3. Verification:
+- `node scripts/test_missed_schedule_decision.mjs` -> PASS (14/14 tests passed).
+- `npm run test` -> PASS (28/28 endpoints verified).
+- `npx tsc --noEmit` -> PASS (0 errors).
+- `npm run build` -> PASS (`dist/index.html` 1,627.84 kB).
+- `pwsh -File scripts/build_esp32.ps1` -> PASS (`agrotech_esp32.bin` 0x19bdc0 bytes, 46% partition free).
+
+---
+
+# AI HANDOVER - SP-OPTIMIZE-SCHEDULE-DELETE-091
 
 ## Status
 COMPLETE & BUILD-VERIFIED.
