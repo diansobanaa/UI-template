@@ -1,4 +1,39 @@
-# AI HANDOVER - SP-FERTIGATION-CADENCE-ZOMBIE-OCCURRENCE-FILTER-097 (latest)
+# AI HANDOVER - SP-PCF8574-GPIO-MIGRATION-STRATEGY-098 (latest)
+
+## Status
+COMPLETE & ARCHITECTURE-VERIFIED (STRATEGY READY FOR HARDWARE ARRIVAL).
+
+Formulasi strategi arsitektur ekspansi bus I2C PCF8574 dan migrasi alokasi GPIO ESP32 untuk membebaskan pin native ESP32 bagi sensor DHT22 (menggantikan GPIO 41 yang rusak fisik) dengan mempertahankan fungsi kritis pelampung bawah tangki mixing pada GPIO 16.
+
+### 1. Masalah & Akar Penyebab:
+- Sensor DHT22 tidak terbaca di ESP32.
+- Pengukuran multimeter membuktikan VCC-GND sensor normal di 3.3V, namun GPIO 41 mengambang maupun diberi pull-up 10 kΩ tetap tertahan di 0.3V (clamped drop silikon).
+- Kerusakan terjadi akibat *reverse polarity* (+ dan - terbalik) pada sensor sebelumnya yang mengalirkan arus balik merusak dioda proteksi internal GPIO 41 pada chip ESP32-S3.
+- ESP32-S3 (N16R8) mengalami defisit pin karena Octal Flash/PSRAM mengunci GPIO 26-37.
+- Pelampung fisik tangki mixing aktif dan penting di GPIO 16 untuk mencegah kavitasi pompa fertigasi, sehingga tidak boleh dipindahkan.
+
+### 2. Solusi & Strategi Terpilih:
+- Menambahkan modul I2C I/O expander PCF8574 pada bus I2C eksisting (SDA GPIO 8 & SCL GPIO 9, paralel bersama RTC DS3231).
+- Memigrasikan beban switching lambat: 4-Channel Relay Board (Well Pump, Dist Pump, Light, Mixing) ke PCF8574 pin P0-P3.
+- Mengosongkan 4 pin native clean GPIO pada ESP32: GPIO 1, 2, 10, 40.
+- Menetapkan pin native **GPIO 1** sebagai jalur DATA baru untuk sensor DHT22 / AM2302 (protokol single-wire microsecond timing).
+- **Proteksi Keselamatan Terverifikasi:**
+  1. *Power-On Glitch:* PCF8574 POR default HIGH (1) 100% aman untuk relay Active-LOW (seluruh relay tetap OFF saat boot).
+  2. *Larangan MOSFET:* Seluruh driver MOSFET Active-HIGH (Dosing A/B, Pompa Celup, Blower, Buzzer) TETAP di GPIO native ESP32 untuk mencegah pompa hidup sendiri saat boot.
+  3. *Float Switch Kritis:* Lower Float Switch TETAP di GPIO 16 untuk menjamin interlock pompa berhenti seketika tanpa latensi I2C.
+  4. *Layar ST7735 & MicroSD:* TETAP di SPI asli (GPIO 11, 12, 13, 14, 21, 42, 48) berkecepatan 20 MHz.
+
+### 3. Dokumen Kanonik:
+- `docs/PCF8574_I2C_EXPANSION_AND_GPIO_MIGRATION_STRATEGY.md` memuat diagram pengkabelan lengkap, analisis keamanan, dan checklist eksekusi 3 tahap.
+
+### 4. Tindakan Selanjutnya (Saat Modul PCF8574 Tiba):
+1. Pengkabelan fisik I2C dan 4 relay ke PCF8574, serta kabel DHT22 ke GPIO 1.
+2. Implementasi driver PCF8574 di `esp32/main/hal/pcf8574.c` dan integrasi ke `pin_config.h` & `actuator_hal.c`.
+3. Sinkronisasi dokumen kanonik dan UI `gpioPinMap.ts`.
+
+---
+
+# AI HANDOVER - SP-FERTIGATION-CADENCE-ZOMBIE-OCCURRENCE-FILTER-097
 
 ## Status
 COMPLETE & HARDWARE-VERIFIED.

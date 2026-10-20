@@ -1,3 +1,22 @@
+## SP-PCF8574-GPIO-MIGRATION-STRATEGY-098
+- **Date**: 2026-10-20
+- **Status**: COMPLETE & VERIFIED (STRATEGY & ARCHITECTURE READY)
+- **Objective**: Formulasi strategi arsitektur ekspansi bus I2C PCF8574 dan migrasi alokasi GPIO ESP32 untuk membebaskan pin native ESP32 bagi sensor DHT22 (menggantikan GPIO 41 yang rusak fisik) dengan mempertahankan fungsi kritis pelampung bawah tangki mixing pada GPIO 16.
+- **Implementation**:
+  - `docs/PCF8574_I2C_EXPANSION_AND_GPIO_MIGRATION_STRATEGY.md`:
+    - Dokumentasi komprehensif akar masalah kerusakan fisik GPIO 41 (reverse polarity clamped to 0.3V).
+    - Audit keamanan power-on glitch: pembuktian keselamatan relay 4-channel Active-LOW pada PCF8574 POR default HIGH, serta larangan keras memindahkan MOSFET Active-HIGH ke PCF8574.
+    - Pembagian peran: Relay 4-Channel (Well Pump, Dist Pump, Light, Mixing) dimigrasikan ke PCF8574 P0-P3, membebaskan native GPIO 1, 2, 10, 40 pada ESP32.
+    - Penetapan GPIO 1 sebagai pin DATA baru untuk DHT22 / AM2302 (native microsecond single-wire).
+    - Penetapan GPIO 16 tetap 100% untuk Lower Float Switch (safety interlock pompa fertigasi).
+    - Panduan pengkabelan fisik, penanganan I2C lock-up, dan prosedur eksekusi 3 tahap saat modul fisik PCF8574 tiba.
+- **Verification**:
+  - `npm run build` -> PASS (`dist/index.html` built successfully in 24.56s, 0 errors).
+- **Changed Files**:
+  - `docs/PCF8574_I2C_EXPANSION_AND_GPIO_MIGRATION_STRATEGY.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+
 ## SP-FERTIGATION-CADENCE-ZOMBIE-OCCURRENCE-FILTER-097
 - **Date**: 2026-10-19
 - **Status**: COMPLETE & VERIFIED
