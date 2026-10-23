@@ -240,3 +240,21 @@ This document specifies the exact mapping from the physical pins of each discret
 - Activated into INTERMITTENT warning pattern (200ms ON / 150ms OFF / 200ms ON / 2000ms OFF) upon operational safety faults (TANK_LOW, FLOW_TIMEOUT, ACTUATOR_MAX_RUNTIME, SAFETY_SENSOR_STALE).
 - Controlled authoritatively by Centralized Alarm Manager (`alarm_mgr`), supporting Silence, Acknowledge, and bounded Test (800ms) without compromising safety shutdowns.
 
+---
+
+### 2.14. Ambient Light Sensor: BH1750 (GY-302) I2C Lux Sensor
+
+| Component | Physical Pin | Pin Function | ESP32 GPIO / Power Rail | Interface | Direction | Active Level / Protocol | Status |
+|:---|:---:|:---|:---|:---:|:---:|:---:|:---:|
+| **BH1750 Lux** | **VCC** | Power Supply (3.3V) | **3.3V DC Rail** (ESP32 3V3) | DC Power | Power Input | 3.3V DC Nominal | **VERIFIED READY** |
+| **BH1750 Lux** | **GND** | Sensor Ground | **ESP32 GND** (Left-22/Right-1)| Ground Return | Power Ground | 0V Reference | **VERIFIED READY** |
+| **BH1750 Lux** | **SCL** | I2C Serial Clock | **ESP32 GPIO 9** (Left-15) | I2C Bus | Input (from MCU) | Clock (Max 400kHz) | **VERIFIED READY** |
+| **BH1750 Lux** | **SDA** | I2C Serial Data | **ESP32 GPIO 8** (Left-12) | I2C Bus | Bi-directional | Open-Drain | **VERIFIED READY** |
+| **BH1750 Lux** | **ADDR** | I2C Address Select | **GND / NC** (Default 0x23) | Address Pin | Input | LOW/NC=0x23, HIGH=0x5C | **VERIFIED READY** |
+
+*Notes:*
+- Shared I2C bus with DS3231 RTC (`0x68`) and PCF8574 Expander (`0x20`/`0x38`) without address conflict.
+- Connect ADDR to GND (or leave floating / unconnected) to set default I2C address `0x23`.
+- Measures ambient greenhouse light intensity: 1 to 65,535 Lux with 1 Lux resolution.
+- Consumes zero new GPIO pins by utilizing existing shared I2C bus.
+

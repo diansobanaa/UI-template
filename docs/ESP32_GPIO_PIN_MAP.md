@@ -22,8 +22,8 @@ The following table accounts for every GPIO (0 to 48) on the ESP32-S3-WROOM-1-N1
 | **Left-5** | **5** | Dosing Pump A Trigger | MOSFET Module #2 | GPIO Digital Out | Output (Active-HIGH) | VERIFIED SAFE | Standard clean GPIO. Controls 12V DC Dosing Pump A (Nutrient) via N-channel MOSFET module. High = ON, Low = OFF. Safe boot default = LOW. |
 | **Left-6** | **6** | Dosing Pump B Trigger | MOSFET Module #3 | GPIO Digital Out | Output (Active-HIGH) | VERIFIED SAFE | Standard clean GPIO. Controls 12V DC Dosing Pump B (pH/Buffer) via N-channel MOSFET module. High = ON, Low = OFF. Safe boot default = LOW. |
 | **Left-7** | **7** | Greenhouse Blower Fan Output | MOSFET Module #4 | GPIO Digital Out | Output (Active-HIGH) | VERIFIED SAFE (DEFERRED HARDWARE) | Dedicated Greenhouse Blower Fan output (GPIO 7). Gate trigger for N-channel MOSFET module. High = ON, Low = OFF. Safe boot default = LOW (OFF). Note: Physical blower fan hardware is not installed yet; GPIO is fully integrated in firmware/API/UI and solder-ready. |
-| **Left-12** | **8** | I2C SDA (Data) | RTC DS3231 | I2C Bus | Bi-directional | VERIFIED SAFE | Dedicated I2C Data line (+ 4.7kΩ pull-up to 3.3V). |
-| **Left-15** | **9** | I2C SCL (Clock) | RTC DS3231 | I2C Bus | Output | VERIFIED SAFE | Dedicated I2C Clock line (+ 4.7kΩ pull-up to 3.3V). |
+| **Left-12** | **8** | I2C SDA (Data) | RTC DS3231 / PCF8574 / BH1750 | I2C Bus | Bi-directional | VERIFIED SAFE | Shared I2C Data line (+ 4.7kΩ pull-up to 3.3V). Hosts DS3231 (0x68), PCF8574 (0x20/0x38), and BH1750 Lux Sensor (0x23). |
+| **Left-15** | **9** | I2C SCL (Clock) | RTC DS3231 / PCF8574 / BH1750 | I2C Bus | Output | VERIFIED SAFE | Shared I2C Clock line (+ 4.7kΩ pull-up to 3.3V). Hosts DS3231 (0x68), PCF8574 (0x20/0x38), and BH1750 Lux Sensor (0x23). |
 | **Left-16** | **10** | Greenhouse Lighting AC Trigger | 4-Ch Relay Board IN3 | GPIO Digital Out | Output (Active-LOW) | VERIFIED SAFE | Dedicated Greenhouse Lighting output. Controls 220V AC GH lighting via 4-Ch Relay Board Ch 3 (IN3). Low = ON, High = OFF. Safe boot default = HIGH (OFF). Manual-ON only; OFF-only schedule. |
 | **Left-17** | **11** | Shared SPI SCK | TFT ST7735 & MicroSD | SPI Clock | Output | VERIFIED SAFE | Shared SPI2_HOST clock for TFT display and MicroSD Card Module. |
 | **Left-18** | **12** | Shared SPI MOSI | TFT ST7735 & MicroSD | SPI Master Out | Output | VERIFIED SAFE | Shared SPI2_HOST data out for TFT display and MicroSD Card Module. |
@@ -70,10 +70,10 @@ Pin 8 : GPIO15 -> Raw Water Flow Meter ZJ-B1 (Transfer to Mixing Tank)
 Pin 9 : GPIO16 -> Lower Float Switch (Dry-Run Cavitation Safety Interlock)
 Pin 10: GPIO17 -> Temperature Sensor DS18B20 (1-Wire)
 Pin 11: GPIO18 -> Active Alarm Buzzer (MOSFET #5)
-Pin 12: GPIO8  -> RTC DS3231 SDA (I2C Data)
+Pin 12: GPIO8  -> I2C SDA (DS3231 RTC, PCF8574, BH1750 Lux Sensor)
 Pin 13: GPIO3  -> [FORBIDDEN: Strapping JTAG]
 Pin 14: GPIO46 -> Greenhouse Lighting Manual Toggle Button (Active-LOW, Internal Pull-Up)
-Pin 15: GPIO9  -> RTC DS3231 SCL (I2C Clock)
+Pin 15: GPIO9  -> I2C SCL (DS3231 RTC, PCF8574, BH1750 Lux Sensor)
 Pin 16: GPIO10 -> Greenhouse Lighting Output (4-Ch Relay IN3, Active-LOW)
 Pin 17: GPIO11 -> Shared SPI SCK (TFT & MicroSD)
 Pin 18: GPIO12 -> Shared SPI MOSI (TFT & MicroSD)

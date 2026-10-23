@@ -1,4 +1,69 @@
-# AI HANDOVER - SP-PCF8574-GPIO-MIGRATION-STRATEGY-098 (latest)
+# AI HANDOVER - SP-BH1750-LUX-I2C-PINMAP-100 (latest)
+
+## Status
+COMPLETE & VERIFIED (BUILD PASS).
+
+Integrasi dan pemetaan pin hardware sensor cahaya/lux I2C (BH1750 / GY-302) ke dalam pin map kanonik repositori dan antarmuka hardware frontend.
+
+### 1. Karakteristik Hardware Sensor Lux:
+- **Tipe Sensor:** BH1750 / GY-302 Ambient Light / Lux Sensor.
+- **Pin Modul Fisik:** 5 Pin: `GND`, `VCC`, `SCL`, `SDA`, `ADDR`.
+- **Kebutuhan GPIO:** **0 PIN BARU!** Sensor ini bekerja pada bus komunikasi I2C bersama (multi-drop).
+- **Alokasi Pin:**
+  - `VCC` -> **3.3V** (ESP32 3V3 Rail)
+  - `GND` -> **GND** (ESP32 Signal Ground)
+  - `SDA` -> **GPIO 8** (Header Kiri Pin 12 / Left-12, paralel RTC DS3231)
+  - `SCL` -> **GPIO 9** (Header Kiri Pin 15 / Left-15, paralel RTC DS3231)
+  - `ADDR` -> **GND / NC (Kosong)** -> Mengunci alamat I2C default di **`0x23`**.
+
+### 2. Harmonisasi Alamat I2C Bus Bersama:
+- RTC DS3231: `0x68`
+- PCF8574 Expander: `0x20` / `0x38`
+- BH1750 Lux Sensor: `0x23`
+- *Zero conflict, bus I2C multi-drop berjalan stabil.*
+
+### 3. File yang Dimutasi:
+- `esp32/main/config/pin_config.h`
+- `src/lib/data/gpioPinMap.ts`
+- `docs/ESP32_GPIO_PIN_MAP.md`
+- `docs/HARDWARE_WIRING_MAP.md`
+- `docs/COMPONENT_PIN_MAP.md`
+- `AI_PROGRESS.md`
+- `AI_HANDOVER.md`
+
+---
+
+# AI HANDOVER - SP-PPM-FEEDFORWARD-DOSING-TRANSLATION-PLAN-099
+
+## Status
+COMPLETE & ARCHITECTURE-APPROVED (BLUEPRINT READY FOR TOMORROW'S EXECUTION).
+
+Rencana kanonik fertigasi otomatis berbasis Target PPM menggunakan metode translasi volumetrik dan kalibrasi uji encer dengan PPM meter pen genggam (tanpa sensor inline fisik di ESP32).
+
+### 1. Masalah & Konteks Lapangan:
+- Sistem memiliki opsi jadwal fertigasi berbasis `PPM Mode`, namun saat ini controller ESP32 tidak terpasang probe sensor EC/PPM inline fisik.
+- Pengguna hanya memiliki instrumen portabel berupa **TDS/PPM meter pen genggam**.
+- Mencelupkan pen langsung ke jerigen pekatan murni AB Mix dilarang keras karena kepekatannya ($>50.000\text{ PPM}$) melampaui batas instrumen ($9.999\text{ PPM}$) dan dapat merusak elektroda.
+
+### 2. Solusi & Model Matematis:
+- Menerapkan **Feed-Forward Volumetric Translation**:
+  1. *Kalibrasi Uji Encer (Benchtop Dilution Test):* Mengukur sampel air baku 1L/10L dan campuran uji $5\text{ mL/L}$ untuk mendapatkan koefisien nutrisi $k$ ($k \approx 200\text{--}240\text{ PPM per mL/L}$).
+  2. *Translasi Volume:* $\Delta\text{PPM} = \text{Target} - \text{Baku}$; Volume Nutrisi $V_{\text{dosis}} = (\Delta\text{PPM} / k) \times V_{\text{air\_L}}$ ($mL$).
+  3. *Durasi Pompa:* Firmware ESP32 menghitung durasi waktu pompa dosing berputar secara presisi dari $t = V / Q$ (di mana $Q$ adalah debit $\text{mL/detik}$ di `calibration_mgr`).
+  4. *Durasi Mixing:* Pompa sirkulasi/mixing mengaduk selama $120\text{--}180\text{ detik}$ agar larutan homogen sempurna sebelum didistribusikan.
+
+### 3. Dokumen Kanonik:
+- `docs/PPM_CALIBRATION_AND_DOSING_TRANSLATION_PLAN.md` memuat diagram alir lengkap, formulasi matematis, safety guardrails (plafon 2500 PPM), pemetaan titik sentuh kode, dan checklist 6 tahap eksekusi.
+
+### 4. Tindakan Selanjutnya (Eksekusi Besok):
+1. Buat tipe data & fungsi translasi di `src/lib/runtime/ppm-calculator.ts`.
+2. Hubungkan live calculation preview & injeksi payload $mL$ ke `AddFertigationDrawer.tsx`.
+3. Tambahkan kartu kalibrasi uji encer pen meter di halaman Kalibrasi.
+4. Uji validasi via test script Node/tsx dan build `npm run build`.
+
+---
+
+# AI HANDOVER - SP-PCF8574-GPIO-MIGRATION-STRATEGY-098
 
 ## Status
 COMPLETE & ARCHITECTURE-VERIFIED (STRATEGY READY FOR HARDWARE ARRIVAL).

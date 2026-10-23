@@ -1,3 +1,48 @@
+## SP-BH1750-LUX-I2C-PINMAP-100
+- **Date**: 2026-10-23
+- **Status**: COMPLETE & VERIFIED (BUILD PASS)
+- **Objective**: Integrasi dan pemetaan pin hardware sensor cahaya/lux I2C (BH1750 / GY-302) ke dalam pin map kanonik repositori dan antarmuka hardware frontend.
+- **Implementation**:
+  - `esp32/main/config/pin_config.h`:
+    - Dokumentasikan bus I2C bersama (SDA GPIO 8, SCL GPIO 9) yang menaungi DS3231 RTC (`0x68`), PCF8574 Expander (`0x20`/`0x38`), dan BH1750 Lux Sensor (`0x23`).
+    - Definisikan konstanta alamat `I2C_ADDR_BH1750_DEFAULT` (`0x23`, pin ADDR->GND/NC) dan `I2C_ADDR_BH1750_ALT` (`0x5C`).
+  - `src/lib/data/gpioPinMap.ts`:
+    - Perbarui terminal label dan deskripsi pada GPIO 8 (Left-12) dan GPIO 9 (Left-15) agar secara eksplisit mencakup BH1750 Lux Sensor.
+  - `docs/ESP32_GPIO_PIN_MAP.md`:
+    - Perbarui tabel baris Left-12 dan Left-15 serta breakdown header fisik untuk menyertakan BH1750 Lux Sensor.
+  - `docs/HARDWARE_WIRING_MAP.md`:
+    - Perbarui baris W-08 dan W-09 mencakup bus I2C multi-drop RTC + PCF8574 + BH1750.
+  - `docs/COMPONENT_PIN_MAP.md`:
+    - Tambahkan Bagian 2.14 berisi tabel breakdown pin modul fisik BH1750 GY-302 (VCC, GND, SCL, SDA, ADDR).
+- **Verification**:
+  - `npm run build` -> PASS (`dist/index.html` built in 21.61s, 0 errors).
+- **Changed Files**:
+  - `esp32/main/config/pin_config.h`
+  - `src/lib/data/gpioPinMap.ts`
+  - `docs/ESP32_GPIO_PIN_MAP.md`
+  - `docs/HARDWARE_WIRING_MAP.md`
+  - `docs/COMPONENT_PIN_MAP.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+
+## SP-PPM-FEEDFORWARD-DOSING-TRANSLATION-PLAN-099
+- **Date**: 2026-10-22
+- **Status**: COMPLETE & ARCHITECTURE-APPROVED (READY FOR EXECUTION)
+- **Objective**: Penyusunan dokumen rencana kanonik arsitektur fertigasi otomatis berbasis Target PPM menggunakan metode translasi volumetrik dan kalibrasi uji encer dengan PPM meter pen genggam (tanpa sensor inline fisik di ESP32).
+- **Implementation**:
+  - `docs/PPM_CALIBRATION_AND_DOSING_TRANSLATION_PLAN.md`:
+    - Formulasi metode kalibrasi uji encer (Benchtop Dilution Test) 1L/10L untuk mendapatkan koefisien nutrisi $k$ (*PPM Yield Factor*) secara aman tanpa merusak pen meter.
+    - Model translasi matematika lengkap: $\Delta\text{PPM} = \text{Target} - \text{Baku}$, Volume Dosis $V = (\Delta\text{PPM} / k) \times V_{\text{air}}$, dan Durasi Pompa $t = V / Q$.
+    - Pemetaan integrasi antarmuka: live preview pill di `AddFertigationDrawer.tsx`, kartu kalibrasi pen meter di menu Kalibrasi, serta injeksi otomatis payload volume $mL$ ke jadwal agar firmware ESP32 mengeksekusinya tanpa breaking change.
+    - Analisis proteksi keselamatan (safety interlocks, ceiling 2500 PPM, batas timeout pompa).
+    - Rincian checklist 6 langkah eksekusi siap pakai.
+- **Verification**:
+  - Dokumen kanonik terverifikasi di `docs/PPM_CALIBRATION_AND_DOSING_TRANSLATION_PLAN.md`.
+- **Changed Files**:
+  - `docs/PPM_CALIBRATION_AND_DOSING_TRANSLATION_PLAN.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+
 ## SP-PCF8574-GPIO-MIGRATION-STRATEGY-098
 - **Date**: 2026-10-20
 - **Status**: COMPLETE & VERIFIED (STRATEGY & ARCHITECTURE READY)

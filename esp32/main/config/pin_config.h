@@ -56,13 +56,23 @@ extern "C" {
 #define PIN_TFT_RST 42
 
 /* ========================================================================== */
-/* RTC: DS3231 HIGH-PRECISION I2C BUS                                         */
+/* SHARED I2C BUS (RTC DS3231, PCF8574 EXPANDER, BH1750 LUX SENSOR)          */
 /* Pins: SDA (GPIO 8), SCL (GPIO 9), 32K/SQW (NC). GPIO 47 is LIBERATED.      */
+/* Shared Bus Peripherals:                                                    */
+/*  - DS3231 RTC Module: I2C Address 0x68                                     */
+/*  - PCF8574 I/O Expander Module: I2C Address 0x20 (or 0x38 for PCF8574A)    */
+/*  - BH1750 / GY-302 Ambient Light & Lux Sensor: I2C Address 0x23 (ADDR->GND)*/
 /* ========================================================================== */
 #define PIN_I2C_SDA 8
 #define PIN_I2C_SCL 9
 #define I2C_PORT_NUM 0 /* I2C_NUM_0 */
 #define I2C_FREQ_HZ 100000
+
+#define I2C_ADDR_DS3231 0x68
+#define I2C_ADDR_PCF8574 0x20
+#define I2C_ADDR_BH1750_DEFAULT 0x23 /* ADDR pin connected to GND or floating */
+#define I2C_ADDR_BH1750_ALT 0x5C     /* ADDR pin connected to VCC (3.3V) */
+
 
 /* ========================================================================== */
 /* OUTPUT ACTUATORS (RELAYS & MOSFET DRIVERS)                                 */
