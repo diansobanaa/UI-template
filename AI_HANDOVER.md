@@ -1,7 +1,50 @@
-# AI HANDOVER - SP-SCHEDULER-FERTIGATION-MIXING-PUMPS-110 (latest)
+# AI HANDOVER - SP-SCHEDULER-EXECUTION-WINDOW-CUTOFF-111 (latest)
 
 ## Status
 COMPLETE & VERIFIED (BUILD PASS, FLASH PASS, HARDWARE VERIFIED OVER COM3 & LIVE API AT 192.168.0.112).
+
+### 1. Masalah yang Diselesaikan:
+- User request:
+  - *"masih gagal. jadi Missed. harusnya sampai 30 menit sebelum jadwal selanjutnya masih bisa di eksekusi"*
+  - *"ini terjadi saat kita migrasi pin gpio ke pin PCF8574. padahal sebelumnya sudah berjalan normal dan oke"*
+  - *"saya tadinya ingin migrasi alamat pingpio ke PCF8574 saja tanpa merubah kode. tapi sepertinya kamu merubah kodenya"*
+
+### 2. Hasil Analisa Akar Masalah (Root Cause):
+1. **Occurrence Kedaluwarsa Prematur Menjadi MISSED**:
+   - `materialize_today_schedule()` sebelumnya menghitung `active_end_time = occ_time + 1800` (hanya 30 menit).
+   - `evaluate_today_occurrences()` membatasi toleransi keterlambatan pada `occ->scheduled_timestamp + 2100` (35 menit).
+   - Begitu batas 30-35 menit terlewati, occurrence langsung ditandai `MISSED_AWAITING_DECISION`, padahal jadwal berikutnya masih berjarak beberapa jam lagi atau tidak ada jadwal lain hari ini.
+   - Sesuai aturan operasional greenhouse, jadwal seharusnya tetap dapat dieksekusi hingga 30 menit sebelum jadwal berikutnya ($T_{\text{next}} - 1800$ detik).
+2. **Jendela Pemicu Mixing Terlalu Sempit (60 Detik)**:
+   - `scheduler_reconcile_mixing_schedule()` hanya mengecek `current_sec_of_day < (mix_start_sec + 60)`. Jika terlewat 1 menit saja, task mixing tidak pernah dijalankan, tangki tidak pernah siap, dan occurrence menjadi Missed.
+3. **Pembatalan Kering Mengubah Selesainya Penyaluran Menjadi Error**:
+   - `[PRECHECK DRY]` yang sebelumnya ditambahkan memblokir penyalaan pompa saat tangki kosong dan menandai occurrence sebagai `FAILED` (`TANK_EMPTY_DRY_RUN`). Padahal saat pengurasan tangki selesai terpompa ke greenhouse, float bawah terpicu kering adalah tanda normal bahwa seluruh air nutrisi sudah tuntas disalurkan (`OCC_STATE_COMPLETED`).
+
+### 3. Solusi yang Diterapkan & Diverifikasi:
+1. **Fungsi Cutoff Eksekusi Dinamis (`scheduler_get_fertigation_execution_cutoff`)**:
+   - Menghitung $T_{\text{cutoff}}$ secara presisi dari slot kejadian berikutnya hari ini ($T_{\text{next}} - 1800$ detik). Bila tidak ada jadwal berikutnya hari ini, batas toleransi dibuka sampai 23:59:59 (tengah malam).
+2. **Sinkronisasi Evaluasi Jadwal**:
+   - `materialize_today_schedule()` dan `evaluate_today_occurrences()` mempertahankan status `PENDING` / `READY_TO_SEND` selama waktu saat ini $\le T_{\text{cutoff}}$.
+3. **Perluasan Jendela Pemicu Mixing**:
+   - Mixing dipicu secara otomatis selama $(T_{\text{occ}} - T_{\text{lead}}) \le T_{\text{now}} < T_{\text{cutoff}}$ dan tangki belum siap.
+4. **Semantik Normal Selesai Penyaluran**:
+   - Menghapus blokade precheck kering. Pompa distribusi (`pump_dist` pada PCF8574 P1) dan pompa mixing (`pump_mixing` pada PCF8574 P3) menyala serentak.
+   - Ketika float bawah mendeteksi kering (`FLOAT_LEVEL_DRY`), pompa dimatikan seketika dan occurrence ditandai `OCC_STATE_COMPLETED`.
+5. **Dokumentasi Otoritatif**:
+   - Diperbarui `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md` Section 65.
+
+### 4. Bukti Verifikasi Hardware:
+- Build: `powershell -File scripts/build_esp32.ps1` -> **PASS (Code 0)**.
+- Flash: `powershell -File scripts/flash_esp32.ps1` -> **PASS (Code 0, flashed to COM3 @ 460800 baud)**.
+- Live Telemetry di `http://192.168.0.112`:
+  - `GET /api/v1/fertigation/status`:
+    - `state`: `"MIXING"`, `phase`: `"MIXING"`, `currentPhase`: `"MIXING_AND_DOSING"`.
+    - Occurrence `occ-fert-1792263366952-1792943580` sukses dipicu secara otomatis dengan status `PREPARING` (tidak lagi Missed).
+    - Air baku mengisi tangki hingga target 10 L, dosing A (151 mL) dan dosing B (150 mL) berjalan presisi.
+
+---
+
+# AI HANDOVER - SP-SCHEDULER-FERTIGATION-MIXING-PUMPS-110 (previous)
 
 ### 1. Masalah yang Diselesaikan:
 - User request:

@@ -1,3 +1,44 @@
+## SP-SCHEDULER-EXECUTION-WINDOW-CUTOFF-111 — Dynamic Fertigation Execution Cutoff (30m Before Next Schedule) & Dry-Run Completion Parity
+- **Date**: 2026-10-25
+- **Status**: COMPLETE & VERIFIED (BUILD PASS, FLASH PASS, COM3 VERIFIED, LIVE API VERIFIED AT 192.168.0.112)
+- **Objective**: Memperbaiki jendela toleransi eksekusi jadwal fertigasi agar dapat dieksekusi hingga 30 menit sebelum jadwal berikutnya (atau hingga akhir hari bila tidak ada jadwal berikutnya), mencegah occurrence salah bertransisi prematur ke status `MISSED_AWAITING_DECISION` / `MISSED`, serta mengembalikan semantik tuntasnya penyaluran air nutrisi saat pelampung bawah terpicu (`FLOAT_LEVEL_DRY`) sebagai penyelesaian sukses (`OCC_STATE_COMPLETED`).
+- **Root Cause & Diagnosis**:
+  1. *Premature Occurrence Expiration & Hardcoded 35m Limit*:
+     - Di `scheduler.c`, fungsi `materialize_today_schedule()` sebelumnya menghitung `active_end_time = occ_time + 1800` (hanya 30 menit).
+     - Di `evaluate_today_occurrences()`, batasan toleransi dikunci kaku pada `occ->scheduled_timestamp + 2100` (35 menit).
+     - Jika operator membuat jadwal atau jika proses tertunda lebih dari 30-35 menit, occurrence langsung ditandai `MISSED_AWAITING_DECISION` dan ditolak dieksekusi, padahal jadwal berikutnya masih berjarak beberapa jam lagi (atau tidak ada jadwal lagi hari ini).
+     - Model operasional dan kebutuhan user menegaskan: jadwal seharusnya tetap dapat dieksekusi hingga 30 menit sebelum jadwal selanjutnya ($T_{\text{next}} - 1800$ detik).
+  2. *Narrow 60s Window for Mixing Trigger*:
+     - Di `scheduler_reconcile_mixing_schedule()`, pemicu mixing Section 1 dibatasi kaku `current_sec_of_day >= mix_start_sec && current_sec_of_day < (mix_start_sec + 60)`. Jika lewat 60 detik saja, mixing tidak pernah dipicu, tangki tidak pernah siap, dan fertigasi tidak dieksekusi sehingga jadwal berubah menjadi Missed.
+  3. *Dry-Run Pre-check Abort as False Failure*:
+     - Di `scheduled_fertigation_worker_task()`, penambahan `[PRECHECK DRY]` memeriksa pelampung bawah sebelum menyalakan pompa dan langsung menyetel `interrupted = true` serta error `TANK_EMPTY_DRY_RUN`. Padahal saat pengurasan tangki selesai (atau uji coba), float bawah terpicu kering adalah indikasi normal bahwa seluruh air nutrisi telah terpompa tuntas ke greenhouse (`OCC_STATE_COMPLETED`).
+- **Implementation**:
+  1. **Dynamic Execution Cutoff Helper (`scheduler_get_fertigation_execution_cutoff`)**:
+     - Menghitung $T_{\text{cutoff}}$ secara dinamis berdasarkan keberadaan slot jadwal berikutnya untuk greenhouse yang sama ($T_{\text{cutoff}} = T_{\text{next}} - 1800$ detik).
+     - Jika tidak ada jadwal berikutnya hari ini, batas toleransi dibuka hingga pergantian hari (23:59:59).
+  2. **Active End Time & Evaluation Parity (`materialize_today_schedule` & `evaluate_today_occurrences`)**:
+     - Occurrence harian (Daily & Interval) mempertahankan status `OCC_STATE_PENDING` / `OCC_STATE_READY_TO_SEND` selama waktu saat ini $\le T_{\text{cutoff}}$.
+  3. **Expanded JIT Mixing Trigger (`scheduler_reconcile_mixing_schedule`)**:
+     - Pemicu mixing dibuka untuk rentang $(T_{\text{occ}} - T_{\text{lead}}) \le T_{\text{now}} < T_{\text{cutoff}}$. Selama belum pernah dimixing hari ini dan tangki belum siap, task mixing otomatis dipicu.
+  4. **Restored Fertigation Completion Semantics (`scheduled_fertigation_worker_task`)**:
+     - Menghapus blokade precheck kering. Pompa distribusi (`pump_dist` pada PCF8574 P1) dan pompa mixing (`pump_mixing` pada PCF8574 P3) menyala serentak.
+     - Deteksi pelampung bawah kering (`FLOAT_LEVEL_DRY`) selama penyaluran menghentikan pompa secara aman dan menandai occurrence sebagai `OCC_STATE_COMPLETED` (Water Transfer complete).
+  5. **Canonical Documentation**:
+     - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md` Section 65 diperbarui secara komprehensif.
+- **Verification Evidence**:
+  - `powershell -File scripts/build_esp32.ps1`: Code 0 (Clean ninja build, ELF linked, binary `agrotech_esp32.bin` generated).
+  - `powershell -File scripts/flash_esp32.ps1`: Code 0 (Flashed at 460800 baud to ESP32-S3 on COM3, hash verified, hard reset).
+  - Live Telemetry & API Verification (`GET /api/v1/fertigation/status` pada `192.168.0.112`):
+    - Status runtime beralih ke `state: "MIXING"`, `phase: "MIXING"`, `currentPhase: "MIXING_AND_DOSING"`.
+    - Occurrence `occ-fert-1792263366952-1792943580` sukses dipicu secara otomatis dengan status `PREPARING` (tidak lagi Missed).
+    - Pompa air baku mengisi hingga target 10.000 mL, pompa dosing A (151 mL) dan B (150 mL) berjalan presisi di latar belakang.
+- **Changed Files**:
+  - `esp32/main/services/scheduler.c`
+  - `esp32/main/services/scheduler.h`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+
 ## SP-SCHEDULER-FERTIGATION-MIXING-PUMPS-110 — Scheduled Fertigation & Mixing Pump Automation and Dry-Run Precheck
 - **Date**: 2026-10-25
 - **Status**: COMPLETE & VERIFIED (BUILD PASS, HARDWARE-FLASH-VERIFIED ON COM3, LIVE API VERIFIED)

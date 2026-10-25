@@ -2858,20 +2858,21 @@ Dampaknya:
 
 ---
 
-## 65. Protokol Jendela Toleransi Fertigasi 35 Menit & Proteksi Anti-Overwatering 30 Menit
+## 65. Protokol Jendela Toleransi Fertigasi (Hingga 30 Menit Sebelum Jadwal Berikutnya) & Proteksi Anti-Overwatering 30 Menit
 
 ### 65.1 Latar Belakang Masalah
 Pada kondisi riil di lapangan, durasi proses pengadukan (*mixing*) sangat rentan mengalami keterlambatan (*molor*), misalnya akibat debit pompa air baku yang melambat, jeda injeksi nutrisi pekat, atau pemulihan pasca mati listrik (*power loss*).
-Sebelumnya, sistem memiliki 2 kelemahan mendasar:
-1. **Jendela Pemicu Fertigasi Terlalu Sempit (Hanya 60 Detik):** Pemicu fertigasi Section 2 di `scheduler_reconcile_mixing_schedule()` hanya mengecek `current_sec_of_day < (target_fert_sec + 60)`. Jika mixing selesai terlambat 2 menit saja, jendela 60 detik tersebut sudah kedaluwarsa, sehingga sistem tidak pernah mengeksekusi transfer air nutrisi ke greenhouse.
-2. **Mutex Re-entrancy Timeout pada `scheduler_is_batch_ready()`:** `scheduler_evaluate_at()` memegang `s_mutex` saat mengevaluasi tick rutin. Ketika memanggil `fertigation_mgr_is_batch_ready()`, fungsi mencoba mengambil `s_mutex` kembali. Karena mutex FreeRTOS bertipe non-rekursif, pemanggilan mengalami timeout (50 ms) dan selalu mengembalikan `false`, memblokir pemicuan fertigasi di `evaluate_today_occurrences()`.
+Sebelumnya, sistem memiliki kelemahan jika membatasi toleransi keterlambatan pada angka kaku 35 menit: jika jadwal berikutnya masih beberapa jam lagi (misal interval 4 jam atau jadwal sore), occurrence yang sedikit terlambat langsung ditandai `MISSED_AWAITING_DECISION` dan dibatalkan, padahal masih sangat aman untuk dieksekusi.
 
-### 65.2 Arsitektur Protokol Baru
-1. **Jendela Toleransi 35 Menit (Grace Window 2100 Detik):**
-   - Jendela eksekusi fertigasi diperluas dari 60 detik menjadi **35 menit (2100 detik)** menggunakan timestamp Unix absolut:
-     $$T_{\text{sched}} \le T_{\text{now}} \le (T_{\text{sched}} + 2100)$$
-   - Jika mixing selesai dalam rentang 35 menit dari jadwal (misal telat 2 menit, 5 menit, atau 15 menit), sistem langsung menyalurkan air tanpa hambatan.
-   - Kebal terhadap masalah pergantian hari (*midnight rollover*).
+### 65.2 Arsitektur Protokol Otoritatif
+1. **Jendela Toleransi Dinamis (`scheduler_get_fertigation_execution_cutoff`):**
+   - Batas akhir eksekusi (*execution cutoff*) dihitung secara dinamis:
+     - **Jika ada jadwal berikutnya hari ini ($T_{\text{next}} > T_{\text{sched}}$):**
+       $$T_{\text{cutoff}} = T_{\text{next}} - 1800\text{ detik (30 menit sebelum jadwal selanjutnya)}$$
+       Occurrence dapat dieksekusi selama $T_{\text{now}} \le T_{\text{cutoff}}$.
+     - **Jika tidak ada jadwal berikutnya hari ini:**
+       $$T_{\text{cutoff}} = 23:59:59\text{ (akhir hari)}$$
+   - Selama $T_{\text{now}} \le T_{\text{cutoff}}$, occurrence tidak dianggap kedaluwarsa/missed, dan mixing maupun fertigasi tetap dapat dijalankan (*JIT catch-up*).
 2. **Protokol Anti-Overwatering 30 Menit (`scheduler_has_upcoming_fertigation_within`):**
    - Diimplementasikan fungsi `scheduler_has_upcoming_fertigation_within(gh_id, now, 1800)`.
    - Jika ada jadwal fertigasi berikutnya untuk greenhouse yang sama dalam jarak $\le 30$ menit ke depan ($1800$ detik), penyaluran susulan **ditahan** di tangki guna mencegah akar tanaman tergenang air berlebihan (*root asphyxiation* / busuk akar).
@@ -2882,7 +2883,9 @@ Sebelumnya, sistem memiliki 2 kelemahan mendasar:
    - Loop pembersih ghost occurrence di `try_enqueue_pending_preparations()` diberi penjaga `if (s_mixing_running) continue;` agar occurrence yang sedang diracik tidak di-reset kembali ke `PENDING`.
 5. **Handoff Seketika pada Task Pekerja (`scheduled_mixing_worker_task`):**
    - Begitu mixing selesai, `s_mixing_running = false;` di-set seketika.
-   - Jika jadwal fertigasi sudah tiba dalam jendela 35 menit dan aman dari overwatering, task langsung memicu `scheduler_start_fertigation_worker()` secara mulus.
+   - Jika jadwal fertigasi sudah tiba dalam rentang $\le T_{\text{cutoff}}$ dan aman dari overwatering, task langsung memicu `scheduler_start_fertigation_worker()` secara mulus.
+6. **Semantik Normal Selesai Penyaluran Air (`scheduled_fertigation_worker_task`):**
+   - Pelampung bawah terpicu kering (`FLOAT_LEVEL_DRY`) saat penyaluran berlangsung merupakan kondisi tuntasnya pengurasan air nutrisi ke greenhouse (`OCC_STATE_COMPLETED`), bukan kesalahan fatal `TANK_EMPTY_DRY_RUN`.
 
 ---
 

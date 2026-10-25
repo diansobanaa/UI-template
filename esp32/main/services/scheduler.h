@@ -226,6 +226,7 @@ esp_err_t scheduler_start_mixing_from_payload(const char *json_payload);
 esp_err_t scheduler_start_fertigation_worker(const char *gh_id, const char *occurrence_id);
 bool scheduler_is_batch_ready(const char *gh_id);
 bool scheduler_has_upcoming_fertigation_within(const char *gh_id, time_t now, uint32_t window_sec);
+int64_t scheduler_get_fertigation_execution_cutoff(const char *gh_id, int64_t occ_time);
 
 #ifdef __cplusplus
 }
