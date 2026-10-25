@@ -3442,8 +3442,66 @@ Untuk menjamin keandalan agronomi dan integritas metrik di seluruh kondisi opera
   - `scripts/test_superuser_schedule_delete.mjs` (Test 4): PASS (validasi zombie occurrences terfilter dan totalCyclesToday = 0 saat jadwal dihapus).
   - Firmware ESP32 ter-flash dan terverifikasi live via `curl http://192.168.0.120/api/v1/fertigation/status` dengan `todaySchedule: []`.
 
+---
 
+# 78. Manual Water Transfer Protocol & Lower Float Dry-Run Auto-Stop
 
+## 78.1 Latar Belakang & Spesifikasi Kebutuhan
+Operator memerlukan mekanisme untuk menyalakan pompa distribusi fertigasi (`pump_dist` / PCF8574 Pin P1 / Relay Channel 2 / IN2) secara manual dari Web UI (Water Transfer Protocol), baik untuk mengalirkan larutan nutrisi hasil racikan ke tanaman maupun untuk pengurasan / penyaluran air secara terkendali tanpa harus menunggu jadwal terjadwal.
 
+Syarat keselamatan fisik mutlak:
+1. **Auto-Stop oleh Sensor Pelampung Bawah (`PIN_IN_FLOAT_LOWER` / GPIO 16):**
+   - Segera setelah volume air di dalam tangki mixing habis (pelampung bawah turun dan mendeteksi kondisi kering `FLOAT_LEVEL_DRY == 0` selama 2 detik berturut-turut untuk menyaring riak/sloshing air), pompa distribusi `pump_dist` dan pompa sirkulasi/mixing `pump_mixing` harus dimatikan seketika.
+   - Melindungi impeller dan motor pompa submersible distribusi dari kerusakan fatal akibat *dry running*.
+2. **Homogenisasi Larutan Selama Penyaluran:**
+   - Pompa mixing (`pump_mixing` / PCF8574 Pin P3 / Relay IN4) diaktifkan secara simultan selama transfer air berlangsung untuk menjaga suspensi larutan pupuk tetap homogen dari awal hingga tetes terakhir.
+3. **Kendali Operator (Manual Abort):**
+   - Operator dapat membatalkan / menghentikan transfer air sewaktu-waktu dari tombol UI (*Hentikan Penyaluran*) via endpoint `POST /api/v1/fertigation/stop`.
 
+## 78.2 Alur Arsitektur & Implementasi Firmware
 
+```text
+[Web UI: "Nyalakan Pompa Fertigasi (Transfer Air)"]
+                    ↓
+       POST /api/v1/fertigation/deliver
+                    ↓
+       fertigation_mgr_trigger_distribution()
+                    ↓
+       scheduler_start_fertigation_worker()
+                    ↓
+      [scheduled_fertigation_worker_task]
+                    ↓
+1. Nyalakan pump_dist (PCF8574 Pin P1 / Relay IN2)
+2. Nyalakan pump_mixing (PCF8574 Pin P3 / Relay IN4)
+                    ↓
+          Loop Pemantauan (1 detik)
+    ├─ Deteksi gpio_get_level(PIN_IN_FLOAT_LOWER) == FLOAT_LEVEL_DRY
+    │    └─ Jika >= 2 detik: [WATER EMPTY] AUTO-STOP!
+    ├─ Deteksi s_scheduled_fertigation_abort_requested (POST /fertigation/stop)
+    │    └─ Segera keluar loop (INTERRUPTED)
+    └─ Deteksi E-Stop / Safety Trip
+                    ↓
+3. Matikan pump_dist (Relay IN2 OFF)
+4. Matikan pump_mixing (Relay IN4 OFF)
+5. Log event WATER_TRANSFER "stop distribution pump"
+6. Transisi status snapshot kembali ke IDLE
+```
+
+## 78.3 Integrasi Web UI (`GreenhouseFertigationDetail` & `GreenhouseMixingTanks`)
+1. **Tombol "Nyalakan Pompa Fertigasi (Transfer Air)" (`GreenhouseFertigationDetail.tsx`):**
+   - Muncul pada Action Island saat `status !== "DISTRIBUTING" && status !== "MIXING" && !mixingTank.canDeliverNow`.
+   - Tombol bergaya premium dengan gradient teal/emerald, ikon `Waves`, dan tooltip keselamatan: *"Nyalakan pompa fertigasi manual (Water Transfer). Berhenti otomatis saat sensor pelampung bawah tong mixing mendeteksi air habis."*
+2. **Indikator Status Aktif & Tombol Stop (`GreenhouseFertigationDetail.tsx`):**
+   - Saat proses transfer berjalan (`status === "DISTRIBUTING"`):
+     - Ditampilkan badge animasi berdenyut `Pompa Fertigasi Aktif (Transfer Air)` dengan ikon putaran gelombang.
+     - Disediakan tombol *"Hentikan Penyaluran"* warna rose-600 untuk membatalkan proses secara instan via `fertigationService.stopManual()`.
+3. **Tombol Cepat pada Kartu Tangki (`GreenhouseMixingTanks.tsx`):**
+   - Disediakan tombol cepat *"Transfer Air (Manual)"* pada setiap kartu tangki mixing.
+4. **Validasi & Verifikasi:**
+   - Pengecekan TypeScript (`npx tsc --noEmit`): Lulus 100% tanpa error.
+   - Kompilasi ESP32 (`build_esp32.ps1`): Sukses tanpa error.
+   - Flash firmware ke ESP32 pada COM3: Sukses.
+   - Verifikasi live API:
+     - `POST /api/v1/fertigation/deliver`: status langsung transisi ke `DISTRIBUTING`.
+     - Debounce sensor pelampung bawah mendeteksi kering (`FLOAT_LEVEL_DRY`): berhenti otomatis dalam 2 detik dan kembali ke `IDLE`.
+     - `POST /api/v1/fertigation/stop`: membatalkan transfer seketika dengan respon `ABORTED`.

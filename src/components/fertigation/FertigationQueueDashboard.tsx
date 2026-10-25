@@ -847,7 +847,7 @@ function FertigationQueueDashboardComponent({
       const ghDeliveries: any[] = Array.isArray(liveStatus?.activeDeliveries) ? liveStatus.activeDeliveries : [];
       const hasDelivery = ghDeliveries.some(
         (d) => (d.ghId || d.gh_id || "").toLowerCase() === gh.id.toLowerCase() && (d.status === "DISTRIBUTING" || d.state === 1)
-      );
+      ) || (liveStatus?.state === "DELIVERING" && (!activeJob?.ghId || activeJob?.ghId === gh.id));
       const ghDeliveryReady = ghDeliveries.some(
         (d) => (d.ghId || d.gh_id || "").toLowerCase() === gh.id.toLowerCase() && (d.status === "READY_TO_SEND" || d.state === 0)
       );
@@ -1346,10 +1346,10 @@ function FertigationQueueDashboardComponent({
     setActionInProgress(`deliver-${ghId}`);
     try {
       await esp32Client.triggerDistribution(ghId, `deliver-${ghId}-${Date.now()}`);
-      toast(`Distribusi fertigasi ke tanaman dimulai untuk ${ghId}!`, "success");
+      toast(`Pompa fertigasi (water transfer) dinyalakan! Auto-stop aktif oleh sensor pelampung bawah tong mixing.`, "success");
       await fetchStatus(true);
     } catch (err: any) {
-      toast(`Gagal menyiram: ${err?.message || "Kesalahan kontroler"}`, "error");
+      toast(`Gagal menyalakan pompa fertigasi: ${err?.message || "Kesalahan kontroler"}`, "error");
     } finally {
       setActionInProgress(null);
     }

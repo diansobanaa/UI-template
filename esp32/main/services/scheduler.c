@@ -50,6 +50,7 @@ static mixing_protocol_config_t s_active_mixing_cfg = {0};
 static volatile bool s_fertigation_running = false;
 static TaskHandle_t s_fertigation_task_handle = NULL;
 static volatile bool s_scheduled_mixing_abort_requested = false;
+static volatile bool s_scheduled_fertigation_abort_requested = false;
 
 #define MAX_COMPILED_SCHEDULES 32
 #define MAX_RUNTIME_COMPONENTS 16
@@ -6079,6 +6080,15 @@ bool scheduler_has_upcoming_fertigation_within(const char *gh_id, time_t now, ui
 
 bool scheduler_is_fertigation_running(void) { return s_fertigation_running; }
 
+esp_err_t scheduler_abort_fertigation(void) {
+  if (s_fertigation_running) {
+    s_scheduled_fertigation_abort_requested = true;
+    ESP_LOGI(TAG, "Fertigation distribution abort requested by operator");
+    return ESP_OK;
+  }
+  return ESP_ERR_INVALID_STATE;
+}
+
 static void scheduled_fertigation_worker_task(void *pvParameters) {
   fertigation_protocol_config_t *cfg =
       (fertigation_protocol_config_t *)pvParameters;
@@ -6096,6 +6106,7 @@ static void scheduled_fertigation_worker_task(void *pvParameters) {
   (void)event_mgr_log(LOG_LEVEL_INFO, "WATER_TRANSFER", "START_DIST_PUMP", "start distribution pump", "pump_dist");
 
   s_fertigation_running = true;
+  s_scheduled_fertigation_abort_requested = false;
   bool interrupted = false;
   uint32_t dry_count = 0;
   uint32_t elapsed_sec = 0;
@@ -6185,10 +6196,12 @@ static void scheduled_fertigation_worker_task(void *pvParameters) {
       dry_count = 0;
     }
 
-    if (actuator_hal_is_emergency_stopped() ||
+    if (s_scheduled_fertigation_abort_requested ||
+        actuator_hal_is_emergency_stopped() ||
         !safety_monitor_allows_commands()) {
       ESP_LOGW(TAG,
-               "Scheduled fertigation interrupted by safety / emergency stop");
+               "Scheduled fertigation interrupted by %s",
+               s_scheduled_fertigation_abort_requested ? "operator abort" : "safety / emergency stop");
       interrupted = true;
       break;
     }

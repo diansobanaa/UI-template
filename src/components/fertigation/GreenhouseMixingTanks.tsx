@@ -413,6 +413,19 @@ export function GreenhouseMixingTanks({
                       </button>
                     )}
 
+                    {!tank.canDeliverNow && tank.status !== "Fertigation in progress" && tank.status !== "Mixing" && onDeliver && (
+                      <button
+                        type="button"
+                        onClick={() => onDeliver(tank.ghId)}
+                        disabled={isActionLoading}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-teal-500/30 bg-teal-700/80 hover:bg-teal-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition active:scale-95 disabled:opacity-50"
+                        title="Nyalakan pompa fertigasi manual (Auto-stop oleh sensor pelampung bawah tong mixing)"
+                      >
+                        <Waves className="h-3.5 w-3.5 text-teal-300" />
+                        Transfer Air (Manual)
+                      </button>
+                    )}
+
                     {/* Manual clear: hanya untuk kartu berstatus READY, hanya saat user menekan. */}
                     {isReady && (
                       <ClearReadyButton

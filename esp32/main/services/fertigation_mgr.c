@@ -111,6 +111,7 @@ esp_err_t fertigation_mgr_start_from_json(const char *json_payload) {
 }
 
 esp_err_t fertigation_mgr_cancel_batch(void) {
+    (void)scheduler_abort_fertigation();
     if (!s_mutex) return ESP_ERR_INVALID_STATE;
     if (xSemaphoreTake(s_mutex, portMAX_DELAY) != pdTRUE) return ESP_FAIL;
     s_state = FERT_STATE_IDLE;
@@ -274,7 +275,13 @@ esp_err_t fertigation_mgr_get_active_snapshot(cJSON **out_json) {
 
     cJSON_AddArrayToObject(root, "todaySchedule");
     cJSON_AddArrayToObject(root, "queuedBatches");
-    cJSON_AddArrayToObject(root, "activeDeliveries");
+    cJSON *act_delivs = cJSON_AddArrayToObject(root, "activeDeliveries");
+    if (is_fert) {
+        cJSON *ad = cJSON_CreateObject();
+        cJSON_AddStringToObject(ad, "ghId", (mix_gh_id && mix_gh_id[0]) ? mix_gh_id : "gh1");
+        cJSON_AddStringToObject(ad, "status", "DISTRIBUTING");
+        cJSON_AddItemToArray(act_delivs, ad);
+    }
 
     bool float_lower_ok = (gpio_get_level(PIN_IN_FLOAT_LOWER) == FLOAT_LEVEL_OK);
     bool is_dry = !float_lower_ok;
@@ -298,6 +305,10 @@ esp_err_t fertigation_mgr_get_active_snapshot(cJSON **out_json) {
             mt_level_pct = ((float)actual_water_ml / (float)target_water_ml) * 100.0f;
             if (mt_level_pct > 100.0f) mt_level_pct = 100.0f;
         }
+    } else if (is_fert) {
+        mt_status = "DISTRIBUTING";
+        mt_volume_l = (float)actual_water_ml / 1000.0f;
+        mt_level_pct = 50.0f;
     } else if (mix_gh_id && mix_gh_id[0] && scheduler_is_batch_ready(mix_gh_id)) {
         mt_status = "READY_TO_FERTIGATE";
         if (target_water_ml > 0) {

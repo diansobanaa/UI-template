@@ -1,34 +1,44 @@
-# AI HANDOVER - SP-PCF8574-MIXING-PUMP-IN4-FIX-113 (latest)
+# AI HANDOVER - SP-MANUAL-WATER-TRANSFER-BUTTON-114 (latest)
 
 ## Status
-COMPLETE & VERIFIED (BUILD PASS, FLASH PASS, HARDWARE VERIFIED OVER COM3 & LIVE TELEMETRY VERIFIED AT 192.168.0.112).
+COMPLETE & VERIFIED (BUILD PASS, FLASH PASS, HARDWARE VERIFIED OVER COM3 & LIVE API VERIFIED AT 192.168.0.112).
 
 ### 1. Masalah yang Diselesaikan:
 - User request:
-  - *"ya itu semua betul. tapi masalahnya in 4 masih belum mau menyala saat mixing. perbaiki"*
-- Masalah teridentifikasi:
-  - Relay IN4 (`pump_mixing` pada PCF8574 Pin P3) tidak menyala saat protokol mixing dijalankan karena logika lama di `protocol_mixing.c` menahan pompa mixing tetap mati sampai volume air baku mencapai threshold 20% (16.000 mL dari 80 L).
-  - Jika diuji tanpa aliran air riil atau saat air baru mulai mengalir, Relay IN4 sama sekali tidak pernah menyala karena sistem berhenti/menunggu di fase pengisian air baku.
+  - *"buat tombol nyalakan pompa fertigasi manual dengan stop oleh lower sensor tong mixing."*
+  - *"singkatnya trigger manual untuk protocol transfer water"*
+- Kebutuhan:
+  - Tombol pada UI untuk menyalakan pompa fertigasi distribusi (`pump_dist` pada PCF8574 Pin P1 / Relay Channel 2 / IN2) secara manual kapan saja tanpa bergantung pada keberadaan batch terjadwal di `todaySchedule`.
+  - Protokol Transfer Air berjalan: menyalakan `pump_dist` dan `pump_mixing` (agitation), memantau sensor pelampung bawah (`PIN_IN_FLOAT_LOWER` / GPIO 16), dan berhenti otomatis seketika air habis (`FLOAT_LEVEL_DRY == 0` selama 2 detik berturut-turut).
+  - Operator juga dapat membatalkan penyiraman secara manual lewat tombol *Hentikan Penyaluran*.
 
-### 2. Tindakan Perbaikan:
-1. **Aktivasi Langsung Pompa Mixing di Awal Protokol (`protocol_mixing.c`)**:
-   - Di Section 8, `job_actuators.mixing_pump` dinyalakan seketika (`set_scoped_actuator_state`) saat protokol peracikan dimulai, memastikan Relay IN4 energize (aktif LOW) dan mulai mengagitasi kolam/tangki mixing sejak detik pertama.
-   - Di Section 9 (loop E), ditambahkan guard `if (!mixing_running)` agar saat threshold air tercapai dan pompa dosing A & B mulai beroperasi, pompa mixing yang sudah menyala tetap aktif tanpa gangguan.
-2. **Standardisasi Fallback Identifier (`api_calibration_handlers.c`)**:
-   - Menambahkan default eksplisit `strncpy(cfg.mixing_pump_id, "pump_mixing", ...)` jika request tidak menyertakan `mixingPumpId`.
-3. **Pembaruan Dokumentasi Otoritatif**:
-   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md` Section 35.3 dan 35.4 diselaraskan.
+### 2. Tindakan Implementasi:
+1. **Frontend UI (`GreenhouseFertigationDetail.tsx` & `GreenhouseMixingTanks.tsx`)**:
+   - Menambahkan tombol *"Nyalakan Pompa Fertigasi (Transfer Air)"* pada Action Island saat `status !== "DISTRIBUTING" && status !== "MIXING" && !mixingTank.canDeliverNow`.
+   - Menambahkan badge animasi *"Pompa Fertigasi Aktif (Transfer Air)"* dan tombol *"Hentikan Penyaluran"* (`onAbort`) saat `status === "DISTRIBUTING"`.
+   - Menambahkan tombol *"Transfer Air (Manual)"* pada setiap kartu tangki mixing.
+2. **Dashboard Logic (`FertigationQueueDashboard.tsx`)**:
+   - Memperbarui deteksi `hasDelivery` dengan fallback status `liveStatus?.state === "DELIVERING"`.
+   - Toast konfirmasi: *"Pompa fertigasi (water transfer) dinyalakan! Auto-stop aktif oleh sensor pelampung bawah tong mixing."*
+3. **Firmware ESP32 (`scheduler.h`, `scheduler.c`, `fertigation_mgr.c`)**:
+   - Menambahkan `s_scheduled_fertigation_abort_requested` dan fungsi `scheduler_abort_fertigation()`.
+   - Menghubungkan pembatalan `POST /api/v1/fertigation/stop` ke abort worker task.
+   - Melaporkan `status: "DISTRIBUTING"` pada telemetry live snapshot.
+4. **Dokumentasi Otoritatif**:
+   - Menambahkan Section 78 pada `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`.
 
 ### 3. Bukti Verifikasi Hardware Riil:
-- Build: `scripts/build_esp32.ps1` -> **PASS (Code 0)**.
-- Flash: `scripts/flash_esp32.ps1 -Port COM3` -> **PASS (Code 0)**.
-- Live Telemetry Test (`http://192.168.0.112`):
-  - Uji peracikan dengan threshold 50% (5.000 mL):
-    - Detik 1: `Phase: RAW_WATER_FILL`, `Actual Water: 132 mL` -> `Mixing Pump State: [{'componentId': 'pump_mixing', 'role': 'MIXING_PUMP', 'on': True, 'runtimeSec': 0}]` -> **RELAY IN4 TERBUKTI MENYALA SEJAK AWAL!**
-    - Detik 2-5: `pump_mixing` stabil `on: True`.
-    - Stop command: `pump_mixing` mati bersih `on: False`.
+- Frontend TypeScript check (`npx tsc --noEmit`): **PASS (Code 0)**.
+- Firmware Build (`scripts/build_esp32.ps1`): **PASS (Code 0)**.
+- Firmware Flash (`scripts/flash_esp32.ps1 -Port COM3`): **PASS (Code 0)**.
+- Live API Verification di ESP32 `http://192.168.0.112`:
+  - `POST /api/v1/fertigation/deliver`: Respon `200 {"status": "DISTRIBUTING"}`, ESP32 beralih ke state `DELIVERING`.
+  - Auto-stop: Sensor pelampung bawah mendeteksi kering (`FLOAT_LEVEL_DRY`), berhenti otomatis dalam 2 detik dan kembali ke `IDLE`.
+  - Abort stop: `POST /api/v1/fertigation/stop` membatalkan transfer seketika dengan respon `ABORTED` dan kembali ke `IDLE`.
 
 ---
+
+# AI HANDOVER - SP-PCF8574-MIXING-PUMP-IN4-FIX-113 (previous)
 
 # AI HANDOVER - SP-PCF8574-MIXING-PUMP-AUDIT-112 (previous)
 

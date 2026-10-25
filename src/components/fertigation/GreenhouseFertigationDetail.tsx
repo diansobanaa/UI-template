@@ -247,6 +247,46 @@ export function GreenhouseFertigationDetail({
               </button>
             )}
 
+            {/* 2b. Manual Water Transfer Trigger (Nyalakan Pompa Fertigasi Manual) */}
+            {!mixingTank.canDeliverNow && status !== "DISTRIBUTING" && status !== "MIXING" && onDeliver && (
+              <button
+                type="button"
+                onClick={onDeliver}
+                disabled={isActionLoading}
+                className="group inline-flex items-center gap-2 rounded-full border border-teal-400/50 bg-gradient-to-r from-teal-600 via-emerald-600 to-cyan-700 pl-4 pr-2 py-1.5 text-xs font-bold text-white shadow-lg shadow-teal-950/60 transition-all duration-300 hover:brightness-110 active:scale-[0.98] disabled:opacity-50"
+                title="Nyalakan pompa fertigasi manual (Water Transfer). Berhenti otomatis saat sensor pelampung bawah tong mixing mendeteksi air habis."
+              >
+                <span>Nyalakan Pompa Fertigasi (Transfer Air)</span>
+                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-white/20 text-white transition-transform duration-300 group-hover:scale-110">
+                  <Waves className="h-3 w-3" />
+                </span>
+              </button>
+            )}
+
+            {/* 2c. Active Distributing State & Stop Control */}
+            {status === "DISTRIBUTING" && (
+              <div className="inline-flex items-center gap-2">
+                <div className="inline-flex items-center gap-2 rounded-full border border-purple-500/50 bg-purple-950/60 px-3.5 py-1.5 text-xs font-bold text-purple-200 animate-pulse shadow-lg shadow-purple-950/50">
+                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-purple-500/20 text-purple-300">
+                    <Waves className="h-3.5 w-3.5 animate-spin" style={{ animationDuration: "3s" }} />
+                  </span>
+                  <span>Pompa Fertigasi Aktif (Transfer Air)</span>
+                </div>
+                {onAbort && (
+                  <button
+                    type="button"
+                    onClick={onAbort}
+                    disabled={isActionLoading}
+                    className="group inline-flex items-center gap-1.5 rounded-full border border-rose-500/60 bg-gradient-to-r from-rose-600 to-red-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-md shadow-rose-950/60 transition-all hover:brightness-110 active:scale-[0.98] disabled:opacity-50"
+                    title="Hentikan pompa fertigasi / penyaluran air sekarang"
+                  >
+                    <StopCircle className="h-3.5 w-3.5" />
+                    <span>Hentikan Penyaluran</span>
+                  </button>
+                )}
+              </div>
+            )}
+
             {/* 3. Pause / Resume Control (Active Job Context) */}
             {activeJob && (
               <>

@@ -1,3 +1,50 @@
+## SP-MANUAL-WATER-TRANSFER-BUTTON-114 — Manual Water Transfer Fertigation Button with Lower Float Auto-Stop
+- **Date**: 2026-10-26
+- **Status**: COMPLETE & VERIFIED (BUILD PASS, FLASH PASS, COM3 PHYSICAL VERIFIED, LIVE API VERIFIED AT 192.168.0.112)
+- **Objective**: Membuat tombol manual penyalaan pompa fertigasi (Water Transfer Protocol) dari Web UI dengan auto-stop otomatis oleh sensor pelampung bawah tong mixing (`PIN_IN_FLOAT_LOWER` / GPIO 16) saat air habis.
+- **Root Cause & Diagnosis**:
+  1. *UI Button Gating*:
+     - Di `GreenhouseFertigationDetail.tsx` dan `GreenhouseMixingTanks.tsx`, tombol penyiraman/transfer air sebelumnya hanya ditampilkan jika `mixingTank.canDeliverNow` bernilai `true` (harus ada batch terjadwal yang sudah selesai diracik dalam status `READY_TO_SEND` / `MIX_READY`).
+     - Operator tidak memiliki tombol langsung untuk memicu transfer air secara manual ad-hoc (misal untuk kuras tong, flushing pipa, atau transfer manual).
+  2. *Firmware Worker Cancellation & Reporting*:
+     - Worker `scheduled_fertigation_worker_task` di `scheduler.c` sudah memiliki proteksi dry-run sensor pelampung bawah (`gpio_get_level(PIN_IN_FLOAT_LOWER) == FLOAT_LEVEL_DRY` debounce 2 detik) yang mematikan pompa distribusi `pump_dist` (Relay IN2) dan pompa mixing `pump_mixing` (Relay IN4).
+     - Namun fungsi `fertigation_mgr_cancel_batch()` / `POST /api/v1/fertigation/stop` belum mengirim sinyal abort eksplisit ke worker yang sedang berjalan (`s_scheduled_fertigation_abort_requested`), dan endpoint status belum merefleksikan slot delivery aktif saat dijalankan secara manual ad-hoc.
+- **Implementation**:
+  1. `src/components/fertigation/GreenhouseFertigationDetail.tsx`:
+     - Menambahkan tombol premium *"Nyalakan Pompa Fertigasi (Transfer Air)"* dengan ikon `Waves` pada Action Island saat `!mixingTank.canDeliverNow && status !== "DISTRIBUTING" && status !== "MIXING"`.
+     - Menambahkan indikator animasi status aktif *"Pompa Fertigasi Aktif (Transfer Air)"* dan tombol *"Hentikan Penyaluran"* (`onAbort`) saat `status === "DISTRIBUTING"`.
+  2. `src/components/fertigation/GreenhouseMixingTanks.tsx`:
+     - Menambahkan tombol *"Transfer Air (Manual)"* pada setiap kartu tangki mixing.
+  3. `src/components/fertigation/FertigationQueueDashboard.tsx`:
+     - Memperbarui evaluasi `hasDelivery` agar mendeteksi status `DELIVERING` dari telemetry live ESP32.
+     - Memperbarui toast notifikasi agar secara eksplisit mengonfirmasi: *"Pompa fertigasi (water transfer) dinyalakan! Auto-stop aktif oleh sensor pelampung bawah tong mixing."*
+  4. `esp32/main/services/scheduler.h` & `scheduler.c`:
+     - Menambahkan flag `s_scheduled_fertigation_abort_requested` dan fungsi `scheduler_abort_fertigation()`.
+     - Mengecek abort flag di dalam loop pemantauan `scheduled_fertigation_worker_task`.
+  5. `esp32/main/services/fertigation_mgr.c`:
+     - Memanggil `scheduler_abort_fertigation()` di dalam `fertigation_mgr_cancel_batch()`.
+     - Melaporkan `DISTRIBUTING` di `mixingTank.status` saat fertigasi/water transfer aktif.
+  6. `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`:
+     - Menambahkan Section 78: Manual Water Transfer Protocol & Lower Float Dry-Run Auto-Stop.
+- **Verification Evidence**:
+  1. Frontend TypeScript Validation (`npx tsc --noEmit`): **PASS (Code 0)**.
+  2. Firmware Build (`scripts/build_esp32.ps1`): **PASS (Code 0)**, `agrotech_esp32.bin` (0x19fec0 bytes).
+  3. Firmware Flash (`scripts/flash_esp32.ps1 -Port COM3`): **PASS (Code 0)**, flashed ke ESP32-S3 pada COM3 di 460800 baud.
+  4. Live HTTP API & Hardware Verification (`http://192.168.0.112`):
+     - `POST /api/v1/fertigation/deliver`: Respon `200 {"status": "DISTRIBUTING"}`, ESP32 beralih ke state `DELIVERING`.
+     - Sensor pelampung bawah mendeteksi air habis (`FLOAT_LEVEL_DRY`): berhenti otomatis dalam 2 detik dan kembali ke `IDLE`.
+     - `POST /api/v1/fertigation/stop`: membatalkan transfer seketika dengan respon `ABORTED` dan kembali ke `IDLE`.
+- **Changed Files**:
+  - `esp32/main/services/scheduler.h`
+  - `esp32/main/services/scheduler.c`
+  - `esp32/main/services/fertigation_mgr.c`
+  - `src/components/fertigation/GreenhouseFertigationDetail.tsx`
+  - `src/components/fertigation/GreenhouseMixingTanks.tsx`
+  - `src/components/fertigation/FertigationQueueDashboard.tsx`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+
 ## SP-PCF8574-MIXING-PUMP-IN4-FIX-113 — Immediate IN4 (pump_mixing) Relay Activation Upon Mixing Protocol Execution
 - **Date**: 2026-10-26
 - **Status**: COMPLETE & VERIFIED (BUILD PASS, FLASH PASS, COM3 PHYSICAL VERIFIED, LIVE TELEMETRY VERIFIED AT 192.168.0.112)
