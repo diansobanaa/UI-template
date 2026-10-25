@@ -1,4 +1,33 @@
-# AI HANDOVER - SP-UI-DISABLED-SCHEDULE-CARD-PARITY-106 (latest)
+# AI HANDOVER - SP-FERT-INTERVAL-TIME-WINDOW-107 (latest)
+
+## Status
+COMPLETE & FULLY VERIFIED ON HARDWARE (BUILD PASS, FIRMWARE PASS, FLASH COM3 PASS, HARDWARE HEALTHY, TEST SUITE 4/4 PASS).
+
+### 1. Masalah yang Diselesaikan:
+- User request: *"saya ingin pembuatan jadwal fertigasi di mode interval agar ada start time dan endtime seperti yang ada di drawer pembuatan jadwal well pump"*
+- Pada implementasi sebelumnya:
+  - `AddFertigationDrawer.tsx` hanya memiliki satu field input `Time` (`time`). Tidak ada field `End Time`, sehingga jadwal mode interval di UI tidak memiliki batas waktu selesai yang jelas.
+  - Operator tidak mengetahui berapa putaran/siklus yang akan terjadi dalam rentang waktu yang dipilih.
+  - Pada sisi ESP32 (`services/scheduler.c`), `materialize_today_schedule()` selalu mengulang occurrence interval sampai pukul `23:59:59` (midnight), tanpa batas akhir sesuai kehendak pengguna.
+
+### 2. Solusi yang Diterapkan:
+1. **Frontend Web UI (`AddFertigationDrawer.tsx`)**:
+   - Menambahkan state `endTime` (default `"12:00"`).
+   - Menampilkan dual input berdampingan: `Start Time` (`time`) dan `End Time` (`endTime`) ketika radio button `Interval` dipilih.
+   - Validasi form memastikan `endTime` wajib diisi, format jam valid, dan strictly setelah `Start Time` (`parseTimeToMinutes(endTime) > parseTimeToMinutes(time)`).
+   - Menambahkan badge kalkulasi siklus putaran otomatis: `{calculateIntervalRuns(time, endTime, currentIntervalMin)}x siklus putaran antara {time} s/d {endTime}`.
+   - Mengirimkan `endTime` ke payload `FertigationSchedule` pada `onSubmit`.
+2. **Firmware ESP32 (`esp32/main/services/scheduler.c`)**:
+   - Menambahkan `bool has_end_time; uint8_t end_hour; uint8_t end_minute;` pada `runtime_schedule_t`.
+   - Parsing `"endTime"` / `"end_time"` dari JSON trigger/intent pada `parse_compiled_schedule_item()` dan `sync_intents_locked()`.
+   - Mengikat batas `t_end = endTime` pada `materialize_today_schedule()` ketika `has_end_time` bernilai true, memastikan batch occurrence hari ini berhenti tepat waktu.
+   - Menyertakan `startTime` dan `endTime` saat serialisasi compiled schedules.
+3. **Dokumentasi Kanonikal**:
+   - Menambahkan Section 65 pada `docs/SCHEDULING_AND_MECHANICAL_CONTROL_SPEC.md`.
+
+---
+
+# AI HANDOVER - SP-UI-DISABLED-SCHEDULE-CARD-PARITY-106 (previous)
 
 ## Status
 COMPLETE & VERIFIED (BUILD PASS, TEST SUITE 4/4 PASS).

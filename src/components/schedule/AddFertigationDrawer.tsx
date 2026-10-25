@@ -8,8 +8,16 @@ import { ConfirmDialog, Drawer } from "@/components/ui/overlay";
 import { number, required, time as timeValid, assertValid, type FieldErrors } from "@/lib/validation";
 import type { FertigationSchedule, Recipe, RepeatMode, TriggerType } from "@/lib/types";
 import { recipeService } from "@/lib/services";
-import { stripPrefixes, calculateScheduleNextRun } from "@/lib/fertigationPairedRows";
+import { stripPrefixes, calculateScheduleNextRun, parseTimeToMinutes } from "@/lib/fertigationPairedRows";
 import { useDrawerForm } from "./useDrawerForm";
+
+function calculateIntervalRuns(startTime: string, endTime: string, intervalMin: number): number {
+  if (!startTime || !endTime || !intervalMin || intervalMin <= 0) return 0;
+  const start = parseTimeToMinutes(startTime);
+  const end = parseTimeToMinutes(endTime);
+  if (end <= start) return 0;
+  return Math.floor((end - start) / intervalMin) + 1;
+}
 
 const DAY_OPTIONS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
@@ -48,6 +56,7 @@ export function AddFertigationDrawer({
   const [enabled, setEnabled] = useState(true);
   const [trigger, setTrigger] = useState<TriggerType>("specific-time");
   const [time, setTime] = useState("06:00");
+  const [endTime, setEndTime] = useState("12:00");
   const [repeat, setRepeat] = useState<RepeatMode>("Every Day");
   const [days, setDays] = useState<string[]>(["Mon", "Wed", "Fri"]);
   const [intervalH, setIntervalH] = useState("4");
@@ -86,6 +95,7 @@ export function AddFertigationDrawer({
         ? initial.targetFertigationTime
         : initial.time;
       setTime(fertTime);
+      setEndTime(initial.endTime || "12:00");
       const r = initial.repeat || "Every Day";
       setRepeat(r as any);
       setDays(r.split(", ").filter((d) => DAY_OPTIONS.includes(d)));
@@ -112,6 +122,7 @@ export function AddFertigationDrawer({
       setEnabled(true);
       setTrigger("specific-time");
       setTime("06:00");
+      setEndTime("12:00");
       setRepeat("Every Day");
       setDays(["Mon", "Wed", "Fri"]);
       setIntervalH("4");
@@ -159,6 +170,7 @@ export function AddFertigationDrawer({
       enabled !== initial.enabled ||
       trigger !== initial.trigger ||
       time !== initial.time ||
+      (trigger === "interval" && endTime !== (initial.endTime || "12:00")) ||
       (trigger === "interval" && curMin !== initialMin) ||
       repeat !== initial.repeat ||
       targetMode !== initial.targetMode ||
@@ -196,6 +208,7 @@ export function AddFertigationDrawer({
       enabled,
       trigger: isFallbackMode ? "specific-time" : trigger,
       time,
+      endTime: !isFallbackMode && trigger === "interval" ? endTime : undefined,
       repeat: isFallbackMode
         ? "Every Day"
         : trigger === "days-of-week"
@@ -308,8 +321,20 @@ export function AddFertigationDrawer({
         water: number(water, { label: "Target water", positive: true, max: maxCapacity }),
       };
     }
+    let endTimeError: string | null = null;
     let intervalError: string | null = null;
     if (trigger === "interval") {
+      if (!endTime || !endTime.trim()) {
+        endTimeError = "End time harus diisi untuk mode interval.";
+      } else {
+        const timeErr = timeValid(endTime, "End time");
+        if (timeErr) {
+          endTimeError = timeErr;
+        } else if (parseTimeToMinutes(endTime) <= parseTimeToMinutes(time)) {
+          endTimeError = "End time harus setelah Start time.";
+        }
+      }
+
       const hStr = intervalH.trim();
       const mStr = intervalM.trim();
       if (hStr === "" && mStr === "") {
@@ -330,6 +355,7 @@ export function AddFertigationDrawer({
     const errs: FieldErrors = {
       name: required(name, "Schedule name"),
       time: timeValid(time),
+      endTime: endTimeError,
       intervalH: intervalError,
       date: trigger === "specific-date" ? required(date, "Date") : null,
       water: number(water, { label: "Target water", positive: true, max: maxCapacity }),
@@ -416,6 +442,7 @@ export function AddFertigationDrawer({
             enabled,
             trigger: finalTrigger,
             time: finalTime,
+            endTime: !isFallbackMode && finalTrigger === "interval" ? endTime : undefined,
             repeat: finalRepeat,
             intervalHours: finalIntervalHours,
             intervalMin: finalIntervalMin,
@@ -439,6 +466,7 @@ export function AddFertigationDrawer({
           enabled,
           trigger: finalTrigger,
           time: finalTime,
+          endTime: !isFallbackMode && trigger === "interval" ? endTime : undefined,
           repeat: finalRepeat,
           intervalHours: finalIntervalHours,
           intervalMin: finalIntervalMin,
@@ -605,29 +633,44 @@ export function AddFertigationDrawer({
                   <RadioCard selected={trigger === "interval"} onSelect={() => setTrigger("interval")} title="Interval" subtitle="Setiap X jam Y menit" />
                   <RadioCard selected={trigger === "specific-date"} onSelect={() => setTrigger("specific-date")} title="Specific Date" subtitle="Run once on a date" />
                 </div>
-                <div className="grid grid-cols-2 gap-3.5">
-                  <div>
-                    <Label required>Time</Label>
-                    <Input type="time" value={time} onChange={(e) => setTime(e.target.value)} />
-                    <FieldError>{errors.time}</FieldError>
+                {trigger === "interval" ? (
+                  <div className="grid grid-cols-2 gap-3.5">
+                    <div>
+                      <Label required>Start Time</Label>
+                      <Input type="time" value={time} onChange={(e) => setTime(e.target.value)} />
+                      <FieldError>{errors.time}</FieldError>
+                    </div>
+                    <div>
+                      <Label required>End Time</Label>
+                      <Input type="time" value={endTime} onChange={(e) => setEndTime(e.target.value)} />
+                      <FieldError>{errors.endTime}</FieldError>
+                    </div>
                   </div>
-                  <div>
-                    <Label>Repeat</Label>
-                    <Select
-                      value={repeat}
-                      onChange={(e) => setRepeat(e.target.value as RepeatMode)}
-                      disabled={trigger === "days-of-week" || trigger === "specific-date"}
-                      options={[
-                        { value: "Every Day", label: "Every Day" },
-                        { value: "Every Weekday", label: "Every Weekday (Mon–Fri)" },
-                        { value: "Every Weekend", label: "Every Weekend (Sat–Sun)" },
-                        { value: "Mon, Wed, Fri", label: "Mon, Wed, Fri" },
-                        { value: "Tue, Thu", label: "Tue, Thu" },
-                        { value: "Once", label: "Once" },
-                      ]}
-                    />
+                ) : (
+                  <div className="grid grid-cols-2 gap-3.5">
+                    <div>
+                      <Label required>Time</Label>
+                      <Input type="time" value={time} onChange={(e) => setTime(e.target.value)} />
+                      <FieldError>{errors.time}</FieldError>
+                    </div>
+                    <div>
+                      <Label>Repeat</Label>
+                      <Select
+                        value={repeat}
+                        onChange={(e) => setRepeat(e.target.value as RepeatMode)}
+                        disabled={trigger === "days-of-week" || trigger === "specific-date"}
+                        options={[
+                          { value: "Every Day", label: "Every Day" },
+                          { value: "Every Weekday", label: "Every Weekday (Mon–Fri)" },
+                          { value: "Every Weekend", label: "Every Weekend (Sat–Sun)" },
+                          { value: "Mon, Wed, Fri", label: "Mon, Wed, Fri" },
+                          { value: "Tue, Thu", label: "Tue, Thu" },
+                          { value: "Once", label: "Once" },
+                        ]}
+                      />
+                    </div>
                   </div>
-                </div>
+                )}
 
                 {/* JIT Pre-Mix Engine Configuration (High-End Visual Design) */}
                 <div className="relative overflow-hidden rounded-2xl border border-cyan-500/25 bg-gradient-to-b from-cyan-950/40 via-[#071624] to-[#040d16] p-1.5 shadow-[0_12px_36px_rgba(6,182,212,0.12)] ring-1 ring-white/5">
@@ -830,6 +873,21 @@ export function AddFertigationDrawer({
                           })()}
                         </span>
                       </div>
+                    </div>
+
+                    <div className="pt-2 border-t border-slate-200/60">
+                      {parseTimeToMinutes(endTime) > parseTimeToMinutes(time) && (currentIntervalMin || 0) > 0 ? (
+                        <div className="rounded-lg border border-sky-300/60 bg-sky-50 px-3 py-2 text-xs font-medium text-sky-800">
+                          <span className="font-bold text-sky-900">
+                            {calculateIntervalRuns(time, endTime, currentIntervalMin || 0)}x siklus putaran
+                          </span>{" "}
+                          antara {time} s/d {endTime}
+                        </div>
+                      ) : (
+                        <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-500">
+                          Tentukan Start &amp; End time untuk menghitung siklus putaran
+                        </div>
+                      )}
                     </div>
                   </div>
                 )}

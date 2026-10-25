@@ -1,3 +1,34 @@
+## SP-FERT-INTERVAL-TIME-WINDOW-107 — Fertigation Schedule Interval Time Window & Bounded Occurrences
+- **Date**: 2026-10-25
+- **Status**: COMPLETE & VERIFIED (BUILD PASS, FIRMWARE PASS, FLASH COM3 PASS, TEST SUITE 4/4 PASS)
+- **Objective**: Menambahkan dukungan Start Time dan End Time pada pembuatan/edit jadwal fertigasi mode interval (`trigger === "interval"`) di `AddFertigationDrawer.tsx` serta sinkronisasi pembatasan waktu occurrence pada firmware ESP32 (`scheduler.c`), setara dengan fitur pada `AddWellPumpDrawer.tsx`.
+- **Implementation**:
+  1. **Web UI Drawer (`src/components/schedule/AddFertigationDrawer.tsx`)**:
+     - Ditambahkan state `endTime` (default `"12:00"`).
+     - Menampilkan input ganda berdampingan: `Start Time` (`time`) dan `End Time` (`endTime`) saat `trigger === "interval"`.
+     - Validasi form memeriksa `endTime` wajib diisi dan harus bernilai lebih besar dari `Start Time`.
+     - Ditambahkan badge kalkulasi siklus otomatis: `{calculateIntervalRuns(time, endTime, currentIntervalMin)}x siklus putaran antara {time} s/d {endTime}`.
+     - `onSubmit` mengirimkan `endTime` ke objek `FertigationSchedule`.
+  2. **ESP32 Firmware (`esp32/main/services/scheduler.c`)**:
+     - `runtime_schedule_t` diperluas dengan field `bool has_end_time; uint8_t end_hour; uint8_t end_minute;`.
+     - `parse_compiled_schedule_item()` dan `sync_intents_locked()` mengekstrak `"endTime"` / `"end_time"` dari JSON trigger/intent.
+     - `materialize_today_schedule()` menggunakan batas `t_end = endTime` (bukan hardcoded `23:59:59`) saat `has_end_time` bernilai true, sehingga occurrence hari ini terhenti tepat pada `endTime`.
+     - Serialisasi compiled schedules mempertahankan ekspor `startTime` dan `endTime`.
+  3. **Canonical Documentation**:
+     - Ditambahkan Section 65 pada `docs/SCHEDULING_AND_MECHANICAL_CONTROL_SPEC.md`.
+- **Verification**:
+  - Frontend Build: `npm run build` -> **PASS** (1,641.63 kB singlefile, 0 TS errors).
+  - Firmware Build: `scripts/build_esp32.ps1` -> **PASS** (Ninja build clean).
+  - Firmware Flash: `scripts/flash_esp32.ps1` -> **PASS** (Flashed to COM3 @ 460800 baud).
+  - Hardware Health: `curl http://192.168.0.112/api/v1/health` -> **PASS** (HTTP 200, status HEALTHY, RUNNING).
+  - Regression Tests: `npx tsx scripts/test_superuser_schedule_delete.mjs` -> **PASS** (4/4 tests passed).
+- **Changed Files**:
+  - `src/components/schedule/AddFertigationDrawer.tsx`
+  - `esp32/main/services/scheduler.c`
+  - `docs/SCHEDULING_AND_MECHANICAL_CONTROL_SPEC.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+
 ## SP-UI-DISABLED-SCHEDULE-CARD-PARITY-106 — Bento Dashboard Cards Parity for Disabled Schedules
 - **Date**: 2026-10-25
 - **Status**: COMPLETE & VERIFIED (BUILD PASS, UNIT TESTS 4/4 PASS, DEV PASS)

@@ -4014,3 +4014,26 @@ To protect equipment motors, peristaltic pump heads, solenoid coils, and electri
    - **Graceful Web UI Disablement**:
      - In `scheduleService.updateFertigation`, when `patch.enabled === false`, `cleanupAndAbortScheduleInFlight` is invoked instead of `assertScheduleNotInFlight`, allowing operators to disable schedules even while in-flight.
 
+65. Fertigation Schedule Interval Time Window & Bounded Occurrences (SP-FERT-INTERVAL-TIME-WINDOW-107)
+
+1. **Problem Statement & Operator Need**:
+   - Previously, when creating or editing a Fertigation Schedule with `trigger: "interval"`, the Web UI drawer (`AddFertigationDrawer.tsx`) only offered a single `Time` input field. The scheduler implicitly assumed the interval repeated indefinitely until midnight (`23:59:59`).
+   - Operators required the ability to define an active execution window with explicit `Start Time` and `End Time` (e.g. `06:00` s/d `14:00`), matching the established ergonomic UX of the Well Pump schedule drawer (`AddWellPumpDrawer.tsx`).
+   - On the ESP32 firmware side (`services/scheduler.c`), `materialize_today_schedule()` hardcoded `end_of_day.tm_hour = 23; end_of_day.tm_min = 59; end_of_day.tm_sec = 59;`, generating unconstrained occurrences past the intended operational window.
+
+2. **Resolution & System Invariants**:
+   - **Web UI Drawer Parity (`AddFertigationDrawer.tsx`)**:
+     - In Section 2 (*Trigger / Schedule Time*), when `trigger === "interval"`, the drawer renders dual time inputs: `Start Time` (`time`) and `End Time` (`endTime`).
+     - Validation asserts that `endTime` is present, valid `HH:MM`, and strictly after `Start Time` (`parseTimeToMinutes(endTime) > parseTimeToMinutes(time)`).
+     - Displays dynamic cycle calculation badge: `{calculateIntervalRuns(time, endTime, intervalMin)}x siklus putaran antara {time} s/d {endTime}` alongside the frequency pill (`Tiap X jam Y menit`).
+     - Passed cleanly into `onSubmit` and persisted as `endTime?: string` in `FertigationSchedule`.
+   - **Contract & Intent Synchronization (`services.ts`)**:
+     - `repeatToTrigger(schedule)` maps `endTime` into `{ type: "INTERVAL", intervalMin, startTime: item.time, ...(item.endTime ? { endTime: item.endTime } : {}) }`.
+     - Synchronized seamlessly into `/api/v1/schedule-intents` and `/spiffs/sched_intents.json`.
+   - **Firmware Occurrence Bounding (`scheduler.c`)**:
+     - `runtime_schedule_t` extended with `bool has_end_time; uint8_t end_hour; uint8_t end_minute;`.
+     - `parse_compiled_schedule_item()` and `sync_intents_locked()` parse `"endTime"` / `"end_time"` from `trigger` and payload objects, configuring `has_end_time`, `end_hour`, and `end_minute`.
+     - `materialize_today_schedule()` evaluates `rs->has_end_time`: if true, bounds `t_end` to `end_of_day.tm_hour = rs->end_hour; end_of_day.tm_min = rs->end_minute; end_of_day.tm_sec = 0;`, ensuring today occurrences strictly terminate at the configured `endTime`.
+     - Preserves compiled schedule export parity by writing `startTime` and `endTime` back to compiled trigger JSON.
+
+

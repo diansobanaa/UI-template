@@ -117,6 +117,9 @@ typedef struct {
   uint8_t minute;
   uint8_t days_of_week;
   uint32_t interval_min;
+  bool has_end_time;
+  uint8_t end_hour;
+  uint8_t end_minute;
   int64_t once_timestamp;
   int32_t duration_sec;
   int32_t raw_water_ml;
@@ -392,6 +395,24 @@ static bool parse_runtime_schedule(cJSON *item, runtime_schedule_t *out) {
     out->interval_min = json_u32(trigger, "intervalMin", 0);
     if (out->interval_min == 0)
       return false;
+    const char *st = json_string(trigger, "startTime");
+    if (st && strchr(st, ':')) {
+      unsigned int sh = 0, sm = 0;
+      if (sscanf(st, "%u:%u", &sh, &sm) == 2) {
+        out->hour = (uint8_t)(sh % 24);
+        out->minute = (uint8_t)(sm % 60);
+      }
+    }
+    const char *et = json_string(trigger, "endTime");
+    if (!et) et = json_string(trigger, "end_time");
+    if (et && strchr(et, ':')) {
+      unsigned int eh = 0, em = 0;
+      if (sscanf(et, "%u:%u", &eh, &em) == 2) {
+        out->has_end_time = true;
+        out->end_hour = (uint8_t)(eh % 24);
+        out->end_minute = (uint8_t)(em % 60);
+      }
+    }
   } else if (strcmp(trigger_type, "ONCE") == 0) {
     out->type = SCHED_TYPE_ONCE;
     out->once_timestamp =
@@ -1903,6 +1924,20 @@ static esp_err_t sync_intents_locked(void) {
         rs->hour = (uint8_t)(h % 24);
         rs->minute = (uint8_t)(m % 60);
       }
+      const char *end_time_str = json_string(it, "endTime");
+      if (!end_time_str) end_time_str = json_string(it, "end_time");
+      if (!end_time_str && trig_obj_check && cJSON_IsObject(trig_obj_check)) {
+        end_time_str = json_string(trig_obj_check, "endTime");
+        if (!end_time_str) end_time_str = json_string(trig_obj_check, "end_time");
+      }
+      if (end_time_str && strchr(end_time_str, ':')) {
+        unsigned int eh = 0, em = 0;
+        if (sscanf(end_time_str, "%u:%u", &eh, &em) == 2) {
+          rs->has_end_time = true;
+          rs->end_hour = (uint8_t)(eh % 24);
+          rs->end_minute = (uint8_t)(em % 60);
+        }
+      }
     } else if (trig && strcasecmp(trig, "once") == 0) {
       rs->type = SCHED_TYPE_ONCE;
       /* FIX 2026-10-14: baca timestamp dari dalam object trigger bila ada */
@@ -2010,6 +2045,14 @@ esp_err_t scheduler_get_compiled_json(char *out_buf, size_t max_len,
         if (rs->type == SCHED_TYPE_INTERVAL) {
           cJSON_AddStringToObject(trig, "type", "INTERVAL");
           cJSON_AddNumberToObject(trig, "intervalMin", rs->interval_min);
+          char st_buf[16];
+          snprintf(st_buf, sizeof(st_buf), "%02u:%02u", (unsigned)rs->hour, (unsigned)rs->minute);
+          cJSON_AddStringToObject(trig, "startTime", st_buf);
+          if (rs->has_end_time) {
+            char et_buf[16];
+            snprintf(et_buf, sizeof(et_buf), "%02u:%02u", (unsigned)rs->end_hour, (unsigned)rs->end_minute);
+            cJSON_AddStringToObject(trig, "endTime", et_buf);
+          }
         } else if (rs->type == SCHED_TYPE_ONCE) {
           cJSON_AddStringToObject(trig, "type", "ONCE");
           cJSON_AddNumberToObject(trig, "timestamp",
@@ -3170,9 +3213,15 @@ static void materialize_today_schedule(time_t now) {
       time_t t_cur = mktime(&start_of_day);
 
       struct tm end_of_day = tm_now;
-      end_of_day.tm_hour = 23;
-      end_of_day.tm_min = 59;
-      end_of_day.tm_sec = 59;
+      if (rs->has_end_time) {
+        end_of_day.tm_hour = (rs->end_hour <= 23) ? rs->end_hour : 23;
+        end_of_day.tm_min = (rs->end_minute <= 59) ? rs->end_minute : 59;
+        end_of_day.tm_sec = 0;
+      } else {
+        end_of_day.tm_hour = 23;
+        end_of_day.tm_min = 59;
+        end_of_day.tm_sec = 59;
+      }
       time_t t_end = mktime(&end_of_day);
 
       while (t_cur <= t_end) {
