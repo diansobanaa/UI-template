@@ -2034,7 +2034,12 @@ export const scheduleService = {
     const gh = assertFound(greenhouseService.get(existing.ghId), "Greenhouse");
 
     // ITEM-2/LAYER-J: In-flight protection — block mutation if schedule has active occurrence.
-    await assertScheduleNotInFlight(existing.ghId, id);
+    // If operator disables the schedule (enabled: false), gracefully cancel & abort any in-flight batch or occurrence.
+    if (patch.enabled === false) {
+      await cleanupAndAbortScheduleInFlight(existing.ghId, id, existing.linkedScheduleId);
+    } else {
+      await assertScheduleNotInFlight(existing.ghId, id);
+    }
 
     // 1. Locate paired schedule (partner) if exists
     let partner = existing.linkedScheduleId
@@ -2188,6 +2193,7 @@ export const scheduleService = {
       if (mixPayload) {
         await esp32Client.saveScheduleIntent(mixPayload as any);
       }
+      esp32Client.getFertigationStatus({ timeoutMs: 2000 }).catch(() => {});
     }
     if (isPythonBackendEnabled() && !isDirectEsp32Enabled()) {
       operationalPythonClient.updateSchedule(updatedFert.id, "fertigation", fertPayload as any).catch(() => {});

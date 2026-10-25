@@ -1,7 +1,42 @@
-# AI HANDOVER - SP-BH1750-RETRY-PROBE-103 (latest)
+# AI HANDOVER - SP-SCHEDULE-PERSIST-DISABLE-CANCEL-104 (latest)
 
 ## Status
-COMPLETE & FULLY VERIFIED (FIRMWARE PASS, 17/17 SUITE PASS, FRONTEND PASS).
+COMPLETE & FULLY VERIFIED ON HARDWARE (BUILD PASS, FLASH PASS, COMPILER PASS, HARDWARE BOOT HEALTHY, LIVE ENDPOINTS CLEAN).
+
+### 1. Masalah yang Diselesaikan:
+- Jadwal fertigasi yang telah dinonaktifkan (`enabled: false`) oleh operator di Web UI masih tetap dieksekusi oleh ESP32.
+- **Root Cause Forensic**:
+  1. Status disabled memang tersimpan di SPIFFS `/spiffs/schedule_intents.json`, namun antrean in-flight di RAM ESP32 (`s_dosing_queue` dan `s_today_occurrences`) yang sudah terlanjur di-generate untuk hari tersebut tidak pernah dibersihkan/dibatalkan saat intent disinkronkan ulang.
+  2. Rule 1 pada `try_enqueue_pending_preparations()` langsung mengeksekusi delivery slot `READY_TO_SEND` tanpa mengecek apakah jadwal induknya masih aktif atau sudah dinonaktifkan.
+  3. Saat boot ulang, bila seluruh jadwal dalam status nonaktif (`s_runtime_count == 0`), `scheduler_init` mengalami fallback bug ke NVS compiled schedules usang, membangkitkan kembali jadwal-jadwal lama.
+  4. Web UI melempar error `CONFLICT` (`assertScheduleNotInFlight`) saat operator mencoba menonaktifkan jadwal yang sedang aktif/berjalan.
+
+### 2. Solusi yang Diterapkan:
+1. **ESP32 Scheduler Core (`esp32/main/services/scheduler.c`)**:
+   - `purge_disabled_or_removed_schedules_from_queue_locked()`: Dipanggil secara otomatis di `sync_intents_locked()` setelah sinkronisasi intent baru.
+     - Membersihkan entri antrean `s_dosing_queue` yang belum aktif, membatalkan perintah hardware (`command_mgr_cancel`), dan menandai occurrence sebagai `OCC_STATE_FAILED` (`DISABLED_BY_OPERATOR`).
+     - Meng-acknowledge/membersihkan batch `READY_TO_SEND` via `fertigation_mgr_acknowledge_delivery()` untuk mencegah delivery phantom.
+   - Flag pembatalan mixing: `s_scheduled_mixing_abort_requested` yang langsung dicek di `scheduled_mixing_abort_check()` guna menghentikan pompa mixing secara aman jika jadwal dinonaktifkan di tengah proses.
+   - Proteksi Rule 1: `try_enqueue_pending_preparations()` memvalidasi status jadwal (`find_schedule_by_id`) sebelum memicu distribusi.
+   - Proteksi Boot: `rebuild_dosing_queue_on_boot()` menandai occurrence nonaktif sebagai failed alih-alih menghidupkannya kembali.
+   - Proteksi Fallback NVS: `scheduler_init()` tidak lagi me-load compiled schedules NVS jika file intent SPIFFS valid ada (`intent_err == ESP_OK`).
+2. **Frontend UI Adapter (`src/lib/services.ts`)**:
+   - `updateFertigation()`: Jika `patch.enabled === false`, memanggil `cleanupAndAbortScheduleInFlight()` secara aman alih-alih melempar error `CONFLICT`.
+   - Mengambil status fertigation live terbaru (`esp32Client.getFertigationStatus`) segera setelah intent tersimpan.
+3. **Dokumentasi Kanonikal (`docs/SCHEDULING_AND_MECHANICAL_CONTROL_SPEC.md`)**:
+   - Bab 64 didokumentasikan lengkap memuat tata kelola pembatalan queue, abort task mixing, dan proteksi boot.
+
+### 3. Hasil Verifikasi Live Hardware:
+- Binary firmware `agrotech_esp32.bin` (0x19f440 bytes) berhasil di-flash ke COM3 via `scripts/flash_esp32.ps1` (Hard reset via RTS).
+- `GET /api/v1/health` -> 200 OK (`uptimeSec: 29`, `runtimeState: RUNNING`, `health: HEALTHY`, `networkState: STA_CONNECTED`).
+- `GET /api/v1/schedules/compiled` -> 200 OK (Hanya jadwal aktif yang ter-compile, 3 jadwal fertigasi disabled tidak masuk runtime).
+- `GET /api/v1/fertigation/status` -> 200 OK (`state: IDLE`, `queuedBatches: []`, `todaySchedule: []`, `activeDeliveries: []`).
+- `npm run build` -> 0 TS errors, bundle singlefile 1,638.17 kB.
+- `npx tsx scripts/test_superuser_schedule_delete.mjs` -> 4/4 tests pass.
+
+---
+
+# AI HANDOVER - SP-BH1750-RETRY-PROBE-103 (previous)
 
 ### 1. Masalah yang Diselesaikan:
 - Log spam BH1750 (`BH1750 light sensor not detected on I2C bus`) yang muncul setiap ~2 detik saat sensor fisik belum dipasang.

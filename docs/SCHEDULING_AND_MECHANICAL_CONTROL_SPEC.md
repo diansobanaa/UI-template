@@ -3988,3 +3988,29 @@ To protect equipment motors, peristaltic pump heads, solenoid coils, and electri
 1. **Root Cause**: `fert_mgr` was created with a PSRAM-backed task stack even though recovery and terminal-event handling can append records to SPIFFS. ESP-IDF disables caches during flash writes, so a PSRAM-backed task stack triggered `esp_task_stack_is_sane_cache_disabled()` and a panic reset loop.
 2. **Resolution**: `fert_mgr` now uses a 10240-byte internal-RAM stack. The task remains pinned to Core 1 and retains the existing fertigation behavior; only its stack placement changed.
 3. **Verification**: The firmware rebuilt successfully with the fix. Physical reboot-loop verification remains pending until the rebuilt image is flashed and monitored.
+
+64. Schedule Disablement In-Flight Purge & Intent Persistence Synchronization (SP-SCHEDULE-PERSIST-DISABLE-CANCEL-104)
+
+1. **Problem Statement**:
+   - When an operator disabled a schedule (`enabled: false`) from the Web UI, the intent payload in SPIFFS was updated with `"enabled": false`. However, in ESP32 RAM:
+     - `s_dosing_queue` and `s_today_occurrences` retained unstarted batches and queued commands scheduled for the day.
+     - `try_enqueue_pending_preparations` (Rule 1) distributed any batch in `READY_TO_SEND` once the epoch timestamp arrived without verifying whether the originating schedule was still enabled.
+     - In the event that all schedules were toggled off (`s_runtime_count == 0`), `scheduler_init` on reboot fell back to loading obsolete compiled schedules from NVS, resurrecting disabled schedules.
+     - The Web UI blocked editing an in-flight schedule with `CONFLICT` (`assertScheduleNotInFlight`), preventing an operator from disabling an active schedule to halt further execution.
+
+2. **Resolution & Invariants**:
+   - **Queue Purge (`purge_disabled_or_removed_schedules_from_queue_locked`)**:
+     - Whenever `/api/v1/schedule-intents` is mutated, `sync_intents_locked()` synchronizes SPIFFS intents into the active runtime scheduler and executes a locked purge.
+     - Any unstarted entry in `s_dosing_queue` belonging to a disabled or removed schedule is purged, its registered commands are cancelled (`command_mgr_cancel`), and its occurrence state in `s_today_occurrences` is set to `OCC_STATE_FAILED` with error code `DISABLED_BY_OPERATOR`.
+     - Any delivery slot in `OCC_STATE_READY_TO_SEND` belonging to a disabled schedule is immediately acknowledged and cleared via `fertigation_mgr_acknowledge_delivery()` to prevent orphan deliveries.
+   - **Active Mixing Abort (`s_scheduled_mixing_abort_requested`)**:
+     - If a scheduled mixing worker task (`scheduled_mixing_worker_task`) is currently executing for a schedule that is disabled, `s_scheduled_mixing_abort_requested` is flagged.
+     - `scheduled_mixing_abort_check` evaluates this flag, causing the mixing protocol to immediately halt dosing pumps and safely abort.
+   - **Distribution Gating (`try_enqueue_pending_preparations`)**:
+     - Rule 1 validates `find_schedule_by_id(occ->schedule_id)` and verifies `rs->valid && occ->state != OCC_STATE_FAILED` before triggering distribution.
+   - **Boot Resurrection Prevention (`scheduler_init` & `rebuild_dosing_queue_on_boot`)**:
+     - Legacy NVS compiled fallback is restricted to `intent_err != ESP_OK && s_runtime_count == 0`. When a valid SPIFFS intent store exists (even if empty or all disabled), obsolete NVS compiled schedules are ignored.
+     - During boot queue reconstruction, occurrences belonging to disabled schedules are transitioned to `OCC_STATE_FAILED` (`DISABLED_BY_OPERATOR`) rather than revived.
+   - **Graceful Web UI Disablement**:
+     - In `scheduleService.updateFertigation`, when `patch.enabled === false`, `cleanupAndAbortScheduleInFlight` is invoked instead of `assertScheduleNotInFlight`, allowing operators to disable schedules even while in-flight.
+

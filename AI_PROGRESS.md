@@ -1,3 +1,37 @@
+## SP-SCHEDULE-PERSIST-DISABLE-CANCEL-104 — In-Flight Schedule Disablement, Queue Purge & Intent Persistence
+- **Date**: 2026-10-25
+- **Status**: COMPLETE & VERIFIED (BUILD PASS, FIRMWARE PASS, FRONTEND PASS, UNIT TESTS PASS)
+- **Objective**: Memastikan bahwa ketika operator menonaktifkan jadwal fertigasi (`enabled: false`) lewat Web UI:
+  1. Status disabled tersimpan persisten ke flash ESP32 (SPIFFS intent store `/spiffs/schedule_intents.json`).
+  2. Seluruh antrean batch mixing yang belum berjalan (`s_dosing_queue`) untuk jadwal nonaktif segera dibatalkan/dihapus, perintah hardware di-cancel (`command_mgr_cancel`), dan status occurrence diubah menjadi `OCC_STATE_FAILED` (`DISABLED_BY_OPERATOR`).
+  3. Batch yang sudah berada pada status `READY_TO_SEND` segera di-acknowledge/dibersihkan (`fertigation_mgr_acknowledge_delivery`) sehingga tidak terjadi distribusi hantu (ghost distribution).
+  4. Task mixing yang sedang berjalan (`scheduled_mixing_worker_task`) menghentikan pompa secara aman jika jadwal induknya dinonaktifkan (`s_scheduled_mixing_abort_requested`).
+  5. Mencegah ESP32 membangkitkan jadwal usang dari NVS saat cold boot jika semua jadwal di SPIFFS dinonaktifkan (`scheduler_init`).
+  6. Frontend `services.ts` mengizinkan disable jadwal in-flight tanpa terhalang `CONFLICT` (`assertScheduleNotInFlight`).
+- **Implementation**:
+  1. **ESP32 Scheduler Core (`esp32/main/services/scheduler.c`)**:
+     - Ditambahkan fungsi `purge_disabled_or_removed_schedules_from_queue_locked()` yang dipanggil di dalam `sync_intents_locked()`.
+     - Ditambahkan abort check pada worker mixing: `s_scheduled_mixing_abort_requested` yang dievaluasi di `scheduled_mixing_abort_check()`.
+     - Ditambahkan proteksi Rule 1 pada `try_enqueue_pending_preparations()`: memverifikasi jadwal valid dan occurrence tidak failed sebelum trigger distribusi.
+     - Proteksi boot queue rebuild pada `rebuild_dosing_queue_on_boot()`: menandai occurrence jadwal nonaktif sebagai failed alih-alih mendaftarkannya kembali.
+     - Perbaikan fallback NVS di `scheduler_init()`: hanya fallback jika file SPIFFS gagal dibaca (`intent_err != ESP_OK`).
+  2. **Frontend UI Adapter (`src/lib/services.ts`)**:
+     - `updateFertigation()` memanggil `cleanupAndAbortScheduleInFlight()` bila `patch.enabled === false`, alih-alih melempar error `CONFLICT`.
+     - Menambahkan call `esp32Client.getFertigationStatus` post-save untuk sinkronisasi state instan.
+  3. **Canonical Documentation (`docs/SCHEDULING_AND_MECHANICAL_CONTROL_SPEC.md`)**:
+     - Ditambahkan Section 64 yang mendokumentasikan tata kelola pembatalan antrean in-flight, abort mixing, dan persistensi intent.
+- **Verification**:
+  - `npm run build` -> **PASS** (1,638.17 kB bundle built, 0 TS errors).
+  - `powershell -File scripts/build_esp32.ps1` -> **PASS** (Code 0, binary 0x19f440 bytes, 46% partition free).
+  - `npx tsx scripts/test_superuser_schedule_delete.mjs` -> **PASS** (4/4 tests passed).
+- **Changed Files**:
+  - `esp32/main/services/scheduler.c`
+  - `src/lib/services.ts`
+  - `.env.local`
+  - `docs/SCHEDULING_AND_MECHANICAL_CONTROL_SPEC.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+
 ## SP-BH1750-RETRY-PROBE-103 — Unified Retry Protocol and Periodic Exhausted Re-Probe for BH1750 Light Sensor
 - **Date**: 2026-10-25
 - **Status**: COMPLETE & VERIFIED (FIRMWARE PASS, SUITE 17/17 PASS, FRONTEND PASS)

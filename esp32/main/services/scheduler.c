@@ -49,6 +49,7 @@ static mixing_result_t s_active_mixing_live_res = {0};
 static mixing_protocol_config_t s_active_mixing_cfg = {0};
 static volatile bool s_fertigation_running = false;
 static TaskHandle_t s_fertigation_task_handle = NULL;
+static volatile bool s_scheduled_mixing_abort_requested = false;
 
 #define MAX_COMPILED_SCHEDULES 32
 #define MAX_RUNTIME_COMPONENTS 16
@@ -185,6 +186,7 @@ static void try_enqueue_pending_preparations(time_t now);
 static void rebuild_dosing_queue_on_boot(time_t now);
 static void
 reconcile_dosing_queue_on_config_change(uint32_t new_config_version);
+static void purge_disabled_or_removed_schedules_from_queue_locked(void);
 // RC-1: Forward declaration untuk marker_persist_task (definisi di bawah).
 static void marker_persist_task(void *pvParameters);
 static esp_err_t persist_markers_from_buffer(const scheduler_marker_t *buf);
@@ -1953,6 +1955,8 @@ static esp_err_t sync_intents_locked(void) {
            "scheduler",
            (unsigned)fresh_count);
 
+  purge_disabled_or_removed_schedules_from_queue_locked();
+
   time_t now = time(NULL);
   if (local_clock_valid(now)) {
     materialize_today_schedule(now);
@@ -2934,6 +2938,101 @@ reconcile_dosing_queue_on_config_change(uint32_t new_config_version) {
   }
 }
 
+static void purge_disabled_or_removed_schedules_from_queue_locked(void) {
+  /* 1. Purge from s_dosing_queue */
+  size_t i = 0;
+  while (i < s_dosing_queue_count) {
+    dosing_queue_entry_t *q = &s_dosing_queue[i];
+    runtime_schedule_t *rs = find_schedule_by_id(q->schedule_id);
+    if (!rs || !rs->valid) {
+      bool physically_started = (q->state == QUEUE_STATE_ACTIVE);
+      fertigation_state_t f_st = fertigation_mgr_get_state();
+      if (f_st != FERT_STATE_IDLE && f_st != FERT_STATE_COMPLETE &&
+          f_st != FERT_STATE_FAULTED && f_st != FERT_STATE_ABORTED) {
+        char q_id[48] = {0}, occ_id[48] = {0}, b_id[48] = {0}, gh[48] = {0};
+        fertigation_mgr_get_correlation(q_id, sizeof(q_id), occ_id,
+                                        sizeof(occ_id), b_id, sizeof(b_id), gh,
+                                        sizeof(gh));
+        if (strcmp(q_id, q->queue_id) == 0 ||
+            strcmp(occ_id, q->occurrence_id) == 0) {
+          physically_started = true;
+        }
+      }
+
+      if (physically_started) {
+        ESP_LOGI(TAG,
+                 "Sync: Preserving physically active batch %s for disabled schedule %s",
+                 q->batch_id, q->gh_id);
+        i++;
+      } else {
+        ESP_LOGI(TAG,
+                 "Sync: Purging unstarted queue entry %s for disabled/removed schedule %s",
+                 q->queue_id, q->schedule_id);
+        if (q->command_id[0]) {
+          (void)command_mgr_cancel(q->command_id);
+        }
+        char cancel_cmd_id[48];
+        snprintf(cancel_cmd_id, sizeof(cancel_cmd_id), "cmd-%.30s", q->queue_id);
+        (void)command_mgr_cancel(cancel_cmd_id);
+
+        for (size_t j = 0; j < s_today_occurrence_count; j++) {
+          if (strcmp(s_today_occurrences[j].occurrence_id, q->occurrence_id) == 0) {
+            s_today_occurrences[j].state = OCC_STATE_FAILED;
+            copy_string(s_today_occurrences[j].error_code,
+                        sizeof(s_today_occurrences[j].error_code),
+                        "DISABLED_BY_OPERATOR");
+            s_today_occurrences[j].queue_id[0] = '\0';
+            s_today_occurrences[j].batch_id[0] = '\0';
+            break;
+          }
+        }
+
+        for (size_t k = i + 1; k < s_dosing_queue_count; k++) {
+          s_dosing_queue[k - 1] = s_dosing_queue[k];
+        }
+        s_dosing_queue_count--;
+      }
+    } else {
+      i++;
+    }
+  }
+
+  /* 2. Mark uncompleted occurrences for disabled/removed schedules as FAILED */
+  for (size_t j = 0; j < s_today_occurrence_count; j++) {
+    today_occurrence_t *occ = &s_today_occurrences[j];
+    if (occ->state == OCC_STATE_COMPLETED || occ->state == OCC_STATE_FAILED) {
+      continue;
+    }
+    runtime_schedule_t *rs = find_schedule_by_id(occ->schedule_id);
+    if (!rs || !rs->valid) {
+      if (occ->state == OCC_STATE_DISTRIBUTING && s_fertigation_running) {
+        continue;
+      }
+      ESP_LOGI(TAG,
+               "Sync: Cancelling occurrence %s (state %d) for disabled schedule %s",
+               occ->occurrence_id, (int)occ->state, occ->schedule_id);
+      if (occ->state == OCC_STATE_READY_TO_SEND) {
+        (void)fertigation_mgr_acknowledge_delivery(occ->gh_id, occ->occurrence_id);
+      }
+      occ->state = OCC_STATE_FAILED;
+      copy_string(occ->error_code, sizeof(occ->error_code), "DISABLED_BY_OPERATOR");
+      occ->queue_id[0] = '\0';
+      occ->batch_id[0] = '\0';
+    }
+  }
+
+  /* 3. Abort in-flight scheduled mixing if its schedule was disabled */
+  if (s_mixing_running) {
+    runtime_schedule_t *m_rs = find_schedule_by_id(s_active_mixing_cfg.schedule_name);
+    if (!m_rs || !m_rs->valid) {
+      ESP_LOGW(TAG,
+               "Sync: Scheduled mixing task running for now-disabled schedule %s; requesting abort",
+               s_active_mixing_cfg.schedule_name);
+      s_scheduled_mixing_abort_requested = true;
+    }
+  }
+}
+
 static void materialize_today_schedule(time_t now) {
   struct tm tm_now;
   if (!localtime_r(&now, &tm_now))
@@ -3349,6 +3448,13 @@ static void try_enqueue_pending_preparations(time_t now) {
           if ((int64_t)now >= occ->scheduled_timestamp) {
             /* Rule 1: Batch originates from past/due schedule -> immediately
              * distribute */
+            runtime_schedule_t *rs = find_schedule_by_id(occ->schedule_id);
+            if (!rs || !rs->valid || occ->state == OCC_STATE_FAILED) {
+              ESP_LOGW(TAG,
+                       "Slot %s for GH %s originates from disabled/failed schedule %s; skipping distribution",
+                       dslots[s].batch_id, dslots[s].gh_id, occ->schedule_id);
+              continue;
+            }
             if (occ->state != OCC_STATE_DISTRIBUTING) {
               ESP_LOGI(TAG,
                        "Rule 1: Slot %s for GH %s is from past/due schedule "
@@ -3478,6 +3584,12 @@ static void rebuild_dosing_queue_on_boot(time_t now) {
   for (size_t i = 0; i < s_today_occurrence_count; i++) {
     if (s_today_occurrences[i].state == OCC_STATE_PREPARING ||
         s_today_occurrences[i].state == OCC_STATE_WAITING_BATCH) {
+      runtime_schedule_t *rs = find_schedule_by_id(s_today_occurrences[i].schedule_id);
+      if (!rs || !rs->valid) {
+        s_today_occurrences[i].state = OCC_STATE_FAILED;
+        copy_string(s_today_occurrences[i].error_code, sizeof(s_today_occurrences[i].error_code), "DISABLED_BY_OPERATOR");
+        continue;
+      }
       bool in_q = false;
       for (size_t q = 0; q < s_dosing_queue_count; q++) {
         if (strcmp(s_dosing_queue[q].occurrence_id,
@@ -4547,10 +4659,10 @@ esp_err_t scheduler_init(void) {
 
   /* Schedule intents (SPIFFS) are authoritative; they carry the execution plan.
    */
-  (void)sync_intents_locked();
+  esp_err_t intent_err = sync_intents_locked();
 
-  /* Legacy fallback: compiled runtime set in NVS when no intents exist */
-  char *compiled = s_runtime_count == 0 ? calloc(1, MAX_COMPILED_JSON) : NULL;
+  /* Legacy fallback: compiled runtime set in NVS ONLY when no intent store exists in SPIFFS */
+  char *compiled = (intent_err != ESP_OK && s_runtime_count == 0) ? calloc(1, MAX_COMPILED_JSON) : NULL;
   if (compiled) {
     size_t len = 0;
     if (load_compiled_runtime_json(compiled, MAX_COMPILED_JSON, &len) ==
@@ -5359,7 +5471,8 @@ esp_err_t scheduler_get_active_mixing_config(mixing_protocol_config_t *out_cfg) 
 
 static bool scheduled_mixing_abort_check(void *ctx) {
   (void)ctx;
-  return actuator_hal_is_emergency_stopped() ||
+  return s_scheduled_mixing_abort_requested ||
+         actuator_hal_is_emergency_stopped() ||
          !safety_monitor_allows_commands();
 }
 
@@ -5411,6 +5524,7 @@ static void scheduled_mixing_worker_task(void *pvParameters) {
            cfg->fertigation_time_str[0] ? cfg->fertigation_time_str : "xx:xx");
   (void)event_mgr_log(LOG_LEVEL_INFO, "MIXING", "START_MIXING", mem_msg, NULL);
 
+  s_scheduled_mixing_abort_requested = false;
   s_mixing_running = true;
   s_mixing_start_time_us = esp_timer_get_time();
   s_mixing_start_epoch = time(NULL);
@@ -5601,6 +5715,7 @@ esp_err_t scheduler_resume_mixing_from_pool(const mixing_pool_t *pool) {
   cfg->resume_from_pool = true;
   cfg->abort_check = scheduled_mixing_abort_check;
 
+  s_scheduled_mixing_abort_requested = false;
   s_mixing_running = true;
   BaseType_t ret = xTaskCreatePinnedToCore(
       scheduled_mixing_worker_task, "sched_mix_res",
@@ -5748,6 +5863,7 @@ esp_err_t scheduler_start_mixing_from_payload(const char *json_payload) {
 
   cJSON_Delete(root);
 
+  s_scheduled_mixing_abort_requested = false;
   s_mixing_running = true;
   BaseType_t ret = xTaskCreatePinnedToCore(
       scheduled_mixing_worker_task, "sched_mix", 8192, cfg, 5,
@@ -6268,6 +6384,7 @@ esp_err_t scheduler_reconcile_mixing_schedule(time_t now) {
               }
             }
 
+            s_scheduled_mixing_abort_requested = false;
             s_mixing_running = true;
             BaseType_t ret = xTaskCreatePinnedToCore(
                 scheduled_mixing_worker_task, "sched_mix", 8192, cfg, 5,
