@@ -59,6 +59,13 @@ The repository-wide audit found these actuator-capable physical paths:
      - On page refresh or reconnect, `hydrateOperationalState` restores authoritative actuator states from `GET /api/v1/status`.
      - A zero-polling, push-driven architecture with optimistic UI and immediate command receipt confirmation. Periodic HTTP polling loops (`setInterval`) are eliminated to prevent server burden and protect ESP32 lwIP sockets and heap. Reconnect event listeners in `telemetryStreamManager` re-synchronize state cleanly whenever connection recovers.
      - Command timestamp guards (`lastLightingCmdTimeRef`) eliminate race conditions and prevent stale out-of-order responses from reverting newer states.
+- Greenhouse Page Quick Access Controls ("Akses Cepat"):
+  - The greenhouse detail page (`src/app/greenhouse/[ghId]/page.tsx`) features an omnipresent, sticky "Akses Cepat" control deck embedded directly within `GreenhouseTabs`.
+  - Provides 1-click manual ON/OFF toggle for:
+    a) Well Pump (`pump_well` / GPIO 1 Relay IN1): Bounded manual runtime, safety interlocked against Emergency Stop, immediate optimistic feedback, and live status badge (`Well Pump ON` / `Well Pump OFF`).
+    b) Greenhouse Lighting (`gh_lighting` / GPIO 10 Relay IN3): Manual toggle adhering to the Manual-ON rule, glowing amber styling with status feedback (`Lampu ON` / `Lampu OFF`).
+  - Persistent availability across all greenhouse tabs (`fertigasi`, `lingkungan`, `tanaman`, `peralatan`) with mobile-responsive flex layout.
+  - In addition, the `Peralatan` tab hosts the dedicated `WellPumpControlCard` providing complete operational telemetry (remaining manual countdown timer, 220V radar protection status, and next automated run schedule).
 - Dynamic GPIO registry outputs: initialized, validated, and driven by
   `actuator_hal.c`.
 - Startup safe-off: previously duplicated in `main.c`; now delegated to

@@ -34,6 +34,7 @@ import {
   Lightbulb,
   RefreshCw,
   AlertCircle,
+  Zap,
 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { SectionCard, ViewAllButton } from "@/components/ui/cards";
@@ -65,6 +66,7 @@ import { useTelemetryStream } from "@/lib/api/telemetry-stream";
 import { CropCycleModals } from "@/components/ui/CropCycleModals";
 import { esp32Client } from "@/lib/api/esp32-client";
 import { AddLightingScheduleDrawer } from "@/components/schedule/AddLightingScheduleDrawer";
+import { WellPumpControlCard } from "@/components/WellPumpControlCard";
 import { scheduleService } from "@/lib/services";
 import { refreshOperationalState, updateComplexRuntime } from "@/lib/operational-state";
 
@@ -1322,6 +1324,10 @@ function GreenhouseContent() {
         updateComplexRuntime(complex.id, {
           actuators: { lighting: target, ghLighting: target },
         });
+        toast(
+          target ? "Lampu greenhouse DINYALAKAN (ON)" : "Lampu greenhouse DIMATIKAN (OFF)",
+          target ? "success" : "info"
+        );
       }
     } catch (err: any) {
       toast(`Gagal mengirim perintah lampu: ${err?.message || "Kesalahan jaringan"}`, "error");
@@ -1329,6 +1335,114 @@ function GreenhouseContent() {
       setLightingPending(false);
     }
   };
+
+  const [pumpBusy, setPumpBusy] = useState(false);
+  const isWellPumpOn = Boolean(complex?.water?.wellPumpOn ?? gh?.telemetry?.actuators?.wellPump);
+
+  const handleWellPumpToggle = async () => {
+    if (!complex || pumpBusy) return;
+    if (complex.emergencyStopped) {
+      toast("Sistem dalam kondisi EMERGENCY STOP — pulihkan sistem terlebih dahulu.", "warning");
+      return;
+    }
+    const target = !isWellPumpOn;
+    setPumpBusy(true);
+    try {
+      await fertigationService.setWellPump(complex.id, target);
+      updateComplexRuntime(complex.id, {
+        actuators: { wellPump: target },
+      });
+      toast(
+        target
+          ? "Well Pump ON — Pompa sumur dinyalakan (radar aktif)"
+          : "Well Pump OFF — Pompa sumur dimatikan",
+        target ? "success" : "info"
+      );
+    } catch (e) {
+      toast(errorMessage(e), "error");
+    } finally {
+      setPumpBusy(false);
+    }
+  };
+
+  const quickControls = (
+    <div className="flex items-center gap-2 w-full md:w-auto">
+      <div className="hidden lg:flex items-center gap-1.5 text-[11px] font-bold tracking-wider uppercase text-slate-400 pl-1 pr-2 border-r border-white/10">
+        <Zap className="h-3.5 w-3.5 text-amber-400" />
+        <span>Akses Cepat</span>
+      </div>
+
+      {/* Well Pump Quick Button */}
+      <button
+        id="quick-well-pump-toggle"
+        type="button"
+        onClick={handleWellPumpToggle}
+        disabled={pumpBusy || complex?.emergencyStopped || !complex?.esp32.online}
+        title={
+          complex?.emergencyStopped
+            ? "Sistem dalam EMERGENCY STOP"
+            : isWellPumpOn
+            ? "Well Pump AKTIF • Klik untuk mematikan"
+            : "Well Pump STANDBY • Klik untuk menyalakan"
+        }
+        className={`group relative flex flex-1 sm:flex-initial items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition-all duration-200 border cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 ${
+          isWellPumpOn
+            ? "border-sky-400/50 bg-sky-500/20 text-sky-200 shadow-[0_0_12px_rgba(56,189,248,0.25)] hover:bg-sky-500/30"
+            : "border-white/10 bg-slate-900/60 text-slate-300 hover:border-white/20 hover:bg-slate-800 hover:text-white"
+        }`}
+      >
+        {pumpBusy ? (
+          <RefreshCw className="h-3.5 w-3.5 animate-spin text-sky-400" />
+        ) : (
+          <Waves className={`h-3.5 w-3.5 ${isWellPumpOn ? "text-sky-300 animate-pulse" : "text-slate-400 group-hover:text-slate-300"}`} />
+        )}
+        <span className="whitespace-nowrap">
+          {pumpBusy ? "Memproses…" : isWellPumpOn ? "Well Pump ON" : "Well Pump OFF"}
+        </span>
+        {isWellPumpOn && (
+          <span className="h-1.5 w-1.5 rounded-full bg-sky-400 animate-ping" />
+        )}
+      </button>
+
+      {/* Lighting Quick Button */}
+      <button
+        id="quick-lighting-toggle"
+        type="button"
+        onClick={handleLightingToggle}
+        disabled={lampReportedState === "SYNCING" || lampReportedState === "UNKNOWN" || !gh?.online}
+        title={
+          lampReportedState === "ON"
+            ? "Lampu AKTIF (Relay GPIO 10) • Klik untuk mematikan"
+            : lampReportedState === "OFF"
+            ? "Lampu STANDBY • Klik untuk menyalakan"
+            : "Status lampu tidak diketahui / offline"
+        }
+        className={`group relative flex flex-1 sm:flex-initial items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition-all duration-200 border cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 ${
+          lampReportedState === "ON"
+            ? "border-amber-400/50 bg-amber-500/20 text-amber-200 shadow-[0_0_12px_rgba(251,191,36,0.25)] hover:bg-amber-500/30"
+            : "border-white/10 bg-slate-900/60 text-slate-300 hover:border-white/20 hover:bg-slate-800 hover:text-white"
+        }`}
+      >
+        {lampReportedState === "SYNCING" ? (
+          <RefreshCw className="h-3.5 w-3.5 animate-spin text-amber-400" />
+        ) : (
+          <Lightbulb className={`h-3.5 w-3.5 ${lampReportedState === "ON" ? "text-amber-300 fill-amber-300 animate-pulse" : "text-slate-400 group-hover:text-slate-300"}`} />
+        )}
+        <span className="whitespace-nowrap">
+          {lampReportedState === "SYNCING"
+            ? "Sinkronisasi…"
+            : lampReportedState === "ON"
+            ? "Lampu ON"
+            : lampReportedState === "OFF"
+            ? "Lampu OFF"
+            : "Lampu --"}
+        </span>
+        {lampReportedState === "ON" && (
+          <span className="h-1.5 w-1.5 rounded-full bg-amber-400 animate-ping" />
+        )}
+      </button>
+    </div>
+  );
 
   const handleBlowerToggle = async () => {
     if (blowerPending || !gh || !complex) return;
@@ -1755,7 +1869,7 @@ function GreenhouseContent() {
       </div>
 
       {/* ---------------- Crop lifecycle timeline — standalone ---------------- */}
-      <GreenhouseTabs active={activeTab} onChange={setActiveTab} />
+      <GreenhouseTabs active={activeTab} onChange={setActiveTab} quickControls={quickControls} />
 
       {activeTab === "tanaman" && (
       <div className="w-full mt-0">
@@ -2870,6 +2984,15 @@ function GreenhouseContent() {
             </div>
           </div>
         </SectionCard>
+
+        {/* Well Pump Control Card */}
+        <div className="lg:col-span-2">
+          <WellPumpControlCard
+            complexId={complex.id}
+            dark={true}
+            className="gh-surface !border-white/10 !bg-[#0b2027]"
+          />
+        </div>
       </div>
       )}
 

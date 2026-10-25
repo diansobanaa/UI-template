@@ -1,4 +1,35 @@
-# AI HANDOVER - SP-FERT-INTERVAL-TIME-WINDOW-107 (latest)
+# AI HANDOVER - SP-UI-GH-QUICK-CONTROLS-108 (latest)
+
+## Status
+COMPLETE & VERIFIED (BUILD PASS, CONTRACT TEST 4/4 PASS, CONNECTIVITY TEST 14/14 PASS).
+Git Commit: `a211cc8`
+
+### 1. Masalah yang Diselesaikan:
+- User request: *"di halaman gh tambahkan akses cepat untuk tombol on off well pump dan on off lampu"*
+- Sebelum perubahan:
+  - Pada halaman greenhouse (`/greenhouse/:ghId`), kontrol lampu tersembunyi di dalam tab "Peralatan" sehingga operator harus membuka tab Peralatan dan menggulir layar untuk menyalakan/mematikan lampu.
+  - Kontrol Well Pump sama sekali tidak tersedia di halaman greenhouse (hanya ada di Dashboard global atau halaman Schedule/Equipment).
+  - Operator yang sedang memantau kondisi greenhouse tidak memiliki akses cepat untuk menyalakan/mematikan pompa sumur maupun lampu tanpa harus berpindah navigasi.
+
+### 2. Solusi yang Diterapkan:
+1. **Frontend Tab Deck (`src/components/greenhouse/GreenhouseTabs.tsx`)**:
+   - Ditambahkan prop `quickControls?: React.ReactNode` ke komponen `GreenhouseTabs`.
+   - Layout responsif flexbox: sisi kiri menampilkan tab navigasi (`Fertigasi`, `Lingkungan`, `Tanaman`, `Peralatan`), dan sisi kanan menampilkan slot akses cepat aktuator (pada layar kecil/mobile, baris kontrol membentang di bawah tab).
+   - Karena `GreenhouseTabs` bersifat sticky (`sticky top-0 z-30`), kontrol akses cepat ini selalu dapat diakses secara instan saat operator menggulir halaman ke bawah di semua tab.
+2. **Halaman Greenhouse (`src/app/greenhouse/[ghId]/page.tsx`)**:
+   - Menambahkan state `pumpBusy` dan handler `handleWellPumpToggle()` yang memanggil `fertigationService.setWellPump()`, mengupdate runtime cache via `updateComplexRuntime()`, memvalidasi guard `complex.emergencyStopped`, dan memberikan notifikasi toast konfirmasi.
+   - Menggunakan `lampReportedState` dan `handleLightingToggle()` (Relay IN3 / GPIO 10) dengan status responsif dan feedback toast saat status berubah.
+   - Menampilkan tombol aksi cepat `quickControls`:
+     - **Well Pump**: Status live (ON: sky-blue pendar + pulsing LED, OFF: standby netral, spinner saat pengiriman).
+     - **Lampu**: Status live (ON: amber pendar + glowing lightbulb + pulsing LED, OFF: standby netral, spinner saat sinkronisasi).
+   - Mengintegrasikan kartu kontrol lengkap `WellPumpControlCard` pada tab `Peralatan` (`activeTab === "peralatan"`) sehingga seluruh aktuator utama (Lampu, Blower Fan, Well Pump) memiliki kartu monitoring penuh.
+3. **Dokumentasi Kanonikal**:
+   - `docs/ACTUATOR_CONTROL_ARCHITECTURE.md`: Dicatat arsitektur kontrol cepat aktuator pada halaman greenhouse.
+   - `docs/ROUTE_UX_MAP.md`: Diperbarui deskripsi kapabilitas rute `#/greenhouse/:ghId`.
+
+---
+
+# AI HANDOVER - SP-FERT-INTERVAL-TIME-WINDOW-107 (previous)
 
 ## Status
 COMPLETE & FULLY VERIFIED ON HARDWARE (BUILD PASS, FIRMWARE PASS, FLASH COM3 PASS, HARDWARE HEALTHY, TEST SUITE 4/4 PASS).

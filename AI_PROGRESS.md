@@ -1,3 +1,33 @@
+## SP-UI-GH-QUICK-CONTROLS-108 — Greenhouse Page Quick Controls for Well Pump and Lighting
+- **Date**: 2026-10-25
+- **Git Commit**: `a211cc8`
+- **Status**: COMPLETE & VERIFIED (BUILD PASS, CONTRACT TEST 4/4 PASS, CONNECTIVITY TEST 14/14 PASS)
+- **Objective**: Menambahkan akses cepat untuk tombol ON/OFF Well Pump (pompa sumur) dan ON/OFF Lampu pada halaman detail greenhouse (`src/app/greenhouse/[ghId]/page.tsx`) agar operator dapat langsung mengendalikan aktuator utama tanpa harus berpindah halaman atau mengganti tab.
+- **Implementation**:
+  1. **Sticky Header Tabs (`src/components/greenhouse/GreenhouseTabs.tsx`)**:
+     - Ditambahkan prop `quickControls?: React.ReactNode` ke `GreenhouseTabs`.
+     - Layout flex dua sisi responsif: tab navigasi di sebelah kiri dan slot kontrol akses cepat di sebelah kanan (berpindah ke baris kedua di layar ponsel/mobile).
+  2. **Greenhouse Detail View (`src/app/greenhouse/[ghId]/page.tsx`)**:
+     - Menambahkan handler `handleWellPumpToggle()` berbasis `fertigationService.setWellPump()` dan `updateComplexRuntime()`, dilengkapi interlock terhadap status `complex.emergencyStopped` serta notifikasi toast reaktif.
+     - Mengintegrasikan tombol cepat `quickControls` pada bar sticky:
+       - Tombol **Well Pump**: Menampilkan status live `Well Pump ON` (aktif sky-blue berpendar dan LED berkedip) atau `Well Pump OFF` (standby slate netral), dengan status loading spinner saat perintah terkirim.
+       - Tombol **Lampu**: Menampilkan status live `Lampu ON` (amber berpendar dan LED berkedip) atau `Lampu OFF` (standby), dengan status sinkronisasi saat perintah terkirim ke Relay IN3 (GPIO 10).
+     - Menambahkan kartu kontrol lengkap `WellPumpControlCard` pada tab `Peralatan` (`activeTab === "peralatan"`), melengkapi kartu kontrol lampu dan blower yang sudah ada.
+  3. **Dokumentasi Kanonikal**:
+     - `docs/ACTUATOR_CONTROL_ARCHITECTURE.md`: Dicatat arsitektur kontrol cepat aktuator pada halaman greenhouse.
+     - `docs/ROUTE_UX_MAP.md`: Diperbarui deskripsi kapabilitas rute `#/greenhouse/:ghId`.
+- **Verification**:
+  - `npm run build` -> **PASS** (1,646.26 kB singlefile bundle, 0 TS errors).
+  - `npm test` -> **PASS** (4/4 checks passed).
+  - `npm run test:connectivity` -> **PASS** (14/14 checks passed).
+- **Changed Files**:
+  - `src/components/greenhouse/GreenhouseTabs.tsx`
+  - `src/app/greenhouse/[ghId]/page.tsx`
+  - `docs/ACTUATOR_CONTROL_ARCHITECTURE.md`
+  - `docs/ROUTE_UX_MAP.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+
 ## SP-FERT-INTERVAL-TIME-WINDOW-107 — Fertigation Schedule Interval Time Window & Bounded Occurrences
 - **Date**: 2026-10-25
 - **Status**: COMPLETE & VERIFIED (BUILD PASS, FIRMWARE PASS, FLASH COM3 PASS, TEST SUITE 4/4 PASS)
