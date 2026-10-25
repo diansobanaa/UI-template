@@ -1440,13 +1440,14 @@ esp_err_t stop_mixing_protocol_actuators(const mixing_protocol_config_t *config)
 ```text
 PRECHECK
    ↓
-START RAW WATER PUMP (pump_submersible / GPIO 4)
+START RAW WATER PUMP (pump_submersible / GPIO 4) &
+START MIXING PUMP (pump_mixing / PCF8574 Pin P3 / Relay IN4)
    ↓
-MONITOR FLOW SENSOR (ZJ-B1 / GPIO 15, Source of Truth)
+MONITOR FLOW SENSOR (ZJ-B1 / GPIO 15, Source of Truth) & CONTINUOUS MIXING AGITATION
    ↓
 ACTUAL VOLUME >= THRESHOLD (actual_raw_water_ml >= threshold_volume_ml)
    ↓
-START MIXING PUMP (GPIO 40) + START ALL DOSING PUMPS SIMULTANEOUSLY (Parallel)
+START ALL DOSING PUMPS SIMULTANEOUSLY (Parallel into agitated mixing pond)
    ↓
 RAW WATER TETAP BERJALAN (NEVER stops at threshold)
    ↓
@@ -1458,7 +1459,7 @@ WAIT ALL DOSING PUMPS COMPLETE (each channel shuts OFF as individual calibrated 
    ↓
 POST MIX DURATION (mixing pump continues agitating for post_mix_duration_sec)
    ↓
-MIXING PUMP OFF
+MIXING PUMP OFF (PCF8574 Pin P3 / Relay IN4 OFF)
    ↓
 SUCCESS (MIXING_RESULT_SUCCESS)
 ```

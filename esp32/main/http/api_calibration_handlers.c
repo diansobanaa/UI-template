@@ -528,6 +528,8 @@ static esp_err_t api_calibration_test_mixing_start_handler(httpd_req_t *req)
     if (!mix_pump) mix_pump = cJSON_GetObjectItem(target, "mixing_pump_id");
     if (mix_pump && cJSON_IsString(mix_pump) && mix_pump->valuestring[0]) {
         strncpy(cfg.mixing_pump_id, mix_pump->valuestring, sizeof(cfg.mixing_pump_id) - 1);
+    } else {
+        strncpy(cfg.mixing_pump_id, "pump_mixing", sizeof(cfg.mixing_pump_id) - 1);
     }
 
     cJSON *channels = cJSON_GetObjectItem(target, "channels");

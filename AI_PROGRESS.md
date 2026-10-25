@@ -1,3 +1,38 @@
+## SP-PCF8574-MIXING-PUMP-IN4-FIX-113 — Immediate IN4 (pump_mixing) Relay Activation Upon Mixing Protocol Execution
+- **Date**: 2026-10-26
+- **Status**: COMPLETE & VERIFIED (BUILD PASS, FLASH PASS, COM3 PHYSICAL VERIFIED, LIVE TELEMETRY VERIFIED AT 192.168.0.112)
+- **Objective**: Memperbaiki aktivasi Relay Channel 4 / IN4 (`pump_mixing` pada PCF8574 Pin P3) agar menyala seketika saat protokol mixing dijalankan (`protocol_mixing`), tidak lagi tertahan mati menunggu volume air baku mencapai threshold 20% yang sebelumnya menyebabkan Relay IN4 tidak menyala saat operator mengeksekusi peracikan/pengujian.
+- **Root Cause & Diagnosis**:
+  1. *Threshold Gating Mencegah IN4 Menyala*:
+     - Di `esp32/main/services/protocol_mixing.c` baris 726, saat protokol mixing dimulai (`protocol_mixing`), firmware hanya menyalakan pompa celup air baku (`job_actuators.raw_water`). Pompa mixing (`job_actuators.mixing_pump`) sama sekali tidak dinyalakan di Section 8.
+     - Pompa mixing baru dijadwalkan menyala di Section 9 (loop E) jika dan hanya jika `actual_raw_water_ml >= threshold_volume_ml` (default 20%, setara 16.000 mL untuk 80 L target).
+     - Selama proses pengisian air baku (atau saat pengujian controller di meja kerja tanpa aliran air), `actual_raw_water_ml` bernilai 0. Setelah 15 detik, proteksi `no_flow_from_start` mematikan sistem sehingga Relay IN4 tidak pernah menyala sama sekali.
+  2. *Default Fallback Identifier di HTTP Test Handler*:
+     - Di `api_calibration_handlers.c` baris 528, jika payload tidak mengirimkan `mixingPumpId`, `cfg.mixing_pump_id` tidak di-default secara eksplisit ke `"pump_mixing"`.
+- **Implementation**:
+  1. `esp32/main/services/protocol_mixing.c`:
+     - Di Section 8, menambahkan aktivasi langsung `set_scoped_actuator_state(&job_actuators.mixing_pump, true)` seketika saat protokol mixing dimulai, mencatat event `START_MIXING_PUMP`, dan menyetel `mixing_running = true`.
+     - Di Section 9 (loop E), menambahkan pemeriksaan `if (!mixing_running)` saat threshold tercapai, sehingga pompa mixing yang sudah menyala tetap berputar terus mengagitasi larutan saat pompa dosing A dan B mulai menginjeksi nutrisi.
+  2. `esp32/main/http/api_calibration_handlers.c`:
+     - Menambahkan fallback eksplisit `strncpy(cfg.mixing_pump_id, "pump_mixing", ...)` jika atribut `mixingPumpId` tidak disertakan dalam JSON request.
+  3. `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`:
+     - Memperbarui diagram alir Section 35.3 dan aturan Section 35.4 agar mencerminkan aktivasi langsung pompa mixing (PCF8574 P3 / Relay IN4) sejak awal peracikan untuk continuous solution agitation.
+- **Verification Evidence**:
+  1. Build: `powershell -File scripts/build_esp32.ps1` -> **PASS (Code 0)**, binary `agrotech_esp32.bin` (0x19fda0 bytes) generated cleanly.
+  2. Flash: `powershell -File scripts/flash_esp32.ps1 -Port COM3` -> **PASS (Code 0)**, flashed to ESP32-S3 over COM3 at 460800 baud, hash verified, hard reset.
+  3. Live Telemetry & API Verification (`http://192.168.0.112`):
+     - Menjalankan uji mixing dengan threshold 50% (5.000 mL):
+       - Detik 1: `Phase: RAW_WATER_FILL`, `Actual Water: 132 mL` (jauh di bawah 5.000 mL), Telemetry membuktikan:
+         `[{'componentId': 'pump_mixing', 'role': 'MIXING_PUMP', 'on': True, 'runtimeSec': 0}]` -> **RELAY IN4 MENYALA SEJAK DETIK PERTAMA!**
+       - Detik 2-5: `pump_mixing` tetap `on: True` secara stabil selama seluruh proses peracikan.
+       - Stop command: `pump_mixing` mati (`on: False`) secara bersih dan aman.
+- **Changed Files**:
+  - `esp32/main/services/protocol_mixing.c`
+  - `esp32/main/http/api_calibration_handlers.c`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+
 ## SP-PCF8574-MIXING-PUMP-AUDIT-112 — PCF8574 Mixing Pump Physical Verification & Operational Lifecycle Clarification
 - **Date**: 2026-10-26
 - **Status**: COMPLETE & VERIFIED (BUILD PASS, FLASH PASS, COM3 PHYSICAL VERIFIED, LIVE TELEMETRY VERIFIED AT 192.168.0.112)

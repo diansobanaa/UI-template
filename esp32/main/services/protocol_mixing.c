@@ -765,25 +765,29 @@ mixing_result_t protocol_mixing(const mixing_protocol_config_t *config)
 
     int64_t protocol_start_us = esp_timer_get_time();
     int64_t raw_water_start_us = protocol_start_us;
-    int64_t mixing_start_us = 0;
+    int64_t mixing_start_us = protocol_start_us;
     int64_t last_flow_progress_us = raw_water_start_us;
     uint32_t last_sensor_delivered_ml = 0;
     int64_t last_pool_sync_us = protocol_start_us;
 
-    // If resuming and threshold was already reached: start mixing pump and incomplete dosing pumps immediately
-    if (is_resuming && threshold_reached) {
-        mixing_start_us = protocol_start_us;
-        mixing_running = true;
-        if (set_scoped_actuator_state(&job_actuators.mixing_pump, true) != ESP_OK) {
-            result.status = MIXING_RESULT_ACTUATOR_ERROR;
-            result.error_code = mixing_status_to_string(result.status);
-            result.current_phase = MIXING_PHASE_ERROR;
-            result.final_phase = MIXING_PHASE_ERROR;
-            snprintf(result.message, sizeof(result.message), "Failed to restart mixing pump '%s'.", mixing_pump_id);
-            stop_job_scoped_actuators(&job_actuators);
-            return result;
-        }
+    /* Start mixing pump immediately upon mixing protocol execution */
+    if (set_scoped_actuator_state(&job_actuators.mixing_pump, true) != ESP_OK) {
+        result.status = MIXING_RESULT_ACTUATOR_ERROR;
+        result.error_code = mixing_status_to_string(result.status);
+        result.current_phase = MIXING_PHASE_ERROR;
+        result.final_phase = MIXING_PHASE_ERROR;
+        snprintf(result.message, sizeof(result.message), "Failed to start mixing pump '%s'.", mixing_pump_id);
+        stop_job_scoped_actuators(&job_actuators);
+        return result;
+    }
+    mixing_running = true;
+    ESP_LOGI(TAG, "start mixing pump");
+    if (!config->is_test) {
+        (void)event_mgr_log(LOG_LEVEL_INFO, "MIXING", "START_MIXING_PUMP", "start mixing pump", mixing_pump_id);
+    }
 
+    // If resuming and threshold was already reached: start incomplete dosing pumps immediately
+    if (is_resuming && threshold_reached) {
         uint32_t now_ms = (uint32_t)(protocol_start_us / 1000LL);
         bool dosing_start_failed = false;
         for (uint32_t i = 0; i < config->channel_count; ++i) {
@@ -1018,19 +1022,23 @@ mixing_result_t protocol_mixing(const mixing_protocol_config_t *config)
                 break;
             }
 
-            // Start mixing pump
-            if (set_scoped_actuator_state(&job_actuators.mixing_pump, true) != ESP_OK) {
-                result.status = MIXING_RESULT_ACTUATOR_ERROR;
-                result.error_code = mixing_status_to_string(result.status);
-                result.current_phase = MIXING_PHASE_ERROR;
-                result.final_phase = MIXING_PHASE_ERROR;
-                snprintf(result.message, sizeof(result.message), "Failed to start mixing pump '%s'.", mixing_pump_id);
-                stop_job_scoped_actuators(&job_actuators);
-                break;
-            }
-            ESP_LOGI(TAG, "start mixing pump");
-            if (!config->is_test) {
-                (void)event_mgr_log(LOG_LEVEL_INFO, "MIXING", "START_MIXING_PUMP", "start mixing pump", mixing_pump_id);
+            // Ensure mixing pump is running
+            if (!mixing_running) {
+                if (set_scoped_actuator_state(&job_actuators.mixing_pump, true) != ESP_OK) {
+                    result.status = MIXING_RESULT_ACTUATOR_ERROR;
+                    result.error_code = mixing_status_to_string(result.status);
+                    result.current_phase = MIXING_PHASE_ERROR;
+                    result.final_phase = MIXING_PHASE_ERROR;
+                    snprintf(result.message, sizeof(result.message), "Failed to start mixing pump '%s'.", mixing_pump_id);
+                    stop_job_scoped_actuators(&job_actuators);
+                    break;
+                }
+                mixing_start_us = now_us;
+                mixing_running = true;
+                ESP_LOGI(TAG, "start mixing pump");
+                if (!config->is_test) {
+                    (void)event_mgr_log(LOG_LEVEL_INFO, "MIXING", "START_MIXING_PUMP", "start mixing pump", mixing_pump_id);
+                }
             }
 
             result.current_phase = MIXING_PHASE_MIXING_AND_DOSING;

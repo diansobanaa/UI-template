@@ -1,7 +1,36 @@
-# AI HANDOVER - SP-PCF8574-MIXING-PUMP-AUDIT-112 (latest)
+# AI HANDOVER - SP-PCF8574-MIXING-PUMP-IN4-FIX-113 (latest)
 
 ## Status
-COMPLETE & VERIFIED (BUILD PASS, FLASH PASS, HARDWARE VERIFIED OVER COM3 & LIVE API AT 192.168.0.112).
+COMPLETE & VERIFIED (BUILD PASS, FLASH PASS, HARDWARE VERIFIED OVER COM3 & LIVE TELEMETRY VERIFIED AT 192.168.0.112).
+
+### 1. Masalah yang Diselesaikan:
+- User request:
+  - *"ya itu semua betul. tapi masalahnya in 4 masih belum mau menyala saat mixing. perbaiki"*
+- Masalah teridentifikasi:
+  - Relay IN4 (`pump_mixing` pada PCF8574 Pin P3) tidak menyala saat protokol mixing dijalankan karena logika lama di `protocol_mixing.c` menahan pompa mixing tetap mati sampai volume air baku mencapai threshold 20% (16.000 mL dari 80 L).
+  - Jika diuji tanpa aliran air riil atau saat air baru mulai mengalir, Relay IN4 sama sekali tidak pernah menyala karena sistem berhenti/menunggu di fase pengisian air baku.
+
+### 2. Tindakan Perbaikan:
+1. **Aktivasi Langsung Pompa Mixing di Awal Protokol (`protocol_mixing.c`)**:
+   - Di Section 8, `job_actuators.mixing_pump` dinyalakan seketika (`set_scoped_actuator_state`) saat protokol peracikan dimulai, memastikan Relay IN4 energize (aktif LOW) dan mulai mengagitasi kolam/tangki mixing sejak detik pertama.
+   - Di Section 9 (loop E), ditambahkan guard `if (!mixing_running)` agar saat threshold air tercapai dan pompa dosing A & B mulai beroperasi, pompa mixing yang sudah menyala tetap aktif tanpa gangguan.
+2. **Standardisasi Fallback Identifier (`api_calibration_handlers.c`)**:
+   - Menambahkan default eksplisit `strncpy(cfg.mixing_pump_id, "pump_mixing", ...)` jika request tidak menyertakan `mixingPumpId`.
+3. **Pembaruan Dokumentasi Otoritatif**:
+   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md` Section 35.3 dan 35.4 diselaraskan.
+
+### 3. Bukti Verifikasi Hardware Riil:
+- Build: `scripts/build_esp32.ps1` -> **PASS (Code 0)**.
+- Flash: `scripts/flash_esp32.ps1 -Port COM3` -> **PASS (Code 0)**.
+- Live Telemetry Test (`http://192.168.0.112`):
+  - Uji peracikan dengan threshold 50% (5.000 mL):
+    - Detik 1: `Phase: RAW_WATER_FILL`, `Actual Water: 132 mL` -> `Mixing Pump State: [{'componentId': 'pump_mixing', 'role': 'MIXING_PUMP', 'on': True, 'runtimeSec': 0}]` -> **RELAY IN4 TERBUKTI MENYALA SEJAK AWAL!**
+    - Detik 2-5: `pump_mixing` stabil `on: True`.
+    - Stop command: `pump_mixing` mati bersih `on: False`.
+
+---
+
+# AI HANDOVER - SP-PCF8574-MIXING-PUMP-AUDIT-112 (previous)
 
 ### 1. Masalah yang Diselesaikan:
 - User request:
