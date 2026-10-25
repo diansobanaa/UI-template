@@ -6406,8 +6406,6 @@ esp_err_t scheduler_reconcile_mixing_schedule(time_t now) {
 
   struct tm tm_now;
   localtime_r(&now, &tm_now);
-  int current_sec_of_day =
-      tm_now.tm_hour * 3600 + tm_now.tm_min * 60 + tm_now.tm_sec;
   int current_dow = tm_now.tm_wday;
 
   if (!s_mutex || xSemaphoreTake(s_mutex, pdMS_TO_TICKS(100)) != pdTRUE)
@@ -6432,12 +6430,10 @@ esp_err_t scheduler_reconcile_mixing_schedule(time_t now) {
       occ_tm.tm_sec = 0;
       int64_t occ_time = (int64_t)mktime(&occ_tm);
 
-      int target_fert_sec = rs->hour * 3600 + rs->minute * 60;
       int lead_sec = (int)rs->mixing_lead_time_min * 60;
-      int mix_start_sec = target_fert_sec - lead_sec;
+      int mix_start_sec = (rs->hour * 3600 + rs->minute * 60) - lead_sec;
       if (mix_start_sec < 0)
         mix_start_sec += 86400;
-
       int64_t mix_start_timestamp = occ_time - lead_sec;
       int64_t cutoff = scheduler_get_fertigation_execution_cutoff(rs->gh_id, occ_time);
 

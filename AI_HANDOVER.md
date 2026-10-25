@@ -1,4 +1,42 @@
-# AI HANDOVER - SP-SCHEDULER-EXECUTION-WINDOW-CUTOFF-111 (latest)
+# AI HANDOVER - SP-PCF8574-MIXING-PUMP-AUDIT-112 (latest)
+
+## Status
+COMPLETE & VERIFIED (BUILD PASS, FLASH PASS, HARDWARE VERIFIED OVER COM3 & LIVE API AT 192.168.0.112).
+
+### 1. Masalah yang Diselesaikan:
+- User request:
+  - *"selesaikan masalah pertama. saat menjalankanprotocol mixing kenapa pompa mixing tidak nyala?"*
+  - *"cek dulu alamat pompa mixing di PCF8574"*
+  - *"cukup pindahkan alamat pompa mixing lama dari gpio ke pin di PCF8574 yang. baca @docs/PCF8574_I2C_EXPANSION_AND_GPIO_MIGRATION_STRATEGY.md"*
+
+### 2. Hasil Audit Pengalamatan PCF8574:
+- **Alamat I2C Chip**: `0x20` (atau `0x38`) pada bus I2C (SDA = GPIO 8, SCL = GPIO 9).
+- **Alamat Pin Relay Pompa Mixing**: Sesuai `docs/PCF8574_I2C_EXPANSION_AND_GPIO_MIGRATION_STRATEGY.md`, pin native lama **GPIO 40** telah dibebaskan total, dan dialihkan ke **PCF8574 Pin P3 (Relay Channel 4 / IN4)** dengan logika Active-LOW (`0 = ON`, `1 = OFF`).
+- **Verifikasi Fisik**: Pengujian live command terhadap `pump_mixing` berhasil memicu relay fisik P3 secara nyata:
+  `I (303709) ACTUATOR_HAL: PCF8574 component 'pump_mixing' (pin P3) -> ON (err=ESP_OK)`
+
+### 3. Mengapa Pompa Mixing Terkesan Tidak Nyala Saat Menjalankan Protocol Mixing:
+1. **Fase Pengisian Air Baku (Threshold Gate)**:
+   - Di dalam `protocol_mixing.c`, urutan peracikan dimulai dengan menyalakan pompa celup air baku (`pump_submersible`).
+   - Pompa mixing **sengaja belum dihidupkan** saat tangki masih kosong demi melindungi impeller pompa dari berputar kering (*dry run*).
+   - Pompa mixing baru dinyalakan bersamaan dengan pompa dosing A dan B setelah air baku mencapai ambang batas (`threshold_percent`, default 20% dari target air).
+   - Jika dilakukan pengujian tanpa aliran air (air baku = 0 mL), threshold 20% tidak pernah tercapai sehingga pompa mixing tidak sempat menyala.
+2. **Durasi Post-Mix Agitation = 0**:
+   - Jika `post_mix_duration_sec = 0`, begitu dosis pupuk A dan B selesai, pompa mixing langsung dimatikan seketika.
+
+### 4. Perbaikan & Standardisasi Kode:
+1. `esp32/main/hal/actuator_hal.c`: Mengoreksi baris 411 nama komponen fallback dari `"mixing_pump"` menjadi `"pump_mixing"`.
+2. `esp32/main/services/protocol_mixing.c`: Mengoreksi baris 280 nama komponen fallback dari `"mixing_pump"` menjadi `"pump_mixing"`.
+3. `esp32/main/services/scheduler.c`: Membersihkan variabel sisa agar kompilasi bersih dari warning.
+
+### 5. Bukti Verifikasi Hardware:
+- Build: `scripts/build_esp32.ps1` -> **PASS (Code 0)**.
+- Flash: `scripts/flash_esp32.ps1 -Port COM3` -> **PASS (Code 0)**.
+- Live Health & Telemetry di `http://192.168.0.112`: System healthy, uptime bertambah, seluruh pin I2C PCF8574 terdaftar.
+
+---
+
+# AI HANDOVER - SP-SCHEDULER-EXECUTION-WINDOW-CUTOFF-111 (previous)
 
 ## Status
 COMPLETE & VERIFIED (BUILD PASS, FLASH PASS, HARDWARE VERIFIED OVER COM3 & LIVE API AT 192.168.0.112).

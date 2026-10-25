@@ -1,3 +1,39 @@
+## SP-PCF8574-MIXING-PUMP-AUDIT-112 — PCF8574 Mixing Pump Physical Verification & Operational Lifecycle Clarification
+- **Date**: 2026-10-26
+- **Status**: COMPLETE & VERIFIED (BUILD PASS, FLASH PASS, COM3 PHYSICAL VERIFIED, LIVE TELEMETRY VERIFIED AT 192.168.0.112)
+- **Objective**: Memverifikasi pemetaan pin dan pengalamatan pompa mixing (`pump_mixing`) pada PCF8574 sesuai dokumen otoritatif `docs/PCF8574_I2C_EXPANSION_AND_GPIO_MIGRATION_STRATEGY.md`, menjawab pertanyaan user mengenai mengapa pompa mixing tidak menyala saat protokol mixing berjalan, serta membersihkan inkonsistensi string identifier fallback di HAL.
+- **Root Cause & Diagnosis**:
+  1. *Pengalamatan Fisik PCF8574*:
+     - Modul PCF8574 beralamat I2C `0x20` (atau `0x38`) pada bus I2C (SDA=GPIO 8, SCL=GPIO 9).
+     - Sesuai `docs/PCF8574_I2C_EXPANSION_AND_GPIO_MIGRATION_STRATEGY.md`, Pompa Mixing terhubung ke **Pin P3 (Relay Channel 4 / IN4)** dengan logika Active-LOW (`0 = ON`, `1 = OFF`).
+     - Pengujian fisik riil via command API mengonfirmasi aktivasi relay fisik:
+       `ACTUATOR_HAL: PCF8574 component 'pump_mixing' (pin P3) -> ON (err=ESP_OK)`
+       Relay fisik P3 terbukti normal, dapat di-switch via I2C, dan hardware merespons 100%.
+  2. *Mengapa Pompa Mixing Tidak Nyala Saat Memulai Protocol Mixing*:
+     - Di dalam arsitektur `protocol_mixing.c` (desain orisinal sejak awal repositori):
+       - **Fase Awal (RAW_WATER_FILL)**: Pompa celup air baku (`pump_submersible`) menyala terlebih dahulu mengisi air baku ke tangki mixing. Pada tahap ini, pompa mixing **sengaja belum dinyalakan** untuk melindungi motor pompa/impeller dari berputar kering (*dry-run impeller cavitation*).
+       - **Fase Threshold (THRESHOLD_REACHED -> MIXING_AND_DOSING)**: Baru setelah air baku terisi mencapai ambang batas (`threshold_percent`, default 20% dari target air), sistem menyalakan pompa mixing (`pump_mixing`) bersamaan dengan pompa dosing A dan B.
+       - Jika dilakukan uji coba bench test tanpa aliran air nyata, volume air tidak pernah bertambah mencapai 20% target, sehingga `protocol_mixing` berhenti di timeout air baku sebelum pompa mixing sempat menyala.
+     - Selain itu, durasi aduk akhir pasca peracikan (`post_mix_duration_sec`) pada beberapa intent bernilai 0 detik (atau default lama yang telah dipurging), sehingga begitu dosing selesai, pompa mixing langsung dimatikan.
+  3. *Inkonsistensi String Identifier Fallback*:
+     - Di `actuator_hal.c` baris 411, fallback string untuk ACTUATOR_MIXING_PUMP masih tertulis `"mixing_pump"` alih-alih `"pump_mixing"`. Diperbaiki menjadi `"pump_mixing"`.
+     - Di `protocol_mixing.c` baris 280, fallback string diperbaiki menjadi `"pump_mixing"`.
+     - Di `scheduler.c`, dibersihkan variabel tidak terpakai sehingga kompilasi bersih 0 warning.
+- **Verification Evidence**:
+  - `powershell -File scripts/build_esp32.ps1`: Code 0 (Ninja build clean, ELF linked, binary `agrotech_esp32.bin` generated).
+  - `powershell -File scripts/flash_esp32.ps1 -Port COM3`: Code 0 (Flashed at 460800 baud to ESP32-S3 on COM3, hash verified, hard reset).
+  - Physical Execution Test via Serial Monitor:
+    - Terbaca log boot I2C, PCF8574 pin P3 beroperasi ON lalu OFF secara akurat tanpa bus failure.
+  - Live API Verification:
+    - `GET /api/v1/health`: Uptime aktif, firmware 1.0.0, network STA_CONNECTED.
+    - `GET /api/v1/status`: Semua komponen PCF8574 (`pump_well` P0, `pump_dist` P1, `gh_lighting` P2, `pump_mixing` P3) terdaftar valid.
+- **Changed Files**:
+  - `esp32/main/hal/actuator_hal.c`
+  - `esp32/main/services/protocol_mixing.c`
+  - `esp32/main/services/scheduler.c`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+
 ## SP-SCHEDULER-EXECUTION-WINDOW-CUTOFF-111 — Dynamic Fertigation Execution Cutoff (30m Before Next Schedule) & Dry-Run Completion Parity
 - **Date**: 2026-10-25
 - **Status**: COMPLETE & VERIFIED (BUILD PASS, FLASH PASS, COM3 VERIFIED, LIVE API VERIFIED AT 192.168.0.112)

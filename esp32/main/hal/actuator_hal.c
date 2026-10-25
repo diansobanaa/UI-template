@@ -408,7 +408,7 @@ esp_err_t actuator_hal_set(actuator_id_t id, bool on)
         esp_err_t pcf_err = pcf8574_write_pin(pcf_pin, on ? 0 : 1);
         const char *cid = (id == ACTUATOR_WELL_PUMP) ? "pump_well" :
                           (id == ACTUATOR_DIST_PUMP) ? "pump_dist" :
-                          (id == ACTUATOR_GH_LIGHT) ? "gh_lighting" : "mixing_pump";
+                          (id == ACTUATOR_GH_LIGHT) ? "gh_lighting" : "pump_mixing";
         runtime_set_locked(cid, on, s_actuators[id].owner);
         ESP_LOGI(TAG, "PCF8574 actuator '%s' (pin P%d) -> %s (err=%s)",
                  s_actuators[id].name, pcf_pin, on ? "ON" : "OFF", esp_err_to_name(pcf_err));

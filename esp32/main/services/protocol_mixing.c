@@ -277,7 +277,7 @@ esp_err_t stop_mixing_protocol_actuators(const mixing_protocol_config_t *config)
         raw_pump = "pump_submersible";
     }
     const char *mixing_pump = config->mixing_pump_id[0]
-                             ? config->mixing_pump_id : "mixing_pump";
+                             ? config->mixing_pump_id : "pump_mixing";
 
     // Stop and release raw water pump configured for this job
     (void)set_actuator_state(raw_pump, false);
