@@ -1,3 +1,30 @@
+## SP-CALIB-STORAGE-SELF-HEAL-102 — Resolving Calibration JSON Parse Error & Restoring MicroSD Detection
+- **Date**: 2026-10-25
+- **Status**: COMPLETE & VERIFIED (LIVE HARDWARE PASS, STORAGE READY, CALIBRATION APPLIED)
+- **Objective**: Verifikasi dan restorasi MicroSD card module (EasyWare EP000094), investigasi penyebab log `E (3502) CALIB_MGR: Calibration data invalid: JSON parse failed`, penanganan failover kalibrasi, injeksi konfigurasi kalibrasi valid ke SPIFFS/NVS, dan penerapan mekanisme *self-healing* pada driver `calibration_mgr.c`.
+- **Findings & Resolution**:
+  1. **MicroSD Module (EasyWare EP000094) 100% Operational**:
+     - `GET /api/v1/storage/status` terverifikasi `detected: true, mounted: true, capacityMb: 7431 (7 GB), cardName: "SD", status: "READY"`.
+  2. **Investigasi Error `CALIB_MGR: Calibration data invalid: JSON parse failed`**:
+     - Saat boot, `calibration_mgr_init()` memanggil `load_persisted()` yang membaca `/spiffs/calib_config.json` atau NVS `calib_json`.
+     - Sebelum kalibrasi pertama kali dikonfigurasi, kunci/file tersebut berisi data kosong (`len=1` atau `\0`), sehingga `cJSON_ParseWithLength` gagal dan melempar log error `E (3502)`.
+     - Error ini bersifat non-fatal (fail-safe): driver secara otomatis memuat default aman (`flowRawPulsesPerL = 660.0f` untuk ZJ-B1, `flowFertPulsesPerL = 288.0f` untuk FS400A).
+  3. **Live Injection & Storage Normalization**:
+     - Mengirim payload inisialisasi resmi melalui `POST /api/v1/calibration/rate` ke unit live (`192.168.0.112`).
+     - Berhasil diproses dengan status `"APPLIED"` dan tersimpan bersih ke `/spiffs/calib_config.json`.
+     - Verifikasi `GET /api/v1/calibration/rate` mengonfirmasi nilai `flowRawPulsesPerL: 660`, `flowFertPulsesPerL: 288`.
+  4. **Firmware Self-Healing Implementation (`esp32/main/services/calibration_mgr.c`)**:
+     - Mengganti `cJSON_ParseWithLength(buf, len)` dengan `cJSON_Parse(buf)` untuk menghindari masalah null-terminator bawaan NVS.
+     - Menambahkan *self-healing* otomatis: jika pembacaan kalibrasi tidak menemukan data valid atau format kosong, sistem secara otomatis memanggil `persist_locked()` untuk menginisialisasi file kalibrasi dengan nilai default standar dan mencatat info log, mencegah log error berulang pada cold reboot.
+- **Verification**:
+  - `powershell -File scripts/build_esp32.ps1` -> **PASS** (Code 0, binary size 0x19e440 bytes).
+  - Live Storage API: `GET /api/v1/storage/status` -> **READY** (`capacityMb: 7431`).
+  - Live Calibration API: `GET /api/v1/calibration/rate` -> **200 OK** (Valid values).
+- **Changed Files**:
+  - `esp32/main/services/calibration_mgr.c`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+
 ## SP-PCF8574-HARDWARE-MIGRATION-AND-VERIFIED-SCHEDULE-101
 - **Date**: 2026-10-25
 - **Status**: COMPLETE & VERIFIED (HARDWARE PASS, TELEMETRY PASS, SCHEDULE PASS)

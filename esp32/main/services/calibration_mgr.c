@@ -246,14 +246,16 @@ static void load_persisted(void)
     size_t len = 0;
     esp_err_t load_err = storage_mgr_load_calibration(buf, 4096, &len);
     if (load_err != ESP_OK) {
-        ESP_LOGW(TAG, "Calibration load did not restore a record (0x%x)", load_err);
+        ESP_LOGI(TAG, "Calibration load did not find persisted records (0x%x); initializing factory defaults", load_err);
+        persist_locked();
         free(buf);
         return;
     }
-    cJSON *root = cJSON_ParseWithLength(buf, len);
+    cJSON *root = cJSON_Parse(buf);
     free(buf);
     if (!root) {
-        ESP_LOGE(TAG, "Calibration data invalid: JSON parse failed");
+        ESP_LOGW(TAG, "Calibration data empty or invalid; auto-repairing with factory defaults");
+        persist_locked();
         return;
     }
     cJSON *schema = cJSON_GetObjectItem(root, "schemaVersion");

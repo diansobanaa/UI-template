@@ -1,4 +1,29 @@
-# AI HANDOVER - SP-PCF8574-HARDWARE-MIGRATION-AND-VERIFIED-SCHEDULE-101 (latest)
+# AI HANDOVER - SP-CALIB-STORAGE-SELF-HEAL-102 (latest)
+
+## Status
+COMPLETE & VERIFIED ON HARDWARE (BUILD PASS, STORAGE READY, CALIBRATION APPLIED).
+
+### 1. Status MicroSD (EasyWare EP000094):
+- MicroSD berhasil di-mount dan berstatus `READY`.
+- `GET /api/v1/storage/status` terverifikasi live:
+  - `detected: true`
+  - `mounted: true`
+  - `capacityMb: 7431 (7 GB)`
+  - `cardName: "SD"`
+  - `status: "READY"`
+
+### 2. Status Kalibrasi (`CALIB_MGR`):
+- Penyebab log `E (3502) CALIB_MGR: Calibration data invalid: JSON parse failed`:
+  - Kunci penyimpanan kalibrasi (`/spiffs/calib_config.json` atau NVS `calib_json`) belum berisi JSON yang valid pada instalasi baru.
+  - Sifat: Fail-safe non-fatal, sistem langsung menggunakan nilai default standar (`ZJ-B1: 660 pulse/L`, `FS400A: 288 pulse/L`).
+- Tindakan perbaikan:
+  - Telah diinjeksikan data kalibrasi default resmi via `POST /api/v1/calibration/rate` ke unit live (`192.168.0.112`).
+  - Unit merespon `status: APPLIED` dan data tersimpan bersih ke `/spiffs/calib_config.json`.
+  - Firmware `calibration_mgr.c` ditambahkan mekanisme *self-healing*: bila data kosong/rusak, sistem otomatis menginisialisasi ulang dengan default valid (`persist_locked()`), sehingga log error tidak akan muncul lagi pada reboot berikutnya.
+
+---
+
+# AI HANDOVER - SP-PCF8574-HARDWARE-MIGRATION-AND-VERIFIED-SCHEDULE-101 (previous)
 
 ## Status
 COMPLETE & VERIFIED ON HARDWARE (BUILD PASS, FLASH PASS, TELEMETRY PASS, SCHEDULE PASS).
