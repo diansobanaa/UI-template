@@ -331,6 +331,7 @@ static void safety_monitor_task(void *arg)
                     }
                 } else {
                     (void)alarm_mgr_resolve("TANK_LOW", NULL);
+                    (void)actuator_hal_release_component("pump_dist", ACTUATOR_OWNER_SAFETY);
                     if (xSemaphoreTake(s_mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
                         if (strcmp(s_fault_code, "TANK_LOW") == 0) {
                             s_fault_latched = false;

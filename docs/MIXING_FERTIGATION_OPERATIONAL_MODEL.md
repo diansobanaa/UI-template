@@ -1725,14 +1725,16 @@ LOWER FLOAT DRY / TERMINAL FAULT: ALL ACTUATORS STOP SAFELY (Both pumps stopped 
    - The mixing pump is acquired under `ACTUATOR_OWNER_FERTIGATION` and energized continuously to homogenize nutrients before distribution.
    - If mixing completes inside the 5-minute pre-delivery window or after scheduled delivery time (late batch), agitation starts immediately upon transition to `DELIVERY_SLOT_READY_TO_SEND`.
 4. **Distribution with Simultaneous Agitation:**
-   - At scheduled delivery timestamp ($T$), `evaluate_today_occurrences()` invokes `fertigation_mgr_trigger_distribution()`.
-   - The distribution pump relay (GPIO 2, Relay CH2) is energized.
-   - Continuous agitation is actively maintained without interruption throughout the entire distribution phase.
+   - At scheduled delivery timestamp ($T$), `scheduled_fertigation_worker_task` begins execution.
+   - **Dry-Run Precheck:** Before starting any pumps, the task checks `gpio_get_level(PIN_IN_FLOAT_LOWER) == FLOAT_LEVEL_DRY`. If the tank is already empty/dry at the beginning of fertigation, the distribution and mixing pumps are NOT energized. The task logs a critical warning, emits `TANK_EMPTY_DRY_RUN` event, and marks the occurrence as `OCC_STATE_FAILED` with error code `TANK_EMPTY_DRY_RUN`. This completely eliminates cavitation, dry-run impeller damage, and false "COMPLETED" status.
+   - If water is present (`FLOAT_LEVEL_OK`), the distribution pump (`pump_dist` on PCF8574 P1) AND the mixing pump (`pump_mixing` on PCF8574 P3) are both acquired under `ACTUATOR_OWNER_FERTIGATION` and energized simultaneously.
+   - Continuous agitation via `pump_mixing` is actively maintained without interruption throughout the entire distribution delivery to keep fertilizer nutrients homogeneous and prevent chemical stratification.
 5. **Terminal Shutdown & Hardware Verification (MVP-1):**
-   - Normal completion is strictly governed by the lower-level float switch (GPIO 38, `FLOAT_LEVEL_DRY`).
-   - Reaching target volume does NOT prematurely terminate distribution before the lower float switch triggers dry.
-   - Hard safety timeout is bounded at 1 hour (3600s).
-   - Upon float dry, duration expiration, timeout, or emergency stop, `slot_stop_all_actuators()` turns OFF and releases BOTH the distribution pump and the agitation mixing pump.
+   - Normal completion is strictly governed by the lower-level float switch (GPIO 16, `FLOAT_LEVEL_DRY`).
+   - If water is depleted during delivery (`FLOAT_LEVEL_DRY` sustained for 2 consecutive seconds to filter water sloshing), both pumps (`pump_dist` and `pump_mixing`) are immediately de-energized.
+   - If the pump ran for $\ge 5$ seconds before the float switch opened, the occurrence is marked `OCC_STATE_COMPLETED` (normal complete tank discharge). If it tripped in $< 5$ seconds, it is marked `OCC_STATE_FAILED` (`TANK_EMPTY_DRY_RUN`).
+   - Hard safety timeout is bounded at `cfg->duration_sec` (default 600s / 10 minutes).
+   - Upon completion, timeout, or emergency stop, both `pump_dist` and `pump_mixing` are safely turned OFF and released.
 
 ## 39.3 Integration & Dispatch Fixes (SP-SCHEDULE-TO-MIXING-QUEUE-EXECUTION-021)
 1. **Plan Resource ID Matching (`resource_ids_match()`):**

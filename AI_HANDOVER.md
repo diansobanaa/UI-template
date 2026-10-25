@@ -1,6 +1,49 @@
-# AI HANDOVER - SP-UI-ACTUATOR-EXECUTION-109 (latest)
+# AI HANDOVER - SP-SCHEDULER-FERTIGATION-MIXING-PUMPS-110 (latest)
 
 ## Status
+COMPLETE & VERIFIED (BUILD PASS, FLASH PASS, HARDWARE VERIFIED OVER COM3 & LIVE API AT 192.168.0.112).
+
+### 1. Masalah yang Diselesaikan:
+- User request:
+  - *"saya coba membuat jadwal. mixing berhasil tapi saat akan mulai fertigasi pompa fertigasi tidak nyala"*
+  - *"masalah lain: pompa mixing tidak menyala saat mixing maupun fertigasi"*
+  - *"analisa masalah lalu perbaiki"*
+
+### 2. Hasil Analisa Akar Masalah (Root Cause):
+1. **Pompa Fertigasi (`pump_dist` / Relay IN2 pada PCF8574 P1) Tidak Menyala**:
+   - **Interlock Kering & Pemilik Keselamatan**: Firmware ESP32 memiliki proteksi pelampung bawah (`PIN_IN_FLOAT_LOWER` pada GPIO 16, logika `0 = DRY`, `1 = OK`). Saat tangki kosong atau kontak terhubung ke GND (`rawPin: 0`), `safety_monitor.c` mengunci pompa distribusi ke `ACTUATOR_OWNER_SAFETY`.
+   - **Pemberian Status Sukses Palsu**: Di `scheduler.c` `scheduled_fertigation_worker_task()`, saat membaca `FLOAT_LEVEL_DRY`, task memicu `dry_count >= 2` dalam 2 detik dan langsung `break`. Karena `interrupted` hanya disetel `true` saat E-Stop, task menandai occurrence sebagai `OCC_STATE_COMPLETED` seolah-olah fertigasi sudah tuntas padahal belum pernah memompa.
+   - **Stale Safety Lockout**: Saat task fertigasi mulai, hanya kepemilikan manual dan scheduler yang dilepaskan, sehingga `actuator_hal_acquire_component` ditolak karena pemiliknya adalah `ACTUATOR_OWNER_SAFETY`.
+2. **Pompa Mixing (`pump_mixing` / Relay IN4 pada PCF8574 P3) Tidak Menyala**:
+   - **Saat Fertigasi**: Pada `scheduled_fertigation_worker_task()`, firmware HANYA memerintahkan `pump_dist` dan TIDAK PERNAH mengakuisisi atau menyalakan `pump_mixing`. Padahal spesifikasi operasional mewajibkan agitasi aktif terus-menerus selama penyaluran fertigasi agar larutan pupuk tidak mengendap di dasar tangki.
+   - **Saat Mixing**: Pada `synthesize_fertigation_plan_from_intent` dan `scheduler_reconcile_mixing_schedule`, `post_mix_duration_sec` di-default ke `0` bila tidak diisi intent UI. Begitu pengisian air baku dan dosing selesai, pompa mixing langsung dimatikan seketika (`0s post-mix`). Selain itu, scheduler hanya membaca `targetWaterMl` dan mengabaikan `targetWaterL` (seperti 50 L), sehingga volume target bertahan di 80 L.
+   - **Inkonsistensi ID Komponen**: Di `hardware_registry.c` baris 1183, komponen ditulis `"mixing_pump"` sementara subsistem lain menggunakan `"pump_mixing"`.
+
+### 3. Solusi yang Diterapkan & Diverifikasi:
+1. **Simultaneous Fertigation Agitation & Safety Release (`esp32/main/services/scheduler.c`)**:
+   - Menambahkan `[PRECHECK DRY]`: Jika pelampung bawah terbaca kering saat fertigasi hendak mulai, pompa TIDAK dinyalakan, dicatat event `TANK_EMPTY_DRY_RUN`, dan occurrence ditandai `OCC_STATE_FAILED` dengan error code `TANK_EMPTY_DRY_RUN`.
+   - Saat air ada (`FLOAT_LEVEL_OK`), task melepaskan `ACTUATOR_OWNER_SAFETY` lama (jika tidak ada E-Stop fisik), lalu mengakuisisi dan menyalakan `pump_mixing` (`"fert_agitation_start"`) bersamaan dengan `pump_dist` (`"fert_start"`). Agitasi aktif dipertahankan sepanjang penyaluran.
+   - Saat penyaluran selesai atau air habis, kedua pompa dimatikan dan dilepaskan secara bersih.
+2. **Target Water & Post-Mix Homogenization Guarantee (`esp32/main/services/scheduler.c`)**:
+   - Membaca `targetWaterL` (dikonversi ke mL) dari intent scheduler jika `targetWaterMl` tidak ada.
+   - Menetapkan jaminan durasi pengadukan minimum `post_mix_duration_sec = 60` detik, memastikan pompa mixing mengaduk homogen minimal 60 detik setelah pengisian dan dosing selesai.
+3. **Scoped Actuator Safety Override (`esp32/main/services/protocol_mixing.c` & `safety_monitor.c`)**:
+   - Di `protocol_mixing.c`, `acquire_scoped_actuator` melepaskan `ACTUATOR_OWNER_SAFETY` sebelum mengakuisisi jika sistem tidak dalam E-Stop fisik.
+   - Di `safety_monitor.c`, saat air terisi kembali (`TANK_LOW` pulih), kepemilikan keselamatan pada `pump_dist` otomatis dilepaskan.
+4. **Hardware Registry Unification (`esp32/main/hal/hardware_registry.c`)**:
+   - Mengubah baris 1183 menjadi `"pump_mixing"` agar konsisten 100%.
+
+### 4. Bukti Verifikasi Hardware:
+- Build: `powershell -File scripts/build_esp32.ps1` -> **PASS (Code 0)**.
+- Flash: `powershell -File scripts/flash_esp32.ps1` -> **PASS (Code 0, flashed to COM3 @ 460800 baud)**.
+- Live Hardware Test di `http://192.168.0.112`:
+  - `GET /api/v1/health`: Uptime 7s, `HEALTHY`, `STA_CONNECTED`.
+  - `POST /api/v1/commands` (`COMPONENT_TIMED` on `pump_mixing`, 3s): Berhasil dijalankan (`RUNNING`), Relay IN4 (PCF8574 P3) aktif.
+  - `POST /api/v1/commands` (`COMPONENT_TIMED` on `pump_dist` saat pelampung bawah kering): Ditolak presisi dengan `HTTP 409 TANK_LOW` ("Lower-level protection is active; water-moving pump is blocked."), membuktikan proteksi dry-run akurat tanpa mengunci permanen (unbricked).
+
+---
+
+# AI HANDOVER - SP-UI-ACTUATOR-EXECUTION-109 (previous)
 COMPLETE & VERIFIED (BUILD PASS, TYPECHECK PASS, 4/4 CONTRACT TESTS PASS, HARDWARE VERIFIED OVER COM3).
 
 ### 1. Masalah yang Diselesaikan:

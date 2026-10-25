@@ -953,9 +953,12 @@ runtimeState
    - After boot, `materialize_today_schedule(now)` materializes all occurrences for today sorted chronologically by `scheduled_timestamp`.
    - `rebuild_dosing_queue_on_boot(now)` iterates in strict chronological order and enqueues the first pending occurrence per GH.
 
-5. **Physical Gating & Concurrent Mixing:**
+5. **Physical Gating, Concurrent Mixing & Fertigation Agitation:**
+   - In `scheduler.c`, schedule synthesis parses both `targetWaterMl` and `targetWaterL` (converted to mL), defaulting `post_mix_duration_sec` to a minimum of 60 seconds of dedicated homogenization.
    - When raw water fill hits the configured threshold (~20%), the mixing pump starts AND parallel dosing starts for all configured channels while raw water continues flowing to target volume.
-   - Upon post-mix completion via `protocol_mixing()`, all pumps stop and routing valves close, transferring the batch into the per-GH delivery slot as `READY_TO_SEND` (`DELIVERY_SLOT_READY_TO_SEND`) until the scheduled delivery time arrives.
+   - Upon raw water target and dosing completion, `protocol_mixing()` executes post-mix homogenization for the configured duration (minimum 60s), ensuring uniform EC and nutrient distribution.
+   - Upon post-mix completion, the mixing pump is turned OFF and released. The batch is marked `READY_TO_SEND` (`DELIVERY_SLOT_READY_TO_SEND`) until the scheduled delivery time arrives.
+   - During fertigation delivery (`scheduled_fertigation_worker_task`), a dry-run precheck verifies tank liquid boundary before energizing. If water is present, `pump_dist` and `pump_mixing` are energized simultaneously, maintaining active agitation throughout the entire delivery. If tank is dry at the start, delivery aborts safely and logs `TANK_EMPTY_DRY_RUN`.
 
 Semua event harus dapat ditelusuri ke batch melalui batchId.
 

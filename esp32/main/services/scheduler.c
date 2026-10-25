@@ -5873,17 +5873,28 @@ esp_err_t scheduler_start_mixing_from_payload(const char *json_payload) {
 
   cJSON *tw = cJSON_GetObjectItem(plan, "targetWaterMl");
   if (!tw) tw = cJSON_GetObjectItem(root, "targetWaterMl");
+  if (!tw) tw = cJSON_GetObjectItem(params, "targetWaterMl");
   if (tw && cJSON_IsNumber(tw) && tw->valuedouble > 0) {
     cfg->raw_water_target_ml = (uint32_t)tw->valuedouble;
+  } else {
+    cJSON *twl = cJSON_GetObjectItem(plan, "targetWaterL");
+    if (!twl) twl = cJSON_GetObjectItem(root, "targetWaterL");
+    if (!twl) twl = cJSON_GetObjectItem(params, "targetWaterL");
+    if (twl && cJSON_IsNumber(twl) && twl->valuedouble > 0) {
+      cfg->raw_water_target_ml = (uint32_t)(twl->valuedouble * 1000.0);
+    }
   }
 
   cJSON *pm = cJSON_GetObjectItem(plan, "mixingDurationSec");
   if (!pm) pm = cJSON_GetObjectItem(plan, "postMixDurationSec");
   if (!pm) pm = cJSON_GetObjectItem(root, "mixingDurationSec");
+  if (!pm) pm = cJSON_GetObjectItem(root, "postMixDurationSec");
+  if (!pm) pm = cJSON_GetObjectItem(params, "mixingDurationSec");
+  if (!pm) pm = cJSON_GetObjectItem(params, "postMixDurationSec");
   if (pm && cJSON_IsNumber(pm) && pm->valuedouble > 0) {
     cfg->post_mix_duration_sec = (uint32_t)pm->valuedouble;
   } else {
-    cfg->post_mix_duration_sec = 0;
+    cfg->post_mix_duration_sec = 60; /* Minimum 60s post-mix homogenization */
   }
 
   cJSON *ch_arr = cJSON_GetObjectItem(plan, "dosingChannels");
@@ -6008,6 +6019,9 @@ static void scheduled_fertigation_worker_task(void *pvParameters) {
 
   s_fertigation_running = true;
   bool interrupted = false;
+  uint32_t dry_count = 0;
+  uint32_t elapsed_sec = 0;
+  uint32_t max_sec = cfg->duration_sec > 0 ? cfg->duration_sec : 600;
 
   if (s_mutex && xSemaphoreTake(s_mutex, pdMS_TO_TICKS(200)) == pdTRUE) {
     int64_t now_sec = (int64_t)time(NULL);
@@ -6032,33 +6046,59 @@ static void scheduled_fertigation_worker_task(void *pvParameters) {
     xSemaphoreGive(s_mutex);
   }
 
-  /* Force acquire pump_dist */
-  (void)actuator_hal_release_component("pump_dist", ACTUATOR_OWNER_MANUAL);
-  (void)actuator_hal_release_component("pump_dist", ACTUATOR_OWNER_SCHEDULER);
-  esp_err_t err =
-      actuator_hal_acquire_component("pump_dist", ACTUATOR_OWNER_FERTIGATION);
-  if (err != ESP_OK) {
-    (void)actuator_hal_acquire(ACTUATOR_DIST_PUMP, ACTUATOR_OWNER_FERTIGATION);
+  /* Tank Dry-Run Precheck: If float lower indicates dry tank before start, do NOT energize pumps */
+  if (gpio_get_level(PIN_IN_FLOAT_LOWER) == FLOAT_LEVEL_DRY) {
+    ESP_LOGW(TAG,
+             "========================================================");
+    ESP_LOGW(TAG,
+             "[PRECHECK DRY] Tangki Nutrisi Kering (float_lower = DRY)!");
+    ESP_LOGW(TAG,
+             "Proteksi Aktif: Pompa Fertigasi & Mixing TIDAK dinyalakan.");
+    ESP_LOGW(TAG,
+             "========================================================");
+    (void)event_mgr_log(LOG_LEVEL_WARNING, "WATER_TRANSFER", "TANK_EMPTY_DRY_RUN",
+                        "Pelampung bawah mendeteksi tangki kering sebelum fertigasi dimulai. Operasi dibatalkan demi proteksi pompa.", "pump_dist");
+    interrupted = true;
+    dry_count = 2;
+  } else {
+    /* Force acquire pump_dist */
+    (void)actuator_hal_release_component("pump_dist", ACTUATOR_OWNER_MANUAL);
+    (void)actuator_hal_release_component("pump_dist", ACTUATOR_OWNER_SCHEDULER);
+    if (!actuator_hal_is_emergency_stopped() && safety_monitor_allows_commands()) {
+      (void)actuator_hal_release_component("pump_dist", ACTUATOR_OWNER_SAFETY);
+    }
+    esp_err_t err =
+        actuator_hal_acquire_component("pump_dist", ACTUATOR_OWNER_FERTIGATION);
+    if (err != ESP_OK) {
+      (void)actuator_hal_acquire(ACTUATOR_DIST_PUMP, ACTUATOR_OWNER_FERTIGATION);
+    }
+
+    /* Force acquire and start pump_mixing (nutrient solution agitation during delivery) */
+    (void)actuator_hal_release_component("pump_mixing", ACTUATOR_OWNER_MANUAL);
+    (void)actuator_hal_release_component("pump_mixing", ACTUATOR_OWNER_SCHEDULER);
+    if (!actuator_hal_is_emergency_stopped() && safety_monitor_allows_commands()) {
+      (void)actuator_hal_release_component("pump_mixing", ACTUATOR_OWNER_SAFETY);
+    }
+    (void)actuator_hal_acquire_component("pump_mixing", ACTUATOR_OWNER_FERTIGATION);
+    (void)actuator_hal_request_component("pump_mixing", true,
+                                         ACTUATOR_SOURCE_FERTIGATION, "fert_agitation_start");
+    ESP_LOGI(TAG, "Mixing pump agitation started during fertigation delivery");
+
+    /* Start pump_dist via HAL */
+    err = actuator_hal_request_component(
+        "pump_dist", true, ACTUATOR_SOURCE_FERTIGATION, "fert_start");
+    if (err != ESP_OK) {
+      (void)actuator_hal_request(ACTUATOR_DIST_PUMP, true,
+                                 ACTUATOR_SOURCE_FERTIGATION,
+                                 "fert_start_fallback");
+    }
+    /* Hardware assert: Active-low relay CH2 ON (0 = ON) if on native GPIO */
+    if (PIN_OUT_DIST_PUMP >= 0) {
+      gpio_set_level(PIN_OUT_DIST_PUMP, 0);
+    }
   }
 
-  /* Start pump_dist via HAL */
-  err = actuator_hal_request_component(
-      "pump_dist", true, ACTUATOR_SOURCE_FERTIGATION, "fert_start");
-  if (err != ESP_OK) {
-    (void)actuator_hal_request(ACTUATOR_DIST_PUMP, true,
-                               ACTUATOR_SOURCE_FERTIGATION,
-                               "fert_start_fallback");
-  }
-  /* Hardware assert: Active-low relay CH2 ON (0 = ON) if on native GPIO */
-  if (PIN_OUT_DIST_PUMP >= 0) {
-    gpio_set_level(PIN_OUT_DIST_PUMP, 0);
-  }
-
-  uint32_t max_sec = cfg->duration_sec > 0 ? cfg->duration_sec : 600;
-  uint32_t elapsed_sec = 0;
-  uint32_t dry_count = 0;
-
-  while (elapsed_sec < max_sec) {
+  while (!interrupted && elapsed_sec < max_sec) {
     vTaskDelay(pdMS_TO_TICKS(1000));
     elapsed_sec++;
 
@@ -6075,6 +6115,9 @@ static void scheduled_fertigation_worker_task(void *pvParameters) {
                  "Mematikan Pompa Distribusi (Relay IN2) Seketika!");
         ESP_LOGW(TAG,
                  "========================================================");
+        if (elapsed_sec < 5) {
+          interrupted = true; /* Tripped almost immediately: tank was dry */
+        }
         break;
       }
     } else {
@@ -6102,6 +6145,12 @@ static void scheduled_fertigation_worker_task(void *pvParameters) {
     (void)actuator_hal_release(ACTUATOR_DIST_PUMP, ACTUATOR_OWNER_FERTIGATION);
   }
 
+  /* Stop pump_mixing */
+  (void)actuator_hal_request_component("pump_mixing", false,
+                                       ACTUATOR_SOURCE_FERTIGATION, "fert_agitation_stop");
+  (void)actuator_hal_release_component("pump_mixing", ACTUATOR_OWNER_FERTIGATION);
+  ESP_LOGI(TAG, "Mixing pump agitation stopped");
+
   ESP_LOGI(TAG, "stop distribution pump for %lu second target %lu ml",
            (unsigned long)elapsed_sec, (unsigned long)cfg->target_volume_ml);
 
@@ -6122,12 +6171,21 @@ static void scheduled_fertigation_worker_task(void *pvParameters) {
       if (match) {
         if (interrupted) {
           s_today_occurrences[i].state = OCC_STATE_FAILED;
-          copy_string(s_today_occurrences[i].error_code,
-                      sizeof(s_today_occurrences[i].error_code),
-                      "MIXING_EMERGENCY_STOP");
-          ESP_LOGW(TAG,
-                   "Occurrence %s set to FAILED (interrupted by safety / e-stop)",
-                   s_today_occurrences[i].occurrence_id);
+          if (dry_count >= 2 && elapsed_sec < 5) {
+            copy_string(s_today_occurrences[i].error_code,
+                        sizeof(s_today_occurrences[i].error_code),
+                        "TANK_EMPTY_DRY_RUN");
+            ESP_LOGW(TAG,
+                     "Occurrence %s set to FAILED (tank dry at fertigation start)",
+                     s_today_occurrences[i].occurrence_id);
+          } else {
+            copy_string(s_today_occurrences[i].error_code,
+                        sizeof(s_today_occurrences[i].error_code),
+                        "MIXING_EMERGENCY_STOP");
+            ESP_LOGW(TAG,
+                     "Occurrence %s set to FAILED (interrupted by safety / e-stop)",
+                     s_today_occurrences[i].occurrence_id);
+          }
         } else {
           s_today_occurrences[i].state = OCC_STATE_COMPLETED;
           s_today_occurrences[i].error_code[0] = '\0';
@@ -6164,7 +6222,7 @@ static void scheduled_fertigation_worker_task(void *pvParameters) {
     cJSON_AddStringToObject(run_obj, "complexId", cfg->complex_id);
     cJSON_AddNumberToObject(run_obj, "targetVolumeMl", cfg->target_volume_ml);
     cJSON_AddNumberToObject(run_obj, "actualDurationSec", elapsed_sec);
-    cJSON_AddStringToObject(run_obj, "status", "SUCCESS");
+    cJSON_AddStringToObject(run_obj, "status", interrupted ? "FAILED" : "SUCCESS");
     cJSON_AddNumberToObject(run_obj, "completedAt", (double)time(NULL));
     char *run_str = cJSON_PrintUnformatted(run_obj);
     if (run_str) {
@@ -6243,8 +6301,16 @@ esp_err_t scheduler_start_fertigation_worker(const char *gh_id, const char *occu
               copy_string(fcfg->schedule_name, sizeof(fcfg->schedule_name), sname->valuestring);
             }
             cJSON *tw = cJSON_GetObjectItem(plan, "targetWaterMl");
-            if (tw && cJSON_IsNumber(tw) && tw->valuedouble > 0)
+            if (!tw) tw = cJSON_GetObjectItem(root, "targetWaterMl");
+            if (tw && cJSON_IsNumber(tw) && tw->valuedouble > 0) {
               fcfg->target_volume_ml = (uint32_t)tw->valuedouble;
+            } else {
+              cJSON *twl = cJSON_GetObjectItem(plan, "targetWaterL");
+              if (!twl) twl = cJSON_GetObjectItem(root, "targetWaterL");
+              if (twl && cJSON_IsNumber(twl) && twl->valuedouble > 0) {
+                fcfg->target_volume_ml = (uint32_t)(twl->valuedouble * 1000.0);
+              }
+            }
             cJSON *del = cJSON_GetObjectItem(plan, "delivery");
             if (del && cJSON_IsObject(del)) {
               cJSON *dur = cJSON_GetObjectItem(del, "durationSec");
@@ -6385,6 +6451,13 @@ esp_err_t scheduler_reconcile_mixing_schedule(time_t now) {
                   tw = cJSON_GetObjectItem(root, "targetWaterMl");
                 if (tw && cJSON_IsNumber(tw) && tw->valuedouble > 0) {
                   cfg->raw_water_target_ml = (uint32_t)tw->valuedouble;
+                } else {
+                  cJSON *twl = cJSON_GetObjectItem(plan, "targetWaterL");
+                  if (!twl)
+                    twl = cJSON_GetObjectItem(root, "targetWaterL");
+                  if (twl && cJSON_IsNumber(twl) && twl->valuedouble > 0) {
+                    cfg->raw_water_target_ml = (uint32_t)(twl->valuedouble * 1000.0);
+                  }
                 }
 
                 cJSON *pm = cJSON_GetObjectItem(plan, "mixingDurationSec");
@@ -6392,10 +6465,12 @@ esp_err_t scheduler_reconcile_mixing_schedule(time_t now) {
                   pm = cJSON_GetObjectItem(plan, "postMixDurationSec");
                 if (!pm)
                   pm = cJSON_GetObjectItem(root, "mixingDurationSec");
+                if (!pm)
+                  pm = cJSON_GetObjectItem(root, "postMixDurationSec");
                 if (pm && cJSON_IsNumber(pm) && pm->valuedouble > 0) {
                   cfg->post_mix_duration_sec = (uint32_t)pm->valuedouble;
                 } else {
-                  cfg->post_mix_duration_sec = 0;
+                  cfg->post_mix_duration_sec = 60; /* Minimum 60s post-mix homogenization */
                 }
 
                 cJSON *ch_arr = cJSON_GetObjectItem(plan, "dosingChannels");

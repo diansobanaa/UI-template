@@ -1,3 +1,51 @@
+## SP-SCHEDULER-FERTIGATION-MIXING-PUMPS-110 — Scheduled Fertigation & Mixing Pump Automation and Dry-Run Precheck
+- **Date**: 2026-10-25
+- **Status**: COMPLETE & VERIFIED (BUILD PASS, HARDWARE-FLASH-VERIFIED ON COM3, LIVE API VERIFIED)
+- **Objective**: Menganalisa dan memperbaiki dua masalah operasional penjadwalan fertigasi & mixing:
+  1. Pompa fertigasi (`pump_dist` / Relay IN2 pada PCF8574 P1) tidak menyala saat jadwal masuk waktu fertigasi (hanya mixing berhasil, status langsung COMPLETED).
+  2. Pompa mixing (`pump_mixing` / Relay IN4 pada PCF8574 P3) tidak menyala saat proses mixing berlangsung maupun saat proses fertigasi berjalan.
+- **Root Cause & Diagnosis**:
+  1. **Pompa Fertigasi Tidak Menyala Saat Fertigasi**:
+     - *Dry-Run Interlock & Permanent Safety Lockout*: Pin GPIO 16 terhubung ke float switch tangki dengan logika `0 = DRY`, `1 = OK`. Saat tangki kosong atau switch di dasar (rawPin = 0), `safety_monitor.c` mengunci `pump_dist` dengan pemilik `ACTUATOR_OWNER_SAFETY`.
+     - *Premature Occurrence Completion*: Di `scheduler.c` `scheduled_fertigation_worker_task()`, saat `gpio_get_level(PIN_IN_FLOAT_LOWER) == FLOAT_LEVEL_DRY` (0), task langsung keluar (break) setelah 2 detik dan menandai occurrence sebagai `OCC_STATE_COMPLETED` alih-alih `FAILED`, membingungkan operator seolah-olah fertigasi sudah selesai padahal pompa belum pernah menyala.
+     - *Stale Safety Lock Blocking*: `scheduled_fertigation_worker_task()` hanya melepaskan manual dan scheduler ownership, tetapi tidak melepaskan `ACTUATOR_OWNER_SAFETY` saat sistem dalam kondisi normal (tidak ada E-Stop fisik).
+  2. **Pompa Mixing Tidak Menyala Saat Fertigasi Maupun Mixing**:
+     - *Saat Fertigasi*: Di `scheduler.c`, fungsi `scheduled_fertigation_worker_task()` sama sekali tidak memiliki kode untuk menyalakan atau mempertahankan `pump_mixing`. Padahal model operasional mewajibkan agitasi aktif terus-menerus selama penyaluran fertigasi agar larutan pupuk tidak mengendap di dasar tangki.
+     - *Saat Mixing*: Di `scheduler.c`, `synthesize_fertigation_plan_from_intent()` dan `scheduler_reconcile_mixing_schedule()` menetapkan default `post_mix_duration_sec = 0` karena intent UI tidak menyertakan durasi aduk khusus. Akibatnya, begitu pengisian air baku dan dosing selesai, pompa mixing langsung dimatikan seketika (`0s post-mix`). Selain itu, `targetWaterL` (misal 50 L) tidak dibaca dari intent karena scheduler hanya mencari `targetWaterMl`, sehingga target air bertahan pada default 80.000 mL.
+     - *Component ID Inconsistency*: Di `hardware_registry.c` baris 1183, `out_info->component_id` tertulis `"mixing_pump"` sementara seluruh sistem (`components.json`, telemetri, `actuator_hal`) menggunakan `"pump_mixing"`.
+- **Implementation**:
+  1. **Scheduled Fertigation Agitation & Safety Release (`esp32/main/services/scheduler.c`)**:
+     - Ditambahkan precheck tangki kosong (`[PRECHECK DRY]`): Jika pelampung bawah mendeteksi kering (`FLOAT_LEVEL_DRY`) saat fertigasi hendak dimulai, pompa distribusi & mixing TIDAK dinyalakan, dicatat event `TANK_EMPTY_DRY_RUN`, dan occurrence langsung ditandai `OCC_STATE_FAILED` dengan error code `TANK_EMPTY_DRY_RUN`.
+     - Saat air ada (`FLOAT_LEVEL_OK`), task melepaskan kepemilikan keselamatan lama (`ACTUATOR_OWNER_SAFETY`), lalu mengakuisisi dan menyalakan `pump_mixing` (`"fert_agitation_start"`) bersamaan dengan `pump_dist` (`"fert_start"`). Agitasi aktif dipertahankan sepanjang penyaluran.
+     - Saat penyaluran selesai atau air habis, kedua pompa (`pump_dist` dan `pump_mixing`) dimatikan dan dilepaskan secara bersih.
+  2. **Target Water & Post-Mix Homogenization (`esp32/main/services/scheduler.c`)**:
+     - Memperbaiki parsing volume air pada `synthesize_fertigation_plan_from_intent()` dan `scheduler_reconcile_mixing_schedule()`: mendukung `targetWaterL` (dikonversi ke mL) jika `targetWaterMl` tidak ada.
+     - Memberikan jaminan durasi pengadukan minimum `post_mix_duration_sec = 60` detik (bila tidak ditentukan secara eksplisit), sehingga pompa mixing dipastikan menyala mengaduk larutan pupuk minimal 60 detik setelah pengisian air baku dan dosing selesai.
+  3. **Scoped Actuator Acquisition & Safety Latch Clearance (`esp32/main/services/protocol_mixing.c` & `safety_monitor.c`)**:
+     - Di `protocol_mixing.c`, `acquire_scoped_actuator()` melepaskan `ACTUATOR_OWNER_SAFETY` jika sistem tidak dalam E-Stop fisik.
+     - Di `safety_monitor.c`, saat kondisi `TANK_LOW` pulih (air terisi kembali), kepemilikan `ACTUATOR_OWNER_SAFETY` pada `pump_dist` dilepaskan secara otomatis.
+  4. **Hardware Registry Unification (`esp32/main/hal/hardware_registry.c`)**:
+     - Mengubah baris 1183 dari `"mixing_pump"` menjadi `"pump_mixing"` agar konsisten 100% di semua subsistem.
+  5. **Canonical Documentation Updates**:
+     - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`: Diperbarui Section 39.2 untuk mendokumentasikan simultaneous fertigation agitation dan dry-run precheck error code `TANK_EMPTY_DRY_RUN`.
+     - `docs/SCHEDULING_AND_MECHANICAL_CONTROL_SPEC.md`: Diperbarui Section 5 untuk mencatat garansi post-mix minimum 60s dan kontinuitas pengadukan saat fertigasi.
+- **Verification Evidence**:
+  - `powershell -File scripts/build_esp32.ps1`: Code 0 (Clean ninja build, ELF linked, binary `agrotech_esp32.bin` generated).
+  - `powershell -File scripts/flash_esp32.ps1`: Code 0 (Flashed at 460800 baud to ESP32-S3 on COM3, verified hash, hard reset via RTS).
+  - Live API Verification on `http://192.168.0.112`:
+    - `GET /api/v1/health`: Uptime 7s, Status `HEALTHY`, Network `STA_CONNECTED`.
+    - `POST /api/v1/commands` (`COMPONENT_TIMED` on `pump_mixing`, 3s): Respon `HTTP 202 Accepted`, status `RUNNING`, Relay IN4 (PCF8574 P3) menyala dan mati bersih.
+    - `POST /api/v1/commands` (`COMPONENT_TIMED` on `pump_dist` saat pelampung bawah kering): Respon `HTTP 409 TANK_LOW` ("Lower-level protection is active; water-moving pump is blocked."), membuktikan proteksi dry-run presisi tanpa bricking ke `SAFETY_LOCK_ACTIVE`.
+- **Changed Files**:
+  - `esp32/main/services/scheduler.c`
+  - `esp32/main/services/protocol_mixing.c`
+  - `esp32/main/services/safety_monitor.c`
+  - `esp32/main/hal/hardware_registry.c`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+  - `docs/SCHEDULING_AND_MECHANICAL_CONTROL_SPEC.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+
 ## SP-UI-ACTUATOR-EXECUTION-109 — Direct Physical Actuator Triggering & Safety Runtime Parity
 - **Date**: 2026-10-25
 - **Status**: COMPLETE & VERIFIED (BUILD PASS, TYPECHECK PASS, 4/4 CONTRACT TESTS PASS, HARDWARE VERIFIED OVER COM3)

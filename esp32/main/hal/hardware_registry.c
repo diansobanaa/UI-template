@@ -1180,7 +1180,7 @@ static esp_err_t find_by_id_internal(const char *component_id,
       strcasecmp(component_id, "mix_pump") == 0 ||
       strcasecmp(component_id, "pump_mixing") == 0) {
     memset(out_info, 0, sizeof(*out_info));
-    strncpy(out_info->component_id, "mixing_pump",
+    strncpy(out_info->component_id, "pump_mixing",
             sizeof(out_info->component_id) - 1);
     strncpy(out_info->name, "Mixing Pump", sizeof(out_info->name) - 1);
     strncpy(out_info->role, "MIXING_PUMP", sizeof(out_info->role) - 1);

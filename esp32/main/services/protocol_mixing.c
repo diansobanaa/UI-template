@@ -169,9 +169,12 @@ static esp_err_t acquire_scoped_actuator(scoped_actuator_t *act, const char *com
         return ESP_OK;
     }
 
-    /* Force override stale manual or scheduler ownership */
+    /* Force override stale manual, scheduler, or unlatched safety ownership */
     (void)actuator_hal_release_component(resolved_comp, ACTUATOR_OWNER_MANUAL);
     (void)actuator_hal_release_component(resolved_comp, ACTUATOR_OWNER_SCHEDULER);
+    if (!actuator_hal_is_emergency_stopped()) {
+        (void)actuator_hal_release_component(resolved_comp, ACTUATOR_OWNER_SAFETY);
+    }
     err = actuator_hal_acquire_component(resolved_comp, ACTUATOR_OWNER_FERTIGATION);
     if (err == ESP_OK) {
         act->acquired_by_component = true;
@@ -186,6 +189,9 @@ static esp_err_t acquire_scoped_actuator(scoped_actuator_t *act, const char *com
     if (act->fallback_aid < ACTUATOR_MAX_COUNT) {
         (void)actuator_hal_release(act->fallback_aid, ACTUATOR_OWNER_MANUAL);
         (void)actuator_hal_release(act->fallback_aid, ACTUATOR_OWNER_SCHEDULER);
+        if (!actuator_hal_is_emergency_stopped()) {
+            (void)actuator_hal_release(act->fallback_aid, ACTUATOR_OWNER_SAFETY);
+        }
         err = actuator_hal_acquire(act->fallback_aid, ACTUATOR_OWNER_FERTIGATION);
         if (err == ESP_OK) {
             act->acquired_by_fallback = true;
