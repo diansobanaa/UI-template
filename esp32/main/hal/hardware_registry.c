@@ -269,28 +269,38 @@ esp_err_t hardware_registry_validate_component_json(const cJSON *component,
   }
 
   /* PRD §8.6 + DYNAMIC_HARDWARE_REGISTRY_ARCHITECTURE.md §3.5 Pathway B:
-     Dosing C..G via I2C PCA9685 expansion. For interface=I2C, the wiring
-     must include a `channel` integer in [0,15]. The `gpio` field is
-     optional (SDA/SCL are shared on GPIO 8/9). */
+     Dosing C..G via I2C PCA9685 expansion, PCF8574 4-ch relay expansion (P0..P3),
+     and Ambient Lux sensor (BH1750 GY-302). */
   if (strcmp(iface_s, "I2C") == 0 && operational) {
-    cJSON *channel = cJSON_GetObjectItem(wiring, "channel");
-    if (!cJSON_IsNumber(channel) || channel->valueint < 0 ||
-        channel->valueint > 15) {
-      validation_reason(reason, reason_len,
-                        "I2C component requires wiring.channel in [0,15]");
-      return ESP_ERR_INVALID_ARG;
-    }
-    /* I2C components must declare their role in DOSING_C..G or be a known I2C
-     * peripheral type. */
-    bool is_dosing_expansion =
-        (strcmp(role_s, "DOSING_C") == 0 || strcmp(role_s, "DOSING_D") == 0 ||
-         strcmp(role_s, "DOSING_E") == 0 || strcmp(role_s, "DOSING_F") == 0 ||
-         strcmp(role_s, "DOSING_G") == 0);
-    if (!is_dosing_expansion) {
-      validation_reason(
-          reason, reason_len,
-          "I2C interface currently supports DOSING_C..G expansion only");
-      return ESP_ERR_INVALID_ARG;
+    bool is_i2c_sensor =
+        (strcmp(role_s, "LIGHT") == 0 || strcmp(role_s, "LUX") == 0 ||
+         strcmp(type_s, "bh1750") == 0 || strcmp(type_s, "sensor-lux-bh1750") == 0 ||
+         strcmp(type_s, "gy-302") == 0);
+    if (!is_i2c_sensor) {
+      cJSON *channel = cJSON_GetObjectItem(wiring, "channel");
+      if (!cJSON_IsNumber(channel) || channel->valueint < 0 ||
+          channel->valueint > 15) {
+        validation_reason(reason, reason_len,
+                          "I2C component requires wiring.channel in [0,15]");
+        return ESP_ERR_INVALID_ARG;
+      }
+      bool is_pcf_relay =
+          (strcmp(role_s, "WELL_PUMP") == 0 || strcmp(role_s, "WATER_PUMP") == 0 ||
+           strcmp(role_s, "DIST_PUMP") == 0 || strcmp(role_s, "DISTRIBUTION_PUMP") == 0 ||
+           strcmp(role_s, "DELIVERY_PUMP") == 0 || strcmp(role_s, "FERTIGATION_PUMP") == 0 ||
+           strcmp(role_s, "GH_LIGHT") == 0 || strcmp(role_s, "LIGHTING") == 0 ||
+           strcmp(role_s, "GH_LIGHTING") == 0 || strcmp(role_s, "MIXING_PUMP") == 0 ||
+           strcmp(role_s, "MIX_PUMP") == 0 || strcmp(role_s, "MIXING_POND_PUMP") == 0);
+      bool is_dosing_expansion =
+          (strcmp(role_s, "DOSING_C") == 0 || strcmp(role_s, "DOSING_D") == 0 ||
+           strcmp(role_s, "DOSING_E") == 0 || strcmp(role_s, "DOSING_F") == 0 ||
+           strcmp(role_s, "DOSING_G") == 0);
+      if (!is_dosing_expansion && !is_pcf_relay) {
+        validation_reason(
+            reason, reason_len,
+            "I2C interface currently supports DOSING_C..G or PCF8574 relay expansion only");
+        return ESP_ERR_INVALID_ARG;
+      }
     }
   }
 
@@ -387,6 +397,114 @@ esp_err_t hardware_registry_load_from_json(const char *json_str) {
   }
   size_t parsed_count = 0;
   esp_err_t err = ESP_OK;
+
+  /* Automatic hardware migration for legacy persisted configurations:
+   * Upgrades relays to PCF8574 I2C, DHT22 to GPIO 1, float switch to GPIO 16,
+   * detaches conflicting flow meter pin, and registers sensor_lux. */
+  bool config_migrated = false;
+  for (int i = 0; i < count; ++i) {
+    cJSON *item = cJSON_GetArrayItem(arr, i);
+    if (!item) continue;
+    cJSON *j_id = cJSON_GetObjectItem(item, "componentId");
+    if (!j_id || !cJSON_IsString(j_id)) continue;
+    const char *cid = j_id->valuestring;
+    cJSON *j_wiring = cJSON_GetObjectItem(item, "wiring");
+
+#if USE_PCF8574_RELAYS
+    int pcf_chan = -1;
+    if (strcmp(cid, "pump_well") == 0) pcf_chan = PCF_PIN_RELAY_CH1;
+    else if (strcmp(cid, "pump_dist") == 0) pcf_chan = PCF_PIN_RELAY_CH2;
+    else if (strcmp(cid, "gh_lighting") == 0) pcf_chan = PCF_PIN_RELAY_CH3;
+    else if (strcmp(cid, "pump_mixing") == 0) pcf_chan = PCF_PIN_RELAY_CH4;
+
+    if (pcf_chan >= 0) {
+      if (!j_wiring) {
+        j_wiring = cJSON_CreateObject();
+        cJSON_AddItemToObject(item, "wiring", j_wiring);
+      }
+      cJSON *j_iface = cJSON_GetObjectItem(j_wiring, "interface");
+      if (!j_iface || strcmp(j_iface->valuestring, "I2C") != 0) {
+        cJSON_DeleteItemFromObject(j_wiring, "interface");
+        cJSON_AddStringToObject(j_wiring, "interface", "I2C");
+        cJSON_DeleteItemFromObject(j_wiring, "channel");
+        cJSON_AddNumberToObject(j_wiring, "channel", pcf_chan);
+        cJSON_DeleteItemFromObject(j_wiring, "address");
+        cJSON_AddStringToObject(j_wiring, "address", "0x20");
+        cJSON_DeleteItemFromObject(j_wiring, "polarity");
+        cJSON_AddStringToObject(j_wiring, "polarity", "ACTIVE_LOW");
+        cJSON_DeleteItemFromObject(j_wiring, "gpio");
+        cJSON_DeleteItemFromObject(item, "lifecycleState");
+        cJSON_AddStringToObject(item, "lifecycleState", "COMMISSIONED");
+        config_migrated = true;
+      }
+    }
+#endif
+
+    if (strcmp(cid, "sensor_dht22") == 0 && j_wiring) {
+      cJSON *j_gpio = cJSON_GetObjectItem(j_wiring, "gpio");
+      if (!j_gpio || j_gpio->valueint != PIN_IN_DHT22) {
+        cJSON_DeleteItemFromObject(j_wiring, "gpio");
+        cJSON_AddNumberToObject(j_wiring, "gpio", PIN_IN_DHT22);
+        cJSON_DeleteItemFromObject(item, "lifecycleState");
+        cJSON_AddStringToObject(item, "lifecycleState", "COMMISSIONED");
+        config_migrated = true;
+      }
+    }
+
+    if (strcmp(cid, "float_lower") == 0 && j_wiring) {
+      cJSON *j_gpio = cJSON_GetObjectItem(j_wiring, "gpio");
+      if (!j_gpio || j_gpio->valueint != PIN_IN_FLOAT_LOWER) {
+        cJSON_DeleteItemFromObject(j_wiring, "gpio");
+        cJSON_AddNumberToObject(j_wiring, "gpio", PIN_IN_FLOAT_LOWER);
+        cJSON_DeleteItemFromObject(item, "lifecycleState");
+        cJSON_AddStringToObject(item, "lifecycleState", "COMMISSIONED");
+        config_migrated = true;
+      }
+    }
+
+    if (strcmp(cid, "flow_fert_fs400a") == 0 && j_wiring) {
+      cJSON *j_gpio = cJSON_GetObjectItem(j_wiring, "gpio");
+      if (j_gpio && j_gpio->valueint == PIN_IN_FLOAT_LOWER) {
+        /* Disconnect GPIO 16 from flow meter to prevent collision with lower float switch */
+        cJSON_DeleteItemFromObject(j_wiring, "gpio");
+        cJSON_DeleteItemFromObject(item, "lifecycleState");
+        cJSON_AddStringToObject(item, "lifecycleState", "DISABLED");
+        config_migrated = true;
+      }
+    }
+  }
+
+  /* Check if sensor_lux exists; if not, add it */
+  bool has_lux = false;
+  for (int i = 0; i < cJSON_GetArraySize(arr); ++i) {
+    cJSON *item = cJSON_GetArrayItem(arr, i);
+    cJSON *j_id = item ? cJSON_GetObjectItem(item, "componentId") : NULL;
+    if (j_id && cJSON_IsString(j_id) && strcmp(j_id->valuestring, "sensor_lux") == 0) {
+      has_lux = true;
+      break;
+    }
+  }
+  if (!has_lux && cJSON_GetArraySize(arr) < MAX_HW_COMPONENTS) {
+    cJSON *lux = cJSON_CreateObject();
+    cJSON_AddStringToObject(lux, "componentId", "sensor_lux");
+    cJSON_AddStringToObject(lux, "supportedTypeId", "sensor-lux-bh1750");
+    cJSON_AddStringToObject(lux, "name", "Ambient Light Sensor (BH1750)");
+    cJSON_AddStringToObject(lux, "role", "LIGHT");
+    cJSON_AddStringToObject(lux, "lifecycleState", "COMMISSIONED");
+    cJSON_AddStringToObject(lux, "deploymentStatus", "APPLIED");
+    cJSON *asgn = cJSON_CreateObject();
+    cJSON_AddStringToObject(asgn, "complexId", "complex-01");
+    cJSON_AddStringToObject(asgn, "ghId", "gh-muii7dtg");
+    cJSON_AddItemToObject(lux, "assignment", asgn);
+    cJSON *w = cJSON_CreateObject();
+    cJSON_AddStringToObject(w, "interface", "I2C");
+    cJSON_AddStringToObject(w, "address", "0x23");
+    cJSON_AddItemToObject(lux, "wiring", w);
+    cJSON_AddItemToObject(lux, "parameters", cJSON_CreateObject());
+    cJSON_AddItemToArray(arr, lux);
+    count = cJSON_GetArraySize(arr);
+    config_migrated = true;
+  }
 
   for (int i = 0; i < count; ++i) {
     cJSON *item = cJSON_GetArrayItem(arr, i);
@@ -740,6 +858,14 @@ esp_err_t hardware_registry_load_from_json(const char *json_str) {
   ESP_LOGI(TAG,
            "Active configuration registry applied atomically: %u components",
            (unsigned)s_active_count);
+  if (config_migrated) {
+    char *migrated_str = cJSON_PrintUnformatted(root);
+    if (migrated_str) {
+      (void)storage_mgr_save_config(migrated_str, (uint32_t)version->valueint);
+      free(migrated_str);
+      ESP_LOGI(TAG, "Hardware migration applied and persisted to storage.");
+    }
+  }
   err = ESP_OK;
 
 cleanup:
@@ -964,8 +1090,10 @@ static esp_err_t find_by_id_internal(const char *component_id,
             sizeof(out_info->supported_type_id) - 1);
     out_info->lifecycle_state = HW_LIFECYCLE_COMMISSIONED;
     out_info->deployment_status = HW_DEPLOYMENT_APPLIED;
-    out_info->wiring.interface = HW_INTERFACE_GPIO;
-    out_info->wiring.gpio = PIN_OUT_WELL_PUMP; // GPIO 1
+    out_info->wiring.interface = HW_INTERFACE_I2C;
+    out_info->wiring.channel = PCF_PIN_RELAY_CH1; // PCF8574 P0
+    out_info->wiring.gpio = -1;
+    strncpy(out_info->wiring.address, "0x20", sizeof(out_info->wiring.address) - 1);
     strncpy(out_info->wiring.polarity, "ACTIVE_LOW",
             sizeof(out_info->wiring.polarity) - 1);
     out_info->safety_params.valid = true;
@@ -985,8 +1113,10 @@ static esp_err_t find_by_id_internal(const char *component_id,
             sizeof(out_info->supported_type_id) - 1);
     out_info->lifecycle_state = HW_LIFECYCLE_COMMISSIONED;
     out_info->deployment_status = HW_DEPLOYMENT_APPLIED;
-    out_info->wiring.interface = HW_INTERFACE_GPIO;
-    out_info->wiring.gpio = PIN_OUT_DIST_PUMP; // GPIO 2
+    out_info->wiring.interface = HW_INTERFACE_I2C;
+    out_info->wiring.channel = PCF_PIN_RELAY_CH2; // PCF8574 P1
+    out_info->wiring.gpio = -1;
+    strncpy(out_info->wiring.address, "0x20", sizeof(out_info->wiring.address) - 1);
     strncpy(out_info->wiring.polarity, "ACTIVE_LOW",
             sizeof(out_info->wiring.polarity) - 1);
     out_info->safety_params.valid = true;
@@ -1034,8 +1164,10 @@ static esp_err_t find_by_id_internal(const char *component_id,
             sizeof(out_info->supported_type_id) - 1);
     out_info->lifecycle_state = HW_LIFECYCLE_COMMISSIONED;
     out_info->deployment_status = HW_DEPLOYMENT_APPLIED;
-    out_info->wiring.interface = HW_INTERFACE_GPIO;
-    out_info->wiring.gpio = PIN_OUT_GH_LIGHT; // GPIO 10 (Relay CH3)
+    out_info->wiring.interface = HW_INTERFACE_I2C;
+    out_info->wiring.channel = PCF_PIN_RELAY_CH3; // PCF8574 P2
+    out_info->wiring.gpio = -1;
+    strncpy(out_info->wiring.address, "0x20", sizeof(out_info->wiring.address) - 1);
     strncpy(out_info->wiring.polarity, "ACTIVE_LOW",
             sizeof(out_info->wiring.polarity) - 1);
     out_info->safety_params.valid = true;
@@ -1056,8 +1188,10 @@ static esp_err_t find_by_id_internal(const char *component_id,
             sizeof(out_info->supported_type_id) - 1);
     out_info->lifecycle_state = HW_LIFECYCLE_COMMISSIONED;
     out_info->deployment_status = HW_DEPLOYMENT_APPLIED;
-    out_info->wiring.interface = HW_INTERFACE_GPIO;
-    out_info->wiring.gpio = PIN_OUT_MIXING_PUMP; // GPIO 40 (Relay CH4)
+    out_info->wiring.interface = HW_INTERFACE_I2C;
+    out_info->wiring.channel = PCF_PIN_RELAY_CH4; // PCF8574 P3
+    out_info->wiring.gpio = -1;
+    strncpy(out_info->wiring.address, "0x20", sizeof(out_info->wiring.address) - 1);
     strncpy(out_info->wiring.polarity, "ACTIVE_LOW",
             sizeof(out_info->wiring.polarity) - 1);
     out_info->safety_params.valid = true;
@@ -1149,6 +1283,30 @@ static esp_err_t find_by_id_internal(const char *component_id,
     out_info->wiring.gpio = PIN_IN_FLOAT_LOWER; // GPIO 16
     strncpy(out_info->wiring.polarity, "ACTIVE_LOW",
             sizeof(out_info->wiring.polarity) - 1);
+    out_info->safety_params.valid = true;
+    return ESP_OK;
+  }
+
+  if (strcasecmp(component_id, "sensor_lux") == 0 ||
+      strcasecmp(component_id, "sensor_light") == 0 ||
+      strcasecmp(component_id, "bh1750") == 0 ||
+      strcasecmp(component_id, "BH1750") == 0 ||
+      strcasecmp(component_id, "light_sensor") == 0 ||
+      strcasecmp(component_id, "LIGHT_SENSOR") == 0 ||
+      strcasecmp(component_id, "light") == 0) {
+    memset(out_info, 0, sizeof(*out_info));
+    strncpy(out_info->component_id, "sensor_lux",
+            sizeof(out_info->component_id) - 1);
+    strncpy(out_info->name, "BH1750 Ambient Light Sensor", sizeof(out_info->name) - 1);
+    strncpy(out_info->role, "LIGHT_SENSOR", sizeof(out_info->role) - 1);
+    strncpy(out_info->supported_type_id, "bh1750-light",
+            sizeof(out_info->supported_type_id) - 1);
+    out_info->lifecycle_state = HW_LIFECYCLE_COMMISSIONED;
+    out_info->deployment_status = HW_DEPLOYMENT_APPLIED;
+    out_info->wiring.interface = HW_INTERFACE_I2C;
+    out_info->wiring.gpio = -1;
+    out_info->wiring.channel = 0;
+    strncpy(out_info->wiring.address, "0x23", sizeof(out_info->wiring.address) - 1);
     out_info->safety_params.valid = true;
     return ESP_OK;
   }

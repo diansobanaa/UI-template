@@ -75,29 +75,41 @@ extern "C" {
 
 
 /* ========================================================================== */
-/* OUTPUT ACTUATORS (RELAYS & MOSFET DRIVERS)                                 */
-/* Canonical Relay Channel Assignment (4-Channel Optocoupled Relay Board):    */
-/*   Relay Channel 1 (IN1): Well Pump (GPIO 1)                                */
-/*   Relay Channel 2 (IN2): Distribution Pump (GPIO 2)                        */
-/*   Relay Channel 3 (IN3): Dedicated Greenhouse Lighting Output (GPIO 10)    */
-/*   Relay Channel 4 (IN4): Mixing Pond Pumps (GPIO 40)                       */
-/* Canonical MOSFET Driver Modules (High-Power N-Channel MOSFET Drivers):     */
+/* OUTPUT ACTUATORS (PCF8574 I2C RELAYS & NATIVE MOSFET DRIVERS)              */
+/* 4-Channel Optocoupled Relay Board is expanded via PCF8574 (I2C addr 0x20): */
+/*   PCF8574 P0: Well Pump (Relay CH1)                                        */
+/*   PCF8574 P1: Distribution Pump (Relay CH2)                                */
+/*   PCF8574 P2: Dedicated Greenhouse Lighting Output (Relay CH3)             */
+/*   PCF8574 P3: Mixing Pond Pumps (Relay CH4)                                */
+/*   PCF8574 P4..P7: Free Expander Pins (Reserved for Future Expansion)       */
+/* Native MOSFET Driver Modules (High-Power N-Channel MOSFET Drivers):        */
 /*   MOSFET Output 1: Raw Submersible Pump 1 (GPIO 4)                         */
 /*   MOSFET Output 2: Peristaltic Dosing Pump A (GPIO 5)                      */
 /*   MOSFET Output 3: Peristaltic Dosing Pump B (GPIO 6)                      */
-/*   MOSFET Output 4: Dedicated Greenhouse Blower Fans (GPIO 7) */
+/*   MOSFET Output 4: Dedicated Greenhouse Blower Fans (GPIO 7)               */
 /*   MOSFET Output 5: Active Alarm Buzzer Sounder (GPIO 18)                   */
+/* Liberated Clean Native ESP32 GPIOs:                                        */
+/*   GPIO 1: Reassigned to DHT22 single-wire data bus                         */
+/*   GPIO 2: Liberated / Spare GPIO                                           */
+/*   GPIO 10: Liberated / Spare GPIO                                          */
+/*   GPIO 40: Liberated / Spare GPIO                                          */
+/*   GPIO 41: Abandoned (physically burned/fried silicon breakdown)          */
 /* ========================================================================== */
-#define PIN_RELAY_CH1 1 /* Relay Channel 1: Well Pump */
-#define PIN_RELAY_CH2 2 /* Relay Channel 2: Distribution Pump */
-#define PIN_RELAY_CH3                                                          \
-  10 /* Relay Channel 3: Dedicated Greenhouse Lighting Output */
-#define PIN_RELAY_CH4 40 /* Relay Channel 4: Mixing Pond Pumps */
+#define USE_PCF8574_RELAYS 1
+#define PCF_PIN_RELAY_CH1 0 /* PCF8574 P0: Well Pump */
+#define PCF_PIN_RELAY_CH2 1 /* PCF8574 P1: Distribution Pump */
+#define PCF_PIN_RELAY_CH3 2 /* PCF8574 P2: Dedicated Greenhouse Lighting */
+#define PCF_PIN_RELAY_CH4 3 /* PCF8574 P3: Mixing Pond Pumps */
+
+/* Virtual actuator pin mappings for PCF8574 relays (negative to prevent GPIO collision) */
+#define PIN_RELAY_CH1 -100
+#define PIN_RELAY_CH2 -101
+#define PIN_RELAY_CH3 -102
+#define PIN_RELAY_CH4 -103
 
 #define PIN_OUT_WELL_PUMP PIN_RELAY_CH1
 #define PIN_OUT_DIST_PUMP PIN_RELAY_CH2
-#define PIN_OUT_GH_LIGHT                                                       \
-  PIN_RELAY_CH3 /* Dedicated Greenhouse Lighting (Relay CH3, GPIO 10) */
+#define PIN_OUT_GH_LIGHT PIN_RELAY_CH3
 #define PIN_OUT_LIGHTING PIN_OUT_GH_LIGHT
 #define PIN_OUT_BLOWER_FAN                                                     \
   7 /* Dedicated Greenhouse Blower Fan Output (GPIO 7) */
@@ -164,13 +176,8 @@ extern "C" {
 #define PIN_IN_FLOW_YFB1 PIN_IN_FLOW_RAW_ZJB1
 #define PIN_IN_FLOW_FS400A PIN_IN_FLOW_FERT_FS400A
 #define PIN_IN_TEMP_DS18B20 17 /* 1-Wire Temperature Bus */
-/* FIX(FIX-EQUIPMENT-DHT22): DHT22 re-enabled on GPIO 41 per SSOT
- * docs/HARDWARE_WIRING_MAP.md W-23 (GPIO 41 = DHT22 DATA pin). GPIO 41 is
- * owned EXCLUSIVELY by DHT22 — Button 4 / Network Change Mode is disabled
- * (see PIN_BTN_RESERVED = -1 below). Driver gracefully no-ops when pin < 0. */
-#define PIN_IN_DHT22                                                           \
-  41 /* DHT22 / AM2302 Ambient Temp & Humidity Sensor (Single-Wire Data Pin)   \
-      */
+/* DHT22 / AM2302 Ambient Temp & Humidity Sensor migrated from fried GPIO 41 to clean native GPIO 1 */
+#define PIN_IN_DHT22 1
 #define PIN_IN_FLOAT_LOWER                                                     \
   16 /* Digital Lower Float Switch (Safety Interlock) moved from GPIO 38 to    \
         clean GPIO 16 */

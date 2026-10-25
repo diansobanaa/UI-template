@@ -11,6 +11,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "hal/dht22.h"
+#include "hal/bh1750.h"
 #include "hal/hardware_registry.h"
 #include "rom/ets_sys.h"
 #include "services/calibration_mgr.h"
@@ -918,6 +919,11 @@ esp_err_t sensor_hal_init(void) {
   }
   s_current_readings.dht22_state = SENSOR_STATE_UNAVAILABLE;
 
+  /* 6. Initialize BH1750 Ambient Light Sensor */
+  bh1750_init(I2C_PORT_NUM, 0);
+  s_current_readings.light_state = SENSOR_STATE_UNAVAILABLE;
+  s_current_readings.light_lux = 0.0f;
+
   /* Seed initial sample timestamp at boot so safety monitor sees fresh readings
    * before first periodic poll */
   s_current_readings.last_sample_timestamp = esp_timer_get_time() / 1000ULL;
@@ -925,9 +931,9 @@ esp_err_t sensor_hal_init(void) {
   ESP_LOGI(
       TAG,
       "Sensor HAL initialized: ZJ-B1 Raw (GPIO %d), FS400A Fert (GPIO %d), "
-      "DS18B20 (GPIO %d), DHT22 (GPIO %d), Float (GPIO %d), Tamper (GPIO %d)",
+      "DS18B20 (GPIO %d), DHT22 (GPIO %d), Float (GPIO %d), Tamper (GPIO %d), BH1750 Lux (I2C 0x%02X)",
       PIN_IN_FLOW_RAW_ZJB1, PIN_IN_FLOW_FERT_FS400A, PIN_IN_TEMP_DS18B20,
-      PIN_IN_DHT22, PIN_IN_FLOAT_LOWER, PIN_IN_TAMPER_LOOP);
+      PIN_IN_DHT22, PIN_IN_FLOAT_LOWER, PIN_IN_TAMPER_LOOP, bh1750_get_address());
 
   return ESP_OK;
 #endif
@@ -1269,6 +1275,38 @@ esp_err_t sensor_hal_poll(void) {
     } else {
       s_current_readings.flow_rate_raw_zjb1_lpm =
           0.0f; /* CALIBRATION REQUIRED */
+    }
+  }
+
+  /* Poll BH1750 Ambient Light Sensor (1 reading per second) */
+  static int64_t s_last_bh1750_poll_ms = -(int64_t)1000;
+  int64_t bh_now_ms = esp_timer_get_time() / 1000LL;
+  if (bh_now_ms - s_last_bh1750_poll_ms >= 1000) {
+    s_last_bh1750_poll_ms = bh_now_ms;
+    float lux = 0.0f;
+    if (bh1750_is_available() && bh1750_read_lux(&lux) == ESP_OK) {
+      s_current_readings.light_lux = lux;
+      s_current_readings.light_state = SENSOR_STATE_VALID;
+      s_light_tracker.state = SENSOR_RETRY_STATE_ONLINE;
+      s_light_tracker.retry_count = 0;
+      s_light_tracker.in_failure_episode = false;
+    } else if (!bh1750_is_available()) {
+      /* Attempt lazy init in case sensor was powered or connected after boot */
+      if (bh1750_init(I2C_PORT_NUM, 0) == ESP_OK && bh1750_read_lux(&lux) == ESP_OK) {
+        s_current_readings.light_lux = lux;
+        s_current_readings.light_state = SENSOR_STATE_VALID;
+        s_light_tracker.state = SENSOR_RETRY_STATE_ONLINE;
+      } else {
+        s_current_readings.light_state = SENSOR_STATE_UNAVAILABLE;
+      }
+    } else {
+      s_current_readings.light_state = SENSOR_STATE_INVALID;
+      if (s_light_tracker.retry_count < SENSOR_RETRY_MAX_ATTEMPTS) {
+        s_light_tracker.retry_count++;
+        s_light_tracker.state = SENSOR_RETRY_STATE_RETRYING;
+      } else {
+        s_light_tracker.state = SENSOR_RETRY_STATE_RETRY_EXHAUSTED;
+      }
     }
   }
 
@@ -1629,6 +1667,16 @@ sensor_hal_get_component_sample(const char *sensor_id,
     out_sample->has_value = true;
     out_sample->state = SENSOR_STATE_VALID;
     break;
+  case SENSOR_TYPE_LIGHT:
+    if (readings.light_state == SENSOR_STATE_VALID) {
+      out_sample->value = readings.light_lux;
+      out_sample->has_value = true;
+      out_sample->state = SENSOR_STATE_VALID;
+      return ESP_OK;
+    }
+    out_sample->has_value = false;
+    out_sample->state = readings.light_state;
+    return ESP_OK;
   default:
     out_sample->state = SENSOR_STATE_UNAVAILABLE;
     break;

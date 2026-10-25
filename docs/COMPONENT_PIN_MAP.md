@@ -88,18 +88,19 @@ This document specifies the exact mapping from the physical pins of each discret
 - **Hardware Configuration:** Jumper `VCC ↔ JD-VCC` is **INSTALLED**.
 - **Power Requirement:** 5V DC (Relay coils require 5V to actuate).
 - **Control Logic:** Active-LOW (`0` = 0V = ON / Coil Energized, `1` = 3.3V = OFF / De-energized).
+- **Control Interface:** Driven by **PCF8574 I2C Expander** (Address `0x20` on shared I2C bus GPIO 8/9).
 
-| Component | Physical Pin | Pin Function | ESP32 GPIO / Power Rail | Interface | Direction | Active Level | Status |
+| Component | Physical Pin | Pin Function | Driven By / Power Rail | Interface | Direction | Active Level | Status |
 |:---|:---:|:---|:---|:---:|:---:|:---:|:---:|
 | **4-Ch Relay** | **GND** | Module Ground | **ESP32 GND & 5V PSU GND** | Common Ground | Ground Return | 0V Reference | **VERIFIED** |
-| **4-Ch Relay** | **IN1** | Channel 1 Opto Trigger | **ESP32 GPIO 1** (Right-15) | Digital Logic | Input (from MCU) | Active-LOW (0V=ON) | **VERIFIED (Well Pump AC 220V)** |
-| **4-Ch Relay** | **IN2** | Channel 2 Opto Trigger | **ESP32 GPIO 2** (Right-13) | Digital Logic | Input (from MCU) | Active-LOW (0V=ON) | **VERIFIED (Distribution Pump AC 220V)** |
-| **4-Ch Relay** | **IN3** | Channel 3 Opto Trigger | **ESP32 GPIO 10** (Left-16) | Digital Logic | Input (from MCU) | Active-LOW (0V=ON) | **VERIFIED SAFE (Greenhouse Lighting 220V AC, Manual-ON Only)** |
-| **4-Ch Relay** | **IN4** | Channel 4 Opto Trigger | **ESP32 GPIO 40** (Right-8) | Digital Logic | Input (from MCU) | Active-LOW (0V=ON) | **VERIFIED SAFE (Mixing Pond Pumps 220V)** |
+| **4-Ch Relay** | **IN1** | Channel 1 Opto Trigger | **PCF8574 Pin P0** (I2C 0x20) | Digital Logic | Input (from Expander) | Active-LOW (0V=ON) | **VERIFIED (Well Pump AC 220V)** |
+| **4-Ch Relay** | **IN2** | Channel 2 Opto Trigger | **PCF8574 Pin P1** (I2C 0x20) | Digital Logic | Input (from Expander) | Active-LOW (0V=ON) | **VERIFIED (Distribution Pump AC 220V)** |
+| **4-Ch Relay** | **IN3** | Channel 3 Opto Trigger | **PCF8574 Pin P2** (I2C 0x20) | Digital Logic | Input (from Expander) | Active-LOW (0V=ON) | **VERIFIED SAFE (Greenhouse Lighting 220V AC, Manual-ON Only)** |
+| **4-Ch Relay** | **IN4** | Channel 4 Opto Trigger | **PCF8574 Pin P3** (I2C 0x20) | Digital Logic | Input (from Expander) | Active-LOW (0V=ON) | **VERIFIED SAFE (Mixing Pond Pumps 220V)** |
 | **4-Ch Relay** | **VCC** | Optocoupler Anode Supply| **+5V DC Rail** | DC Power | Power Input | 5.0V DC Nominal | **VERIFIED** |
 | **4-Ch Relay** | **JD-VCC** | Relay Coil Power | *Bridged to VCC via Jumper* | DC Power | Power Input | 5.0V DC (via Jumper)| **VERIFIED** |
 
-*Caution: Jumper closed configuration requires common ground with ESP32. Cutoff margin at 3.3V logic high must be verified with multimeter. All 4 channels are actively assigned to primary high-voltage / contactor loads.*
+*Caution: Jumper closed configuration requires common ground with ESP32. Cutoff margin at 3.3V logic high must be verified with multimeter. All 4 channels are actively assigned to primary high-voltage / contactor loads via PCF8574.*
 
 ---
 
@@ -158,15 +159,16 @@ This document specifies the exact mapping from the physical pins of each discret
 | **Button 2 (MAN A)**| Terminal 2 | Ground Return | **ESP32 GND** | Ground Return | Ground | 0V Reference | **VERIFIED** |
 | **Button Lighting** | Terminal 1 | **Manual Greenhouse Lighting Toggle** | **ESP32 GPIO 46** (Left-14) | Tactile Switch | Input | Active-LOW (0=Push) | **VERIFIED SAFE (PULL-UP)** |
 | **Button Lighting** | Terminal 2 | Ground Return | **ESP32 GND** | Ground Return | Ground | 0V Reference | **VERIFIED** |
-| **Button 4 (RETIRED)**| Terminal 1 | **Retired Button 4** (Repurposed for DHT22) | **ESP32 GPIO 41** (Right-7) | Digital Single-Wire | Input/Output | Single-Wire Bus (DHT22) | **REPURPOSED TO DHT22** |
-| **Button 4 (RETIRED)**| Terminal 2 | Ground Return (DHT22 GND)                    | **ESP32 GND** | Ground Return | Ground | 0V Reference | **VERIFIED** |
+| **DHT22 / AM2302** | DATA | **Greenhouse Temp & Humidity Data** | **ESP32 GPIO 1** (Right-4) | Digital Single-Wire | Input/Output | Single-Wire Bus (DHT22) | **VERIFIED SAFE (GPIO 1)** |
+| **DHT22 / AM2302** | GND  | Ground Return | **ESP32 GND** | Ground Return | Ground | 0V Reference | **VERIFIED** |
+| **Defective Silicon** | N/A | **Physically Damaged Header Pin** | **ESP32 GPIO 41** (Right-7) | N/A | High-Z | High-Z / Broken | **ABANDONED (FATAL FORBIDDEN)** |
 
-*Button Functional Rules:*
+*Button & Sensor Functional Rules:*
 - **Button 1 (GPIO 0):** Advances ST7735 display to the next diagnostic view on each press (Diagnostic $\to$ Sensors $\to$ Actuators $\to$ Network/Time). Disconnected from old Auto/Manual mode toggle.
 - **Button 2 (GPIO 39):** Manual toggle for Deep Well Pump. State 1 (OFF $\to$ ON) starts a non-blocking 5-minute software timer. State 2 (ON $\to$ OFF) shuts down immediately and cancels the timer. If 5 minutes elapses, automatically turns OFF. Strictly blocked if Lower Float is DRY (`PIN_IN_FLOAT_LOWER` = 0) or Emergency Stop is latched.
 - **Button Lighting (GPIO 46):** Manual toggle for Greenhouse Lighting. Configured with internal pull-up (HIGH when open). Pressing momentarily triggers a single toggle event through the central `actuator_hal_request(ACTUATOR_GH_LIGHT)` path. Debounced, held press does not repeatedly toggle.
-- **Button 3 (GPIO 40):** RETIRED. GPIO 40 repurposed for 220V AC Mixing Pump Relay IN4 control. Physical button must be disconnected.
-- **Button 4 (GPIO 41):** Repurposed to DHT22 / AM2302 digital single-wire environmental sensor input (air temp & RH). Physical button disconnected.
+- **GPIO 1 (Clean Native):** Dedicated to DHT22 / AM2302 single-wire environmental sensor input (air temp & RH). Migrated from physically damaged GPIO 41.
+- **GPIO 41:** Permanently abandoned in firmware. Header pin physically fried due to past reverse-polarity / overvoltage. Do not connect.
 
 ---
 
@@ -257,4 +259,28 @@ This document specifies the exact mapping from the physical pins of each discret
 - Connect ADDR to GND (or leave floating / unconnected) to set default I2C address `0x23`.
 - Measures ambient greenhouse light intensity: 1 to 65,535 Lux with 1 Lux resolution.
 - Consumes zero new GPIO pins by utilizing existing shared I2C bus.
+
+---
+
+### 2.15. I/O Expander: PCF8574 8-Bit I2C GPIO Expander (Relay Offloader)
+
+- **Physical Module:** PCF8574 I2C Expander Breakout Module (Default address `0x20` via A0=A1=A2=GND).
+- **Interface:** Shared I2C Bus (`I2C_NUM_0`, SDA=GPIO 8, SCL=GPIO 9).
+- **Operational Role:** Offloads 4-channel AC relays, liberating 4 native GPIO pins.
+- **Power:** 3.3V / 5.0V DC (VCC to 3.3V or 5V, GND to Common Ground).
+
+| Component | Physical Pin | Pin Function | Connected Destination | Interface | Direction | Active Level | Status |
+|:---|:---:|:---|:---|:---:|:---:|:---:|:---:|
+| **PCF8574** | **VCC** | Power Input | **3.3V / 5V DC Rail** | DC Power | Power Input | 3.3V / 5.0V DC | **VERIFIED** |
+| **PCF8574** | **GND** | Ground | **ESP32 GND** | Ground Return | Power Ground | 0V Reference | **VERIFIED** |
+| **PCF8574** | **SDA** | I2C Serial Data | **ESP32 GPIO 8** (Left-12) | I2C Bus | Bi-directional | Open-Drain | **VERIFIED** |
+| **PCF8574** | **SCL** | I2C Serial Clock | **ESP32 GPIO 9** (Left-15) | I2C Bus | Input (from MCU) | Clock (Max 100kHz) | **VERIFIED** |
+| **PCF8574** | **P0** | Expander I/O 0 | **4-Ch Relay IN1 (Well Pump)** | Digital Control | Output | Active-LOW (0=ON, 1=OFF) | **VERIFIED** |
+| **PCF8574** | **P1** | Expander I/O 1 | **4-Ch Relay IN2 (Dist Pump)** | Digital Control | Output | Active-LOW (0=ON, 1=OFF) | **VERIFIED** |
+| **PCF8574** | **P2** | Expander I/O 2 | **4-Ch Relay IN3 (GH Lighting)** | Digital Control | Output | Active-LOW (0=ON, 1=OFF) | **VERIFIED** |
+| **PCF8574** | **P3** | Expander I/O 3 | **4-Ch Relay IN4 (Mixing Pump)**| Digital Control | Output | Active-LOW (0=ON, 1=OFF) | **VERIFIED** |
+| **PCF8574** | **P4..P7** | Expander I/O 4..7 | *SPARE / EXPANSION* | Digital Control | High-Z / Output | Safe Default HIGH (0xFF) | **SPARE** |
+
+*Safe Boot Default:* All outputs initialized to `0xFF` (HIGH / OFF) during boot to prevent relay activation glitch.
+
 

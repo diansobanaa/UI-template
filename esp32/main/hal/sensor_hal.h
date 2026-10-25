@@ -111,6 +111,10 @@ typedef struct {
     uint32_t total_ml_fert_fs400a;
     bool fert_fs400a_calibrated;
 
+    /* BH1750 / GY-302 AMBIENT LIGHT SENSOR (I2C, Address 0x23) */
+    float light_lux;
+    sensor_state_t light_state;
+
     bool float_lower_ok;
     bool tamper_loop_ok;
     int64_t last_sample_timestamp;

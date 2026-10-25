@@ -963,8 +963,9 @@ static void telemetry_sampler_task(void *pvParameters) {
       s_snapshot.humidity_valid = false;
     }
 
-    s_snapshot.light_lux = 0.0f;
-    s_snapshot.light_valid = false;
+    /* Light level from BH1750 / GY-302 */
+    s_snapshot.light_lux = sensors.light_lux;
+    s_snapshot.light_valid = (sensors.light_state == SENSOR_STATE_VALID);
     s_snapshot.float_lower_ok = sensors.float_lower_ok;
     s_snapshot.water_level_pct = sensors.float_lower_ok ? 100.0f : 0.0f;
     s_snapshot.flow_rate_lpm = sensors.flow_rate_fert_fs400a_lpm;

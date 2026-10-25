@@ -15,8 +15,8 @@ The following table accounts for every GPIO (0 to 48) on the ESP32-S3-WROOM-1-N1
 | ESP32 Header | GPIO | Function | Component | Interface | Direction / Logic | Electrical Status | Notes & Constraints |
 |:---|:---:|:---|:---|:---|:---:|:---:|:---|
 | **Right-14** | **0** | TFT Display Switch | Push Button / BOOT | GPIO Digital In | Input (Active-LOW) | ACCEPTABLE WITH CAVEAT | Cycles ST7735 display screen. Strapping pin: must be HIGH (released) at boot. |
-| **Right-4** | **1** | Well Pump AC Trigger | 4-Ch Relay Board IN1 | GPIO Digital Out | Output (Active-LOW) | VERIFIED SAFE | Standard clean GPIO. Controls 220V AC Deep Well Pump via 4-Ch Relay Ch 1. |
-| **Right-5** | **2** | Distribution Pump AC Trigger | 4-Ch Relay Board IN2 | GPIO Digital Out | Output (Active-LOW) | VERIFIED SAFE | Standard clean GPIO. Controls 220V AC Booster Pump GH-1 via 4-Ch Relay Ch 2. |
+| **Right-4** | **1** | Greenhouse Temp & Humidity Data | Sensor DHT22 / AM2302 | Single-Wire Bus | Bi-directional (Digital In) | VERIFIED SAFE | Migrated from physically fried GPIO 41. Clean native GPIO 1. Measures air temp (-40°C to +80°C) and RH (0–100%). Non-blocking 3s sample cadence. |
+| **Right-5** | **2** | *Liberated Clean GPIO Spare* | Header / Spare | GPIO Digital | I/O | VERIFIED SAFE | Formerly Relay Ch 2 (Distribution Pump, now on PCF8574 P1). Available for future expansion. |
 | **Left-13** | **3** | *RESERVED: JTAG / Boot* | SoC Internal | JTAG / Strapping | N/A | **DO NOT USE (STRAPPING)** | Strapping pin. Interferes with JTAG & boot if connected. |
 | **Left-4** | **4** | Raw Submersible Pump 1 Trigger | MOSFET Module #1 | GPIO Digital Out | Output (Active-HIGH) | VERIFIED SAFE | Standard clean GPIO. Controls 12V DC Raw Submersible Pump 1 via N-channel MOSFET module. High = ON, Low = OFF. Safe boot default = LOW. |
 | **Left-5** | **5** | Dosing Pump A Trigger | MOSFET Module #2 | GPIO Digital Out | Output (Active-HIGH) | VERIFIED SAFE | Standard clean GPIO. Controls 12V DC Dosing Pump A (Nutrient) via N-channel MOSFET module. High = ON, Low = OFF. Safe boot default = LOW. |
@@ -24,7 +24,7 @@ The following table accounts for every GPIO (0 to 48) on the ESP32-S3-WROOM-1-N1
 | **Left-7** | **7** | Greenhouse Blower Fan Output | MOSFET Module #4 | GPIO Digital Out | Output (Active-HIGH) | VERIFIED SAFE (DEFERRED HARDWARE) | Dedicated Greenhouse Blower Fan output (GPIO 7). Gate trigger for N-channel MOSFET module. High = ON, Low = OFF. Safe boot default = LOW (OFF). Note: Physical blower fan hardware is not installed yet; GPIO is fully integrated in firmware/API/UI and solder-ready. |
 | **Left-12** | **8** | I2C SDA (Data) | RTC DS3231 / PCF8574 / BH1750 | I2C Bus | Bi-directional | VERIFIED SAFE | Shared I2C Data line (+ 4.7kΩ pull-up to 3.3V). Hosts DS3231 (0x68), PCF8574 (0x20/0x38), and BH1750 Lux Sensor (0x23). |
 | **Left-15** | **9** | I2C SCL (Clock) | RTC DS3231 / PCF8574 / BH1750 | I2C Bus | Output | VERIFIED SAFE | Shared I2C Clock line (+ 4.7kΩ pull-up to 3.3V). Hosts DS3231 (0x68), PCF8574 (0x20/0x38), and BH1750 Lux Sensor (0x23). |
-| **Left-16** | **10** | Greenhouse Lighting AC Trigger | 4-Ch Relay Board IN3 | GPIO Digital Out | Output (Active-LOW) | VERIFIED SAFE | Dedicated Greenhouse Lighting output. Controls 220V AC GH lighting via 4-Ch Relay Board Ch 3 (IN3). Low = ON, High = OFF. Safe boot default = HIGH (OFF). Manual-ON only; OFF-only schedule. |
+| **Left-16** | **10** | *Liberated Clean GPIO Spare* | Header / Spare | GPIO Digital | I/O | VERIFIED SAFE | Formerly Relay Ch 3 (GH Lighting, now on PCF8574 P2). Available for future expansion. |
 | **Left-17** | **11** | Shared SPI SCK | TFT ST7735 & MicroSD | SPI Clock | Output | VERIFIED SAFE | Shared SPI2_HOST clock for TFT display and MicroSD Card Module. |
 | **Left-18** | **12** | Shared SPI MOSI | TFT ST7735 & MicroSD | SPI Master Out | Output | VERIFIED SAFE | Shared SPI2_HOST data out for TFT display and MicroSD Card Module. |
 | **Left-19** | **13** | Shared SPI MISO | MicroSD Card Module | SPI Master In | Input | VERIFIED SAFE | Shared SPI2_HOST data in from MicroSD Card Module (EasyWare EP000094). |
@@ -43,8 +43,8 @@ The following table accounts for every GPIO (0 to 48) on the ESP32-S3-WROOM-1-N1
 | **Right-11** | **37** | *RESERVED: Octal PSRAM DQS*| Internal PSRAM | Octal Bus DQS | N/A | **FATAL (DO NOT TOUCH)** | Exposed on pin header, but touching crashes Octal PSRAM! |
 | **Right-10** | **38** | *RESERVED: Onboard WS2812 RGB (v1.1+)*| Onboard RGB LED | LED Data (DIN) | Output (RMT) | RESERVED / NOT FOR FLOATS | Tied internally to WS2812 DIN on DevKitC-1 v1.1. Incompatible with weak internal pull-up. |
 | **Right-9** | **39** | Manual Well Pump Toggle | Push Button | Digital Input | Input (Active-LOW) | VERIFIED SAFE | Manual toggle for Well Pump with 5-minute auto-off timer & float switch interlock. |
-| **Right-8** | **40** | Mixing Pond Pumps AC Trigger | 4-Ch Relay Board IN4 | GPIO Digital Out | Output (Active-LOW) | VERIFIED SAFE | Standard clean GPIO. Controls 220V AC Pond Pump for Mixing via 4-Ch Relay Ch 4. |
-| **Right-7** | **41** | Greenhouse Temp & Humidity Data | Sensor DHT22 / AM2302 | Single-Wire Bus | Bi-directional (Digital In) | VERIFIED SAFE | Ambient environmental sensor for Greenhouse. Measures air temp (-40°C to +80°C) and RH (0–100%). Non-blocking 3s sample cadence. |
+| **Right-8** | **40** | *Liberated Clean GPIO Spare* | Header / Spare | GPIO Digital | I/O | VERIFIED SAFE | Formerly Relay Ch 4 (Mixing Pond Pumps, now on PCF8574 P3). Available for future expansion. |
+| **Right-7** | **41** | **FATAL FORBIDDEN (PHYSICALLY DAMAGED)** | Defective Silicon / Header | N/A | High-Z | **BROKEN HARDWARE** | Physically fried due to reverse polarity / overvoltage. Do NOT connect any peripheral. Permanently abandoned in firmware. |
 | **Right-6** | **42** | TFT Hardware Reset | TFT ST7735 Display | Control Signal | Output (Active-LOW) | VERIFIED SAFE | Dedicated reset line for ST7735 display controller. |
 | **Right-2** | **43** | *RESERVED: UART0 TXD* | USB-UART Bridge | Console UART | Output | **RESERVED (CONSOLE COM)** | Flashing and real-time monitoring console (COM3). |
 | **Right-3** | **44** | *RESERVED: UART0 RXD* | USB-UART Bridge | Console UART | Input | **RESERVED (CONSOLE COM)** | Flashing and real-time monitoring console (COM3). |
@@ -74,7 +74,7 @@ Pin 12: GPIO8  -> I2C SDA (DS3231 RTC, PCF8574, BH1750 Lux Sensor)
 Pin 13: GPIO3  -> [FORBIDDEN: Strapping JTAG]
 Pin 14: GPIO46 -> Greenhouse Lighting Manual Toggle Button (Active-LOW, Internal Pull-Up)
 Pin 15: GPIO9  -> I2C SCL (DS3231 RTC, PCF8574, BH1750 Lux Sensor)
-Pin 16: GPIO10 -> Greenhouse Lighting Output (4-Ch Relay IN3, Active-LOW)
+Pin 16: GPIO10 -> [Liberated Clean GPIO Spare (Formerly Relay Ch 3)]
 Pin 17: GPIO11 -> Shared SPI SCK (TFT & MicroSD)
 Pin 18: GPIO12 -> Shared SPI MOSI (TFT & MicroSD)
 Pin 19: GPIO13 -> Shared SPI MISO (MicroSD Adapter EasyWare EP000094)
@@ -88,11 +88,11 @@ Pin 22: GND (Common Signal Ground)
 Pin 1 : GND (Common Signal Ground)
 Pin 2 : GPIO43 / TXD0 -> [RESERVED: UART0 Console TX]
 Pin 3 : GPIO44 / RXD0 -> [RESERVED: UART0 Console RX]
-Pin 4 : GPIO1  -> Well Pump AC Trigger (4-Ch Relay IN1)
-Pin 5 : GPIO2  -> Distribution Pump AC Trigger (4-Ch Relay IN2)
+Pin 4 : GPIO1  -> DHT22 / AM2302 Temp & Humidity Sensor Data In (Migrated from fried GPIO 41)
+Pin 5 : GPIO2  -> [Liberated Clean GPIO Spare (Formerly Relay Ch 2)]
 Pin 6 : GPIO42 -> TFT Display RESET
-Pin 7 : GPIO41 -> DHT22 / AM2302 Temp & Humidity Sensor Data In
-Pin 8 : GPIO40 -> Mixing Pond Pumps AC Trigger (4-Ch Relay IN4)
+Pin 7 : GPIO41 -> [FATAL FORBIDDEN: Physically Fried Silicon]
+Pin 8 : GPIO40 -> [Liberated Clean GPIO Spare (Formerly Relay Ch 4)]
 Pin 9 : GPIO39 -> Manual Well Pump Toggle (5-Min Auto-Shutoff)
 Pin 10: GPIO38 -> [RESERVED: Onboard WS2812 RGB LED DIN (DevKitC-1 v1.1)]
 Pin 11: GPIO37 -> [FATAL DO NOT TOUCH: Octal PSRAM DQS]

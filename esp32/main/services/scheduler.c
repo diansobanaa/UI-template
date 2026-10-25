@@ -5884,8 +5884,10 @@ static void scheduled_fertigation_worker_task(void *pvParameters) {
                                ACTUATOR_SOURCE_FERTIGATION,
                                "fert_start_fallback");
   }
-  /* Hardware assert: Active-low relay CH2 (GPIO 2) ON (0 = ON) */
-  gpio_set_level(PIN_OUT_DIST_PUMP, 0);
+  /* Hardware assert: Active-low relay CH2 ON (0 = ON) if on native GPIO */
+  if (PIN_OUT_DIST_PUMP >= 0) {
+    gpio_set_level(PIN_OUT_DIST_PUMP, 0);
+  }
 
   uint32_t max_sec = cfg->duration_sec > 0 ? cfg->duration_sec : 600;
   uint32_t elapsed_sec = 0;
@@ -5905,7 +5907,7 @@ static void scheduled_fertigation_worker_task(void *pvParameters) {
         ESP_LOGW(TAG,
                  "[WATER EMPTY] Pelampung Bawah Mendeteksi Air Habis (DRY)");
         ESP_LOGW(TAG,
-                 "Mematikan Pompa Distribusi (Relay IN2 / GPIO 2) Seketika!");
+                 "Mematikan Pompa Distribusi (Relay IN2) Seketika!");
         ESP_LOGW(TAG,
                  "========================================================");
         break;
@@ -5924,7 +5926,9 @@ static void scheduled_fertigation_worker_task(void *pvParameters) {
   }
 
   /* Stop pump_dist */
-  gpio_set_level(PIN_OUT_DIST_PUMP, 1); /* Active-low relay CH2 OFF (1 = OFF) */
+  if (PIN_OUT_DIST_PUMP >= 0) {
+    gpio_set_level(PIN_OUT_DIST_PUMP, 1); /* Active-low relay CH2 OFF (1 = OFF) */
+  }
   (void)actuator_hal_request_component(
       "pump_dist", false, ACTUATOR_SOURCE_FERTIGATION, "fert_stop");
   (void)actuator_hal_request(ACTUATOR_DIST_PUMP, false,

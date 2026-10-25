@@ -1,3 +1,64 @@
+## SP-PCF8574-HARDWARE-MIGRATION-AND-VERIFIED-SCHEDULE-101
+- **Date**: 2026-10-25
+- **Status**: COMPLETE & VERIFIED (HARDWARE PASS, TELEMETRY PASS, SCHEDULE PASS)
+- **Objective**: Eksekusi menyeluruh migrasi firmware hardware ESP32-S3: offloading 4-channel relay ke PCF8574 I2C Expander, pemindahan DHT22 ke GPIO 1 asli, integrasi sensor lux BH1750 (GY-302), proteksi lower float switch di GPIO 16, auto-migrasi konfigurasi aktif NVS, serta verifikasi operasional aktuator manual dan penjadwalan otomatis.
+- **Implementation**:
+  - `esp32/main/hal/i2c_bus.c` & `i2c_bus.h`: Driver bus I2C terpusat, thread-safe dengan mutex, auto-probing, dan inisialisasi idempoten tanpa penghapusan driver saat gagal probe modul tertentu.
+  - `esp32/main/hal/pcf8574.c` & `pcf8574.h`: Driver expander I2C PCF8574 dengan auto-probe `0x20`/`0x38`, shadow register thread-safe, dan safe-off default `0xFF` saat booting.
+  - `esp32/main/hal/bh1750.c` & `bh1750.h`: Driver sensor lux BH1750 (continuous H-mode, 1-65535 lux) dengan lazy detection dan gracefully fallback.
+  - `esp32/main/config/pin_config.h`:
+    - `PIN_IN_DHT22` dialihkan ke GPIO 1 (native clean microsecond single-wire).
+    - `PIN_IN_FLOAT_LOWER` dipertahankan 100% pada GPIO 16 (dry-run cavitation protection).
+    - `USE_PCF8574_RELAYS = 1`, `PCF_PIN_RELAY_CH1..4 = 0..3`, pin native relay divirtualisasi (`-100..-103`).
+    - GPIO 41 ditandai `FATAL_FORBIDDEN` (rusak fisik akibat reverse polarity).
+  - `esp32/main/hal/actuator_hal.c`: Perutean kontrol relay 1-4 melalui `pcf8574_write_pin()`, inisialisasi safe-off saat boot, dan shutdown darurat `pcf8574_write_port(0xFF)`.
+  - `esp32/main/hal/sensor_hal.c` & `sensor_hal.h`: Integrasi pembacaan BH1750 pada siklus polling 1Hz dengan reporting `light_lux`.
+  - `esp32/main/services/telemetry_mgr.c`: Publikasi metrik live lux ke envelope `/api/v1/telemetry/current`.
+  - `esp32/main/services/scheduler.c`: Guarding pin check `PIN_OUT_DIST_PUMP >= 0` agar tidak memanggil `gpio_set_level` untuk pin expander virtual.
+  - `esp32/main/hal/hardware_registry.c`:
+    - Validasi I2C diperluas untuk mencakup relay PCF8574 dan sensor cahaya I2C.
+    - In-memory auto-migrasi konfigurasi warisan di NVS/SPIFFS agar komponen relay, DHT22 (GPIO 1), dan Float Switch (GPIO 16) otomatis terpasang dengan status `COMMISSIONED`.
+  - `src/lib/data/gpioPinMap.ts`: Pembaruan pin map UI (GPIO 1: DHT22, GPIO 2/10/40: Liberated Spares, GPIO 41: Defective Silicon).
+  - Canonical Docs Updated:
+    - `docs/ESP32_GPIO_PIN_MAP.md`
+    - `docs/HARDWARE_WIRING_MAP.md`
+    - `docs/COMPONENT_PIN_MAP.md`
+    - `docs/PCF8574_I2C_EXPANSION_AND_GPIO_MIGRATION_STRATEGY.md`
+- **Verification**:
+  - `scripts/build_esp32.ps1` -> PASS (Code 0, binary size 0x19e400 bytes).
+  - `scripts/flash_esp32.ps1` -> PASS (Flashed to `COM3` at 460800 baud, hard reset OK).
+  - Live HTTP Telemetry (`192.168.0.112`):
+    - DHT22 on GPIO 1: `27.3 °C`, `79.5 % RH`, `retryState: ONLINE`!
+    - DS18B20 on GPIO 17: `25.56 °C`, `retryState: ONLINE`!
+    - I2C Scanner: `0x20` (PCF8574), `0x57` (AT24C32), `0x68` (DS3231) active & synced!
+  - Manual Actuator Control (`POST /api/v1/commands`):
+    - `LIGHT_ON`: Greenhouse lighting turns ON via PCF8574 P2, telemetry confirms `ghLighting: true`, `runtimeSec > 0`.
+    - `LIGHT_OFF`: Greenhouse lighting turns OFF via PCF8574 P2, telemetry confirms `ghLighting: false`.
+  - End-to-End Schedule Verification:
+    - Deployed `intent-light-off-test` for 16:09 (`POST /api/v1/schedule-intents`).
+    - Verified compilation in `/api/v1/schedules/compiled`.
+    - At 16:09:00, scheduler triggered automatically, executed `LIGHTING_OFF`, and turned lighting OFF!
+  - Frontend Build: `npm run build` -> PASS (Singlefile bundle built in 10.70s, 0 TS errors).
+- **Changed Files**:
+  - `esp32/main/CMakeLists.txt`
+  - `esp32/main/config/pin_config.h`
+  - `esp32/main/hal/actuator_hal.c`
+  - `esp32/main/hal/hardware_registry.c`
+  - `esp32/main/hal/i2c_bus.c` & `i2c_bus.h`
+  - `esp32/main/hal/pcf8574.c` & `pcf8574.h`
+  - `esp32/main/hal/bh1750.c` & `bh1750.h`
+  - `esp32/main/hal/rtc_ds3231.c`
+  - `esp32/main/hal/sensor_hal.c` & `sensor_hal.h`
+  - `esp32/main/services/scheduler.c`
+  - `esp32/main/services/telemetry_mgr.c`
+  - `src/lib/data/gpioPinMap.ts`
+  - `docs/ESP32_GPIO_PIN_MAP.md`
+  - `docs/HARDWARE_WIRING_MAP.md`
+  - `docs/COMPONENT_PIN_MAP.md`
+  - `docs/PCF8574_I2C_EXPANSION_AND_GPIO_MIGRATION_STRATEGY.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+
 ## SP-BH1750-LUX-I2C-PINMAP-100
 - **Date**: 2026-10-23
 - **Status**: COMPLETE & VERIFIED (BUILD PASS)

@@ -27,44 +27,23 @@ bool rtc_ds3231_is_available(void)
     return s_ds3231_available;
 }
 
+#include "hal/i2c_bus.h"
+
 esp_err_t rtc_ds3231_init(void)
 {
     s_ds3231_available = false;
 
-    ESP_LOGI(TAG, "Initializing I2C bus for DS3231 RTC (SDA=%d, SCL=%d)...", PIN_I2C_SDA, PIN_I2C_SCL);
-
-    i2c_config_t conf = {
-        .mode = I2C_MODE_MASTER,
-        .sda_io_num = PIN_I2C_SDA,
-        .scl_io_num = PIN_I2C_SCL,
-        .sda_pullup_en = GPIO_PULLUP_ENABLE,
-        .scl_pullup_en = GPIO_PULLUP_ENABLE,
-        .master.clk_speed = I2C_FREQ_HZ,
-    };
-
-    esp_err_t err = i2c_param_config(I2C_PORT_NUM, &conf);
+    esp_err_t err = i2c_bus_init();
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "i2c_param_config failed: %s", esp_err_to_name(err));
-        return err;
-    }
-
-    err = i2c_driver_install(I2C_PORT_NUM, conf.mode, 0, 0, 0);
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "i2c_driver_install failed: %s", esp_err_to_name(err));
+        ESP_LOGE(TAG, "Failed to initialize shared I2C bus: %s", esp_err_to_name(err));
         return err;
     }
 
     /* Bounded ACK/NACK probe to detect if DS3231 hardware is present */
-    i2c_cmd_handle_t cmd = i2c_cmd_link_create();
-    i2c_master_start(cmd);
-    i2c_master_write_byte(cmd, (DS3231_I2C_ADDR << 1) | I2C_MASTER_WRITE, true /* check ACK */);
-    i2c_master_stop(cmd);
-    esp_err_t ret = i2c_master_cmd_begin(I2C_PORT_NUM, cmd, pdMS_TO_TICKS(50));
-    i2c_cmd_link_delete(cmd);
-
+    esp_err_t ret = i2c_bus_probe(DS3231_I2C_ADDR);
     if (ret != ESP_OK) {
         ESP_LOGI(TAG, "Hardware RTC (DS3231) not present on I2C bus. Operating in degraded time mode (SNTP fallback).");
-        i2c_driver_delete(I2C_PORT_NUM);
+        /* Do NOT delete the shared I2C bus driver — PCF8574 and BH1750 share this bus */
         return ESP_ERR_NOT_FOUND;
     }
 

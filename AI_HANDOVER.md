@@ -1,4 +1,34 @@
-# AI HANDOVER - SP-BH1750-LUX-I2C-PINMAP-100 (latest)
+# AI HANDOVER - SP-PCF8574-HARDWARE-MIGRATION-AND-VERIFIED-SCHEDULE-101 (latest)
+
+## Status
+COMPLETE & VERIFIED ON HARDWARE (BUILD PASS, FLASH PASS, TELEMETRY PASS, SCHEDULE PASS).
+
+Migrasi perangkat keras ke PCF8574 I2C expander dan pemindahan DHT22 ke GPIO 1 asli telah selesai 100% dan terverifikasi penuh di unit fisik ESP32-S3 (`192.168.0.112`).
+
+### 1. Hasil Verifikasi Live Hardware:
+- **DHT22 di GPIO 1 Asli:** Berjalan sangat stabil. Telemetri live membaca `27.3 °C` dan `79.5 % RH` dengan status `dht22RetryState: ONLINE`. Pin GPIO 41 yang rusak fisik akibat reverse polarity telah ditinggalkan total (`FATAL_FORBIDDEN`).
+- **Relay 4-Channel di PCF8574 I2C Expander (0x20):**
+  - Channel 0 (P0): Well Pump (`pump_well`)
+  - Channel 1 (P1): Distribution Booster Pump (`pump_dist`)
+  - Channel 2 (P2): Greenhouse Lighting (`gh_lighting`)
+  - Channel 3 (P3): Mixing Pond Pump (`pump_mixing`)
+  - Semuanya berstatus `COMMISSIONED` di inventory aktif.
+  - Uji kontrol manual HTTP API (`POST /api/v1/commands`):
+    - `LIGHT_ON` menyalakan relay PCF8574 P2, telemetri live membaca `ghLighting: true`, `runtimeSec: 4`.
+    - `LIGHT_OFF` mematikan relay PCF8574 P2, telemetri live membaca `ghLighting: false`.
+- **Eksekusi Penjadwalan Otomatis (Scheduler):**
+  - Dibuat jadwal `intent-light-off-test` (`LIGHTING_OFF`) untuk jam `16:09:00` WIB via API.
+  - Tepat pada detik `16:09:00`, scheduler mengevaluasi waktu RTC DS3231, men-dispatch `LIGHTING_OFF` ke antrean perintah, dan mematikan lampu secara otomatis. Telemetri live mengonfirmasi status `ghLighting: false` tanpa intervensi manual.
+- **Proteksi Keselamatan Terjaga:**
+  - Lower Float Switch tetap 100% pada **native GPIO 16** (dry-run cavitation protection).
+  - Seluruh driver MOSFET (Dosing A/B, Pompa Celup, Blower, Buzzer) tetap 100% pada **native GPIOs 4, 5, 6, 7, 18** (Active-HIGH, kebal glitch boot HIGH PCF8574).
+- **Catatan Sensor Lux (BH1750):**
+  - Driver firmware BH1750 aktif di bus I2C. Bus I2C berfungsi sempurna (mendeteksi PCF8574 di `0x20`, EEPROM di `0x57`, dan DS3231 di `0x68`).
+  - Bila modul sensor lux fisik dipasang/dikencangkan kabel jumpernya ke SDA GPIO 8 & SCL GPIO 9, driver akan otomatis mendeteksinya pada loop 1-detik tanpa perlu reflash firmware.
+
+---
+
+# AI HANDOVER - SP-BH1750-LUX-I2C-PINMAP-100
 
 ## Status
 COMPLETE & VERIFIED (BUILD PASS).

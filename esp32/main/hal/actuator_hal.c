@@ -1,4 +1,5 @@
 #include "hal/actuator_hal.h"
+#include "hal/pcf8574.h"
 #include "services/event_mgr.h"
 #include "config/pin_config.h"
 #include "esp_log.h"
@@ -24,6 +25,52 @@ typedef struct {
 
 /* Default active level referenced from centralized pin_config.h (0 = Active-LOW). */
 #define DEFAULT_ACTIVE_LEVEL ACTUATOR_ACTIVE_LEVEL
+
+static inline bool is_pcf8574_actuator(actuator_id_t id, uint8_t *out_pcf_pin)
+{
+    switch (id) {
+        case ACTUATOR_WELL_PUMP:
+            if (out_pcf_pin) *out_pcf_pin = PCF_PIN_RELAY_CH1;
+            return true;
+        case ACTUATOR_DIST_PUMP:
+            if (out_pcf_pin) *out_pcf_pin = PCF_PIN_RELAY_CH2;
+            return true;
+        case ACTUATOR_GH_LIGHT:
+            if (out_pcf_pin) *out_pcf_pin = PCF_PIN_RELAY_CH3;
+            return true;
+        case ACTUATOR_MIXING_PUMP:
+            if (out_pcf_pin) *out_pcf_pin = PCF_PIN_RELAY_CH4;
+            return true;
+        default:
+            return false;
+    }
+}
+
+static inline bool is_pcf8574_component(const char *component_id, uint8_t *out_pcf_pin)
+{
+    if (!component_id) return false;
+    if (strcasecmp(component_id, "pump_well") == 0 || strcasecmp(component_id, "WELL_PUMP") == 0) {
+        if (out_pcf_pin) *out_pcf_pin = PCF_PIN_RELAY_CH1;
+        return true;
+    }
+    if (strcasecmp(component_id, "pump_dist") == 0 || strcasecmp(component_id, "DIST_PUMP") == 0 ||
+        strcasecmp(component_id, "DISTRIBUTION_PUMP") == 0 || strcasecmp(component_id, "pump_distribution") == 0) {
+        if (out_pcf_pin) *out_pcf_pin = PCF_PIN_RELAY_CH2;
+        return true;
+    }
+    if (strcasecmp(component_id, "gh_lighting") == 0 || strcasecmp(component_id, "lighting") == 0 ||
+        strcasecmp(component_id, "GH_LIGHT") == 0 || strcasecmp(component_id, "gh_light") == 0 ||
+        strcasecmp(component_id, "light") == 0) {
+        if (out_pcf_pin) *out_pcf_pin = PCF_PIN_RELAY_CH3;
+        return true;
+    }
+    if (strcasecmp(component_id, "mixing_pump") == 0 || strcasecmp(component_id, "MIXING_PUMP") == 0 ||
+        strcasecmp(component_id, "mix_pump") == 0 || strcasecmp(component_id, "pump_mixing") == 0) {
+        if (out_pcf_pin) *out_pcf_pin = PCF_PIN_RELAY_CH4;
+        return true;
+    }
+    return false;
+}
 
 static actuator_descriptor_t s_actuators[ACTUATOR_MAX_COUNT] = {
     [ACTUATOR_WELL_PUMP]       = { .name = "Well Pump",        .gpio = PIN_OUT_WELL_PUMP,       .state = false, .owner = ACTUATOR_OWNER_NONE, .active_level = RELAY_ACTIVE_LEVEL },
@@ -111,6 +158,9 @@ static uint8_t resolve_active_level(const hw_component_info_t *info, uint8_t fal
 
 esp_err_t actuator_hal_bootstrap_safe_off(void)
 {
+    /* Initialize PCF8574 expander to ensure relays power up safely OFF (0xFF) */
+    pcf8574_init(I2C_PORT_NUM, 0);
+
     const struct {
         gpio_num_t pin;
         uint8_t active_level;
@@ -152,6 +202,9 @@ esp_err_t actuator_hal_bootstrap_safe_off(void)
 
 esp_err_t actuator_hal_init(void)
 {
+    /* Initialize PCF8574 expander to ensure all relay channels are configured and safe OFF */
+    pcf8574_init(I2C_PORT_NUM, 0);
+
     if (!s_lock) {
         s_lock = xSemaphoreCreateMutex();
     }
@@ -348,6 +401,32 @@ esp_err_t actuator_hal_set(actuator_id_t id, bool on)
         }
     }
 
+    uint8_t pcf_pin = 0xFF;
+    if (is_pcf8574_actuator(id, &pcf_pin)) {
+        bool was_on = s_actuators[id].state;
+        s_actuators[id].state = on;
+        esp_err_t pcf_err = pcf8574_write_pin(pcf_pin, on ? 0 : 1);
+        const char *cid = (id == ACTUATOR_WELL_PUMP) ? "pump_well" :
+                          (id == ACTUATOR_DIST_PUMP) ? "pump_dist" :
+                          (id == ACTUATOR_GH_LIGHT) ? "gh_lighting" : "mixing_pump";
+        runtime_set_locked(cid, on, s_actuators[id].owner);
+        ESP_LOGI(TAG, "PCF8574 actuator '%s' (pin P%d) -> %s (err=%s)",
+                 s_actuators[id].name, pcf_pin, on ? "ON" : "OFF", esp_err_to_name(pcf_err));
+        xSemaphoreGive(s_lock);
+        if (was_on != on) {
+            if (id == ACTUATOR_GH_LIGHT) {
+                (void)event_mgr_log(LOG_LEVEL_INFO, "ACTUATOR", on ? "LIGHTING_ON" : "LIGHTING_OFF",
+                                    on ? "Greenhouse lighting switched ON." : "Greenhouse lighting switched OFF.", "gh_lighting");
+            } else {
+                (void)event_mgr_log(LOG_LEVEL_INFO, "ACTUATOR", on ? "PUMP_STARTED" : "PUMP_STOPPED",
+                                    on ? "Configured pump switched ON." : "Configured pump switched OFF.", cid);
+            }
+            extern void telemetry_mgr_trigger_transition(const char *reason);
+            telemetry_mgr_trigger_transition("ACTUATOR_STATE_CHANGE");
+        }
+        return pcf_err;
+    }
+
     hw_component_info_t comp_info;
     esp_err_t resolve_err = resolve_configured_actuator(id, &comp_info);
     if (resolve_err != ESP_OK) {
@@ -495,6 +574,43 @@ esp_err_t actuator_hal_set_by_component_id(const char *component_id, bool on)
         xSemaphoreGive(s_lock);
         ESP_LOGW(TAG, "Blocked component '%s' ON: safety lock is active.", component_id);
         return ESP_ERR_INVALID_STATE;
+    }
+
+    uint8_t pcf_pin = 0xFF;
+    if (is_pcf8574_component(component_id, &pcf_pin) ||
+        (has_info && info.wiring.interface == HW_INTERFACE_I2C &&
+         (strcmp(info.wiring.address, "0x20") == 0 || strcmp(info.wiring.address, "0x38") == 0 || info.wiring.channel <= 7))) {
+        if (pcf_pin > 7 && has_info && info.wiring.channel >= 0 && info.wiring.channel <= 7) {
+            pcf_pin = (uint8_t)info.wiring.channel;
+        }
+        if (pcf_pin <= 7) {
+            esp_err_t pcf_err = pcf8574_write_pin(pcf_pin, on ? 0 : 1);
+            runtime_set_locked(component_id, on, owner);
+            for (size_t i = 0; i < ACTUATOR_MAX_COUNT; i++) {
+                uint8_t a_pcf = 0xFF;
+                if (is_pcf8574_actuator(i, &a_pcf) && a_pcf == pcf_pin) {
+                    s_actuators[i].state = on;
+                    s_actuators[i].owner = owner;
+                    break;
+                }
+            }
+            xSemaphoreGive(s_lock);
+            ESP_LOGI(TAG, "PCF8574 component '%s' (pin P%d) -> %s (err=%s)",
+                     component_id, pcf_pin, on ? "ON" : "OFF", esp_err_to_name(pcf_err));
+            if (was_on != on) {
+                const char *role = has_info ? info.role : (fallback_act_id < ACTUATOR_MAX_COUNT ? s_actuators[fallback_act_id].name : "");
+                if (strcasestr(role, "PUMP") || (has_info && strcasestr(info.supported_type_id, "PUMP"))) {
+                    (void)event_mgr_log(LOG_LEVEL_INFO, "ACTUATOR", on ? "PUMP_STARTED" : "PUMP_STOPPED",
+                                        on ? "Configured pump switched ON." : "Configured pump switched OFF.", component_id);
+                } else if (strcasestr(role, "LIGHT") || strcasestr(component_id, "light")) {
+                    (void)event_mgr_log(LOG_LEVEL_INFO, "ACTUATOR", on ? "LIGHTING_ON" : "LIGHTING_OFF",
+                                        on ? "Greenhouse lighting switched ON." : "Greenhouse lighting switched OFF.", component_id);
+                }
+                extern void telemetry_mgr_trigger_transition(const char *reason);
+                telemetry_mgr_trigger_transition("ACTUATOR_STATE_CHANGE");
+            }
+            return pcf_err;
+        }
     }
 
     if (has_info && info.wiring.interface == HW_INTERFACE_I2C) {
@@ -930,6 +1046,9 @@ void actuator_hal_emergency_stop(void)
         if (s_actuators[i].gpio >= 0) {
             gpio_set_level(s_actuators[i].gpio, !s_actuators[i].active_level);
         }
+    }
+    if (pcf8574_is_available()) {
+        pcf8574_write_port(0xFF); /* Drive all 8 PCF8574 outputs HIGH -> all relays safe OFF */
     }
     for (size_t i = 0; i < MAX_DYNAMIC_RUNTIME; ++i) {
         if (!s_component_runtime[i].valid) continue;
