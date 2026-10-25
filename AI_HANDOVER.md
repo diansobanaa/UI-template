@@ -2,30 +2,31 @@
 
 ## Status
 COMPLETE & VERIFIED (BUILD PASS, CONTRACT TEST 4/4 PASS, CONNECTIVITY TEST 14/14 PASS).
-Git Commit: `a211cc8`
+Git Commit: `ddeab5e`
 
 ### 1. Masalah yang Diselesaikan:
-- User request: *"di halaman gh tambahkan akses cepat untuk tombol on off well pump dan on off lampu"*
-- Sebelum perubahan:
-  - Pada halaman greenhouse (`/greenhouse/:ghId`), kontrol lampu tersembunyi di dalam tab "Peralatan" sehingga operator harus membuka tab Peralatan dan menggulir layar untuk menyalakan/mematikan lampu.
-  - Kontrol Well Pump sama sekali tidak tersedia di halaman greenhouse (hanya ada di Dashboard global atau halaman Schedule/Equipment).
-  - Operator yang sedang memantau kondisi greenhouse tidak memiliki akses cepat untuk menyalakan/mematikan pompa sumur maupun lampu tanpa harus berpindah navigasi.
+- User request: *"di halaman gh tambahkan akses cepat untuk tombol on off well pump dan on off lampu"* lalu *"gak jelas banget. perbaiki"*
+- Evaluasi & Root Cause ketidakjelasan implementasi awal:
+  1. Ambiguitas label tombol: Menampilkan `Well Pump OFF` / `Lampu OFF` membingungkan operator (apakah pompa sedang OFF, atau jika diklik akan mematikan pompa?).
+  2. Penempatan tombol di dalam tab bar `GreenhouseTabs` merusak tujuan navigasi tab, membuat tampilan sempit/berantakan, dan menyembunyikan label "Akses Cepat" pada viewport < 1024px.
+  3. Baris tombol utama di Header Hero greenhouse tidak memiliki tombol aksi langsung untuk Well Pump dan Lampu.
 
 ### 2. Solusi yang Diterapkan:
-1. **Frontend Tab Deck (`src/components/greenhouse/GreenhouseTabs.tsx`)**:
-   - Ditambahkan prop `quickControls?: React.ReactNode` ke komponen `GreenhouseTabs`.
-   - Layout responsif flexbox: sisi kiri menampilkan tab navigasi (`Fertigasi`, `Lingkungan`, `Tanaman`, `Peralatan`), dan sisi kanan menampilkan slot akses cepat aktuator (pada layar kecil/mobile, baris kontrol membentang di bawah tab).
-   - Karena `GreenhouseTabs` bersifat sticky (`sticky top-0 z-30`), kontrol akses cepat ini selalu dapat diakses secara instan saat operator menggulir halaman ke bawah di semua tab.
-2. **Halaman Greenhouse (`src/app/greenhouse/[ghId]/page.tsx`)**:
-   - Menambahkan state `pumpBusy` dan handler `handleWellPumpToggle()` yang memanggil `fertigationService.setWellPump()`, mengupdate runtime cache via `updateComplexRuntime()`, memvalidasi guard `complex.emergencyStopped`, dan memberikan notifikasi toast konfirmasi.
-   - Menggunakan `lampReportedState` dan `handleLightingToggle()` (Relay IN3 / GPIO 10) dengan status responsif dan feedback toast saat status berubah.
-   - Menampilkan tombol aksi cepat `quickControls`:
-     - **Well Pump**: Status live (ON: sky-blue pendar + pulsing LED, OFF: standby netral, spinner saat pengiriman).
-     - **Lampu**: Status live (ON: amber pendar + glowing lightbulb + pulsing LED, OFF: standby netral, spinner saat sinkronisasi).
-   - Mengintegrasikan kartu kontrol lengkap `WellPumpControlCard` pada tab `Peralatan` (`activeTab === "peralatan"`) sehingga seluruh aktuator utama (Lampu, Blower Fan, Well Pump) memiliki kartu monitoring penuh.
-3. **Dokumentasi Kanonikal**:
-   - `docs/ACTUATOR_CONTROL_ARCHITECTURE.md`: Dicatat arsitektur kontrol cepat aktuator pada halaman greenhouse.
-   - `docs/ROUTE_UX_MAP.md`: Diperbarui deskripsi kapabilitas rute `#/greenhouse/:ghId`.
+1. **Hero Header Action Bar (`src/app/greenhouse/[ghId]/page.tsx`)**:
+   - Menambahkan tombol aksi cepat langsung pada baris tombol header Hero (sejajar dengan `Schedule`, `Fertigation`, `Emergency Stop`).
+   - Menggunakan kata kerja aksi tegas:
+     - `Nyalakan Well Pump` / `Matikan Well Pump` (ikon `Waves`, aksen sky-blue).
+     - `Nyalakan Lampu` / `Matikan Lampu` (ikon `Lightbulb`, aksen amber).
+2. **Dedicated Panel Akses Cepat Aktuator (`src/app/greenhouse/[ghId]/page.tsx`)**:
+   - Menambahkan panel visual khusus `Akses Cepat Aktuator` tepat di bawah banner Hero greenhouse (sebelum tab).
+   - Memisahkan secara tegas antara **Status Terkini** (`● MENYALA (ON)` / `● MATI (STANDBY)`) dan **Tombol Tindakan** (`[ Nyalakan ]` / `[ Matikan ]`).
+3. **Restorasi Tab Navigasi Bersih (`src/components/greenhouse/GreenhouseTabs.tsx`)**:
+   - Mengembalikan `GreenhouseTabs` sebagai bar navigasi tab murni tanpa polusi tombol kontrol hardware.
+4. **Tab Peralatan (`activeTab === "peralatan"`)**:
+   - Menyertakan kartu kontrol lengkap `WellPumpControlCard` melengkapi kartu Lighting dan Blower.
+5. **Dokumentasi Kanonikal**:
+   - `docs/ACTUATOR_CONTROL_ARCHITECTURE.md`: Diperbarui mencatat panel akses cepat dan tombol aksi hero.
+   - `docs/ROUTE_UX_MAP.md`: Diperbarui mencatat rute `#/greenhouse/:ghId`.
 
 ---
 

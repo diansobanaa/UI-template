@@ -1,23 +1,22 @@
 ## SP-UI-GH-QUICK-CONTROLS-108 — Greenhouse Page Quick Controls for Well Pump and Lighting
 - **Date**: 2026-10-25
-- **Git Commit**: `a211cc8`
+- **Git Commit**: `ddeab5e`
 - **Status**: COMPLETE & VERIFIED (BUILD PASS, CONTRACT TEST 4/4 PASS, CONNECTIVITY TEST 14/14 PASS)
-- **Objective**: Menambahkan akses cepat untuk tombol ON/OFF Well Pump (pompa sumur) dan ON/OFF Lampu pada halaman detail greenhouse (`src/app/greenhouse/[ghId]/page.tsx`) agar operator dapat langsung mengendalikan aktuator utama tanpa harus berpindah halaman atau mengganti tab.
-- **Implementation**:
-  1. **Sticky Header Tabs (`src/components/greenhouse/GreenhouseTabs.tsx`)**:
-     - Ditambahkan prop `quickControls?: React.ReactNode` ke `GreenhouseTabs`.
-     - Layout flex dua sisi responsif: tab navigasi di sebelah kiri dan slot kontrol akses cepat di sebelah kanan (berpindah ke baris kedua di layar ponsel/mobile).
-  2. **Greenhouse Detail View (`src/app/greenhouse/[ghId]/page.tsx`)**:
-     - Menambahkan handler `handleWellPumpToggle()` berbasis `fertigationService.setWellPump()` dan `updateComplexRuntime()`, dilengkapi interlock terhadap status `complex.emergencyStopped` serta notifikasi toast reaktif.
-     - Mengintegrasikan tombol cepat `quickControls` pada bar sticky:
-       - Tombol **Well Pump**: Menampilkan status live `Well Pump ON` (aktif sky-blue berpendar dan LED berkedip) atau `Well Pump OFF` (standby slate netral), dengan status loading spinner saat perintah terkirim.
-       - Tombol **Lampu**: Menampilkan status live `Lampu ON` (amber berpendar dan LED berkedip) atau `Lampu OFF` (standby), dengan status sinkronisasi saat perintah terkirim ke Relay IN3 (GPIO 10).
-     - Menambahkan kartu kontrol lengkap `WellPumpControlCard` pada tab `Peralatan` (`activeTab === "peralatan"`), melengkapi kartu kontrol lampu dan blower yang sudah ada.
-  3. **Dokumentasi Kanonikal**:
-     - `docs/ACTUATOR_CONTROL_ARCHITECTURE.md`: Dicatat arsitektur kontrol cepat aktuator pada halaman greenhouse.
-     - `docs/ROUTE_UX_MAP.md`: Diperbarui deskripsi kapabilitas rute `#/greenhouse/:ghId`.
+- **Objective**: Menambahkan akses cepat untuk tombol ON/OFF Well Pump (pompa sumur) dan ON/OFF Lampu pada halaman detail greenhouse (`src/app/greenhouse/[ghId]/page.tsx`) dengan status dan aksi yang jelas (unambiguous), tidak ambigu antara pembacaan status dan tindakan klik, serta tata letak visual premium.
+- **Implementation & Refinement**:
+  1. **Hero Header Action Bar (`src/app/greenhouse/[ghId]/page.tsx`)**:
+     - Ditambahkan dua tombol aksi cepat langsung pada baris header tombol Greenhouse (berdampingan dengan `Schedule`, `Fertigation`, `Emergency Stop`).
+     - Aksi tombol menggunakan kata kerja tegas: `Nyalakan Well Pump` / `Matikan Well Pump` dan `Nyalakan Lampu` / `Matikan Lampu` (menghilangkan ambiguitas label "OFF" atau "ON" sebelumnya).
+     - Indikasi visual aktif reaktif: sky-blue berpendar untuk pompa sumur aktif, amber berpendar untuk lampu aktif, merah rose saat tombol ditekan untuk mematikan, dan spinner saat memproses.
+  2. **Dedicated Panel Akses Cepat Aktuator (`src/app/greenhouse/[ghId]/page.tsx`)**:
+     - Ditambahkan panel khusus `Akses Cepat Aktuator` tepat di bawah banner Hero greenhouse (di atas tab navigasi).
+     - Memisahkan secara tegas antara **Status Terkini** (`MENYALA (ON)` vs `MATI (STANDBY)`) dan **Tombol Tindakan** (`[ Nyalakan ]` vs `[ Matikan ]`) pada ubin mandiri masing-masing aktuator.
+  3. **Restorasi Tab Navigasi Bersih (`src/components/greenhouse/GreenhouseTabs.tsx`)**:
+     - Mengembalikan `GreenhouseTabs` sebagai bar navigasi tab murni (`Fertigasi`, `Lingkungan`, `Tanaman`, `Peralatan`) tanpa menyematkan tombol kontrol aktuator di dalam tab bar yang sebelumnya membuat tata letak sempit/berantakan.
+  4. **Tab Peralatan (`activeTab === "peralatan"`)**:
+     - Menampilkan kartu monitoring mendalam `WellPumpControlCard` melengkapi kartu Lighting dan Blower Fan.
 - **Verification**:
-  - `npm run build` -> **PASS** (1,646.26 kB singlefile bundle, 0 TS errors).
+  - `npm run build` -> **PASS** (1,650.17 kB singlefile bundle, 0 TS errors).
   - `npm test` -> **PASS** (4/4 checks passed).
   - `npm run test:connectivity` -> **PASS** (14/14 checks passed).
 - **Changed Files**:

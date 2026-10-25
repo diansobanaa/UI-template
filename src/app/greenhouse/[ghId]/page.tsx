@@ -1365,85 +1365,6 @@ function GreenhouseContent() {
     }
   };
 
-  const quickControls = (
-    <div className="flex items-center gap-2 w-full md:w-auto">
-      <div className="hidden lg:flex items-center gap-1.5 text-[11px] font-bold tracking-wider uppercase text-slate-400 pl-1 pr-2 border-r border-white/10">
-        <Zap className="h-3.5 w-3.5 text-amber-400" />
-        <span>Akses Cepat</span>
-      </div>
-
-      {/* Well Pump Quick Button */}
-      <button
-        id="quick-well-pump-toggle"
-        type="button"
-        onClick={handleWellPumpToggle}
-        disabled={pumpBusy || complex?.emergencyStopped || !complex?.esp32.online}
-        title={
-          complex?.emergencyStopped
-            ? "Sistem dalam EMERGENCY STOP"
-            : isWellPumpOn
-            ? "Well Pump AKTIF • Klik untuk mematikan"
-            : "Well Pump STANDBY • Klik untuk menyalakan"
-        }
-        className={`group relative flex flex-1 sm:flex-initial items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition-all duration-200 border cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 ${
-          isWellPumpOn
-            ? "border-sky-400/50 bg-sky-500/20 text-sky-200 shadow-[0_0_12px_rgba(56,189,248,0.25)] hover:bg-sky-500/30"
-            : "border-white/10 bg-slate-900/60 text-slate-300 hover:border-white/20 hover:bg-slate-800 hover:text-white"
-        }`}
-      >
-        {pumpBusy ? (
-          <RefreshCw className="h-3.5 w-3.5 animate-spin text-sky-400" />
-        ) : (
-          <Waves className={`h-3.5 w-3.5 ${isWellPumpOn ? "text-sky-300 animate-pulse" : "text-slate-400 group-hover:text-slate-300"}`} />
-        )}
-        <span className="whitespace-nowrap">
-          {pumpBusy ? "Memproses…" : isWellPumpOn ? "Well Pump ON" : "Well Pump OFF"}
-        </span>
-        {isWellPumpOn && (
-          <span className="h-1.5 w-1.5 rounded-full bg-sky-400 animate-ping" />
-        )}
-      </button>
-
-      {/* Lighting Quick Button */}
-      <button
-        id="quick-lighting-toggle"
-        type="button"
-        onClick={handleLightingToggle}
-        disabled={lampReportedState === "SYNCING" || lampReportedState === "UNKNOWN" || !gh?.online}
-        title={
-          lampReportedState === "ON"
-            ? "Lampu AKTIF (Relay GPIO 10) • Klik untuk mematikan"
-            : lampReportedState === "OFF"
-            ? "Lampu STANDBY • Klik untuk menyalakan"
-            : "Status lampu tidak diketahui / offline"
-        }
-        className={`group relative flex flex-1 sm:flex-initial items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition-all duration-200 border cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 ${
-          lampReportedState === "ON"
-            ? "border-amber-400/50 bg-amber-500/20 text-amber-200 shadow-[0_0_12px_rgba(251,191,36,0.25)] hover:bg-amber-500/30"
-            : "border-white/10 bg-slate-900/60 text-slate-300 hover:border-white/20 hover:bg-slate-800 hover:text-white"
-        }`}
-      >
-        {lampReportedState === "SYNCING" ? (
-          <RefreshCw className="h-3.5 w-3.5 animate-spin text-amber-400" />
-        ) : (
-          <Lightbulb className={`h-3.5 w-3.5 ${lampReportedState === "ON" ? "text-amber-300 fill-amber-300 animate-pulse" : "text-slate-400 group-hover:text-slate-300"}`} />
-        )}
-        <span className="whitespace-nowrap">
-          {lampReportedState === "SYNCING"
-            ? "Sinkronisasi…"
-            : lampReportedState === "ON"
-            ? "Lampu ON"
-            : lampReportedState === "OFF"
-            ? "Lampu OFF"
-            : "Lampu --"}
-        </span>
-        {lampReportedState === "ON" && (
-          <span className="h-1.5 w-1.5 rounded-full bg-amber-400 animate-ping" />
-        )}
-      </button>
-    </div>
-  );
-
   const handleBlowerToggle = async () => {
     if (blowerPending || !gh || !complex) return;
     const targetState = !confirmedBlowerOn;
@@ -1822,6 +1743,52 @@ function GreenhouseContent() {
               <Button variant="secondary" onClick={() => router(`/fertigation?complex=${complex.id}`)}>
                 <Droplets className="h-4 w-4" /> Fertigation
               </Button>
+              {/* Tombol Akses Cepat Hero: Well Pump */}
+              <Button
+                id="hero-well-pump-toggle"
+                variant="secondary"
+                onClick={handleWellPumpToggle}
+                disabled={pumpBusy || complex?.emergencyStopped || !complex?.esp32.online}
+                className={
+                  isWellPumpOn
+                    ? "border-sky-400/50 bg-sky-500/25 text-sky-200 hover:bg-rose-500/20 hover:border-rose-400/50 hover:text-rose-200 shadow-[0_0_15px_rgba(56,189,248,0.25)] font-semibold"
+                    : "border-sky-500/30 bg-sky-950/40 text-sky-200 hover:bg-sky-500/20"
+                }
+                title={isWellPumpOn ? "Klik untuk mematikan pompa sumur" : "Klik untuk menyalakan pompa sumur"}
+              >
+                {pumpBusy ? (
+                  <RefreshCw className="h-4 w-4 animate-spin text-sky-400" />
+                ) : (
+                  <Waves className={`h-4 w-4 ${isWellPumpOn ? "text-sky-300 animate-pulse" : "text-sky-400"}`} />
+                )}
+                <span>{pumpBusy ? "Memproses…" : isWellPumpOn ? "Matikan Well Pump" : "Nyalakan Well Pump"}</span>
+              </Button>
+              {/* Tombol Akses Cepat Hero: Lampu */}
+              <Button
+                id="hero-lighting-toggle"
+                variant="secondary"
+                onClick={handleLightingToggle}
+                disabled={lampReportedState === "SYNCING" || lampReportedState === "UNKNOWN" || !gh?.online}
+                className={
+                  lampReportedState === "ON"
+                    ? "border-amber-400/50 bg-amber-500/25 text-amber-200 hover:bg-rose-500/20 hover:border-rose-400/50 hover:text-rose-200 shadow-[0_0_15px_rgba(251,191,36,0.25)] font-semibold"
+                    : "border-amber-500/30 bg-amber-950/40 text-amber-200 hover:bg-amber-500/20"
+                }
+                title={lampReportedState === "ON" ? "Klik untuk mematikan lampu greenhouse" : "Klik untuk menyalakan lampu greenhouse"}
+              >
+                {lampReportedState === "SYNCING" ? (
+                  <RefreshCw className="h-4 w-4 animate-spin text-amber-400" />
+                ) : (
+                  <Lightbulb className={`h-4 w-4 ${lampReportedState === "ON" ? "text-amber-300 fill-amber-300 animate-pulse" : "text-amber-400"}`} />
+                )}
+                <span>
+                  {lampReportedState === "SYNCING"
+                    ? "Sinkronisasi…"
+                    : lampReportedState === "ON"
+                    ? "Matikan Lampu"
+                    : "Nyalakan Lampu"}
+                </span>
+              </Button>
               {complex.emergencyStopped ? (
                 <Button className="bg-emerald-600 text-white hover:bg-emerald-700" onClick={() => setResumeOpen(true)}>
                   Resume System
@@ -1868,8 +1835,112 @@ function GreenhouseContent() {
         </div>
       </div>
 
+      {/* ---------------- Akses Cepat Aktuator (Quick Actuator Controls Panel) ---------------- */}
+      <div className="my-3 rounded-2xl border border-white/10 bg-[#0a1c23] p-4 shadow-lg">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-500/15 text-amber-400 border border-amber-500/25">
+              <Zap className="h-5 w-5" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h3 className="text-sm font-bold text-white">Akses Cepat Aktuator</h3>
+                <span className="rounded-full bg-white/5 border border-white/10 px-2 py-0.5 text-[10px] text-slate-300 font-mono">
+                  {gh.code}
+                </span>
+              </div>
+              <p className="text-xs text-slate-400">
+                Kontrol manual cepat untuk Pompa Sumur (Well Pump) dan Lampu Greenhouse
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full lg:w-auto">
+            {/* Control Tile: Well Pump */}
+            <div className="flex items-center justify-between gap-4 rounded-xl border border-white/10 bg-[#06141b]/80 px-4 py-2.5 min-w-[240px]">
+              <div className="flex items-center gap-2.5">
+                <div className={`grid h-8 w-8 place-items-center rounded-lg border ${
+                  isWellPumpOn ? "bg-sky-500/20 border-sky-400/40 text-sky-300 shadow-[0_0_10px_rgba(56,189,248,0.3)]" : "bg-white/5 border-white/10 text-slate-400"
+                }`}>
+                  <Waves className={`h-4 w-4 ${isWellPumpOn ? "animate-pulse" : ""}`} />
+                </div>
+                <div>
+                  <div className="text-xs font-semibold text-white">Well Pump</div>
+                  <div className="flex items-center gap-1.5 text-[11px]">
+                    <span className="text-slate-400">Status:</span>
+                    {isWellPumpOn ? (
+                      <span className="font-bold text-sky-300 flex items-center gap-1">
+                        <span className="h-1.5 w-1.5 rounded-full bg-sky-400 animate-ping" />
+                        MENYALA (ON)
+                      </span>
+                    ) : (
+                      <span className="text-slate-400 font-medium">MATI (STANDBY)</span>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                id="btn-quick-well-pump"
+                onClick={handleWellPumpToggle}
+                disabled={pumpBusy || complex?.emergencyStopped || !complex?.esp32.online}
+                className={`cursor-pointer rounded-lg px-3 py-1.5 text-xs font-bold transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
+                  isWellPumpOn
+                    ? "bg-rose-500/20 text-rose-300 border border-rose-500/40 hover:bg-rose-500/30"
+                    : "bg-sky-500/20 text-sky-300 border border-sky-400/40 hover:bg-sky-500/30"
+                }`}
+              >
+                {pumpBusy ? "Memproses…" : isWellPumpOn ? "Matikan" : "Nyalakan"}
+              </button>
+            </div>
+
+            {/* Control Tile: Lampu */}
+            <div className="flex items-center justify-between gap-4 rounded-xl border border-white/10 bg-[#06141b]/80 px-4 py-2.5 min-w-[240px]">
+              <div className="flex items-center gap-2.5">
+                <div className={`grid h-8 w-8 place-items-center rounded-lg border ${
+                  lampReportedState === "ON" ? "bg-amber-500/20 border-amber-400/40 text-amber-300 shadow-[0_0_10px_rgba(251,191,36,0.3)]" : "bg-white/5 border-white/10 text-slate-400"
+                }`}>
+                  <Lightbulb className={`h-4 w-4 ${lampReportedState === "ON" ? "fill-amber-300" : ""}`} />
+                </div>
+                <div>
+                  <div className="text-xs font-semibold text-white">Lampu Greenhouse</div>
+                  <div className="flex items-center gap-1.5 text-[11px]">
+                    <span className="text-slate-400">Status:</span>
+                    {lampReportedState === "ON" ? (
+                      <span className="font-bold text-amber-300 flex items-center gap-1">
+                        <span className="h-1.5 w-1.5 rounded-full bg-amber-400 animate-ping" />
+                        MENYALA (ON)
+                      </span>
+                    ) : lampReportedState === "SYNCING" ? (
+                      <span className="text-sky-300 font-medium">SINKRONISASI...</span>
+                    ) : (
+                      <span className="text-slate-400 font-medium">MATI (STANDBY)</span>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                id="btn-quick-lighting"
+                onClick={handleLightingToggle}
+                disabled={lampReportedState === "SYNCING" || lampReportedState === "UNKNOWN" || !gh?.online}
+                className={`cursor-pointer rounded-lg px-3 py-1.5 text-xs font-bold transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
+                  lampReportedState === "ON"
+                    ? "bg-rose-500/20 text-rose-300 border border-rose-500/40 hover:bg-rose-500/30"
+                    : "bg-amber-500/20 text-amber-300 border border-amber-400/40 hover:bg-amber-500/30"
+                }`}
+              >
+                {lampReportedState === "SYNCING" ? "Sinkronisasi…" : lampReportedState === "ON" ? "Matikan" : "Nyalakan"}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
       {/* ---------------- Crop lifecycle timeline — standalone ---------------- */}
-      <GreenhouseTabs active={activeTab} onChange={setActiveTab} quickControls={quickControls} />
+      <GreenhouseTabs active={activeTab} onChange={setActiveTab} />
 
       {activeTab === "tanaman" && (
       <div className="w-full mt-0">
