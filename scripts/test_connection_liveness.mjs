@@ -54,7 +54,7 @@ console.log("  ✓ Architectural Gate: No complexes[0], greenhouses[0], or find(
 
 // E. Greenhouse propagation decoupling from data.sensors
 assert(
-  opStateSrc.includes("if (ghs.length && (data.online !== undefined || data.sensors))"),
+  opStateSrc.includes("if (ghs.length && (data.online !== undefined || data.sensors"),
   "FAIL: operational-state.ts must propagate online status to greenhouses without requiring sensors"
 );
 console.log("  ✓ Test 8 (Contract): Greenhouse online propagation decoupled from data.sensors.");

@@ -1,3 +1,13 @@
+## SP-UI-OFFLINE-BUZZER-RECOVERY-105 — Web UI Offline Buzzer Audio-Lock Recovery
+- **Date**: 2026-10-25
+- **Status**: COMPLETE (SOFTWARE PASS; physical power-off test PENDING)
+- **Objective**: Buzzer Web UI wajib berbunyi saat ESP32 mati.
+- **Root cause**: Web Audio terkunci browser setelah reload/HMR; pulsa gagal diam-diam. Deteksi offline & route health benar.
+- **Implementation**: `alarm-audio.ts` (listener permanen + `statechange` auto-play), `ConnectionMonitor.tsx` (tombol unlock audio di banner, notifikasi `requireInteraction`, probe instan saat WS putus/tab visible), `scripts/test_connection_liveness.mjs` (assertion `data.actuators`).
+- **Verification**: `npm run test:connectivity` PASS 14/14; `npm run build` PASS (1,639 kB).
+- **Changed Files**: `src/lib/alarm-audio.ts`, `src/components/ConnectionMonitor.tsx`, `scripts/test_connection_liveness.mjs`, `docs/ESP32_UI_TELEMETRY_CRUD_ARCHITECTURE.md`, `AI_PROGRESS.md`, `AI_HANDOVER.md`
+- **Next**: Uji fisik: matikan ESP32, verifikasi banner + buzzer.
+
 ## SP-SCHEDULE-PERSIST-DISABLE-CANCEL-104 — In-Flight Schedule Disablement, Queue Purge & Intent Persistence
 - **Date**: 2026-10-25
 - **Status**: COMPLETE & VERIFIED (BUILD PASS, FIRMWARE PASS, FRONTEND PASS, UNIT TESTS PASS)

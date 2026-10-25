@@ -207,6 +207,16 @@ export function ConnectionMonitor() {
   const [isOffline, setIsOffline] = useState(false);
   const [isSilenced, setIsSilenced] = useState(false);
   useAlarmCondition("esp32-offline", isOffline && !isSilenced);
+  // Browsers block audio until a user gesture after every page load (incl. Vite full reloads).
+  const [audioLocked, setAudioLocked] = useState(false);
+  useEffect(() => {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+    const sync = () => setAudioLocked(ctx.state !== "running");
+    sync();
+    ctx.addEventListener("statechange", sync);
+    return () => ctx.removeEventListener("statechange", sync);
+  }, []);
   const isOfflineRef = useRef(false); // previous global state, for edge-triggered transitions
   const isSilencedRef = useRef(false);
   const consecutiveHealthFailures = useRef<Map<string, number>>(new Map());
@@ -314,6 +324,7 @@ export function ConnectionMonitor() {
             body: "Koneksi ESP32 Terputus. Periksa Listrik/Jaringan!",
             icon: "/favicon.ico",
             tag: "agrotech-esp32-offline", // OS collapses duplicates from multiple tabs
+            requireInteraction: true, // stays visible (and plays OS sound) even when web audio is locked
           });
         } catch {}
       }
@@ -444,7 +455,23 @@ export function ConnectionMonitor() {
 
     void runCycle();
 
+    // Probe immediately instead of waiting for the next 5 s tick when the stream drops or the tab refocuses.
+    const kick = () => {
+      if (isCancelled || healthRequestInFlight.current) return;
+      if (pollTimer) clearTimeout(pollTimer);
+      void runCycle();
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") kick();
+    };
+    const unsubConn = telemetryStreamManager.subscribeConnection(() => {
+      if (!telemetryStreamManager.getStatus().isConnected) kick();
+    });
+    document.addEventListener("visibilitychange", onVisible);
+
     return () => {
+      unsubConn();
+      document.removeEventListener("visibilitychange", onVisible);
       isCancelled = true;
       if (pollTimer) {
         clearTimeout(pollTimer);
@@ -476,6 +503,16 @@ export function ConnectionMonitor() {
         </div>
       </div>
       <div className="ml-auto flex shrink-0 items-center gap-3">
+        {audioLocked && !isSilenced && (
+          <button
+            id="esp32-offline-unlock-audio"
+            type="button"
+            onClick={() => unlockAudio()}
+            className="rounded border border-yellow-300/60 bg-yellow-400 px-2.5 py-1 text-xs font-bold text-red-900 shadow transition hover:bg-yellow-300"
+          >
+            🔇 Klik untuk aktifkan suara alarm
+          </button>
+        )}
         <button
           type="button"
           onClick={(e) => {

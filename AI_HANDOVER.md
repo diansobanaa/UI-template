@@ -1,4 +1,19 @@
-# AI HANDOVER - SP-SCHEDULE-PERSIST-DISABLE-CANCEL-104 (latest)
+# AI HANDOVER - SP-UI-OFFLINE-BUZZER-RECOVERY-105 (latest)
+
+## Status
+COMPLETE (SOFTWARE). `npm run test:connectivity` PASS (14/14), `npm run build` PASS. Physical power-off test by operator: PENDING.
+
+- **Problem**: ESP32 dimatikan -> Web UI tidak membunyikan buzzer.
+- **Root cause**: Bukan route. Probe `/api/v1/health` dan deteksi OFFLINE (2x gagal) benar. Browser mengunci Web Audio setelah setiap page load (termasuk Vite HMR full reload akibat perubahan kode), sehingga `playBuzzerPulse()` diam-diam gagal sampai ada klik; tidak ada indikasi visual bahwa suara terkunci.
+- **Fix**:
+  - `src/lib/alarm-audio.ts`: gesture listener tetap terpasang; `statechange` AudioContext langsung memulai pulsa 2400 Hz saat audio `running` dan alarm aktif.
+  - `src/components/ConnectionMonitor.tsx`: tombol `#esp32-offline-unlock-audio` di banner saat audio terkunci; notifikasi OS `requireInteraction: true`; probe langsung saat WebSocket putus / tab kembali terlihat.
+  - `docs/ESP32_UI_TELEMETRY_CRUD_ARCHITECTURE.md`: dokumentasi audio-lock recovery.
+- **Next action**: Operator matikan ESP32 -> dalam ~10 s banner merah muncul; jika tombol kuning muncul, klik sekali -> buzzer berbunyi.
+
+---
+
+# AI HANDOVER - SP-SCHEDULE-PERSIST-DISABLE-CANCEL-104
 
 ## Status
 COMPLETE & FULLY VERIFIED ON HARDWARE (BUILD PASS, FLASH PASS, COMPILER PASS, HARDWARE BOOT HEALTHY, LIVE ENDPOINTS CLEAN).

@@ -28,7 +28,12 @@ export function getAudioContext(): AudioContext | null {
       window.AudioContext ||
       (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (Ctor) {
-      audioCtx = new Ctor();
+      const ctx = new Ctor();
+      audioCtx = ctx;
+      // Start sounding the instant the browser lets audio run (first gesture after load/HMR reload).
+      ctx.addEventListener("statechange", () => {
+        if (ctx.state === "running" && isLoopRunning && isAlarmActive()) playBuzzerPulse();
+      });
     }
   }
   return audioCtx;
@@ -72,12 +77,10 @@ export function initAudioUnlockListeners(): () => void {
   }
   unlockListenersAttached = true;
 
+  // Stays attached: the context can be suspended again later (reload, audio device change).
   const handleGesture = () => {
-    unlockAudio();
     const ctx = getAudioContext();
-    if (ctx && ctx.state === "running") {
-      removeListeners();
-    }
+    if (ctx && ctx.state !== "running") unlockAudio();
   };
 
   const removeListeners = () => {
