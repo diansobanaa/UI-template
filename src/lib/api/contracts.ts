@@ -756,6 +756,8 @@ export interface StatusResponse {
     dht22RetryCount?: number;
     ds18b20RetryState?: "ONLINE" | "RETRYING" | "RETRY_EXHAUSTED" | "UNAVAILABLE" | "STALE";
     ds18b20RetryCount?: number;
+    lightRetryState?: "ONLINE" | "RETRYING" | "RETRY_EXHAUSTED" | "UNAVAILABLE" | "STALE";
+    lightRetryCount?: number;
     [key: string]: unknown;
   };
   storage: Record<string, unknown>;
@@ -1251,6 +1253,8 @@ export interface TelemetryStreamBatch {
     dht22RetryCount?: number;
     ds18b20RetryState?: "ONLINE" | "RETRYING" | "RETRY_EXHAUSTED" | "UNAVAILABLE" | "STALE";
     ds18b20RetryCount?: number;
+    lightRetryState?: "ONLINE" | "RETRYING" | "RETRY_EXHAUSTED" | "UNAVAILABLE" | "STALE";
+    lightRetryCount?: number;
     [key: string]: unknown;
   }>;
   sequenceStart: number;

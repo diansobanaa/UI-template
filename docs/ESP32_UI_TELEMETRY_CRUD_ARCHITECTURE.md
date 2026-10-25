@@ -1938,16 +1938,20 @@ Each eligible sensor is governed by an independent `sensor_retry_tracker_t`:
    - If the initial read fails, a failure episode begins with `retry_count = 0` and state transitions to `RETRYING`.
    - Exactly **10 automatic retries** are permitted following the initial failed read (1 initial + 10 retries = 11 read attempts maximum per failure episode).
    - Only actual retry attempts increment `retry_count` (1 to 10).
-2. **Retry Exhaustion (`RETRY_EXHAUSTED`)**:
+2. **Retry Exhaustion (`RETRY_EXHAUSTED`) & Periodic Background Probe**:
    - When the 10th automatic retry fails, the tracker transitions to `RETRY_EXHAUSTED` (`retry_count = 10`).
-   - All automatic hardware read attempts are halted immediately.
-   - The polling loop completely skips the sensor (`should_poll = false`).
-   - No timers are re-armed and no background tasks retry the hardware.
-   - Repeated timeout warnings are suppressed; a single diagnostic warning and error are logged:
+   - High-frequency automatic hardware retries are halted immediately.
+   - Repeated timeout warnings are suppressed; a diagnostic warning and error are logged:
      ```text
-     [SENSOR_RETRY] DHT22 retry 10/10 failed
-     [SENSOR_RETRY] DHT22 state=RETRY_EXHAUSTED; automatic retries stopped
+     [SENSOR_RETRY] BH1750 retry 10/10 failed
+     [SENSOR_RETRY] BH1750 state=RETRY_EXHAUSTED; automatic retries stopped. Periodic check every 5 min.
      ```
+   - **Periodic Background Probe (Option B)**: Every 5 minutes (`SENSOR_EXHAUSTED_PROBE_INTERVAL_MS = 300000`), a single background read probe is executed with explicit logging:
+     ```text
+     [SENSOR_RETRY] BH1750 periodic re-check after exhaustion (every 5 min)...
+     [SENSOR_RETRY] BH1750 periodic check: sensor still not detected on I2C bus. Next check in 5 min.
+     ```
+     If the physical sensor is reconnected and detected during the periodic check, the tracker automatically recovers to `ONLINE` (`retry_count = 0`). If not, it remains in `RETRY_EXHAUSTED` without bus or log spam.
 3. **Physical Sensor Mutual Binding (DHT22)**:
    - DHT22 is a single physical component providing both Air Temperature and Relative Humidity.
    - Both measurements share the identical `s_dht22_tracker`.

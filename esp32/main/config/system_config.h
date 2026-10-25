@@ -60,7 +60,10 @@ extern "C" {
 #define DHT22_RETRY_INTERVAL_MS   3000   /* 3 s — immediate back-off retry on transient noise (CRC/response) */
 #define DS18B20_POLL_INTERVAL_MS  20000  /* 20 s — water temperature */
 #define DS18B20_RETRY_INTERVAL_MS 2000   /* 2 s — back-off retry on 1-wire noise */
+#define BH1750_POLL_INTERVAL_MS   60000  /* 1 min — ambient light changes slowly */
+#define BH1750_RETRY_INTERVAL_MS  3000   /* 3 s — back-off retry on I2C bus noise */
 #define SENSOR_RETRY_MAX_ATTEMPTS 10     /* sensor_retry_max10: max 10 automatic retries after initial failed read */
+#define SENSOR_EXHAUSTED_PROBE_INTERVAL_MS 300000 /* 5 min — periodic background re-probe after exhaustion */
 
 /* Hardware Feature Flags */
 #ifndef FEATURE_MICROSD_ENABLED

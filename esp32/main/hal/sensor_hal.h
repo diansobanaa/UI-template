@@ -96,6 +96,8 @@ typedef struct {
     uint8_t dht22_retry_count;
     sensor_retry_state_t ds18b20_retry_state;
     uint8_t ds18b20_retry_count;
+    sensor_retry_state_t light_retry_state;
+    uint8_t light_retry_count;
 
     /* RAW WATER FLOW SENSOR (ZJ-B1, GPIO 15) */
     float flow_rate_raw_zjb1_lpm;

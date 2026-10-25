@@ -118,13 +118,13 @@ static sensor_retry_tracker_t s_ds18b20_tracker = {
     .last_attempt_ms = -(int64_t)DS18B20_POLL_INTERVAL_MS,
     .next_retry_ms = 0};
 
-static sensor_retry_tracker_t s_light_tracker = {.state =
-                                                     SENSOR_RETRY_STATE_ONLINE,
-                                                 .retry_count = 0,
-                                                 .in_failure_episode = false,
-                                                 .manual_retry_pending = false,
-                                                 .last_attempt_ms = 0,
-                                                 .next_retry_ms = 0};
+static sensor_retry_tracker_t s_light_tracker = {
+    .state = SENSOR_RETRY_STATE_ONLINE,
+    .retry_count = 0,
+    .in_failure_episode = false,
+    .manual_retry_pending = false,
+    .last_attempt_ms = -(int64_t)BH1750_POLL_INTERVAL_MS,
+    .next_retry_ms = 0};
 
 const char *sensor_retry_state_to_str(sensor_retry_state_t state) {
   switch (state) {
@@ -259,6 +259,15 @@ esp_err_t sensor_hal_manual_retry(const char *sensor_id) {
     s_light_tracker.retry_count = 0;
     s_light_tracker.in_failure_episode = false;
     s_light_tracker.manual_retry_pending = true;
+    s_light_tracker.next_retry_ms = 0;
+    s_light_tracker.last_attempt_ms = -(int64_t)BH1750_POLL_INTERVAL_MS;
+
+    if (s_sensor_lock &&
+        xSemaphoreTake(s_sensor_lock, pdMS_TO_TICKS(50)) == pdTRUE) {
+      s_current_readings.light_retry_state = SENSOR_RETRY_STATE_RETRYING;
+      s_current_readings.light_retry_count = 0;
+      xSemaphoreGive(s_sensor_lock);
+    }
     ESP_LOGI(TAG, "[SENSOR_RETRY] LIGHT manual retry accepted");
     return ESP_OK;
   }
@@ -987,11 +996,19 @@ esp_err_t sensor_hal_poll(void) {
   bool is_dht_exhausted =
       (s_dht22_tracker.state == SENSOR_RETRY_STATE_RETRY_EXHAUSTED);
   bool should_poll_dht22 = false;
+  bool is_dht_periodic_probe = false;
 
   if (is_dht_manual) {
     should_poll_dht22 = true;
   } else if (is_dht_exhausted) {
-    should_poll_dht22 = false; /* STOP all automatic read attempts */
+    if (dht_now_ms - s_last_dht22_poll_ms >= SENSOR_EXHAUSTED_PROBE_INTERVAL_MS) {
+      should_poll_dht22 = true;
+      is_dht_periodic_probe = true;
+      ESP_LOGI(TAG, "[SENSOR_RETRY] DHT22 periodic re-check after exhaustion (every %d min)...",
+               (int)(SENSOR_EXHAUSTED_PROBE_INTERVAL_MS / 60000));
+    } else {
+      should_poll_dht22 = false; /* STOP all automatic read attempts */
+    }
   } else if (s_dht22_tracker.in_failure_episode) {
     should_poll_dht22 =
         (dht_now_ms - s_last_dht22_poll_ms >= DHT22_RETRY_INTERVAL_MS);
@@ -1011,7 +1028,7 @@ esp_err_t sensor_hal_poll(void) {
 
     const int dht_gpio = PIN_IN_DHT22;
     if (dht_gpio >= 0) {
-      if (s_dht22_tracker.in_failure_episode) {
+      if (s_dht22_tracker.in_failure_episode && !is_dht_periodic_probe) {
         s_dht22_tracker.retry_count++;
         ESP_LOGW(TAG, "[SENSOR_RETRY] DHT22 retry %u/%u",
                  s_dht22_tracker.retry_count, SENSOR_RETRY_MAX_ATTEMPTS);
@@ -1019,7 +1036,7 @@ esp_err_t sensor_hal_poll(void) {
 
       dht_err = dht22_read((gpio_num_t)dht_gpio, &dht_temp, &dht_hum);
       if (dht_err == ESP_OK) {
-        if (s_dht22_tracker.in_failure_episode) {
+        if (s_dht22_tracker.in_failure_episode || is_dht_periodic_probe) {
           ESP_LOGI(TAG, "[SENSOR_RETRY] DHT22 recovery successful");
         }
         s_dht22_tracker.in_failure_episode = false;
@@ -1029,7 +1046,12 @@ esp_err_t sensor_hal_poll(void) {
                  "DHT22 read success on GPIO %d: Temp=%.1f C, Humidity=%.1f %%",
                  dht_gpio, dht_temp, dht_hum);
       } else {
-        if (!s_dht22_tracker.in_failure_episode) {
+        if (is_dht_periodic_probe) {
+          s_dht22_tracker.state = SENSOR_RETRY_STATE_RETRY_EXHAUSTED;
+          s_dht22_tracker.in_failure_episode = false;
+          ESP_LOGW(TAG, "[SENSOR_RETRY] DHT22 periodic check: sensor still not detected. Next check in %d min.",
+                   (int)(SENSOR_EXHAUSTED_PROBE_INTERVAL_MS / 60000));
+        } else if (!s_dht22_tracker.in_failure_episode) {
           /* Initial attempt failed -> begin failure episode */
           s_dht22_tracker.in_failure_episode = true;
           s_dht22_tracker.retry_count = 0;
@@ -1043,7 +1065,8 @@ esp_err_t sensor_hal_poll(void) {
             ESP_LOGW(TAG, "[SENSOR_RETRY] DHT22 retry %u/%u failed",
                      SENSOR_RETRY_MAX_ATTEMPTS, SENSOR_RETRY_MAX_ATTEMPTS);
             ESP_LOGE(TAG, "[SENSOR_RETRY] DHT22 state=RETRY_EXHAUSTED; "
-                          "automatic retries stopped");
+                          "automatic retries stopped. Periodic check every %d min.",
+                     (int)(SENSOR_EXHAUSTED_PROBE_INTERVAL_MS / 60000));
           } else {
             s_dht22_tracker.state = SENSOR_RETRY_STATE_RETRYING;
           }
@@ -1114,19 +1137,30 @@ esp_err_t sensor_hal_poll(void) {
   bool is_ds_manual = s_ds18b20_tracker.manual_retry_pending;
   bool is_ds_exhausted =
       (s_ds18b20_tracker.state == SENSOR_RETRY_STATE_RETRY_EXHAUSTED);
+  static bool s_ds_is_periodic_probe = false;
 
   if (s_ds18b20_state == DS18B20_STATE_IDLE) {
     bool should_start_ds = false;
     if (is_ds_manual) {
       should_start_ds = true;
+      s_ds_is_periodic_probe = false;
     } else if (is_ds_exhausted) {
-      should_start_ds = false; /* STOP automatic read attempts */
+      if (ds_now_ms - s_last_ds18b20_poll_ms >= SENSOR_EXHAUSTED_PROBE_INTERVAL_MS) {
+        should_start_ds = true;
+        s_ds_is_periodic_probe = true;
+        ESP_LOGI(TAG, "[SENSOR_RETRY] DS18B20 periodic re-check after exhaustion (every %d min)...",
+                 (int)(SENSOR_EXHAUSTED_PROBE_INTERVAL_MS / 60000));
+      } else {
+        should_start_ds = false; /* STOP automatic read attempts */
+      }
     } else if (s_ds18b20_tracker.in_failure_episode) {
       should_start_ds =
           (ds_now_ms - s_last_ds18b20_poll_ms >= DS18B20_RETRY_INTERVAL_MS);
+      s_ds_is_periodic_probe = false;
     } else {
       should_start_ds =
           (ds_now_ms - s_last_ds18b20_poll_ms >= DS18B20_POLL_INTERVAL_MS);
+      s_ds_is_periodic_probe = false;
     }
 
     if (should_start_ds) {
@@ -1134,7 +1168,7 @@ esp_err_t sensor_hal_poll(void) {
       if (is_ds_manual) {
         s_ds18b20_tracker.manual_retry_pending = false;
       }
-      if (s_ds18b20_tracker.in_failure_episode) {
+      if (s_ds18b20_tracker.in_failure_episode && !s_ds_is_periodic_probe) {
         s_ds18b20_tracker.retry_count++;
         ESP_LOGW(TAG, "[SENSOR_RETRY] DS18B20 retry %u/%u",
                  s_ds18b20_tracker.retry_count, SENSOR_RETRY_MAX_ATTEMPTS);
@@ -1144,7 +1178,12 @@ esp_err_t sensor_hal_poll(void) {
         s_ds18b20_state = DS18B20_STATE_WAIT_CONV;
         s_ds18b20_start_tick = xTaskGetTickCount();
       } else {
-        if (!s_ds18b20_tracker.in_failure_episode) {
+        if (s_ds_is_periodic_probe) {
+          s_ds18b20_tracker.state = SENSOR_RETRY_STATE_RETRY_EXHAUSTED;
+          s_ds18b20_tracker.in_failure_episode = false;
+          ESP_LOGW(TAG, "[SENSOR_RETRY] DS18B20 periodic check: conversion start failed. Next check in %d min.",
+                   (int)(SENSOR_EXHAUSTED_PROBE_INTERVAL_MS / 60000));
+        } else if (!s_ds18b20_tracker.in_failure_episode) {
           s_ds18b20_tracker.in_failure_episode = true;
           s_ds18b20_tracker.retry_count = 0;
           s_ds18b20_tracker.state = SENSOR_RETRY_STATE_RETRYING;
@@ -1156,7 +1195,8 @@ esp_err_t sensor_hal_poll(void) {
             ESP_LOGW(TAG, "[SENSOR_RETRY] DS18B20 retry %u/%u failed",
                      SENSOR_RETRY_MAX_ATTEMPTS, SENSOR_RETRY_MAX_ATTEMPTS);
             ESP_LOGE(TAG, "[SENSOR_RETRY] DS18B20 state=RETRY_EXHAUSTED; "
-                          "automatic retries stopped");
+                          "automatic retries stopped. Periodic check every %d min.",
+                     (int)(SENSOR_EXHAUSTED_PROBE_INTERVAL_MS / 60000));
           } else {
             s_ds18b20_tracker.state = SENSOR_RETRY_STATE_RETRYING;
           }
@@ -1172,7 +1212,7 @@ esp_err_t sensor_hal_poll(void) {
       s_current_readings.temp_state =
           ds18b20_read_result(PIN_IN_TEMP_DS18B20, &temp_val);
       if (s_current_readings.temp_state == SENSOR_STATE_VALID) {
-        if (s_ds18b20_tracker.in_failure_episode) {
+        if (s_ds18b20_tracker.in_failure_episode || s_ds_is_periodic_probe) {
           ESP_LOGI(TAG, "[SENSOR_RETRY] DS18B20 recovery successful");
         }
         s_ds18b20_tracker.in_failure_episode = false;
@@ -1183,7 +1223,12 @@ esp_err_t sensor_hal_poll(void) {
         ESP_LOGI(TAG, "DS18B20 read success on GPIO %d: Water Temp=%.2f C",
                  PIN_IN_TEMP_DS18B20, temp_val);
       } else {
-        if (!s_ds18b20_tracker.in_failure_episode) {
+        if (s_ds_is_periodic_probe) {
+          s_ds18b20_tracker.state = SENSOR_RETRY_STATE_RETRY_EXHAUSTED;
+          s_ds18b20_tracker.in_failure_episode = false;
+          ESP_LOGW(TAG, "[SENSOR_RETRY] DS18B20 periodic check: sensor read failed. Next check in %d min.",
+                   (int)(SENSOR_EXHAUSTED_PROBE_INTERVAL_MS / 60000));
+        } else if (!s_ds18b20_tracker.in_failure_episode) {
           s_ds18b20_tracker.in_failure_episode = true;
           s_ds18b20_tracker.retry_count = 0;
           s_ds18b20_tracker.state = SENSOR_RETRY_STATE_RETRYING;
@@ -1195,7 +1240,8 @@ esp_err_t sensor_hal_poll(void) {
             ESP_LOGW(TAG, "[SENSOR_RETRY] DS18B20 retry %u/%u failed",
                      SENSOR_RETRY_MAX_ATTEMPTS, SENSOR_RETRY_MAX_ATTEMPTS);
             ESP_LOGE(TAG, "[SENSOR_RETRY] DS18B20 state=RETRY_EXHAUSTED; "
-                          "automatic retries stopped");
+                          "automatic retries stopped. Periodic check every %d min.",
+                     (int)(SENSOR_EXHAUSTED_PROBE_INTERVAL_MS / 60000));
           } else {
             s_ds18b20_tracker.state = SENSOR_RETRY_STATE_RETRYING;
           }
@@ -1278,37 +1324,116 @@ esp_err_t sensor_hal_poll(void) {
     }
   }
 
-  /* Poll BH1750 Ambient Light Sensor (1 reading per second) */
-  static int64_t s_last_bh1750_poll_ms = -(int64_t)1000;
+  /* BH1750 Ambient Light Sensor Reading
+     sensor_retry_max10 Protocol:
+     - 1 initial attempt + max 10 automatic retries
+     - Exhaustion stops high-frequency retries
+     - Periodic check every SENSOR_EXHAUSTED_PROBE_INTERVAL_MS (5 min) with explicit logs */
+  static int64_t s_last_bh1750_poll_ms =
+      -(int64_t)BH1750_POLL_INTERVAL_MS; /* force read on first boot */
   int64_t bh_now_ms = esp_timer_get_time() / 1000LL;
-  if (bh_now_ms - s_last_bh1750_poll_ms >= 1000) {
+
+  bool is_bh_manual = s_light_tracker.manual_retry_pending;
+  bool is_bh_exhausted =
+      (s_light_tracker.state == SENSOR_RETRY_STATE_RETRY_EXHAUSTED);
+  bool should_poll_bh = false;
+  bool is_bh_periodic_probe = false;
+
+  if (is_bh_manual) {
+    should_poll_bh = true;
+  } else if (is_bh_exhausted) {
+    if (bh_now_ms - s_last_bh1750_poll_ms >= SENSOR_EXHAUSTED_PROBE_INTERVAL_MS) {
+      should_poll_bh = true;
+      is_bh_periodic_probe = true;
+      ESP_LOGI(TAG, "[SENSOR_RETRY] BH1750 periodic re-check after exhaustion (every %d min)...",
+               (int)(SENSOR_EXHAUSTED_PROBE_INTERVAL_MS / 60000));
+    } else {
+      should_poll_bh = false; /* STOP automatic high-frequency read attempts */
+    }
+  } else if (s_light_tracker.in_failure_episode) {
+    should_poll_bh =
+        (bh_now_ms - s_last_bh1750_poll_ms >= BH1750_RETRY_INTERVAL_MS);
+  } else {
+    should_poll_bh =
+        (bh_now_ms - s_last_bh1750_poll_ms >= BH1750_POLL_INTERVAL_MS);
+  }
+
+  if (should_poll_bh) {
     s_last_bh1750_poll_ms = bh_now_ms;
+    if (is_bh_manual) {
+      s_light_tracker.manual_retry_pending = false;
+    }
+
+    if (s_light_tracker.in_failure_episode && !is_bh_periodic_probe) {
+      s_light_tracker.retry_count++;
+      ESP_LOGW(TAG, "[SENSOR_RETRY] BH1750 retry %u/%u",
+               s_light_tracker.retry_count, SENSOR_RETRY_MAX_ATTEMPTS);
+    }
+
     float lux = 0.0f;
-    if (bh1750_is_available() && bh1750_read_lux(&lux) == ESP_OK) {
-      s_current_readings.light_lux = lux;
-      s_current_readings.light_state = SENSOR_STATE_VALID;
-      s_light_tracker.state = SENSOR_RETRY_STATE_ONLINE;
-      s_light_tracker.retry_count = 0;
-      s_light_tracker.in_failure_episode = false;
-    } else if (!bh1750_is_available()) {
-      /* Attempt lazy init in case sensor was powered or connected after boot */
-      if (bh1750_init(I2C_PORT_NUM, 0) == ESP_OK && bh1750_read_lux(&lux) == ESP_OK) {
-        s_current_readings.light_lux = lux;
-        s_current_readings.light_state = SENSOR_STATE_VALID;
-        s_light_tracker.state = SENSOR_RETRY_STATE_ONLINE;
-      } else {
-        s_current_readings.light_state = SENSOR_STATE_UNAVAILABLE;
+    esp_err_t bh_err = ESP_ERR_NOT_FOUND;
+
+    if (bh1750_is_available()) {
+      bh_err = bh1750_read_lux(&lux);
+      if (bh_err != ESP_OK) {
+        /* If communication fails, attempt re-init once */
+        if (bh1750_init(I2C_PORT_NUM, 0) == ESP_OK) {
+          bh_err = bh1750_read_lux(&lux);
+        }
       }
     } else {
-      s_current_readings.light_state = SENSOR_STATE_INVALID;
-      if (s_light_tracker.retry_count < SENSOR_RETRY_MAX_ATTEMPTS) {
-        s_light_tracker.retry_count++;
-        s_light_tracker.state = SENSOR_RETRY_STATE_RETRYING;
+      /* Lazy init on first attempt, retry, or periodic probe */
+      if (bh1750_init(I2C_PORT_NUM, 0) == ESP_OK) {
+        bh_err = bh1750_read_lux(&lux);
       } else {
-        s_light_tracker.state = SENSOR_RETRY_STATE_RETRY_EXHAUSTED;
+        bh_err = ESP_ERR_NOT_FOUND;
       }
     }
+
+    if (bh_err == ESP_OK) {
+      if (s_light_tracker.in_failure_episode || is_bh_periodic_probe) {
+        ESP_LOGI(TAG, "[SENSOR_RETRY] BH1750 recovery successful: Lux=%.1f", lux);
+      }
+      s_light_tracker.in_failure_episode = false;
+      s_light_tracker.retry_count = 0;
+      s_light_tracker.state = SENSOR_RETRY_STATE_ONLINE;
+      s_current_readings.light_lux = lux;
+      s_current_readings.light_state = SENSOR_STATE_VALID;
+    } else {
+      if (is_bh_periodic_probe) {
+        s_light_tracker.state = SENSOR_RETRY_STATE_RETRY_EXHAUSTED;
+        s_light_tracker.in_failure_episode = false;
+        ESP_LOGW(TAG, "[SENSOR_RETRY] BH1750 periodic check: sensor still not detected on I2C bus. Next check in %d min.",
+                 (int)(SENSOR_EXHAUSTED_PROBE_INTERVAL_MS / 60000));
+        s_current_readings.light_state = SENSOR_STATE_RETRY_EXHAUSTED;
+      } else if (!s_light_tracker.in_failure_episode) {
+        s_light_tracker.in_failure_episode = true;
+        s_light_tracker.retry_count = 0;
+        s_light_tracker.state = SENSOR_RETRY_STATE_RETRYING;
+        s_current_readings.light_state = SENSOR_STATE_UNAVAILABLE;
+        ESP_LOGW(TAG, "[SENSOR_RETRY] BH1750 initial acquisition failed");
+      } else {
+        if (s_light_tracker.retry_count >= SENSOR_RETRY_MAX_ATTEMPTS) {
+          s_light_tracker.state = SENSOR_RETRY_STATE_RETRY_EXHAUSTED;
+          s_light_tracker.in_failure_episode = false;
+          s_current_readings.light_state = SENSOR_STATE_RETRY_EXHAUSTED;
+          ESP_LOGW(TAG, "[SENSOR_RETRY] BH1750 retry %u/%u failed",
+                   SENSOR_RETRY_MAX_ATTEMPTS, SENSOR_RETRY_MAX_ATTEMPTS);
+          ESP_LOGE(TAG, "[SENSOR_RETRY] BH1750 state=RETRY_EXHAUSTED; "
+                        "automatic retries stopped. Periodic check every %d min.",
+                   (int)(SENSOR_EXHAUSTED_PROBE_INTERVAL_MS / 60000));
+        } else {
+          s_light_tracker.state = SENSOR_RETRY_STATE_RETRYING;
+          s_current_readings.light_state = SENSOR_STATE_UNAVAILABLE;
+        }
+      }
+    }
+  } else if (s_light_tracker.state == SENSOR_RETRY_STATE_RETRY_EXHAUSTED) {
+    s_current_readings.light_state = SENSOR_STATE_RETRY_EXHAUSTED;
   }
+
+  s_current_readings.light_retry_state = s_light_tracker.state;
+  s_current_readings.light_retry_count = s_light_tracker.retry_count;
 
   poll_generic_sensor_inputs();
 

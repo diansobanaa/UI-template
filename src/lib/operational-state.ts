@@ -441,7 +441,7 @@ async function doHydrateOperationalState(providedIp?: string): Promise<void> {
                   if (espStatus.sensors.floatLowerOk !== undefined) {
                     g.telemetry.tankPct = espStatus.sensors.floatLowerOk ? 100 : 0;
                   }
-                  if (espStatus.sensors.dht22RetryState || espStatus.sensors.ds18b20RetryState) {
+                  if (espStatus.sensors.dht22RetryState || espStatus.sensors.ds18b20RetryState || espStatus.sensors.lightRetryState) {
                     g.telemetry.sensorRetries = {
                       ...(g.telemetry.sensorRetries || {}),
                       dht22: espStatus.sensors.dht22RetryState ? {
@@ -452,6 +452,11 @@ async function doHydrateOperationalState(providedIp?: string): Promise<void> {
                       ds18b20: espStatus.sensors.ds18b20RetryState ? {
                         state: espStatus.sensors.ds18b20RetryState,
                         retryCount: Number(espStatus.sensors.ds18b20RetryCount ?? 0),
+                        maxRetries: 10,
+                      } : undefined,
+                      light: espStatus.sensors.lightRetryState ? {
+                        state: espStatus.sensors.lightRetryState,
+                        retryCount: Number(espStatus.sensors.lightRetryCount ?? 0),
                         maxRetries: 10,
                       } : undefined,
                     };

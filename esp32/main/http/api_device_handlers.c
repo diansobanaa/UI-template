@@ -228,6 +228,16 @@ esp_err_t handler_get_status(httpd_req_t *req) {
       sensor_retry_state_to_str(sensors.ds18b20_retry_state));
   cJSON_AddNumberToObject(s_obj, "ds18b20RetryCount",
                           sensors.ds18b20_retry_count);
+  if (sensors.light_state == SENSOR_STATE_VALID) {
+    cJSON_AddNumberToObject(s_obj, "lightLux", sensors.light_lux);
+  } else {
+    cJSON_AddNullToObject(s_obj, "lightLux");
+  }
+  cJSON_AddStringToObject(
+      s_obj, "lightRetryState",
+      sensor_retry_state_to_str(sensors.light_retry_state));
+  cJSON_AddNumberToObject(s_obj, "lightRetryCount",
+                          sensors.light_retry_count);
   cJSON_AddNumberToObject(s_obj, "flowRawZjb1Lpm",
                           sensors.flow_rate_raw_zjb1_lpm);
   cJSON_AddNumberToObject(s_obj, "totalLitersRawZjb1",

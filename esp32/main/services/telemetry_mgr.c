@@ -443,6 +443,13 @@ static cJSON *build_current_json_from_snap(const char *greenhouse_id,
                             sensor_retry_state_to_str(ds_st));
     cJSON_AddNumberToObject(values, "ds18b20RetryCount", ds_cnt);
   }
+  sensor_retry_state_t light_st = SENSOR_RETRY_STATE_ONLINE;
+  uint8_t light_cnt = 0;
+  if (sensor_hal_get_retry_info("sensor_light", &light_st, &light_cnt) == ESP_OK) {
+    cJSON_AddStringToObject(values, "lightRetryState",
+                            sensor_retry_state_to_str(light_st));
+    cJSON_AddNumberToObject(values, "lightRetryCount", light_cnt);
+  }
 
   if (descriptors)
     free(descriptors);
@@ -582,6 +589,28 @@ static cJSON *build_history_snapshot_json(const char *greenhouse_id,
   cJSON_AddBoolToObject(values, "floatLowerOk", snap->float_lower_ok);
   cJSON_AddNumberToObject(values, "flowRateLpm", snap->flow_rate_lpm);
   cJSON_AddNumberToObject(values, "totalLiters", snap->total_liters);
+
+  sensor_retry_state_t dht_st = SENSOR_RETRY_STATE_ONLINE;
+  uint8_t dht_cnt = 0;
+  if (sensor_hal_get_retry_info("sensor_dht22", &dht_st, &dht_cnt) == ESP_OK) {
+    cJSON_AddStringToObject(values, "dht22RetryState",
+                            sensor_retry_state_to_str(dht_st));
+    cJSON_AddNumberToObject(values, "dht22RetryCount", dht_cnt);
+  }
+  sensor_retry_state_t ds_st = SENSOR_RETRY_STATE_ONLINE;
+  uint8_t ds_cnt = 0;
+  if (sensor_hal_get_retry_info("temp_ds18b20", &ds_st, &ds_cnt) == ESP_OK) {
+    cJSON_AddStringToObject(values, "ds18b20RetryState",
+                            sensor_retry_state_to_str(ds_st));
+    cJSON_AddNumberToObject(values, "ds18b20RetryCount", ds_cnt);
+  }
+  sensor_retry_state_t light_st = SENSOR_RETRY_STATE_ONLINE;
+  uint8_t light_cnt = 0;
+  if (sensor_hal_get_retry_info("sensor_light", &light_st, &light_cnt) == ESP_OK) {
+    cJSON_AddStringToObject(values, "lightRetryState",
+                            sensor_retry_state_to_str(light_st));
+    cJSON_AddNumberToObject(values, "lightRetryCount", light_cnt);
+  }
 
   return root;
 }

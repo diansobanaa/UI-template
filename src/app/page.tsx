@@ -1643,7 +1643,7 @@ function GreenhouseContent() {
                       <SensorRetryBadge
                         sensorId="sensor_light"
                         sensorLabel="Light Sensor"
-                        retryInfo={gh.telemetry.sensorRetries?.light ?? null}
+                        retryInfo={gh.telemetry.sensorRetries?.light ?? (telemetrySnapshot?.values?.lightRetryState ? { state: telemetrySnapshot.values.lightRetryState as any, retryCount: Number(telemetrySnapshot.values.lightRetryCount ?? 0), maxRetries: 10 } : null)}
                         hasValue={item.current !== null}
                         complexId={complex.id}
                         ghId={gh.id}
@@ -1701,7 +1701,7 @@ function GreenhouseContent() {
                     <SensorRetryBadge
                       sensorId="sensor_light"
                       sensorLabel="Light"
-                      retryInfo={gh.telemetry.sensorRetries?.light ?? null}
+                      retryInfo={gh.telemetry.sensorRetries?.light ?? (telemetrySnapshot?.values?.lightRetryState ? { state: telemetrySnapshot.values.lightRetryState as any, retryCount: Number(telemetrySnapshot.values.lightRetryCount ?? 0), maxRetries: 10 } : null)}
                       hasValue={activeCurrent !== null}
                       complexId={complex.id}
                       ghId={gh.id}

@@ -1,4 +1,26 @@
-# AI HANDOVER - SP-CALIB-STORAGE-SELF-HEAL-102 (latest)
+# AI HANDOVER - SP-BH1750-RETRY-PROBE-103 (latest)
+
+## Status
+COMPLETE & FULLY VERIFIED (FIRMWARE PASS, 17/17 SUITE PASS, FRONTEND PASS).
+
+### 1. Masalah yang Diselesaikan:
+- Log spam BH1750 (`BH1750 light sensor not detected on I2C bus`) yang muncul setiap ~2 detik saat sensor fisik belum dipasang.
+- Sensor cahaya BH1750 sekarang menerapkan protokol `sensor_retry_max10` secara penuh dan konsisten dengan DHT22 dan DS18B20.
+
+### 2. Cara Kerja Mekanisme Baru (Opsi B):
+- **Boot / Initial Read**: Mencoba mendeteksi sensor pada bus I2C (`0x23` dan `0x5C`).
+- **Retry Episode**: Jika tidak terdeteksi, sistem mencoba ulang maksimal 10x (`retry 1/10` s.d. `10/10`) dengan jeda 3 detik (`BH1750_RETRY_INTERVAL_MS = 3000`).
+- **Exhaustion (`RETRY_EXHAUSTED`)**: Setelah 10x gagal, sistem berhenti memanggil I2C / probe sensor frekuensi tinggi, mencatat log 1x bahwa automatic retries dihentikan.
+- **Periodic Background Probe (setiap 5 menit)**: Selama status `RETRY_EXHAUSTED`, sistem melakukan probe 1x setiap 5 menit (`SENSOR_EXHAUSTED_PROBE_INTERVAL_MS = 300000`) dengan log informatif:
+  - Saat probe berjalan: `[SENSOR_RETRY] BH1750 periodic re-check after exhaustion (every 5 min)...`
+  - Jika belum terpasang: `[SENSOR_RETRY] BH1750 periodic check: sensor still not detected on I2C bus. Next check in 5 min.`
+  - Jika sudah dipasang dan sukses terbaca: `[SENSOR_RETRY] BH1750 recovery successful: Lux=...` dan otomatis kembali ke `ONLINE`.
+- **Manual Retry via Web UI**: Operator dapat sewaktu-waktu menekan tombol `[ Retry ]` pada `SensorRetryBadge` di Web UI (memanggil `POST /api/v1/sensors/sensor_light/retry`) untuk memicu pembacaan langsung tanpa menunggu 5 menit.
+- **Konsistensi Sensor**: Mekanisme auto-probe periodik 5 menit ini juga disinkronkan ke DHT22 dan DS18B20.
+
+---
+
+# AI HANDOVER - SP-CALIB-STORAGE-SELF-HEAL-102 (previous)
 
 ## Status
 COMPLETE & VERIFIED ON HARDWARE (BUILD PASS, STORAGE READY, CALIBRATION APPLIED).

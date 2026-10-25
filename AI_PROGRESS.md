@@ -1,3 +1,43 @@
+## SP-BH1750-RETRY-PROBE-103 — Unified Retry Protocol and Periodic Exhausted Re-Probe for BH1750 Light Sensor
+- **Date**: 2026-10-25
+- **Status**: COMPLETE & VERIFIED (FIRMWARE PASS, SUITE 17/17 PASS, FRONTEND PASS)
+- **Objective**: Menghilangkan log spam BH1750 (`BH1750 light sensor not detected on I2C bus`) saat sensor fisik belum dipasang, menerapkan protokol `sensor_retry_max10` (10x retry berturut-turut lalu masuk `RETRY_EXHAUSTED` dan menghentikan pembacaan high-frequency), serta menambahkan mekanisme auto-probe periodik setiap 5 menit dengan logging eksplisit informatif saat sensor dalam status `RETRY_EXHAUSTED` (Opsi B).
+- **Implementation**:
+  1. **Config Intervals (`esp32/main/config/system_config.h`)**:
+     - Ditambahkan `BH1750_POLL_INTERVAL_MS = 60000` (1 menit), `BH1750_RETRY_INTERVAL_MS = 3000` (3 detik), dan `SENSOR_EXHAUSTED_PROBE_INTERVAL_MS = 300000` (5 menit).
+  2. **Sensor HAL State Machine (`esp32/main/hal/sensor_hal.c` & `sensor_hal.h`)**:
+     - `s_light_tracker` dihubungkan ke siklus lazy-init dan retry counter (1/10 s.d. 10/10).
+     - Setelah 10x gagal, beralih ke `SENSOR_RETRY_STATE_RETRY_EXHAUSTED`, menghentikan polling frekuensi tinggi, dan beralih ke periodic probe setiap 5 menit.
+     - Ditambahkan logging eksplisit saat periodic probe dijalankan: `[SENSOR_RETRY] BH1750 periodic re-check after exhaustion (every 5 min)...` dan konfirmasi status sensor.
+     - DHT22 dan DS18B20 juga disinkronkan dengan mekanisme periodic probe 5 menit yang sama.
+     - Field `light_retry_state` dan `light_retry_count` ditambahkan ke `sensor_readings_t`.
+     - `sensor_hal_manual_retry("sensor_light")` memperbarui timestamp dan sirkuit retry saat dipicu manual lewat Web UI.
+  3. **Telemetry & REST API (`esp32/main/services/telemetry_mgr.c` & `esp32/main/http/api_device_handlers.c`)**:
+     - Serialisasi `lightRetryState` dan `lightRetryCount` disertakan pada payload `/api/v1/telemetry/current` dan `/api/v1/device/status`.
+  4. **Web UI & Contract Integration (`src/lib/api/contracts.ts`, `src/lib/operational-state.ts`, `src/app/page.tsx`, `src/app/greenhouse/[ghId]/page.tsx`)**:
+     - Tipe `lightRetryState` dan `lightRetryCount` didaftarkan pada kontrak `DeviceStatus`.
+     - `operational-state.ts` memetakan status retry sensor cahaya ke `g.telemetry.sensorRetries.light`.
+     - `SensorRetryBadge` untuk sensor cahaya terhubung dengan fallback telemetri dan tombol retry manual.
+  5. **Documentation (`docs/ESP32_UI_TELEMETRY_CRUD_ARCHITECTURE.md`)**:
+     - Didokumentasikan perlakuan sensor cahaya BH1750 dan protokol auto-probe periodik 5 menit pada Bab 37.
+- **Verification**:
+  - `node scripts/test_sensor_retry_max10.mjs` -> **PASS (17/17 tests)**.
+  - `powershell -File scripts/build_esp32.ps1` -> **PASS (Code 0, binary size 0x19ee20 bytes)**.
+  - `npm run build` -> **PASS (Vite singlefile bundle 1,638 kB built in 16.70s, 0 TS errors)**.
+- **Changed Files**:
+  - `esp32/main/config/system_config.h`
+  - `esp32/main/hal/sensor_hal.h`
+  - `esp32/main/hal/sensor_hal.c`
+  - `esp32/main/services/telemetry_mgr.c`
+  - `esp32/main/http/api_device_handlers.c`
+  - `src/lib/api/contracts.ts`
+  - `src/lib/operational-state.ts`
+  - `src/app/page.tsx`
+  - `src/app/greenhouse/[ghId]/page.tsx`
+  - `docs/ESP32_UI_TELEMETRY_CRUD_ARCHITECTURE.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+
 ## SP-CALIB-STORAGE-SELF-HEAL-102 — Resolving Calibration JSON Parse Error & Restoring MicroSD Detection
 - **Date**: 2026-10-25
 - **Status**: COMPLETE & VERIFIED (LIVE HARDWARE PASS, STORAGE READY, CALIBRATION APPLIED)
