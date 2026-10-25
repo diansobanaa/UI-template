@@ -3508,26 +3508,14 @@ export const fertigationService = {
 
   /** Manual Well Pump operation with 15-minute runtime ceiling. Physical 220V radar protection is independent. */
   async setWellPump(complexId: string, on: boolean): Promise<void> {
-    const complex = assertFound(complexService.get(complexId), "Complex");
-    if (on && complex.emergencyStopped) {
+    const complex = complexService.get(complexId) ?? complexService.list()[0];
+    if (on && complex?.emergencyStopped) {
       throw new ServiceError("CONFLICT", "System is in EMERGENCY STOP — resume the system before turning the well pump ON.");
     }
+    const effectiveComplexId = complex?.id || (complexId && complexId !== "c1" ? complexId : "complex-01");
     if (isDirectEsp32Enabled()) {
       try {
-        const inventory = await esp32Client.getInventory();
-        const wellPump = inventory.components?.find((c) =>
-          /well|raw.*pump|submersible/i.test(`${c.role ?? ""} ${c.supportedTypeId ?? ""} ${c.name ?? ""}`),
-        );
-        const compId = wellPump?.componentId || "pump_well";
-        const cmdId = `wp-${Date.now()}`;
-        await esp32Client.postCommand(cmdId, on ? "WELL_PUMP_START" : "WELL_PUMP_STOP", {
-          componentId: compId,
-          targetComplexId: complexId,
-          targetGhId: wellPump?.assignment?.ghId ?? undefined,
-          resourceId: wellPump?.resourceId ?? undefined,
-          durationSeconds: on ? 3600 : 0,
-          source: "MANUAL",
-        });
+        await esp32Client.setWellPump(on, 1800, { targetComplexId: effectiveComplexId });
       } catch (err: unknown) {
         const errorObj = err as { message?: string };
         throw new ServiceError("VALIDATION_FAILED", errorObj?.message || "Failed to toggle well pump on ESP32.");

@@ -436,6 +436,7 @@ export class Esp32Client {
   /**
    * Helper to set Greenhouse Lighting ON or OFF.
    * Lighting can ONLY be turned ON manually (scheduled ON is strictly forbidden).
+   * Note: ESP32 safety limit caps lighting to 3600s. Exceeding 3600s returns MAX_RUNTIME_EXCEEDED.
    */
   async setLighting(
     on: boolean,
@@ -447,9 +448,11 @@ export class Esp32Client {
     }
   ): Promise<CommandReceipt> {
     const cmdId = `light-${on ? "on" : "off"}-${Date.now()}`;
+    const durationSeconds = options?.durationSeconds ?? (on ? 3600 : 0);
     return this.postCommand(cmdId, on ? "LIGHT_ON" : "LIGHT_OFF", {
       componentId: "gh_lighting",
-      source: "WEB_UI",
+      source: "MANUAL",
+      durationSeconds,
       ...options,
     });
   }
@@ -467,9 +470,11 @@ export class Esp32Client {
     }
   ): Promise<CommandReceipt> {
     const cmdId = `blower-${on ? "on" : "off"}-${Date.now()}`;
+    const durationSeconds = options?.durationSeconds ?? (on ? 1800 : 0);
     return this.postCommand(cmdId, on ? "FAN_ON" : "FAN_STOP", {
       componentId: "fan_blower",
-      source: "WEB_UI",
+      source: "MANUAL",
+      durationSeconds,
       ...options,
     });
   }
@@ -848,12 +853,30 @@ export class Esp32Client {
     }
   }
 
+  async setWellPump(on: boolean, durationSeconds = 1800, options?: { targetComplexId?: string }): Promise<WellPumpDetails> {
+    try {
+      return await this.postEnveloped<WellPumpDetails>("/api/v1/well-pump", {
+        on,
+        durationSeconds: on ? durationSeconds : 0,
+      });
+    } catch {
+      const cmdId = `wp-${on ? "start" : "stop"}-${Date.now()}`;
+      await this.postCommand(cmdId, on ? "WELL_PUMP_START" : "WELL_PUMP_STOP", {
+        componentId: "pump_well",
+        durationSeconds: on ? durationSeconds : 0,
+        source: "MANUAL",
+        targetComplexId: options?.targetComplexId || "complex-01",
+      });
+      return await this.getWellPump();
+    }
+  }
+
   async startWellPumpManual(): Promise<CommandReceipt> {
     const cmdId = `wp-start-${Date.now()}`;
     return this.postCommand(cmdId, "WELL_PUMP_START", {
       componentId: "pump_well",
-      durationSeconds: 3600,
-      maxRuntimeSec: 3600,
+      durationSeconds: 1800,
+      maxRuntimeSec: 1800,
       source: "MANUAL",
     });
   }

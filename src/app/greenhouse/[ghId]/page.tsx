@@ -1293,12 +1293,13 @@ function GreenhouseContent() {
   type LampReportedState = "ON" | "OFF" | "SYNCING" | "UNKNOWN";
   const lastLightingCmdTimeRef = useRef<number>(0);
 
-  const rawRelayState = gh?.telemetry?.actuators?.lighting ?? gh?.telemetry?.actuators?.ghLighting;
+  const rawRelayState = gh?.telemetry?.actuators?.lighting ?? gh?.telemetry?.actuators?.ghLighting ?? (complex as any)?.actuators?.lighting ?? (complex as any)?.actuators?.ghLighting;
 
   const lampReportedState: LampReportedState = (() => {
     if (lightingPending) return "SYNCING";
-    if (!gh?.online || rawRelayState === undefined) return "UNKNOWN";
-    return rawRelayState ? "ON" : "OFF";
+    if (rawRelayState !== undefined) return rawRelayState ? "ON" : "OFF";
+    if (!gh?.online && !complex?.esp32?.online) return "UNKNOWN";
+    return "OFF";
   })();
 
   const confirmedLightingOn = lampReportedState === "ON";
@@ -1310,18 +1311,22 @@ function GreenhouseContent() {
   }, [gh?.id, gh?.lightingSchedules]);
 
   const handleLightingToggle = async () => {
-    if (lampReportedState !== "ON" && lampReportedState !== "OFF") return;
-    if (!gh || !complex) return;
-    const target = lampReportedState === "OFF";
+    if (lightingPending) return;
+    const effectiveComplexId = complex?.id || "complex-01";
+    const effectiveGhId = gh?.id || routeGhId || "gh-muii7dtg";
+    const target = !confirmedLightingOn;
     lastLightingCmdTimeRef.current = Date.now();
     setLightingPending(true);
     try {
-      const res = await esp32Client.setLighting(target, { targetGhId: gh.id, targetComplexId: complex.id });
-      if (res && (res as any).error) {
-        toast(`Gagal mengirim perintah lampu: ${(res as any).error}`, "error");
+      const res = await esp32Client.setLighting(target, {
+        targetGhId: effectiveGhId,
+        targetComplexId: effectiveComplexId,
+        durationSeconds: target ? 3600 : 0,
+      });
+      if (res && (res.status === "FAILED" || res.status === "REJECTED" || (res as any).error)) {
+        toast(`Gagal mengirim perintah lampu: ${res.message || (res as any).error || res.resultCode}`, "error");
       } else {
-        // Immediate authoritative receipt confirmation: zero polling, zero extra HTTP requests
-        updateComplexRuntime(complex.id, {
+        updateComplexRuntime(effectiveComplexId, {
           actuators: { lighting: target, ghLighting: target },
         });
         toast(
@@ -1340,16 +1345,17 @@ function GreenhouseContent() {
   const isWellPumpOn = Boolean(complex?.water?.wellPumpOn ?? gh?.telemetry?.actuators?.wellPump);
 
   const handleWellPumpToggle = async () => {
-    if (!complex || pumpBusy) return;
-    if (complex.emergencyStopped) {
+    if (pumpBusy) return;
+    const effectiveComplexId = complex?.id || "complex-01";
+    if (complex?.emergencyStopped) {
       toast("Sistem dalam kondisi EMERGENCY STOP — pulihkan sistem terlebih dahulu.", "warning");
       return;
     }
     const target = !isWellPumpOn;
     setPumpBusy(true);
     try {
-      await fertigationService.setWellPump(complex.id, target);
-      updateComplexRuntime(complex.id, {
+      await fertigationService.setWellPump(effectiveComplexId, target);
+      updateComplexRuntime(effectiveComplexId, {
         actuators: { wellPump: target },
       });
       toast(
@@ -1748,7 +1754,7 @@ function GreenhouseContent() {
                 id="hero-well-pump-toggle"
                 variant="secondary"
                 onClick={handleWellPumpToggle}
-                disabled={pumpBusy || complex?.emergencyStopped || !complex?.esp32.online}
+                disabled={pumpBusy || (complex?.emergencyStopped ?? false)}
                 className={
                   isWellPumpOn
                     ? "border-sky-400/50 bg-sky-500/25 text-sky-200 hover:bg-rose-500/20 hover:border-rose-400/50 hover:text-rose-200 shadow-[0_0_15px_rgba(56,189,248,0.25)] font-semibold"
@@ -1768,7 +1774,7 @@ function GreenhouseContent() {
                 id="hero-lighting-toggle"
                 variant="secondary"
                 onClick={handleLightingToggle}
-                disabled={lampReportedState === "SYNCING" || lampReportedState === "UNKNOWN" || !gh?.online}
+                disabled={lightingPending || (complex?.emergencyStopped ?? false)}
                 className={
                   lampReportedState === "ON"
                     ? "border-amber-400/50 bg-amber-500/25 text-amber-200 hover:bg-rose-500/20 hover:border-rose-400/50 hover:text-rose-200 shadow-[0_0_15px_rgba(251,191,36,0.25)] font-semibold"
@@ -1776,13 +1782,13 @@ function GreenhouseContent() {
                 }
                 title={lampReportedState === "ON" ? "Klik untuk mematikan lampu greenhouse" : "Klik untuk menyalakan lampu greenhouse"}
               >
-                {lampReportedState === "SYNCING" ? (
+                {lightingPending ? (
                   <RefreshCw className="h-4 w-4 animate-spin text-amber-400" />
                 ) : (
                   <Lightbulb className={`h-4 w-4 ${lampReportedState === "ON" ? "text-amber-300 fill-amber-300 animate-pulse" : "text-amber-400"}`} />
                 )}
                 <span>
-                  {lampReportedState === "SYNCING"
+                  {lightingPending
                     ? "Sinkronisasi…"
                     : lampReportedState === "ON"
                     ? "Matikan Lampu"
@@ -1884,7 +1890,7 @@ function GreenhouseContent() {
                 type="button"
                 id="btn-quick-well-pump"
                 onClick={handleWellPumpToggle}
-                disabled={pumpBusy || complex?.emergencyStopped || !complex?.esp32.online}
+                disabled={pumpBusy || (complex?.emergencyStopped ?? false)}
                 className={`cursor-pointer rounded-lg px-3 py-1.5 text-xs font-bold transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
                   isWellPumpOn
                     ? "bg-rose-500/20 text-rose-300 border border-rose-500/40 hover:bg-rose-500/30"
@@ -1912,7 +1918,7 @@ function GreenhouseContent() {
                         <span className="h-1.5 w-1.5 rounded-full bg-amber-400 animate-ping" />
                         MENYALA (ON)
                       </span>
-                    ) : lampReportedState === "SYNCING" ? (
+                    ) : lightingPending ? (
                       <span className="text-sky-300 font-medium">SINKRONISASI...</span>
                     ) : (
                       <span className="text-slate-400 font-medium">MATI (STANDBY)</span>
@@ -1925,14 +1931,14 @@ function GreenhouseContent() {
                 type="button"
                 id="btn-quick-lighting"
                 onClick={handleLightingToggle}
-                disabled={lampReportedState === "SYNCING" || lampReportedState === "UNKNOWN" || !gh?.online}
+                disabled={lightingPending || (complex?.emergencyStopped ?? false)}
                 className={`cursor-pointer rounded-lg px-3 py-1.5 text-xs font-bold transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
                   lampReportedState === "ON"
                     ? "bg-rose-500/20 text-rose-300 border border-rose-500/40 hover:bg-rose-500/30"
                     : "bg-amber-500/20 text-amber-300 border border-amber-400/40 hover:bg-amber-500/30"
                 }`}
               >
-                {lampReportedState === "SYNCING" ? "Sinkronisasi…" : lampReportedState === "ON" ? "Matikan" : "Nyalakan"}
+                {lightingPending ? "Sinkronisasi…" : lampReportedState === "ON" ? "Matikan" : "Nyalakan"}
               </button>
             </div>
           </div>
@@ -2902,7 +2908,7 @@ function GreenhouseContent() {
                 size="sm"
                 variant={lampReportedState === "ON" ? "danger" : lampReportedState === "OFF" ? "primary" : "ghost"}
                 onClick={handleLightingToggle}
-                disabled={lampReportedState === "SYNCING" || lampReportedState === "UNKNOWN" || !gh?.online}
+                disabled={lightingPending || (complex?.emergencyStopped ?? false)}
                 className="w-full sm:w-auto shrink-0 font-semibold"
               >
                 {lampReportedState === "ON"

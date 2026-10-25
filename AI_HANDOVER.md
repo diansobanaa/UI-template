@@ -1,4 +1,41 @@
-# AI HANDOVER - SP-UI-GH-QUICK-CONTROLS-108 (latest)
+# AI HANDOVER - SP-UI-ACTUATOR-EXECUTION-109 (latest)
+
+## Status
+COMPLETE & VERIFIED (BUILD PASS, TYPECHECK PASS, 4/4 CONTRACT TESTS PASS, HARDWARE VERIFIED OVER COM3).
+
+### 1. Masalah yang Diselesaikan:
+- User request: *"it doesnt work to the actuator"*
+- Evaluasi & Root Cause:
+  1. **Lighting Safety Ceiling Exceeded (`HTTP 409 MAX_RUNTIME_EXCEEDED`)**:
+     - `esp32Client.setLighting(on)` sebelumnya tidak menyertakan parameter `durationSeconds`.
+     - Firmware ESP32 `command_mgr.c` mengalokasikan default `86400` detik (24 jam) untuk target lampu.
+     - `safety_monitor.c` memeriksa `duration_sec > max_runtime` (safety limit lampu adalah `3600` detik), sehingga ESP32 menolak setiap perintah ON lampu dengan `HTTP 409 MAX_RUNTIME_EXCEEDED`.
+  2. **Button Disabled Guard Locked in UNKNOWN**:
+     - Pada `src/app/greenhouse/[ghId]/page.tsx`, `lampReportedState` sebelumnya terkunci dalam status `"UNKNOWN"` jika `rawRelayState === undefined`.
+     - Tombol di-disable dan handler `handleLightingToggle` melakukan silent return jika status adalah `"UNKNOWN"`.
+  3. **Well Pump Resolution & Direct Execution**:
+     - `fertigationService.setWellPump` sebelumnya gagal menyelesaikan `complexId` jika diteruskan nilai `"c1"` atau berbeda dari canonical `"complex-01"`.
+     - Firmware menyediakan endpoint langsung `POST /api/v1/well-pump` yang mengembalikan live status dan seketika mengeksekusi `well_pump_manual_start(1800)`.
+
+### 2. Solusi yang Diterapkan:
+1. **API Client (`src/lib/api/esp32-client.ts`)**:
+   - `setLighting`: Menetapkan default `durationSeconds: options?.durationSeconds ?? (on ? 3600 : 0)` dan `source: "MANUAL"`.
+   - `setBlower`: Menetapkan default `durationSeconds: options?.durationSeconds ?? (on ? 1800 : 0)` dan `source: "MANUAL"`.
+   - Menambahkan method `setWellPump(on, durationSeconds = 1800)` yang memanggil direct endpoint `POST /api/v1/well-pump` dengan fallback ke `WELL_PUMP_START` / `WELL_PUMP_STOP`.
+2. **Service Layer (`src/lib/services.ts`)**:
+   - `fertigationService.setWellPump`: Menggunakan `esp32Client.setWellPump(on, 1800)` dengan fallback aman ke active complex (`complex?.id || "complex-01"`).
+3. **Greenhouse Page (`src/app/greenhouse/[ghId]/page.tsx`)**:
+   - `lampReportedState`: Default ke `"OFF"` saat relay state belum terdefinisi (hanya `"UNKNOWN"` jika sistem benar-benar offline), memastikan tombol selalu interaktif.
+   - `handleLightingToggle` & `handleWellPumpToggle`: Menyertakan `durationSeconds: 3600` / `1800`, mengikat `effectiveComplexId`, dan memperbarui status runtime secara langsung.
+   - Memperbaiki kondisi `disabled` tombol hero dan panel akses cepat sehingga tidak terkunci permanen.
+4. **WellPumpControlCard (`src/components/WellPumpControlCard.tsx`)**:
+   - Mengubah default fallback `complexId` dari `"c1"` menjadi `"complex-01"` dan menyelesaikan referensi complex secara dinamis.
+5. **Operational State (`src/lib/operational-state.ts`)**:
+   - Menyinkronkan `wellPump` ke dalam `g.telemetry.actuators.wellPump` pada proses live status reconciliation.
+
+---
+
+# AI HANDOVER - SP-UI-GH-QUICK-CONTROLS-108 (previous)
 
 ## Status
 COMPLETE & VERIFIED (BUILD PASS, CONTRACT TEST 4/4 PASS, CONNECTIVITY TEST 14/14 PASS).

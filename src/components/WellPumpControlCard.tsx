@@ -12,7 +12,7 @@ interface WellPumpControlCardProps {
 }
 
 export function WellPumpControlCard({
-  complexId = "c1",
+  complexId = "complex-01",
   className = "",
   dark = false,
 }: WellPumpControlCardProps) {
@@ -27,7 +27,7 @@ export function WellPumpControlCard({
   const inFlightRef = useRef(false);
   const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isMountedRef = useRef(true);
-  const complex = complexService.get(complexId);
+  const complex = complexService.get(complexId) ?? complexService.list()[0];
 
   const fetchStatus = useCallback(async () => {
     if (inFlightRef.current || !isMountedRef.current) return;
@@ -115,7 +115,7 @@ export function WellPumpControlCard({
     setToggling(true);
     setError(null);
     try {
-      await fertigationService.setWellPump(complexId, turnOn);
+      await fertigationService.setWellPump(complex?.id || complexId || "complex-01", turnOn);
       await fetchStatus();
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Failed to toggle pump";

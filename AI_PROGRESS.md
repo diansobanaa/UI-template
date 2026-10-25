@@ -1,3 +1,51 @@
+## SP-UI-ACTUATOR-EXECUTION-109 — Direct Physical Actuator Triggering & Safety Runtime Parity
+- **Date**: 2026-10-25
+- **Status**: COMPLETE & VERIFIED (BUILD PASS, TYPECHECK PASS, 4/4 CONTRACT TESTS PASS, HARDWARE VERIFIED OVER COM3)
+- **Objective**: Memperbaiki pemanggilan aksi kontrol fisik aktuator (Well Pump & Greenhouse Lighting) dari Web UI agar secara langsung dan andal mengaktifkan aktuator fisik pada ESP32 (PCF8574 P0 untuk Well Pump, PCF8574 P2 untuk Lampu) tanpa kegagalan validasi keselamatan runtime ceiling atau kondisi tombol terkunci (disabled/UNKNOWN).
+- **Root Cause & Diagnosis**:
+  1. **Lighting Safety Ceiling Exceeded (`HTTP 409 MAX_RUNTIME_EXCEEDED`)**:
+     - `esp32Client.setLighting(on)` sebelumnya tidak menyertakan parameter `durationSeconds`.
+     - Firmware ESP32 `command_mgr.c` mengalokasikan default `86400` detik (24 jam) untuk target lampu.
+     - `safety_monitor.c` memeriksa `duration_sec > max_runtime` (safety limit lampu adalah `3600` detik), sehingga ESP32 menolak setiap perintah ON lampu dengan `HTTP 409 MAX_RUNTIME_EXCEEDED`.
+  2. **Button Disabled Guard Locked in UNKNOWN**:
+     - Pada `src/app/greenhouse/[ghId]/page.tsx`, `lampReportedState` sebelumnya terkunci dalam status `"UNKNOWN"` jika `rawRelayState === undefined`.
+     - Tombol di-disable dan handler `handleLightingToggle` melakukan silent return jika status adalah `"UNKNOWN"`.
+  3. **Well Pump Resolution & Direct Execution**:
+     - `fertigationService.setWellPump` sebelumnya gagal menyelesaikan `complexId` jika diteruskan nilai `"c1"` atau berbeda dari canonical `"complex-01"`.
+     - Firmware menyediakan endpoint langsung `POST /api/v1/well-pump` yang mengembalikan live status dan seketika mengeksekusi `well_pump_manual_start(1800)`.
+- **Implementation**:
+  1. **API Client (`src/lib/api/esp32-client.ts`)**:
+     - `setLighting`: Menetapkan default `durationSeconds: options?.durationSeconds ?? (on ? 3600 : 0)` dan `source: "MANUAL"`.
+     - `setBlower`: Menetapkan default `durationSeconds: options?.durationSeconds ?? (on ? 1800 : 0)` dan `source: "MANUAL"`.
+     - Menambahkan method `setWellPump(on, durationSeconds = 1800)` yang memanggil direct endpoint `POST /api/v1/well-pump` dengan fallback ke `WELL_PUMP_START` / `WELL_PUMP_STOP`.
+  2. **Service Layer (`src/lib/services.ts`)**:
+     - `fertigationService.setWellPump`: Menggunakan `esp32Client.setWellPump(on, 1800)` dengan fallback aman ke active complex (`complex?.id || "complex-01"`).
+  3. **Greenhouse Page (`src/app/greenhouse/[ghId]/page.tsx`)**:
+     - `lampReportedState`: Default ke `"OFF"` saat relay state belum terdefinisi (hanya `"UNKNOWN"` jika sistem benar-benar offline), memastikan tombol selalu interaktif.
+     - `handleLightingToggle` & `handleWellPumpToggle`: Menyertakan `durationSeconds: 3600` / `1800`, mengikat `effectiveComplexId`, dan memperbarui status runtime secara langsung.
+     - Memperbaiki kondisi `disabled` tombol hero dan panel akses cepat sehingga tidak terkunci permanen.
+  4. **WellPumpControlCard (`src/components/WellPumpControlCard.tsx`)**:
+     - Mengubah default fallback `complexId` dari `"c1"` menjadi `"complex-01"` dan menyelesaikan referensi complex secara dinamis.
+  5. **Operational State (`src/lib/operational-state.ts`)**:
+     - Menyinkronkan `wellPump` ke dalam `g.telemetry.actuators.wellPump` pada proses live status reconciliation.
+- **Verification**:
+  - Direct HTTP & Hardware Execution via COM3 Serial:
+    - `LIGHT_ON` (3600s): ESP32 merespons `HTTP 202 Accepted` -> COM3 mencatat `ACTUATOR_HAL: PCF8574 component 'gh_lighting' (pin P2) -> ON (err=ESP_OK)` & `LIGHTING_ON`.
+    - `LIGHT_OFF`: ESP32 merespons `HTTP 202 Accepted` -> COM3 mencatat `ACTUATOR_HAL: PCF8574 component 'gh_lighting' (pin P2) -> OFF (err=ESP_OK)` & `LIGHTING_OFF`.
+    - `POST /api/v1/well-pump` (`on: true, duration: 1800`): ESP32 merespons `HTTP 200` -> COM3 mencatat `ACTUATOR_HAL: PCF8574 component 'pump_well' (pin P0) -> ON (err=ESP_OK)` & `PUMP_STARTED`.
+    - `POST /api/v1/well-pump` (`on: false`): ESP32 merespons `HTTP 200` -> Status `wellPump: false`.
+  - Typecheck: `npx tsc --noEmit` -> **PASS** (0 errors).
+  - Regression Test: `npm test` -> **PASS** (All 28 OpenAPI endpoints & 26 C firmware handlers verified).
+- **Changed Files**:
+  - `src/lib/api/esp32-client.ts`
+  - `src/lib/services.ts`
+  - `src/app/greenhouse/[ghId]/page.tsx`
+  - `src/components/WellPumpControlCard.tsx`
+  - `src/lib/operational-state.ts`
+  - `docs/ACTUATOR_CONTROL_ARCHITECTURE.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+
 ## SP-UI-GH-QUICK-CONTROLS-108 — Greenhouse Page Quick Controls for Well Pump and Lighting
 - **Date**: 2026-10-25
 - **Git Commit**: `ddeab5e`

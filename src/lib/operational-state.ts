@@ -476,10 +476,14 @@ async function doHydrateOperationalState(providedIp?: string): Promise<void> {
                   const blowerVal = espStatus.actuators.blowerFan !== undefined
                     ? Boolean(espStatus.actuators.blowerFan)
                     : g.telemetry.actuators?.blowerFan;
+                  const wellPumpVal = espStatus.actuators.wellPump !== undefined
+                    ? Boolean(espStatus.actuators.wellPump)
+                    : g.telemetry.actuators?.wellPump;
                   g.telemetry.actuators = {
                     ...(g.telemetry.actuators || {}),
                     ...(lightingVal !== undefined ? { lighting: lightingVal } : {}),
                     ...(blowerVal !== undefined ? { blowerFan: blowerVal } : {}),
+                    ...(wellPumpVal !== undefined ? { wellPump: wellPumpVal } : {}),
                   };
                 }
               }
