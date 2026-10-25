@@ -360,7 +360,7 @@ function FertigationQueueDashboardComponent({
   // All schedules in this complex
   const allSchedules = useMemo(() => {
     return ghs.flatMap((g) => scheduleService.fertigationForGh(g.id));
-  }, [ghs]);
+  }, [ghs, dbVersion]);
 
   // Active firmware state
   const fwStateRaw = (liveStatus?.runtimeState || liveStatus?.state || liveStatus?.phase || "IDLE").toUpperCase();
@@ -871,6 +871,7 @@ function FertigationQueueDashboardComponent({
       const queuePosition = queueItem ? liveQueue.indexOf(queueItem) + 1 : null;
 
       const scheds = allSchedules.filter((s) => s.ghId === gh.id);
+      const enabledScheds = scheds.filter((s) => s.enabled);
       const upcomingSched = getUpcomingSchedule(scheds, clock.date, currentMinutes);
       const nextSched = upcomingSched;
       const nextRunRes = nextSched ? calculateScheduleNextRun(nextSched, clock.date, currentMinutes) : null;
@@ -963,12 +964,16 @@ function FertigationQueueDashboardComponent({
       } else {
         status = "Standby";
         statusTone = "slate";
-        statusDesc = scheds.length > 0 ? "Jadwal hari ini sudah terlewat" : "Siaga — belum ada jadwal";
+        statusDesc = enabledScheds.length > 0
+          ? "Jadwal hari ini sudah terlewat"
+          : scheds.length > 0
+          ? "Semua jadwal nonaktif"
+          : "Siaga — belum ada jadwal";
         timingLabel = "Status";
-        timingValue = "Siaga";
+        timingValue = enabledScheds.length > 0 ? "Siaga" : "Nonaktif";
         canPreMixNow = false;
         isActionDisabled = true;
-        actionDisabledReason = "Tidak ada jadwal aktif untuk di-premix";
+        actionDisabledReason = enabledScheds.length === 0 ? "Semua jadwal dinonaktifkan" : "Tidak ada jadwal aktif untuk di-premix";
       }
 
       // Volume calculation & sensor availability check (Section 7 Spec)
@@ -1074,8 +1079,8 @@ function FertigationQueueDashboardComponent({
       // 5. Fallback to upcoming schedule or first schedule of the day
       if (!targetScheduleTime && displayNextTime) {
         targetScheduleTime = displayNextTime;
-      } else if (!targetScheduleTime && scheds.length > 0 && scheds[0]?.time) {
-        targetScheduleTime = scheds[0].time;
+      } else if (!targetScheduleTime && enabledScheds.length > 0 && enabledScheds[0]?.time) {
+        targetScheduleTime = enabledScheds[0].time;
       }
 
       if (targetScheduleTime) {
@@ -1130,6 +1135,7 @@ function FertigationQueueDashboardComponent({
     return ghs.map((gh, idx) => {
       const tank = mixingTanks.find((t) => t.ghId === gh.id);
       const scheds = allSchedules.filter((s) => s.ghId === gh.id);
+      const enabledScheds = scheds.filter((s) => s.enabled);
       const upcomingSched = getUpcomingSchedule(scheds, clock.date, currentMinutes);
       const nextSched = upcomingSched;
       const nextRunRes = nextSched ? calculateScheduleNextRun(nextSched, clock.date, currentMinutes) : null;
@@ -1189,9 +1195,10 @@ function FertigationQueueDashboardComponent({
         if ((o.gh_id || o.ghId || "").toLowerCase() !== gh.id.toLowerCase()) return false;
         const occSchedId = o.schedule_id || o.scheduleId;
         const isCompleted = o.status === "COMPLETED" || o.state === "COMPLETED" || o.state === 5;
-        // If parent schedule was deleted from allSchedules, do not count non-completed zombie occurrences
-        if (!isCompleted && occSchedId && !allSchedules.some((s) => s.id === occSchedId)) {
-          return false;
+        // If parent schedule was deleted from allSchedules or is disabled, do not count non-completed zombie occurrences
+        if (!isCompleted && occSchedId) {
+          const parent = allSchedules.find((s) => s.id === occSchedId);
+          if (!parent || !parent.enabled) return false;
         }
         return true;
       });
@@ -1209,8 +1216,8 @@ function FertigationQueueDashboardComponent({
           (Boolean(o.errorCode) && o.status !== "COMPLETED" && o.state !== "COMPLETED")
       );
 
-      const schedsCompleted = scheds.filter((s) => s.lastRun && (s.status === "completed" || s.lastRun.includes("Today")));
-      const schedsFailed = scheds.filter((s) => s.status === "failed");
+      const schedsCompleted = enabledScheds.filter((s) => s.lastRun && (s.status === "completed" || s.lastRun.includes("Today")));
+      const schedsFailed = enabledScheds.filter((s) => s.status === "failed");
 
       const cyclesCompletedToday = ghOccurrences.length > 0
         ? ghCompletedOccurrences.length
@@ -1222,7 +1229,7 @@ function FertigationQueueDashboardComponent({
 
       const totalCyclesToday = ghOccurrences.length > 0
         ? ghOccurrences.length
-        : (scheds.filter((s) => s.enabled).length || scheds.length);
+        : enabledScheds.length;
 
       const cyclesPendingToday = Math.max(0, totalCyclesToday - cyclesCompletedToday - cyclesFailedToday);
 
@@ -1413,6 +1420,7 @@ function FertigationQueueDashboardComponent({
     try {
       await scheduleService.updateFertigation(id, { enabled, status: enabled ? "scheduled" : "disabled" });
       toast(enabled ? "Jadwal diaktifkan" : "Jadwal dinonaktifkan", enabled ? "success" : "info");
+      await fetchStatus(true);
     } catch (err: any) {
       toast(`Gagal mengubah jadwal: ${err?.message || "Kesalahan kontroler"}`, "error");
     } finally {

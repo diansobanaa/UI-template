@@ -1,4 +1,35 @@
-# AI HANDOVER - SP-UI-OFFLINE-BUZZER-RECOVERY-105 (latest)
+# AI HANDOVER - SP-UI-DISABLED-SCHEDULE-CARD-PARITY-106 (latest)
+
+## Status
+COMPLETE & VERIFIED (BUILD PASS, TEST SUITE 4/4 PASS).
+
+### 1. Masalah yang Diselesaikan:
+- Pengguna melaporkan: *"masih belum persistent. padahal masih disable semuanya"* dengan bukti tangkapan layar dashboard:
+  - Card 1 (GH-01 MIXING TANK): Masih menampilkan `Target Jadwal Batch: Pukul 00:30`.
+  - Card 2 (CADENCE FERTIGASI HARI INI): Masih menampilkan `0 / 3 0 Siklus Selesai` dan `Target Air Harian: 30 Liter (3 siklus x ~80L)`.
+  - Card 3 (JADWAL FERTIGASI TERDEKAT): Menampilkan `Selesai Hari Ini` dan `Siaga Jadwal Berikutnya`.
+- Padahal di tabel jadwal bawahnya, semua 3 jadwal sudah berstatus `Disabled` (toggle switch OFF).
+- Data di flash SPIFFS ESP32 (`/api/v1/schedule-intents`) terbukti sudah tersimpan persisten dengan `"enabled": false`.
+
+### 2. Root Cause:
+1. `allSchedules` di `FertigationQueueDashboard.tsx` hanya memiliki dependensi `[ghs]`, tidak menyertakan `dbVersion`. Sehingga saat toggle jadwal diubah di UI, memoized state jadwal tidak langsung ter-refresh.
+2. Penentuan `targetScheduleTime` memiliki fallback `else if (!targetScheduleTime && scheds.length > 0 && scheds[0]?.time)` yang mengambil jam jadwal pertama (`00:30`) tanpa mengecek apakah jadwal tersebut aktif/enabled.
+3. Perhitungan `totalCyclesToday` memiliki kode `(scheds.filter((s) => s.enabled).length || scheds.length)`. Ketika seluruh jadwal dinonaktifkan (`filter.length == 0`), ekspresi `0 || scheds.length` jatuh ke fallback `scheds.length` (3), sehingga Card 2 menghitung 3 siklus dan Card 3 mengira ada jadwal yang selesai.
+
+### 3. Solusi yang Diterapkan:
+1. `src/components/fertigation/FertigationQueueDashboard.tsx`:
+   - Menambahkan `dbVersion` ke dependensi `allSchedules`.
+   - Menggunakan `enabledScheds` (`s.enabled === true`) untuk `targetScheduleTime` dan `totalCyclesToday`.
+   - `totalCyclesToday` murni bernilai `enabledScheds.length` (bernilai `0` jika seluruh jadwal nonaktif).
+   - Menambahkan `await fetchStatus(true)` di `handleToggleSchedule()`.
+2. `src/components/fertigation/GreenhouseFertigationDetail.tsx`:
+   - Card 1: Menampilkan `Target Jadwal Batch: Jadwal Nonaktif` (slate netral) saat seluruh jadwal nonaktif.
+   - Card 2: Menampilkan `0 / 0 Jadwal Nonaktif`, `Semua jadwal fertigasi dinonaktifkan`, dan `Target Air Harian: 0 Liter (Jadwal Nonaktif)`.
+   - Card 3: Menampilkan header `Nonaktif`, subtitle `Semua jadwal fertigasi dinonaktifkan`, dan status mesin `Siaga (Jadwal Nonaktif)`.
+
+---
+
+# AI HANDOVER - SP-UI-OFFLINE-BUZZER-RECOVERY-105 (previous)
 
 ## Status
 COMPLETE (SOFTWARE). `npm run test:connectivity` PASS (14/14), `npm run build` PASS. Physical power-off test by operator: PENDING.

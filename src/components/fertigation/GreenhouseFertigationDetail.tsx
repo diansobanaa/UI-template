@@ -505,11 +505,13 @@ export function GreenhouseFertigationDetail({
                 <Clock className="h-3 w-3 text-amber-400" />
                 Target Jadwal Batch:
               </span>
-              <span className="font-extrabold text-amber-300 font-mono">
+              <span className={`font-extrabold font-mono ${mixingTank.targetScheduleTime || nextScheduleTime ? "text-amber-300" : "text-slate-400"}`}>
                 {mixingTank.targetScheduleTime
                   ? `Pukul ${mixingTank.targetScheduleTime}`
                   : nextScheduleTime
                   ? `Pukul ${nextScheduleTime}`
+                  : totalCyclesToday === 0
+                  ? "Jadwal Nonaktif"
                   : "Menunggu Jadwal"}
               </span>
             </div>
@@ -545,8 +547,10 @@ export function GreenhouseFertigationDetail({
                   <div className="text-lg font-bold text-slate-500 font-mono">
                     / {totalCyclesToday}
                   </div>
-                  <span className="text-xs font-bold text-emerald-400">
-                    {cyclesCompletedToday === 1
+                  <span className={`text-xs font-bold ${totalCyclesToday === 0 ? "text-slate-400" : "text-emerald-400"}`}>
+                    {totalCyclesToday === 0
+                      ? "Jadwal Nonaktif"
+                      : cyclesCompletedToday === 1
                       ? "1 Siklus Selesai"
                       : cyclesCompletedToday > 1
                       ? `${cyclesCompletedToday} Siklus Selesai`
@@ -556,7 +560,9 @@ export function GreenhouseFertigationDetail({
 
                 {/* Subtitle statement */}
                 <div className="text-xs mt-1">
-                  {cyclesCompletedToday === 0 ? (
+                  {totalCyclesToday === 0 ? (
+                    <span className="text-slate-400">Semua jadwal fertigasi dinonaktifkan</span>
+                  ) : cyclesCompletedToday === 0 ? (
                     <span className="text-slate-400">Belum ada siklus fertigasi yang tuntas hari ini</span>
                   ) : cyclesCompletedToday === totalCyclesToday && totalCyclesToday > 0 ? (
                     <span className="text-emerald-300 font-medium flex items-center gap-1">
@@ -626,7 +632,9 @@ export function GreenhouseFertigationDetail({
               <div className="flex items-center justify-between text-[11px] text-slate-400">
                 <span>Target Air Harian:</span>
                 <span className="font-mono text-slate-200 font-semibold">
-                  {targetLiters} Liter ({totalCyclesToday} siklus × ~{targetWaterL || 80}L)
+                  {totalCyclesToday === 0
+                    ? "0 Liter (Jadwal Nonaktif)"
+                    : `${targetLiters} Liter (${totalCyclesToday} siklus × ~${targetWaterL || 80}L)`}
                 </span>
               </div>
               {failedCount > 0 && failedLiters > 0 && (
@@ -659,13 +667,21 @@ export function GreenhouseFertigationDetail({
                   <div className="text-3xl font-extrabold text-amber-300 font-mono tracking-tight">
                     Pukul {nextScheduleTime}
                   </div>
+                ) : totalCyclesToday === 0 ? (
+                  <div className="text-xl font-bold text-slate-400 font-mono">
+                    Nonaktif
+                  </div>
                 ) : (
                   <div className="text-lg font-bold text-slate-400">
                     Selesai Hari Ini
                   </div>
                 )}
                 <div className="text-xs text-slate-400 mt-0.5 truncate">
-                  {nextRecipeName ? `Resep: ${nextRecipeName}` : "Siaga Jadwal Berikutnya"}
+                  {totalCyclesToday === 0
+                    ? "Semua jadwal fertigasi dinonaktifkan"
+                    : nextRecipeName
+                    ? `Resep: ${nextRecipeName}`
+                    : "Siaga Jadwal Berikutnya"}
                 </div>
               </div>
 
@@ -691,7 +707,9 @@ export function GreenhouseFertigationDetail({
                 Status Mesin:
               </span>
               <span className="font-bold text-slate-200">
-                {status === "WAITING_SCHEDULE"
+                {totalCyclesToday === 0
+                  ? "Siaga (Jadwal Nonaktif)"
+                  : status === "WAITING_SCHEDULE"
                   ? "Standby Terjadwal"
                   : status === "READY"
                   ? "Siap Distribusi"

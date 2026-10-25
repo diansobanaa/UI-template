@@ -1,3 +1,31 @@
+## SP-UI-DISABLED-SCHEDULE-CARD-PARITY-106 — Bento Dashboard Cards Parity for Disabled Schedules
+- **Date**: 2026-10-25
+- **Status**: COMPLETE & VERIFIED (BUILD PASS, UNIT TESTS 4/4 PASS, DEV PASS)
+- **Objective**: Menyinkronkan card dashboard fertigasi (Bento Card 1 Tangki Mixing, Bento Card 2 Cadence Harian, Bento Card 3 Jadwal Terdekat) agar tidak menampilkan target waktu (misal "Pukul 00:30"), jumlah siklus (misal "0 / 3 Siklus"), dan target air dari jadwal yang sudah dinonaktifkan (`enabled: false`).
+- **Root Cause**:
+  1. Pada `FertigationQueueDashboard.tsx`, `allSchedules` tidak menyertakan `dbVersion` pada dependency array `useMemo`, sehingga perubahan status toggle schedule tidak langsung memicu re-evaluasi runtime memoized.
+  2. Fallback Rule 5 pada penentuan `targetScheduleTime` mengecek `scheds[0]?.time` tanpa memfilter status `enabled`, sehingga jadwal pertama ("00:30") tetap ditampilkan di Card 1 walau toggle `Disabled`.
+  3. Perhitungan `totalCyclesToday` menggunakan fallback `(scheds.filter(s => s.enabled).length || scheds.length)`. Ketika seluruh jadwal dinonaktifkan (`length = 0`), ekspresi `0 || scheds.length` jatuh ke `scheds.length` (3), sehingga Card 2 menampilkan `0 / 3 Siklus` dan Card 3 mengasumsikan siklus masih aktif.
+- **Implementation**:
+  1. **Dashboard Calculations (`src/components/fertigation/FertigationQueueDashboard.tsx`)**:
+     - `allSchedules` sekarang menyertakan `dbVersion` sebagai dependensi reaktif.
+     - `enabledScheds` disaring secara ketat (`s.enabled === true`).
+     - `targetScheduleTime` fallback hanya mengambil `enabledScheds[0]?.time`.
+     - `totalCyclesToday` mengambil `enabledScheds.length` secara presisi tanpa fallback ke `scheds.length`.
+     - `handleToggleSchedule()` memanggil `await fetchStatus(true)` untuk memicu re-sync status hardware seketika.
+  2. **Card Visual Presentation (`src/components/fertigation/GreenhouseFertigationDetail.tsx`)**:
+     - Card 1 (Target Jadwal Batch): Menampilkan `"Jadwal Nonaktif"` berwarna slate netral saat seluruh jadwal nonaktif (`totalCyclesToday === 0`).
+     - Card 2 (Cadence Fertigasi): Menampilkan `0 / 0` dengan badge `"Jadwal Nonaktif"`, keterangan `"Semua jadwal fertigasi dinonaktifkan"`, dan target air `"0 Liter (Jadwal Nonaktif)"`.
+     - Card 3 (Jadwal Terdekat): Menampilkan header `"Nonaktif"`, keterangan `"Semua jadwal fertigasi dinonaktifkan"`, dan status mesin `"Siaga (Jadwal Nonaktif)"`.
+- **Verification**:
+  - `npm run build` -> **PASS** (1,640.07 kB singlefile bundle built in 13.18s, 0 TS errors).
+  - `npx tsx scripts/test_superuser_schedule_delete.mjs` -> **PASS** (4/4 tests passed).
+- **Changed Files**:
+  - `src/components/fertigation/FertigationQueueDashboard.tsx`
+  - `src/components/fertigation/GreenhouseFertigationDetail.tsx`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+
 ## SP-UI-OFFLINE-BUZZER-RECOVERY-105 — Web UI Offline Buzzer Audio-Lock Recovery
 - **Date**: 2026-10-25
 - **Status**: COMPLETE (SOFTWARE PASS; physical power-off test PENDING)
