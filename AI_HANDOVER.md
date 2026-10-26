@@ -1,4 +1,53 @@
-# AI HANDOVER - SP-CALIBRATION-IMMUTABLE-PERSISTENCE-119 (latest)
+# AI HANDOVER - SP-SCHEDULE-DELETION-MISSED-GUARD-120 (latest)
+
+## Status
+COMPLETE & VERIFIED (BUILD PASS, FLASH PASS TO COM3, LIVE HARDWARE TESTS PASS AT http://192.168.0.112: STATUS IDLE, NO SPONTANEOUS RE-EXECUTION, MISSED SCHEDULE TERMINATED AS FAILED/SKIPPED).
+
+### 1. Masalah yang Diselesaikan:
+- **Permintaan Pengguna:**
+  *"ada jadwal yang terlewat. setelah di hapus malah di eksekusi lagi sesaat setelah di hapus. kenapa? perbaiki"*
+- **Akar Masalah (Root Cause):**
+  1. **Perpanjangan Cutoff ke 23:59:59 Saat Menjadi Jadwal Terakhir (`scheduler.c`):**
+     - Pada `scheduler_get_fertigation_execution_cutoff()`, jika tidak ada jadwal lain setelah jadwal tersebut pada hari yang sama, sistem mengembalikan batas waktu jam $23:59:59$ malam.
+     - Ketika jadwal yang lebih baru dihapus, jadwal yang terlewat (misal jam 13:20) menjadi jadwal terakhir hari itu, sehingga cutoff-nya melompat dari batas sore ke 23:59:59 malam.
+  2. **Rematerialisasi Spontan sebagai PENDING (`scheduler.c`):**
+     - Penghapusan jadwal memanggil `scheduler_sync_intents()` -> `materialize_today_schedule(now)`.
+     - Karena jam saat ini (misal 19:50) $\le 23:59:59$, jadwal yang terlewat dianggap masih berlaku dan diset ke `OCC_STATE_PENDING`.
+  3. **Eksekusi Buta pada Antrean (`try_enqueue_pending_preparations`):**
+     - Di `try_enqueue_pending_preparations()`, pengecekan hanya membandingkan `now < occ->scheduled_timestamp`.
+     - Karena waktu sekarang sudah lewat jadwal ($19:50 \ge 13:20$), firmware langsung memasukkannya ke antrean peracikan dan menyalakan pompa air baku & mixer.
+  4. **Pemicu Cadence Detik (`scheduler_reconcile_mixing_schedule`):**
+     - Pengecekan `occurrence_already_done` hanya mengecek `OCC_STATE_COMPLETED`. Jadwal berstatus `FAILED`, `SKIPPED`, atau `AWAITING_DECISION` tidak dianggap selesai sehingga mixing dipicu ulang setiap detik bila marker tidak valid.
+  5. **Penghapusan Parsial Jadwal Berpasangan di Web UI (`services.ts`):**
+     - Jika `linkedScheduleId` kosong, pasangan jadwal Fertigasi-Mixing yang dipasangkan berdasarkan nama bersih (*clean name*) tertinggal di flash ESP32 dan dieksekusi secara terpisah.
+
+### 2. Solusi Teknis & Arsitektur Proteksi:
+1. **Batas Cutoff Terikat Recovery Window Otoritatif:**
+   - `scheduler_get_fertigation_execution_cutoff()` kini mengikat batas toleransi maksimal pada $T_{\text{sched}} + T_{\text{recovery}}$ (default 2 jam / 7.200 s, batas aman 1.800 s - 14.400 s). Tidak pernah melompat ke 23:59:59.
+2. **Pagar Kedaluwarsa pada Antrean Peracikan:**
+   - `try_enqueue_pending_preparations()` memvalidasi `now > cutoff`. Jika ya, occurrence ditolak dan ditandai `SCHEDULE_MISSED_STALE`.
+3. **Pagar Ghost READY_TO_SEND:**
+   - Slot pengiriman yang dibersihkan operator tidak akan di-reset ke `PENDING` jika sudah melewati cutoff, melainkan langsung ditandai `FAILED` (`DISCARDED_OR_EXPIRED`).
+4. **Terminasi Mixing & Rilis Aktuator pada Purge:**
+   - `scheduler_purge_occurrences_for_schedule()` mematikan paksa `s_scheduled_mixing_abort_requested = true`, mematikan pompa air baku, dosing A, dosing B, mixing pump, menghapus checkpoint `mixing_pool`, dan mereset recovery required.
+5. **Penghapusan Pasangan Atomik di Frontend (`services.ts`):**
+   - `deleteFertigation()` mencari pasangan via `linkedScheduleId` dan `stripPrefixes`, menjamin kedua intent (Mixing & Fertigasi) terhapus serentak dari ESP32 NVS & SPIFFS.
+6. **Penghapusan Trigger Ganda:**
+   - Menghapus pemanggilan redundan `scheduler_trigger_daily_now()` dari `api_schedule_intents_delete_handler()`.
+
+### 3. Verifikasi Lapangan (Live Results pada http://192.168.0.112):
+- Build Firmware: **PASS (Code 0)**
+- Flash Firmware COM3: **PASS (Code 0)**
+- Status ESP32 Pasca Flash & Reboot:
+  - `state`: `IDLE`
+  - `queuedBatches`: `[]`
+  - `activeDeliveries`: `[]`
+  - `todaySchedule[0].status`: `FAILED` (`SKIPPED_BY_OPERATOR`)
+  - Tidak ada pompa atau aktuator yang menyala secara liar.
+
+---
+
+# AI HANDOVER - SP-CALIBRATION-IMMUTABLE-PERSISTENCE-119 (previous)
 
 ## Status
 COMPLETE & VERIFIED (BUILD PASS, FLASH PASS TO COM3, LIVE HARDWARE TESTS: PRE-REBOOT PASS, HARDWARE RTS REBOOT PASS, FULL FIRMWARE RE-FLASH PASS, RE-CALIBRATION UPDATE PASS AT http://192.168.0.112).

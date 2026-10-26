@@ -2295,6 +2295,19 @@ esp_err_t scheduler_purge_occurrences_for_schedule(const char *schedule_id, cons
   }
 
   /* 5. Stop and discard active physical batch if currently executing */
+  s_scheduled_mixing_abort_requested = true;
+  s_mixing_running = false;
+  (void)actuator_hal_request_component("pump_submersible", false, ACTUATOR_SOURCE_MANUAL, "purge_schedule");
+  (void)actuator_hal_request_component("pump_dosing_a", false, ACTUATOR_SOURCE_MANUAL, "purge_schedule");
+  (void)actuator_hal_request_component("pump_dosing_b", false, ACTUATOR_SOURCE_MANUAL, "purge_schedule");
+  (void)actuator_hal_request_component("pump_mixing", false, ACTUATOR_SOURCE_MANUAL, "purge_schedule");
+  (void)actuator_hal_release_component("pump_submersible", ACTUATOR_OWNER_SCHEDULER);
+  (void)actuator_hal_release_component("pump_dosing_a", ACTUATOR_OWNER_SCHEDULER);
+  (void)actuator_hal_release_component("pump_dosing_b", ACTUATOR_OWNER_SCHEDULER);
+  (void)actuator_hal_release_component("pump_mixing", ACTUATOR_OWNER_SCHEDULER);
+  (void)mixing_pool_delete();
+  fertigation_mgr_set_recovery_required(false);
+
   fertigation_state_t f_st = fertigation_mgr_get_state();
   if (f_st != FERT_STATE_IDLE && f_st != FERT_STATE_COMPLETE &&
       f_st != FERT_STATE_FAULTED && f_st != FERT_STATE_ABORTED) {
@@ -3122,7 +3135,7 @@ int64_t scheduler_get_fertigation_execution_cutoff(const char *gh_id, int64_t oc
   time_t t = (time_t)occ_time;
   struct tm tm_occ;
   if (!localtime_r(&t, &tm_occ)) {
-    return occ_time + 86400;
+    return occ_time + 7200;
   }
 
   int64_t next_occ_time = 0;
@@ -3163,18 +3176,43 @@ int64_t scheduler_get_fertigation_execution_cutoff(const char *gh_id, int64_t oc
     }
   }
 
-  if (next_occ_time > 0) {
-    /* Ada jadwal berikutnya: toleransi eksekusi sampai 30 menit sebelum jadwal berikutnya (1800 detik) */
-    int64_t cutoff = next_occ_time - 1800;
-    return (cutoff > occ_time) ? cutoff : occ_time;
+  /* 3. Tentukan batas toleransi pemulihan (recovery window) maksimum untuk jadwal ini */
+  int64_t max_recovery = 7200; /* Default 2 jam */
+  for (size_t i = 0; i < s_runtime_count; i++) {
+    const runtime_schedule_t *rs = &s_runtime[i];
+    if (!rs->valid) continue;
+    if (gh_id && gh_id[0] && strcasecmp(rs->gh_id, gh_id) != 0) continue;
+    if (strcmp(rs->action, "FERTIGATION") != 0 && strcmp(rs->action, "MIXING") != 0) continue;
+    if (rs->recovery_window_sec > 0) {
+      max_recovery = (int64_t)rs->recovery_window_sec;
+      break;
+    }
   }
+  if (max_recovery < 1800) max_recovery = 1800;
+  if (max_recovery > 14400) max_recovery = 14400; /* Batasi maksimal 4 jam untuk keselamatan hardware */
 
-  /* Tidak ada jadwal berikutnya hari ini: batas eksekusi sampai pergantian hari (23:59:59) */
+  int64_t recovery_deadline = occ_time + max_recovery;
+
+  /* Cap deadline pada akhir hari (23:59:59) */
   struct tm eod = tm_occ;
   eod.tm_hour = 23;
   eod.tm_min = 59;
   eod.tm_sec = 59;
-  return (int64_t)mktime(&eod);
+  int64_t eod_sec = (int64_t)mktime(&eod);
+  if (recovery_deadline > eod_sec) {
+    recovery_deadline = eod_sec;
+  }
+
+  if (next_occ_time > 0) {
+    /* Ada jadwal berikutnya: toleransi eksekusi sampai 30 menit sebelum jadwal berikutnya (1800 detik),
+     * atau batas recovery window jika recovery window lebih pendek dari jarak ke jadwal berikutnya */
+    int64_t next_buffer_cutoff = next_occ_time - 1800;
+    int64_t cutoff = (next_buffer_cutoff < recovery_deadline) ? next_buffer_cutoff : recovery_deadline;
+    return (cutoff > occ_time) ? cutoff : occ_time;
+  }
+
+  /* Tidak ada jadwal berikutnya hari ini: batas eksekusi DIBATASI oleh recovery_deadline (bukan 23:59:59 tanpa batas!) */
+  return recovery_deadline;
 }
 
 static void materialize_today_schedule(time_t now) {
@@ -3466,38 +3504,31 @@ static void materialize_today_schedule(time_t now) {
         copy_string(new_occ->error_code, sizeof(new_occ->error_code),
                     "SKIPPED_BY_OPERATOR");
       } else if ((int64_t)now > active_end_time) {
-        if (m_idx >= 0 && (s_markers[m_idx].state == MARKER_PENDING ||
-                           s_markers[m_idx].state == MARKER_RUNNING) &&
-            s_markers[m_idx].last_occurrence_timestamp == (int64_t)occ_time) {
-          new_occ->state = OCC_STATE_PENDING;
-          new_occ->error_code[0] = '\0';
-        } else {
-          bool decided = false;
-          if (strcmp(rs->action, "FERTIGATION") == 0 ||
-              strcmp(rs->action, "MIXING") == 0) {
-            mixing_pool_t pool_check;
-            bool has_pool = (mixing_pool_load(&pool_check) == ESP_OK && pool_check.is_active && !pool_check.is_test &&
-                             strcasecmp(pool_check.gh_id, rs->gh_id) == 0);
-            bool is_completed = (m_idx >= 0 &&
-                                 s_markers[m_idx].last_occurrence_timestamp == (int64_t)occ_time &&
-                                 s_markers[m_idx].state == MARKER_COMPLETE);
-            if (!is_completed || has_pool) {
-              new_occ->state = OCC_STATE_AWAITING_DECISION;
-              copy_string(new_occ->error_code, sizeof(new_occ->error_code),
-                          "MISSED_AWAITING_DECISION");
-              marker_update(rs, MARKER_MISSED, (int64_t)occ_time, now,
-                            "Missed: awaiting operator decision (Continue/Skip)");
-              decided = true;
-            }
-          }
-          if (!decided) {
-            new_occ->state = OCC_STATE_FAILED;
+        bool decided = false;
+        if (strcmp(rs->action, "FERTIGATION") == 0 ||
+            strcmp(rs->action, "MIXING") == 0) {
+          mixing_pool_t pool_check;
+          bool has_pool = (mixing_pool_load(&pool_check) == ESP_OK && pool_check.is_active && !pool_check.is_test &&
+                           strcasecmp(pool_check.gh_id, rs->gh_id) == 0);
+          bool is_completed = (m_idx >= 0 &&
+                               s_markers[m_idx].last_occurrence_timestamp == (int64_t)occ_time &&
+                               s_markers[m_idx].state == MARKER_COMPLETE);
+          if (!is_completed || has_pool) {
+            new_occ->state = OCC_STATE_AWAITING_DECISION;
             copy_string(new_occ->error_code, sizeof(new_occ->error_code),
-                        "SCHEDULE_MISSED_STALE");
-            if (m_idx >= 0 && s_markers[m_idx].state != MARKER_COMPLETE) {
-              marker_update(rs, MARKER_SKIPPED, (int64_t)occ_time, now,
-                            "Schedule active window expired");
-            }
+                        "MISSED_AWAITING_DECISION");
+            marker_update(rs, MARKER_MISSED, (int64_t)occ_time, now,
+                          "Missed: awaiting operator decision (Continue/Skip)");
+            decided = true;
+          }
+        }
+        if (!decided) {
+          new_occ->state = OCC_STATE_FAILED;
+          copy_string(new_occ->error_code, sizeof(new_occ->error_code),
+                      "SCHEDULE_MISSED_STALE");
+          if (m_idx >= 0 && s_markers[m_idx].state != MARKER_COMPLETE) {
+            marker_update(rs, MARKER_SKIPPED, (int64_t)occ_time, now,
+                          "Schedule active window expired");
           }
         }
       } else {
@@ -3556,13 +3587,22 @@ static void try_enqueue_pending_preparations(time_t now) {
         }
       }
       if (!ready) {
-        ESP_LOGW(TAG,
-                 "Ghost READY_TO_SEND occurrence %s (GH %s) has no delivery "
-                 "slot; reset to PENDING for re-mixing",
-                 occ->occurrence_id, occ->gh_id);
-        occ->state = OCC_STATE_PENDING;
-        occ->batch_id[0] = '\0';
-        occ->queue_id[0] = '\0';
+        int64_t cutoff = scheduler_get_fertigation_execution_cutoff(occ->gh_id, occ->scheduled_timestamp);
+        if (cutoff > 0 && (int64_t)now > cutoff) {
+          ESP_LOGW(TAG,
+                   "Ghost READY_TO_SEND occurrence %s (GH %s) slot cleared and past cutoff; marking FAILED (no re-mixing)",
+                   occ->occurrence_id, occ->gh_id);
+          occ->state = OCC_STATE_FAILED;
+          copy_string(occ->error_code, sizeof(occ->error_code), "DISCARDED_OR_EXPIRED");
+        } else {
+          ESP_LOGW(TAG,
+                   "Ghost READY_TO_SEND occurrence %s (GH %s) has no delivery "
+                   "slot; reset to PENDING for re-mixing",
+                   occ->occurrence_id, occ->gh_id);
+          occ->state = OCC_STATE_PENDING;
+          occ->batch_id[0] = '\0';
+          occ->queue_id[0] = '\0';
+        }
       }
     }
   }
@@ -3682,6 +3722,20 @@ static void try_enqueue_pending_preparations(time_t now) {
       runtime_schedule_t *rs = find_schedule_by_id(occ->schedule_id);
       if (!rs)
         continue;
+
+      int64_t cutoff = scheduler_get_fertigation_execution_cutoff(occ->gh_id, occ->scheduled_timestamp);
+      if (cutoff > 0 && (int64_t)now > cutoff) {
+        ESP_LOGW(TAG,
+                 "try_enqueue_pending_preparations: Occurrence %s (sched %lld) past execution cutoff %lld (now %lld); marking FAILED/STALE",
+                 occ->occurrence_id, (long long)occ->scheduled_timestamp, (long long)cutoff, (long long)now);
+        occ->state = OCC_STATE_FAILED;
+        copy_string(occ->error_code, sizeof(occ->error_code), "SCHEDULE_MISSED_STALE");
+        int m_idx = find_marker(rs->compiled_id);
+        if (m_idx >= 0 && s_markers[m_idx].state != MARKER_COMPLETE) {
+          marker_update(rs, MARKER_SKIPPED, occ->scheduled_timestamp, now, "Schedule execution cutoff expired");
+        }
+        continue;
+      }
 
       bool batch_ready = fertigation_mgr_is_batch_ready(occ->gh_id, NULL);
       if (!batch_ready) {
@@ -6675,11 +6729,16 @@ esp_err_t scheduler_reconcile_mixing_schedule(time_t now) {
       if (fertigation_mgr_is_recovery_required()) {
         continue;
       }
+      if ((int64_t)now >= cutoff) {
+        continue;
+      }
       if (!s_mixing_running && !s_fertigation_running &&
           (int64_t)now >= mix_start_timestamp && (int64_t)now < cutoff) {
         if (rs->last_mixing_timestamp != occ_time) {
           int m_idx = find_marker(rs->compiled_id);
-          if (m_idx >= 0 && s_markers[m_idx].state == MARKER_COMPLETE &&
+          if (m_idx >= 0 && (s_markers[m_idx].state == MARKER_COMPLETE ||
+                             s_markers[m_idx].state == MARKER_SKIPPED ||
+                             s_markers[m_idx].state == MARKER_MISSED) &&
               s_markers[m_idx].last_occurrence_timestamp == occ_time) {
             rs->last_mixing_timestamp = occ_time;
             rs->last_fertigation_timestamp = occ_time;
@@ -6691,7 +6750,9 @@ esp_err_t scheduler_reconcile_mixing_schedule(time_t now) {
           for (size_t k = 0; k < s_today_occurrence_count; k++) {
             if (strcasecmp(s_today_occurrences[k].gh_id, rs->gh_id[0] ? rs->gh_id : "gh1") == 0) {
               if (s_today_occurrences[k].scheduled_timestamp == occ_time &&
-                  s_today_occurrences[k].state == OCC_STATE_COMPLETED) {
+                  (s_today_occurrences[k].state == OCC_STATE_COMPLETED ||
+                   s_today_occurrences[k].state == OCC_STATE_FAILED ||
+                   s_today_occurrences[k].state == OCC_STATE_AWAITING_DECISION)) {
                 occurrence_already_done = true;
                 break;
               }

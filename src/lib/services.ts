@@ -2223,7 +2223,16 @@ export const scheduleService = {
     const greenhouse = getOperationalSnapshot().greenhouses.find((g) => g.fertigationSchedules.some((s) => s.id === id));
     const existing = assertFound(greenhouse?.fertigationSchedules.find((s) => s.id === id), "Schedule");
     const gh = assertFound(greenhouseService.get(existing.ghId), "Greenhouse");
-    const linkedId = existing.linkedScheduleId;
+    let partner = existing.linkedScheduleId
+      ? gh.fertigationSchedules.find((s) => s.id === existing.linkedScheduleId)
+      : undefined;
+    if (!partner) {
+      const cleanExisting = stripPrefixes(existing.name).toLowerCase();
+      partner = gh.fertigationSchedules.find(
+        (s) => s.id !== id && stripPrefixes(s.name).toLowerCase() === cleanExisting
+      );
+    }
+    const linkedId = partner?.id || existing.linkedScheduleId;
 
     // Super-user force cleanup: Instead of throwing CONFLICT when in-flight,
     // gracefully abort and clean up all in-flight residue (running runs, ready markers, queue entries).

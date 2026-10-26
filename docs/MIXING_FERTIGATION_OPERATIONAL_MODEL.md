@@ -2866,14 +2866,15 @@ Pada kondisi riil di lapangan, durasi proses pengadukan (*mixing*) sangat rentan
 Sebelumnya, sistem memiliki kelemahan jika membatasi toleransi keterlambatan pada angka kaku 35 menit: jika jadwal berikutnya masih beberapa jam lagi (misal interval 4 jam atau jadwal sore), occurrence yang sedikit terlambat langsung ditandai `MISSED_AWAITING_DECISION` dan dibatalkan, padahal masih sangat aman untuk dieksekusi.
 
 ### 65.2 Arsitektur Protokol Otoritatif
-1. **Jendela Toleransi Dinamis (`scheduler_get_fertigation_execution_cutoff`):**
-   - Batas akhir eksekusi (*execution cutoff*) dihitung secara dinamis:
+1. **Jendela Toleransi Dinamis Bounded (`scheduler_get_fertigation_execution_cutoff`):**
+   - Batas akhir eksekusi (*execution cutoff*) dihitung secara dinamis dan dibatasi oleh *recovery window* jadwal:
      - **Jika ada jadwal berikutnya hari ini ($T_{\text{next}} > T_{\text{sched}}$):**
-       $$T_{\text{cutoff}} = T_{\text{next}} - 1800\text{ detik (30 menit sebelum jadwal selanjutnya)}$$
-       Occurrence dapat dieksekusi selama $T_{\text{now}} \le T_{\text{cutoff}}$.
+       $$T_{\text{cutoff}} = \min(T_{\text{next}} - 1800\text{ detik}, T_{\text{sched}} + T_{\text{recovery}})$$
+       Occurrence hanya dapat dieksekusi selama $T_{\text{now}} \le T_{\text{cutoff}}$.
      - **Jika tidak ada jadwal berikutnya hari ini:**
-       $$T_{\text{cutoff}} = 23:59:59\text{ (akhir hari)}$$
-   - Selama $T_{\text{now}} \le T_{\text{cutoff}}$, occurrence tidak dianggap kedaluwarsa/missed, dan mixing maupun fertigasi tetap dapat dijalankan (*JIT catch-up*).
+       $$T_{\text{cutoff}} = \min(T_{\text{sched}} + T_{\text{recovery}}, 23:59:59\text{ akhir hari})$$
+       (Di mana $T_{\text{recovery}}$ default adalah 7.200 detik / 2 jam, dibatasi antara 1.800 s hingga 14.400 s / 4 jam).
+   - Selama $T_{\text{now}} \le T_{\text{cutoff}}$, occurrence masih dalam jendela toleransi. Begitu $T_{\text{now}} > T_{\text{cutoff}}$, occurrence mutlak dianggap kedaluwarsa (`SCHEDULE_MISSED_STALE` / `MISSED_AWAITING_DECISION`), dan dilarang keras di-enqueue ke pompa/actuator.
 2. **Protokol Anti-Overwatering 30 Menit (`scheduler_has_upcoming_fertigation_within`):**
    - Diimplementasikan fungsi `scheduler_has_upcoming_fertigation_within(gh_id, now, 1800)`.
    - Jika ada jadwal fertigasi berikutnya untuk greenhouse yang sama dalam jarak $\le 30$ menit ke depan ($1800$ detik), penyaluran susulan **ditahan** di tangki guna mencegah akar tanaman tergenang air berlebihan (*root asphyxiation* / busuk akar).
@@ -3695,6 +3696,49 @@ Syarat keselamatan fisik mutlak:
    - Panggilan fopen pada MicroSD di `storage_mgr.c` dipagari dengan pengecekan `microsd_hal_is_mounted()` untuk mencegah konflik bus SPI.
 3. **Verifikasi:**
    - Endpoint `/api/v1/fertigation/queue` dan `/api/v1/calibration/rate` teruji 100% stabil di bawah beban transaksi simultan tanpa kegagalan memori.
+
+---
+
+## 83. Pengamanan Penghapusan Jadwal Terlewat & Pencegahan Eksekusi Spontan Pasca Hapus (SP-SCHEDULE-DELETION-MISSED-GUARD-120)
+
+### 83.1 Latar Belakang & Analisis Akar Masalah (Root Cause)
+Operator melaporkan anomali kritis: ketika ada jadwal yang terlewat (*missed*), dan operator menghapus jadwal di antarmuka Web UI, sesaat setelah dihapus sistem justru mengeksekusi proses mixing / menyalakan pompa secara tiba-tiba.
+
+Investigasi forensik kode firmware dan web client mengungkap rantai penyebab multi-lapisan:
+1. **Perpanjangan Jendela Cutoff Menjadi 23:59:59 Saat Menjadi Jadwal Terakhir:**
+   - Pada `scheduler_get_fertigation_execution_cutoff()`, jika tidak ada jadwal lain setelah jadwal tersebut pada hari yang sama, fungsi mengembalikan $23:59:59$.
+   - Ketika jadwal yang lebih sore dihapus oleh operator, jadwal pagi/siang yang terlewat mendadak menjadi jadwal terakhir hari itu.
+   - Akibatnya, batas akhir eksekusi (*execution cutoff*) jadwal yang terlewat tersebut terkatrol otomatis dari batas sore menjadi jam 23:59:59 malam.
+2. **Rematerialisasi Spontan sebagai PENDING:**
+   - Penghapusan jadwal memanggil `api_schedule_intents_delete_handler()`, yang menjalankan `scheduler_sync_intents()`.
+   - Di dalam `sync_intents_locked()`, fungsi `materialize_today_schedule(now)` dipanggil.
+   - Karena $T_{\text{now}} \le 23:59:59$ dinilai `TRUE`, occurrence yang sebenarnya sudah lewat berjam-jam (misal jadwal 13:20 dievaluasi jam 19:50) dinyatakan "masih valid" dan diset ke `OCC_STATE_PENDING`.
+3. **Eksekusi Buta pada Antrean (`try_enqueue_pending_preparations`):**
+   - `try_enqueue_pending_preparations()` hanya mengecek `if ((int64_t)now < occ->scheduled_timestamp) continue;`.
+   - Karena $19:50 \ge 13:20$ bernilai `TRUE` dan statusnya `PENDING`, antrean langsung memasukkannya ke `s_dosing_queue` dan menyalakan pompa air baku & motor pengaduk.
+4. **Pemicu Cadence Detik (`scheduler_reconcile_mixing_schedule`):**
+   - Pengecekan `occurrence_already_done` hanya mengecek `OCC_STATE_COMPLETED`. Occurrence berstatus `FAILED`, `SKIPPED`, atau `AWAITING_DECISION` tidak dianggap selesai sehingga mixing dipicu ulang setiap detik bila marker tidak valid.
+5. **Penghapusan Parsial pada Pasangan Fertigasi-Mixing:**
+   - Pada frontend `deleteFertigation()`, jika `linkedScheduleId` tidak eksplisit tersimpan, pasangan jadwal mixing/fertigasi yang dipasangkan berdasarkan nama bersih (*clean name*) tertinggal di ESP32 flash dan dieksekusi secara terpisah.
+
+### 83.2 Arsitektur Proteksi & Perbaikan Permanen
+1. **Cutoff Berbatas Recovery Window Otoritatif:**
+   - `scheduler_get_fertigation_execution_cutoff()` kini membatasi batas akhir eksekusi mutlak berdasarkan `recovery_window_sec` (default 2 jam / 7.200 s, batas aman 1.800 s - 14.400 s).
+   - Tidak ada jadwal yang diizinkan melompat batasnya ke 23:59:59. Jika jadwal 13:20 terlewat, jendela toleransi berakhir pukul 15:20 dan selamanya kedaluwarsa.
+2. **Pagar Kedaluwarsa pada `try_enqueue_pending_preparations()`:**
+   - Sebelum memasukkan occurrence berstatus `PENDING` ke antrean peracikan, firmware mengecek apakah `now > cutoff`. Jika ya, occurrence ditolak dan ditandai `OCC_STATE_FAILED` (`SCHEDULE_MISSED_STALE`).
+3. **Pagar Ghost READY_TO_SEND:**
+   - Slot pengiriman yang dibersihkan operator tidak akan di-reset ke `PENDING` jika sudah melewati cutoff, melainkan langsung ditandai `FAILED` (`DISCARDED_OR_EXPIRED`).
+4. **Terminasi Mixing & Rilis Aktuator pada Purge Otoritatif:**
+   - `scheduler_purge_occurrences_for_schedule()` mematikan paksa `s_scheduled_mixing_abort_requested = true`, mematikan pompa air baku, dosing A, dosing B, dan pompa mixing, serta menghapus checkpoint `mixing_pool`.
+5. **Pencarian Pasangan Atomik di Frontend (`deleteFertigation`):**
+   - `deleteFertigation()` di `services.ts` mencari pasangan baik via `linkedScheduleId` maupun pencocokan nama bersih (`stripPrefixes`), menjamin kedua intent (Mixing & Fertigasi) terhapus serentak dari ESP32 NVS & SPIFFS.
+
+### 83.3 Hasil Verifikasi
+- Kompilasi firmware ESP32 berhasil 100% tanpa peringatan.
+- Flash firmware berhasil ke ESP32-S3 pada COM3.
+- Pasca boot ulang, status jadwal terlewat `occ-fert-1792991609416-1792995600` tetap berada pada `FAILED (SKIPPED_BY_OPERATOR)`, status sistem `IDLE`, tangki `EMPTY`, dan tidak ada pompa yang menyala secara liar.
+
 
 
 

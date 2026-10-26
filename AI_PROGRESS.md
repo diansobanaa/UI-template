@@ -1,3 +1,36 @@
+## SP-SCHEDULE-DELETION-MISSED-GUARD-120 — Schedule Deletion Protection & Bounded Execution Cutoff (Anti-Reexecution of Missed Schedules)
+- **Date**: 2026-10-26
+- **Status**: COMPLETE & VERIFIED (BUILD PASS, FLASH PASS TO COM3, LIVE TEST AT http://192.168.0.112: STATUS IDLE, NO SPONTANEOUS RE-EXECUTION, MISSED SCHEDULE MARKED FAILED/SKIPPED)
+- **Objective**:
+  1. Mendiagnosis dan memperbaiki anomali di mana jadwal yang terlewat (*missed*), ketika dihapus oleh operator, sesaat setelah dihapus malah dieksekusi secara spontan oleh controller.
+  2. Membatasi toleransi eksekusi dinamis (*execution cutoff*) agar terikat ketat pada batas *recovery window* jadwal (default 2 jam, max 4 jam), dan tidak pernah melompat ke 23:59:59 malam.
+  3. Mencegah antrean `try_enqueue_pending_preparations()` dan cadence `scheduler_reconcile_mixing_schedule()` mengeksekusi jadwal yang sudah melewati batas waktu eksekusi.
+  4. Memastikan penghapusan jadwal di Web UI menghapus pasangan Mixing & Fertigasi secara atomik di ESP32 flash dan mematikan seluruh aktuator fisik secara seketika (*fail-safe purge*).
+- **Root Cause & Fixes**:
+  1. **Unbounded Cutoff Jump to 23:59:59:** `scheduler_get_fertigation_execution_cutoff()` sebelumnya mengembalikan 23:59:59 jika tidak ada jadwal berikutnya hari ini. Ketika jadwal yang lebih sore dihapus, jadwal pagi/siang yang terlewat mendadak menjadi jadwal terakhir dan cutoff-nya melonjak ke 23:59:59 malam. Diperbaiki dengan membatasi cutoff mutlak pada $T_{\text{sched}} + T_{\text{recovery}}$ (maksimal 4 jam / 14.400 detik dan akhir hari).
+  2. **Ghost READY_TO_SEND Resurrecting as PENDING:** `try_enqueue_pending_preparations()` me-reset ghost occurrence ke `PENDING` saat slot pengiriman dibersihkan tanpa memeriksa apakah jadwal sudah kedaluwarsa. Diperbaiki dengan memeriksa cutoff; jika sudah lewat cutoff, occurrence ditandai `OCC_STATE_FAILED` (`DISCARDED_OR_EXPIRED`).
+  3. **Blind Dispatch in `try_enqueue_pending_preparations()`:** Diperbaiki dengan menambahkan guard cutoff sebelum memanggil `enqueue_preparation()`; jika `now > cutoff`, occurrence ditolak dan ditandai `SCHEDULE_MISSED_STALE`.
+  4. **Blind Cadence Trigger in `scheduler_reconcile_mixing_schedule()`:** `occurrence_already_done` sebelumnya hanya mengecek `OCC_STATE_COMPLETED`. Diperbaiki dengan menyertakan `OCC_STATE_FAILED` dan `OCC_STATE_AWAITING_DECISION` serta marker `MARKER_SKIPPED`/`MARKER_MISSED` agar occurrence yang gagal/terlewat tidak memicu mixing ulang setiap detik.
+  5. **Purge Halts Mixing Actuators:** `scheduler_purge_occurrences_for_schedule()` kini mematikan paksa mixing (`s_scheduled_mixing_abort_requested = true; s_mixing_running = false;`), mematikan pompa air baku, dosing A, dosing B, mixing pump, menghapus checkpoint `mixing_pool`, dan mereset recovery required.
+  6. **Redundant Trigger in Delete Handler:** Menghapus panggilan ganda `scheduler_trigger_daily_now()` pada `api_schedule_intents_delete_handler()`.
+  7. **Atomic Web UI Pair Deletion:** `deleteFertigation()` di `src/lib/services.ts` kini mendeteksi pasangan jadwal baik via `linkedScheduleId` maupun pembersihan nama (`stripPrefixes`) sehingga kedua bagian pasangan terhapus bersamaan.
+- **Verification Results**:
+  1. Firmware Build (`scripts/build_esp32.ps1`): **PASS (Code 0)**, `agrotech_esp32.bin` linked cleanly.
+  2. Firmware Flash (`scripts/flash_esp32.ps1 -Port COM3`): **PASS (Code 0)**, flashed to ESP32 on COM3.
+  3. Live API Verification di ESP32 (`http://192.168.0.112/api/v1/fertigation/status`):
+     - `state`: `IDLE`
+     - `queuedBatches`: `[]` (0 queued)
+     - `activeDeliveries`: `[]`
+     - `todaySchedule[0].status`: `FAILED` (`SKIPPED_BY_OPERATOR`)
+     - Tidak ada aktuator/pompa yang menyala secara liar.
+- **Changed Files**:
+  - `esp32/main/services/scheduler.c`
+  - `esp32/main/http/api_schedule_handlers.c`
+  - `src/lib/services.ts`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+
 ## SP-CALIBRATION-IMMUTABLE-PERSISTENCE-119 — Tri-Layer Immutable Calibration Persistence Across Reboot and Flash
 - **Date**: 2026-10-26
 - **Status**: COMPLETE & VERIFIED (BUILD PASS, FLASH PASS TO COM3, LIVE TEST: PRE-REBOOT PASS, HARDWARE RTS REBOOT PASS, FULL FIRMWARE RE-FLASH PASS, MULTI-VALUE RE-CALIBRATION PASS AT http://192.168.0.112)

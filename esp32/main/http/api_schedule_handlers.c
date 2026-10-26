@@ -600,9 +600,8 @@ static esp_err_t api_schedule_intents_delete_handler(httpd_req_t *req)
     /* Super-user purge: purge occurrences, dosing queues, locks, and markers for deleted intent(s) */
     (void)scheduler_purge_occurrences_for_schedule(intent_id, linked_id);
 
-    /* Synchronize local runtime scheduler with the updated intents and evaluate daily schedule */
+    /* Synchronize local runtime scheduler with the updated intents and evaluate today's schedule */
     (void)scheduler_sync_intents();
-    (void)scheduler_trigger_daily_now();
 
     cJSON *response = cJSON_CreateObject();
     cJSON_AddStringToObject(response, "status", "DELETED");
