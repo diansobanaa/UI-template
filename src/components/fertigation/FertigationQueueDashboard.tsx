@@ -1346,7 +1346,7 @@ function FertigationQueueDashboardComponent({
     setActionInProgress(`deliver-${ghId}`);
     try {
       await esp32Client.triggerDistribution(ghId, `deliver-${ghId}-${Date.now()}`);
-      toast(`Pompa fertigasi (water transfer) dinyalakan! Auto-stop aktif oleh sensor pelampung bawah tong mixing.`, "success");
+      toast(`Pompa fertigasi (water transfer) berhasil dinyalakan! Pompa sedang berjalan dan akan otomatis berhenti saat air di tangki mixing habis.`, "success");
       await fetchStatus(true);
     } catch (err: any) {
       toast(`Gagal menyalakan pompa fertigasi: ${err?.message || "Kesalahan kontroler"}`, "error");
