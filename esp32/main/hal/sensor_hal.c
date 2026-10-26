@@ -858,14 +858,24 @@ esp_err_t sensor_hal_init(void) {
 
   configure_generic_sensor_inputs();
 
-  /* 2. Configure Float Switch on GPIO 38 and GPIO 16 with full input buffer and pull-up */
+  /* 2. Configure Float Switch on PIN_IN_FLOAT_LOWER (GPIO 10) with full input buffer and pull-up */
   gpio_config_t float_conf = {
       .mode = GPIO_MODE_INPUT,
       .pull_up_en = GPIO_PULLUP_ENABLE,
       .pull_down_en = GPIO_PULLDOWN_DISABLE,
       .intr_type = GPIO_INTR_DISABLE,
-      .pin_bit_mask = ((1ULL << 16) | (1ULL << 38))};
+      .pin_bit_mask = ((1ULL << PIN_IN_FLOAT_LOWER) | (1ULL << 10) | (1ULL << 16) | (1ULL << 38))};
   ESP_ERROR_CHECK(gpio_config(&float_conf));
+  gpio_set_direction(PIN_IN_FLOAT_LOWER, GPIO_MODE_INPUT);
+  gpio_set_pull_mode(PIN_IN_FLOAT_LOWER, GPIO_PULLUP_ONLY);
+  gpio_pullup_en(PIN_IN_FLOAT_LOWER);
+  gpio_pulldown_dis(PIN_IN_FLOAT_LOWER);
+
+  gpio_set_direction(10, GPIO_MODE_INPUT);
+  gpio_set_pull_mode(10, GPIO_PULLUP_ONLY);
+  gpio_pullup_en(10);
+  gpio_pulldown_dis(10);
+
   gpio_set_direction(16, GPIO_MODE_INPUT);
   gpio_set_pull_mode(16, GPIO_PULLUP_ONLY);
   gpio_pullup_en(16);

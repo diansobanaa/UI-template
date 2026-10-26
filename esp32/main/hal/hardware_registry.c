@@ -1280,7 +1280,7 @@ static esp_err_t find_by_id_internal(const char *component_id,
     out_info->lifecycle_state = HW_LIFECYCLE_COMMISSIONED;
     out_info->deployment_status = HW_DEPLOYMENT_APPLIED;
     out_info->wiring.interface = HW_INTERFACE_GPIO;
-    out_info->wiring.gpio = PIN_IN_FLOAT_LOWER; // GPIO 16
+    out_info->wiring.gpio = PIN_IN_FLOAT_LOWER; // GPIO 10
     strncpy(out_info->wiring.polarity, "ACTIVE_LOW",
             sizeof(out_info->wiring.polarity) - 1);
     out_info->safety_params.valid = true;

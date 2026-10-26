@@ -24,13 +24,13 @@ The following table accounts for every GPIO (0 to 48) on the ESP32-S3-WROOM-1-N1
 | **Left-7** | **7** | Greenhouse Blower Fan Output | MOSFET Module #4 | GPIO Digital Out | Output (Active-HIGH) | VERIFIED SAFE (DEFERRED HARDWARE) | Dedicated Greenhouse Blower Fan output (GPIO 7). Gate trigger for N-channel MOSFET module. High = ON, Low = OFF. Safe boot default = LOW (OFF). Note: Physical blower fan hardware is not installed yet; GPIO is fully integrated in firmware/API/UI and solder-ready. |
 | **Left-12** | **8** | I2C SDA (Data) | RTC DS3231 / PCF8574 / BH1750 | I2C Bus | Bi-directional | VERIFIED SAFE | Shared I2C Data line (+ 4.7kΩ pull-up to 3.3V). Hosts DS3231 (0x68), PCF8574 (0x20/0x38), and BH1750 Lux Sensor (0x23). |
 | **Left-15** | **9** | I2C SCL (Clock) | RTC DS3231 / PCF8574 / BH1750 | I2C Bus | Output | VERIFIED SAFE | Shared I2C Clock line (+ 4.7kΩ pull-up to 3.3V). Hosts DS3231 (0x68), PCF8574 (0x20/0x38), and BH1750 Lux Sensor (0x23). |
-| **Left-16** | **10** | *Liberated Clean GPIO Spare* | Header / Spare | GPIO Digital | I/O | VERIFIED SAFE | Formerly Relay Ch 3 (GH Lighting, now on PCF8574 P2). Available for future expansion. |
+| **Left-16** | **10** | Lower Float Switch | Stainless Float Switch | Digital Input | Input (1=OK, 0=DRY) | **VERIFIED SAFE (SAFETY AUTHORITY)** | Dedicated clean pin for dry-run cavitation protection. Reassigned from liberated Relay Ch 3 pin. Logika: 1=OK (mengapung/terbuka), 0=DRY (air habis/kontak GND). |
 | **Left-17** | **11** | Shared SPI SCK | TFT ST7735 & MicroSD | SPI Clock | Output | VERIFIED SAFE | Shared SPI2_HOST clock for TFT display and MicroSD Card Module. |
 | **Left-18** | **12** | Shared SPI MOSI | TFT ST7735 & MicroSD | SPI Master Out | Output | VERIFIED SAFE | Shared SPI2_HOST data out for TFT display and MicroSD Card Module. |
 | **Left-19** | **13** | Shared SPI MISO | MicroSD Card Module | SPI Master In | Input | VERIFIED SAFE | Shared SPI2_HOST data in from MicroSD Card Module (EasyWare EP000094). |
 | **Left-20** | **14** | TFT Chip Select | TFT ST7735 Display | SPI Chip Select | Output (Active-LOW) | VERIFIED SAFE | Dedicated SPI CS for 1.8" TFT display controller. |
 | **Left-8** | **15** | Flow Pulse Raw Water | Sensor ZJ-B1 (DN15) | Pulse Counter | Input (Interrupt) | VERIFIED SAFE (CALIBRATION REQUIRED) | 5V Hall sensor signal level-shifted to 3.3V. Transfer line: Raw Water → Mixing Tank. Completion criterion. Calibration factor unverified. |
-| **Left-9** | **16** | Lower Float Switch | Stainless Float Switch | Digital Input | Input (1=OK, 0=DRY) | **VERIFIED SAFE (SAFETY AUTHORITY)** | Dedicated clean pin for dry-run cavitation protection. Reassigned from purged FS400A. Logika dibalik sesuai orientasi pelampung tangki: 1=OK (mengapung/terbuka), 0=DRY (air habis/kontak GND). |
+| **Left-9** | **16** | *Liberated Clean GPIO Spare* | Header / Spare | GPIO Digital | I/O | VERIFIED SAFE | Formerly FS400A flow meter. Available for future expansion. |
 | **Left-10** | **17** | 1-Wire Temperature Data | Sensor DS18B20 | 1-Wire Bus | Bi-directional | VERIFIED SAFE | Dedicated 1-Wire bus with mandatory 4.7kΩ pull-up to 3.3V. |
 | **Left-11** | **18** | Active Alarm Buzzer Trigger | MOSFET Module #5 | GPIO Digital Out | Output (Active-HIGH) | VERIFIED SAFE (MOSFET ISOLATED) | Standard clean GPIO. Gate trigger for N-channel MOSFET module driving 5V DC active buzzer (~30mA). Safely isolates ESP32 GPIO from load current. |
 | **Right-20** | **19** | *RESERVED: Native USB D-* | USB-C "USB" Port | USB OTG / JTAG | N/A | **DO NOT USE (USB PHY)** | Hardwired to onboard native USB connector. |
@@ -67,14 +67,14 @@ Pin 5 : GPIO5  -> Dosing Pump A (MOSFET #2)
 Pin 6 : GPIO6  -> Dosing Pump B (MOSFET #3)
 Pin 7 : GPIO7  -> Greenhouse Blower Fan Output (MOSFET #4 Gate, Active-HIGH)
 Pin 8 : GPIO15 -> Raw Water Flow Meter ZJ-B1 (Transfer to Mixing Tank)
-Pin 9 : GPIO16 -> Lower Float Switch (Dry-Run Cavitation Safety Interlock)
+Pin 9 : GPIO16 -> [Liberated Clean GPIO Spare (Formerly FS400A)]
 Pin 10: GPIO17 -> Temperature Sensor DS18B20 (1-Wire)
 Pin 11: GPIO18 -> Active Alarm Buzzer (MOSFET #5)
 Pin 12: GPIO8  -> I2C SDA (DS3231 RTC, PCF8574, BH1750 Lux Sensor)
 Pin 13: GPIO3  -> [FORBIDDEN: Strapping JTAG]
 Pin 14: GPIO46 -> Greenhouse Lighting Manual Toggle Button (Active-LOW, Internal Pull-Up)
 Pin 15: GPIO9  -> I2C SCL (DS3231 RTC, PCF8574, BH1750 Lux Sensor)
-Pin 16: GPIO10 -> [Liberated Clean GPIO Spare (Formerly Relay Ch 3)]
+Pin 16: GPIO10 -> Lower Float Switch (Dry-Run Cavitation Safety Interlock)
 Pin 17: GPIO11 -> Shared SPI SCK (TFT & MicroSD)
 Pin 18: GPIO12 -> Shared SPI MOSI (TFT & MicroSD)
 Pin 19: GPIO13 -> Shared SPI MISO (MicroSD Adapter EasyWare EP000094)

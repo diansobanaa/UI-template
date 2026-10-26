@@ -264,6 +264,7 @@ esp_err_t handler_get_status(httpd_req_t *req) {
   cJSON_AddNumberToObject(s_obj, "floatLowerRawPin",
                           (double)gpio_get_level(PIN_IN_FLOAT_LOWER));
   cJSON_AddNumberToObject(s_obj, "floatLowerGpio", (double)PIN_IN_FLOAT_LOWER);
+  cJSON_AddNumberToObject(s_obj, "gpio10Raw", (double)gpio_get_level(10));
   cJSON_AddNumberToObject(s_obj, "gpio16Raw", (double)gpio_get_level(16));
   cJSON_AddNumberToObject(s_obj, "gpio38Raw", (double)gpio_get_level(38));
   cJSON_AddBoolToObject(s_obj, "tamperLoopOk", sensors.tamper_loop_ok);

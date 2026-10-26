@@ -1,3 +1,51 @@
+## SP-FLOAT-LOWER-GPIO10-MIGRATION-115 — Lower Float Switch Migration to Clean Liberated GPIO 10
+- **Date**: 2026-10-26
+- **Status**: COMPLETE & VERIFIED (BUILD PASS, FLASH PASS, COM3 PHYSICAL FLASH, LIVE API VERIFIED AT 192.168.0.112: floatLowerGpio: 10, floatLowerRawPin: 1, floatLowerOk: true)
+- **Objective**: Migrasi input sensor pelampung bawah tong mixing (`PIN_IN_FLOAT_LOWER`) dari GPIO 16 ke pin native bersih bekas relay yang 100% kosong: **GPIO 10 (Header Kiri Pin ke-16)**. Mengatasi masalah drop tegangan ke 0.38V akibat beban sisa jalur flow sensor FS400A di GPIO 16.
+- **Root Cause & Diagnosis**:
+  1. *Masalah Tegangan di GPIO 16*:
+     - Multimeter membaca saat ada air: 0.38V, saat tidak ada air: 0.0V.
+     - Ambang batas CMOS input digital ESP32 untuk logika HIGH (`1`) adalah $\ge 2.47\text{ V}$.
+     - Tegangan 0.38V selalu dibaca sebagai `0` (kering / LOW), memicu proteksi dry-run 2 detik yang mematikan pompa seketika.
+  2. *Pemilihan GPIO 10*:
+     - Pin GPIO 10 adalah pin native ESP32 bekas Relay Channel 3 (sekarang relay sudah dipindahkan seluruhnya ke I2C PCF8574 Pin P2).
+     - GPIO 10 100% kosong, berada di Header Kiri (Pin ke-16), dan memiliki pull-up internal murni tanpa beban/resistor perantara.
+- **Implementation**:
+  1. `esp32/main/config/pin_config.h`:
+     - `#define PIN_IN_FLOAT_LOWER 10`.
+     - Mempertahankan `PIN_IN_FLOW_RAW_ZJB1` (GPIO 15) untuk sensor air baku.
+  2. `esp32/main/hal/sensor_hal.c`:
+     - Menambahkan bitmask GPIO 10 pada konfigurasi input pelampung (`float_conf`).
+     - Mengaktifkan internal pull-up murni pada GPIO 10 (`gpio_set_pull_mode(10, GPIO_PULLUP_ONLY)`).
+  3. `esp32/main/hal/hardware_registry.c`:
+     - Auto-migrasi komponen `float_lower` ke GPIO 10 di runtime & NVS.
+  4. `esp32/main/http/api_device_handlers.c`:
+     - Menambahkan diagnostik `gpio10Raw` pada endpoint `GET /api/v1/status`.
+  5. `src/lib/data/gpioPinMap.ts`:
+     - Memperbarui pemetaan GPIO 10 ke `float_lower` dan membebaskan GPIO 16 sebagai spare.
+  6. `docs/ESP32_GPIO_PIN_MAP.md`, `docs/HARDWARE_WIRING_MAP.md`, `docs/COMPONENT_PIN_MAP.md`:
+     - Memperbarui dokumentasi kanonikal master pin map.
+- **Verification Evidence**:
+  1. Firmware Build (`scripts/build_esp32.ps1`): **PASS (Code 0)**, `agrotech_esp32.bin` linked cleanly.
+  2. Firmware Flash (`scripts/flash_esp32.ps1 -Port COM3`): **PASS (Code 0)**, flashed to ESP32 on COM3 at 460800 baud.
+  3. Live API Verification di ESP32 (`http://192.168.0.112/api/v1/status`):
+     - `floatLowerGpio: 10`
+     - `floatLowerRawPin: 1`
+     - `floatLowerOk: true`
+     - `gpio10Raw: 1` (3.3V pull-up murni terbaca HIGH)
+     - `gpio16Raw: 0`
+- **Changed Files**:
+  - `esp32/main/config/pin_config.h`
+  - `esp32/main/hal/sensor_hal.c`
+  - `esp32/main/hal/hardware_registry.c`
+  - `esp32/main/http/api_device_handlers.c`
+  - `src/lib/data/gpioPinMap.ts`
+  - `docs/ESP32_GPIO_PIN_MAP.md`
+  - `docs/HARDWARE_WIRING_MAP.md`
+  - `docs/COMPONENT_PIN_MAP.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+
 ## SP-MANUAL-WATER-TRANSFER-BUTTON-114 — Manual Water Transfer Fertigation Button with Lower Float Auto-Stop
 - **Date**: 2026-10-26
 - **Status**: COMPLETE & VERIFIED (BUILD PASS, FLASH PASS, COM3 PHYSICAL VERIFIED, LIVE API VERIFIED AT 192.168.0.112)

@@ -1,7 +1,50 @@
-# AI HANDOVER - SP-MANUAL-WATER-TRANSFER-BUTTON-114 (latest)
+# AI HANDOVER - SP-FLOAT-LOWER-GPIO10-MIGRATION-115 (latest)
 
 ## Status
-COMPLETE & VERIFIED (BUILD PASS, FLASH PASS, HARDWARE VERIFIED OVER COM3 & LIVE API VERIFIED AT 192.168.0.112).
+COMPLETE & VERIFIED (BUILD PASS, FLASH PASS, COM3 PHYSICAL VERIFIED, LIVE API VERIFIED AT 192.168.0.112: floatLowerGpio: 10, floatLowerRawPin: 1, floatLowerOk: true, gpio10Raw: 1).
+
+### 1. Masalah yang Diselesaikan:
+- User request:
+  - *"masalah ini sudah pernah terjadi sebelumnya. kamu menyarankan saya untuk memindahkan ke bekas pin gpio flow sensor well pump. saya turuti dan berhasil. pin berapa itu? lalu saat saya pindahkan permanen saya tanya lagi pin gpio untuk lower float pin berapa. kamu bilang pin gpio 16!!"*
+  - *"gak ada bekas Bekas jalur flow sensor air baku ZJ-B1. itu masih dipake tolol!!"*
+  - *"cari yang paling cocok bekas relay"*
+  - *"ya pindahkan ke gpio 10"*
+- Akar masalah:
+  - Pin GPIO 16 (Header Kiri Pin 9) sebelumnya merupakan jalur flow sensor FS400A dengan rangkaian voltage divider / resistor pull-down. Multimeter membaca saat ada air 0.38V dan saat tidak ada air 0.0V.
+  - Tegangan 0.38V selalu dibaca ESP32 sebagai logika `0` (kering / LOW), memicu proteksi dry-run 2 detik yang mematikan pompa seketika.
+  - Pemindahan pelampung bawah (`float_lower`) disepakati ke **GPIO 10 (Header Kiri Pin ke-16)**, yaitu pin native bersih bekas Relay Channel 3 (lampu) yang 100% kosong karena relay telah dialihkan ke I2C expander PCF8574 P2.
+
+### 2. Tindakan Implementasi:
+1. **Firmware Header (`pin_config.h`)**:
+   - `#define PIN_IN_FLOAT_LOWER 10`
+   - Mempertahankan `PIN_IN_FLOW_RAW_ZJB1 15` untuk sensor air baku aktif.
+2. **HAL Sensor (`sensor_hal.c`)**:
+   - Menambahkan bitmask GPIO 10 pada konfigurasi input buffer pelampung (`float_conf`).
+   - Mengaktifkan internal pull-up murni pada GPIO 10 (`gpio_set_pull_mode(10, GPIO_PULLUP_ONLY)`).
+3. **Hardware Registry (`hardware_registry.c`)**:
+   - Auto-migrasi komponen `float_lower` ke GPIO 10.
+4. **Telemetry API (`api_device_handlers.c`)**:
+   - Menambahkan `gpio10Raw` pada telemetry live `/api/v1/status`.
+5. **Frontend Pin Mapping (`gpioPinMap.ts`)**:
+   - Memetakan GPIO 10 sebagai `float_lower` (Lower Float Switch) dan menandai GPIO 16 sebagai spare.
+6. **Dokumentasi Kanonikal**:
+   - Master Wiring Contract (`docs/HARDWARE_WIRING_MAP.md` W-10).
+   - Master Pin Map (`docs/ESP32_GPIO_PIN_MAP.md` Left-16).
+   - Component Map (`docs/COMPONENT_PIN_MAP.md` Lower Float).
+
+### 3. Bukti Verifikasi Hardware Riil:
+- Build firmware: `agrotech_esp32.bin` (PASS, Code 0).
+- Flash firmware via COM3 pada 460800 baud: PASS (Code 0).
+- Live Telemetry Query (`GET http://192.168.0.112/api/v1/status`):
+  - `floatLowerGpio`: **10**
+  - `floatLowerRawPin`: **1**
+  - `floatLowerOk`: **true**
+  - `gpio10Raw`: **1** (3.3V internal pull-up terbaca HIGH murni)
+  - `gpio16Raw`: **0**
+
+---
+
+# AI HANDOVER - SP-MANUAL-WATER-TRANSFER-BUTTON-114 (previous)
 
 ### 1. Masalah yang Diselesaikan:
 - User request:

@@ -70,9 +70,9 @@ extern "C" {
 
 #define I2C_ADDR_DS3231 0x68
 #define I2C_ADDR_PCF8574 0x20
-#define I2C_ADDR_BH1750_DEFAULT 0x23 /* ADDR pin connected to GND or floating */
+#define I2C_ADDR_BH1750_DEFAULT 0x23 /* ADDR pin connected to GND or floating  \
+                                      */
 #define I2C_ADDR_BH1750_ALT 0x5C     /* ADDR pin connected to VCC (3.3V) */
-
 
 /* ========================================================================== */
 /* OUTPUT ACTUATORS (PCF8574 I2C RELAYS & NATIVE MOSFET DRIVERS)              */
@@ -101,7 +101,8 @@ extern "C" {
 #define PCF_PIN_RELAY_CH3 2 /* PCF8574 P2: Dedicated Greenhouse Lighting */
 #define PCF_PIN_RELAY_CH4 3 /* PCF8574 P3: Mixing Pond Pumps */
 
-/* Virtual actuator pin mappings for PCF8574 relays (negative to prevent GPIO collision) */
+/* Virtual actuator pin mappings for PCF8574 relays (negative to prevent GPIO
+ * collision) */
 #define PIN_RELAY_CH1 -100
 #define PIN_RELAY_CH2 -101
 #define PIN_RELAY_CH3 -102
@@ -176,11 +177,12 @@ extern "C" {
 #define PIN_IN_FLOW_YFB1 PIN_IN_FLOW_RAW_ZJB1
 #define PIN_IN_FLOW_FS400A PIN_IN_FLOW_FERT_FS400A
 #define PIN_IN_TEMP_DS18B20 17 /* 1-Wire Temperature Bus */
-/* DHT22 / AM2302 Ambient Temp & Humidity Sensor migrated from fried GPIO 41 to clean native GPIO 1 */
+/* DHT22 / AM2302 Ambient Temp & Humidity Sensor migrated from fried GPIO 41 to
+ * clean native GPIO 1 */
 #define PIN_IN_DHT22 1
 #define PIN_IN_FLOAT_LOWER                                                     \
-  16 /* Digital Lower Float Switch (Safety Interlock) moved from GPIO 38 to    \
-        clean GPIO 16 */
+  10 /* Digital Lower Float Switch (Safety Interlock) migrated to clean        \
+        liberated GPIO 10 (Header Kiri Pin 16, ex-Relay Ch 3) */
 #define PIN_IN_TAMPER_LOOP 47 /* Anti-Theft Pump Security Loop */
 
 #define FLOAT_LEVEL_DRY                                                        \
