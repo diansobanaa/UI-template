@@ -163,12 +163,10 @@ extern "C" {
 /* INPUT SENSORS & FLOATS                                                     */
 /* Lower Float Switch (Safety Stop Point / Dry-Run Protection): GPIO 10       */
 /* Pulled up internally to 3.3V (Header Kiri Pin 16, ex-Relay Ch 3).          */
-/* When tank has water: float is up (switch open) -> pin reads 1 (OK/NORMAL)  */
-/* When tank reaches min: float drops (switch closes to GND) -> pin reads 0   */
-/* (DRY)                                                                      */
+/* When tank has water: float is up (switch closed to GND) -> pin reads 0 (OK/NORMAL) */
+/* When tank reaches min: float drops (switch opens) -> pin reads 1 (DRY/TRIP via pull-up) */
 /* NOTE: Upper float / tank-full sensor is NOT USED. Tank volume is controlled*/
 /* by UI target volume input with capacity boundary validation.              */
-/* NOTE: VERIFY FLOAT CONTACT ORIENTATION (NO vs NC) UPON INSTALLATION.       */
 /* ========================================================================== */
 #define PIN_IN_FLOW_RAW_ZJB1                                                   \
   15 /* Raw Water Flow Meter (ZJ-B1, 1-25 L/min, RAW WATER -> MIXING TANK) */
@@ -185,9 +183,9 @@ extern "C" {
 #define PIN_IN_TAMPER_LOOP 47 /* Anti-Theft Pump Security Loop */
 
 #define FLOAT_LEVEL_DRY                                                        \
-  0 /* 0 = Dry / Min Tank Stop Point (Trip / Closed to GND / Float Down) */
+  1 /* 1 = Dry / Min Tank Stop Point (Trip / Pulled High / Switch Open / Float Down) */
 #define FLOAT_LEVEL_OK                                                         \
-  1 /* 1 = Water OK / Sufficient Level (Normal / Pulled High / Float Up) */
+  0 /* 0 = Water OK / Sufficient Level (Normal / Closed to GND / Float Up) */
 #define TAMPER_LOOP_OK                                                         \
   0 /* 0 = Intact (Closed to GND), 1 = Cut (Pulled High)                       \
      */

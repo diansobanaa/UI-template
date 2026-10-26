@@ -3452,7 +3452,7 @@ Operator memerlukan mekanisme untuk menyalakan pompa distribusi fertigasi (`pump
 
 Syarat keselamatan fisik mutlak:
 1. **Auto-Stop oleh Sensor Pelampung Bawah (`PIN_IN_FLOAT_LOWER` / GPIO 10):**
-   - Segera setelah volume air di dalam tangki mixing habis (pelampung bawah turun dan mendeteksi kondisi kering `FLOAT_LEVEL_DRY == 0` selama 2 detik berturut-turut untuk menyaring riak/sloshing air), pompa distribusi `pump_dist` dan pompa sirkulasi/mixing `pump_mixing` harus dimatikan seketika.
+   - Segera setelah volume air di dalam tangki mixing habis (pelampung bawah turun dan mendeteksi kondisi kering `FLOAT_LEVEL_DRY` [1 = DRY / switch terbuka ke 3.3V] selama 2 detik berturut-turut untuk menyaring riak/sloshing air), pompa distribusi `pump_dist` dan pompa sirkulasi/mixing `pump_mixing` harus dimatikan seketika.
    - Melindungi impeller dan motor pompa submersible distribusi dari kerusakan fatal akibat *dry running*.
 2. **Homogenisasi Larutan Selama Penyaluran:**
    - Pompa mixing (`pump_mixing` / PCF8574 Pin P3 / Relay IN4) diaktifkan secara simultan selama transfer air berlangsung untuk menjaga suspensi larutan pupuk tetap homogen dari awal hingga tetes terakhir.

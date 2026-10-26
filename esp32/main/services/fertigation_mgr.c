@@ -357,7 +357,7 @@ esp_err_t fertigation_mgr_get_active_snapshot(cJSON **out_json) {
         mt_status = "DISTRIBUTING";
         mt_volume_l = (float)actual_water_ml / 1000.0f;
         mt_level_pct = 50.0f;
-    } else if (mix_gh_id && mix_gh_id[0] && scheduler_is_batch_ready(mix_gh_id)) {
+    } else if (scheduler_is_batch_ready(mix_gh_id)) {
         mt_status = "READY_TO_FERTIGATE";
         if (target_water_ml > 0) {
             mt_volume_l = (float)target_water_ml / 1000.0f;
@@ -460,7 +460,7 @@ mixing_tank_state_t fertigation_mgr_get_mixing_tank_state(const char *gh_id) {
     if (scheduler_is_mixing_running()) {
         return MIXING_TANK_FILLING;
     }
-    if (gh_id && gh_id[0] && scheduler_is_batch_ready(gh_id)) {
+    if (scheduler_is_batch_ready(gh_id)) {
         return MIXING_TANK_READY_TO_FERTIGATE;
     }
     return MIXING_TANK_EMPTY;

@@ -12,6 +12,7 @@
 #include "hal/actuator_hal.h"
 #include "hal/hardware_registry.h"
 #include "hal/sensor_hal.h"
+#include "hal/pcf8574.h"
 #include "nvs.h"
 #include "nvs_flash.h"
 #include "services/alarm_mgr.h"
@@ -4205,13 +4206,20 @@ static void process_dosing_queue(time_t now) {
                     s_today_occurrences[j].scheduled_timestamp) {
                   /* Scheduled time has arrived or passed! Distribute
                    * immediately! */
-                  s_today_occurrences[j].state = OCC_STATE_DISTRIBUTING;
                   esp_err_t err = fertigation_mgr_trigger_distribution(
                       head->gh_id, s_today_occurrences[j].occurrence_id);
-                  ESP_LOGI(TAG,
-                           "Due FERTIGATION occurrence %s immediately "
-                           "distributing upon mixing completion (err=%d)",
-                           s_today_occurrences[j].occurrence_id, (int)err);
+                  if (err == ESP_OK) {
+                    s_today_occurrences[j].state = OCC_STATE_DISTRIBUTING;
+                    ESP_LOGI(TAG,
+                             "Due FERTIGATION occurrence %s immediately "
+                             "distributing upon mixing completion",
+                             s_today_occurrences[j].occurrence_id);
+                  } else {
+                    s_today_occurrences[j].state = OCC_STATE_READY_TO_SEND;
+                    ESP_LOGW(TAG,
+                             "Fertigation trigger returned %d; holding occurrence %s in READY_TO_SEND",
+                             (int)err, s_today_occurrences[j].occurrence_id);
+                  }
                 } else {
                   s_today_occurrences[j].state = OCC_STATE_READY_TO_SEND;
                   ESP_LOGI(
@@ -4230,11 +4238,17 @@ static void process_dosing_queue(time_t now) {
               (int64_t)now >= occ->scheduled_timestamp) {
             /* Rule 1: Scheduled time arrived or passed -> distribute
              * immediately */
-            occ->state = OCC_STATE_DISTRIBUTING;
-            fertigation_mgr_trigger_distribution(head->gh_id,
+            esp_err_t err = fertigation_mgr_trigger_distribution(head->gh_id,
                                                  head->occurrence_id);
-            ESP_LOGI(TAG, "Rule 1: Due occurrence %s immediately distributing!",
-                     occ->occurrence_id);
+            if (err == ESP_OK) {
+              occ->state = OCC_STATE_DISTRIBUTING;
+              ESP_LOGI(TAG, "Rule 1: Due occurrence %s immediately distributing!",
+                       occ->occurrence_id);
+            } else {
+              occ->state = OCC_STATE_READY_TO_SEND;
+              ESP_LOGW(TAG, "Rule 1: Trigger returned %d; holding occurrence %s in READY_TO_SEND",
+                       (int)err, occ->occurrence_id);
+            }
           } else {
             /* Rule 2: Scheduled time in future -> hold in READY_TO_SEND until
              * due time (pumps stay OFF) */
@@ -4374,9 +4388,10 @@ static void evaluate_today_occurrences(time_t now) {
         }
 
         if (!s_mixing_running && !s_fertigation_running) {
-          if (scheduler_has_upcoming_fertigation_within(occ->gh_id, now, 1800)) {
-            ESP_LOGW(TAG, "Occurrence %s distribution held: another scheduled fertigation is within 30 minutes for GH %s (anti-overwatering)",
-                     occ->occurrence_id, occ->gh_id);
+          bool is_late = ((int64_t)now > occ->scheduled_timestamp + 300);
+          if (is_late && scheduler_has_upcoming_fertigation_within(occ->gh_id, now, 1800)) {
+            ESP_LOGW(TAG, "Occurrence %s distribution held: late by %llds and another scheduled fertigation is within 30 minutes for GH %s (anti-overwatering)",
+                     occ->occurrence_id, (long long)(now - occ->scheduled_timestamp), occ->gh_id);
           } else if (fertigation_mgr_is_batch_ready(occ->gh_id, occ->occurrence_id)) {
             esp_err_t err = fertigation_mgr_trigger_distribution(
                 occ->gh_id, occ->occurrence_id);
@@ -4386,6 +4401,9 @@ static void evaluate_today_occurrences(time_t now) {
                        "Occurrence %s scheduled time arrived; triggered "
                        "distribution for GH %s",
                        occ->occurrence_id, occ->gh_id);
+            } else {
+              ESP_LOGW(TAG, "Failed to start fertigation worker for occurrence %s: %s",
+                       occ->occurrence_id, esp_err_to_name(err));
             }
           }
         }
@@ -4393,7 +4411,8 @@ static void evaluate_today_occurrences(time_t now) {
         runtime_schedule_t *rs = find_schedule_by_id(occ->schedule_id);
         if (rs && strcmp(rs->action, "FERTIGATION") == 0) {
           if (!s_mixing_running && !s_fertigation_running) {
-            if (!scheduler_has_upcoming_fertigation_within(occ->gh_id, now, 1800) &&
+            bool is_late = ((int64_t)now > occ->scheduled_timestamp + 300);
+            if ((!is_late || !scheduler_has_upcoming_fertigation_within(occ->gh_id, now, 1800)) &&
                 fertigation_mgr_is_batch_ready(occ->gh_id, NULL)) {
               esp_err_t err = fertigation_mgr_trigger_distribution(
                   occ->gh_id, occ->occurrence_id);
@@ -6135,6 +6154,15 @@ esp_err_t scheduler_start_mixing_from_payload(const char *json_payload) {
     }
   }
 
+  cJSON *tst = cJSON_GetObjectItem(plan, "isTest");
+  if (!tst) tst = cJSON_GetObjectItem(root, "isTest");
+  if (!tst) tst = cJSON_GetObjectItem(params, "isTest");
+  if (!tst) tst = cJSON_GetObjectItem(plan, "testMode");
+  if (!tst) tst = cJSON_GetObjectItem(root, "testMode");
+  if (tst && cJSON_IsTrue(tst)) {
+    cfg->is_test = true;
+  }
+
   cJSON_Delete(root);
 
   s_scheduled_mixing_abort_requested = false;
@@ -6155,7 +6183,7 @@ esp_err_t scheduler_start_mixing_from_payload(const char *json_payload) {
 }
 
 bool scheduler_is_batch_ready(const char *gh_id) {
-  if (!gh_id || !gh_id[0] || !s_mutex)
+  if (!s_mutex)
     return false;
 
   bool locked = false;
@@ -6169,7 +6197,8 @@ bool scheduler_is_batch_ready(const char *gh_id) {
 
   bool ready = false;
   for (size_t i = 0; i < s_today_occurrence_count; i++) {
-    if (strcasecmp(s_today_occurrences[i].gh_id, gh_id) == 0 &&
+    bool gh_match = (!gh_id || !gh_id[0] || strcasecmp(s_today_occurrences[i].gh_id, gh_id) == 0);
+    if (gh_match &&
         s_today_occurrences[i].state == OCC_STATE_READY_TO_SEND &&
         s_today_occurrences[i].batch_id[0] != '\0') {
       ready = true;
@@ -6336,6 +6365,7 @@ static void scheduled_fertigation_worker_task(void *pvParameters) {
   s_fertigation_running = true;
   s_scheduled_fertigation_abort_requested = false;
   bool interrupted = false;
+  char abort_reason[48] = {0};
   uint32_t dry_count = 0;
   uint32_t elapsed_sec = 0;
   uint32_t max_sec = cfg->duration_sec > 0 ? cfg->duration_sec : 600;
@@ -6365,93 +6395,127 @@ static void scheduled_fertigation_worker_task(void *pvParameters) {
     xSemaphoreGive(s_mutex);
   }
 
-  /* Force acquire pump_dist */
-  (void)actuator_hal_release_component("pump_dist", ACTUATOR_OWNER_MANUAL);
-  (void)actuator_hal_release_component("pump_dist", ACTUATOR_OWNER_SCHEDULER);
-  if (!actuator_hal_is_emergency_stopped() && safety_monitor_allows_commands()) {
-    (void)actuator_hal_release_component("pump_dist", ACTUATOR_OWNER_SAFETY);
-  }
-  esp_err_t err =
-      actuator_hal_acquire_component("pump_dist", ACTUATOR_OWNER_FERTIGATION);
-  if (err != ESP_OK) {
-    (void)actuator_hal_acquire(ACTUATOR_DIST_PUMP, ACTUATOR_OWNER_FERTIGATION);
+  /* Pre-check: If lower float sensor indicates tank is EMPTY and not bypassed,
+   * do NOT attempt to turn on pumps! Mark TANK_EMPTY_DRY_RUN failure immediately! */
+  if (!s_fertigation_bypass_checks && gpio_get_level(PIN_IN_FLOAT_LOWER) == FLOAT_LEVEL_DRY) {
+    ESP_LOGE(TAG, "[PRECHECK FAILED] Mixing tank is DRY (float_lower = DRY). Cannot start fertigation delivery!");
+    (void)event_mgr_log(LOG_LEVEL_WARNING, "SAFETY", "FERTIGATION_DRY_RUN_BLOCKED",
+                        "Fertigation blocked: lower float indicates tank is empty", "float_lower");
+    interrupted = true;
+    copy_string(abort_reason, sizeof(abort_reason), "TANK_EMPTY_DRY_RUN");
   }
 
-  /* Force acquire and start pump_mixing (nutrient solution agitation during delivery) */
-  (void)actuator_hal_release_component("pump_mixing", ACTUATOR_OWNER_MANUAL);
-  (void)actuator_hal_release_component("pump_mixing", ACTUATOR_OWNER_SCHEDULER);
-  if (!actuator_hal_is_emergency_stopped() && safety_monitor_allows_commands()) {
-    (void)actuator_hal_release_component("pump_mixing", ACTUATOR_OWNER_SAFETY);
-  }
-  (void)actuator_hal_acquire_component("pump_mixing", ACTUATOR_OWNER_FERTIGATION);
-  (void)actuator_hal_request_component("pump_mixing", true,
-                                       ACTUATOR_SOURCE_FERTIGATION, "fert_agitation_start");
-  ESP_LOGI(TAG, "Mixing pump agitation started during fertigation delivery");
+  if (!interrupted) {
+    /* 1. Force acquire and start pump_mixing (nutrient solution agitation during delivery) */
+    (void)actuator_hal_release_component("pump_mixing", ACTUATOR_OWNER_MANUAL);
+    (void)actuator_hal_release_component("pump_mixing", ACTUATOR_OWNER_SCHEDULER);
+    if (!actuator_hal_is_emergency_stopped() && safety_monitor_allows_commands()) {
+      (void)actuator_hal_release_component("pump_mixing", ACTUATOR_OWNER_SAFETY);
+    }
+    (void)actuator_hal_acquire_component("pump_mixing", ACTUATOR_OWNER_FERTIGATION);
+    (void)actuator_hal_acquire(ACTUATOR_MIXING_PUMP, ACTUATOR_OWNER_FERTIGATION);
+    esp_err_t mix_err = actuator_hal_request_component("pump_mixing", true,
+                                         ACTUATOR_SOURCE_FERTIGATION, "fert_agitation_start");
+    if (mix_err != ESP_OK) {
+      (void)actuator_hal_request(ACTUATOR_MIXING_PUMP, true,
+                                 ACTUATOR_SOURCE_FERTIGATION, "fert_agitation_start_fallback");
+    }
+    pcf8574_write_pin(PCF_PIN_RELAY_CH4, 0); /* Direct assert: Relay IN4 ON (0 = ON) */
+    ESP_LOGI(TAG, "Mixing pump agitation started during fertigation delivery");
 
-  /* Start pump_dist via HAL */
-  err = actuator_hal_request_component(
-      "pump_dist", true, ACTUATOR_SOURCE_FERTIGATION, "fert_start");
-  if (err != ESP_OK) {
-    (void)actuator_hal_request(ACTUATOR_DIST_PUMP, true,
-                               ACTUATOR_SOURCE_FERTIGATION,
-                               "fert_start_fallback");
-  }
-  /* Hardware assert: Active-low relay CH2 ON (0 = ON) if on native GPIO */
-  if (PIN_OUT_DIST_PUMP >= 0) {
-    gpio_set_level(PIN_OUT_DIST_PUMP, 0);
-  }
+    /* 2. Force acquire and start pump_dist */
+    (void)actuator_hal_release_component("pump_dist", ACTUATOR_OWNER_MANUAL);
+    (void)actuator_hal_release_component("pump_dist", ACTUATOR_OWNER_SCHEDULER);
+    if (!actuator_hal_is_emergency_stopped() && safety_monitor_allows_commands()) {
+      (void)actuator_hal_release_component("pump_dist", ACTUATOR_OWNER_SAFETY);
+    }
+    esp_err_t err =
+        actuator_hal_acquire_component("pump_dist", ACTUATOR_OWNER_FERTIGATION);
+    if (err != ESP_OK) {
+      (void)actuator_hal_acquire(ACTUATOR_DIST_PUMP, ACTUATOR_OWNER_FERTIGATION);
+    }
 
-  while (!interrupted && elapsed_sec < max_sec) {
-    vTaskDelay(pdMS_TO_TICKS(1000));
-    elapsed_sec++;
+    /* Start pump_dist via HAL */
+    err = actuator_hal_request_component(
+        "pump_dist", true, ACTUATOR_SOURCE_FERTIGATION, "fert_start");
+    if (err != ESP_OK) {
+      (void)actuator_hal_request(ACTUATOR_DIST_PUMP, true,
+                                 ACTUATOR_SOURCE_FERTIGATION,
+                                 "fert_start_fallback");
+    }
+    pcf8574_write_pin(PCF_PIN_RELAY_CH2, 0); /* Direct assert: Relay IN2 ON (0 = ON) */
+    if (PIN_OUT_DIST_PUMP >= 0) {
+      gpio_set_level(PIN_OUT_DIST_PUMP, 0);
+    }
+    ESP_LOGI(TAG, "Distribution pump started via HAL / PCF P1");
 
-    /* Active Tank Dry-Run Protection: Stop pump immediately when lower float
-     * switch indicates dry tank, UNLESS in operator bypass mode */
-    if (!s_fertigation_bypass_checks && gpio_get_level(PIN_IN_FLOAT_LOWER) == FLOAT_LEVEL_DRY) {
-      dry_count++;
-      if (dry_count >= 2) { /* 2 consecutive seconds to filter water sloshing */
+    while (!interrupted && elapsed_sec < max_sec) {
+      vTaskDelay(pdMS_TO_TICKS(1000));
+      elapsed_sec++;
+
+      /* Active Tank Dry-Run Protection: Stop pump immediately when lower float
+       * switch indicates dry tank, UNLESS in operator bypass mode */
+      if (!s_fertigation_bypass_checks && gpio_get_level(PIN_IN_FLOAT_LOWER) == FLOAT_LEVEL_DRY) {
+        dry_count++;
+        if (dry_count >= 2) { /* 2 consecutive seconds to filter water sloshing */
+          ESP_LOGW(TAG,
+                   "========================================================");
+          ESP_LOGW(TAG,
+                   "[WATER EMPTY] Pelampung Bawah Mendeteksi Air Habis (DRY)");
+          ESP_LOGW(TAG,
+                   "Mematikan Pompa Distribusi (Relay IN2) Seketika!");
+          ESP_LOGW(TAG,
+                   "========================================================");
+          if (elapsed_sec <= 5) {
+            interrupted = true;
+            copy_string(abort_reason, sizeof(abort_reason), "TANK_EMPTY_DRY_RUN");
+            (void)event_mgr_log(LOG_LEVEL_WARNING, "SAFETY", "FERTIGATION_DRY_RUN_TRIP",
+                                "Tank empty lower float dry-run trip", "float_lower");
+          } else {
+            ESP_LOGI(TAG, "Fertigation solution batch transferred to crops (%lu seconds)", (unsigned long)elapsed_sec);
+          }
+          break;
+        }
+      } else {
+        dry_count = 0;
+      }
+
+      if (s_scheduled_fertigation_abort_requested ||
+          actuator_hal_is_emergency_stopped() ||
+          !safety_monitor_allows_commands()) {
         ESP_LOGW(TAG,
-                 "========================================================");
-        ESP_LOGW(TAG,
-                 "[WATER EMPTY] Pelampung Bawah Mendeteksi Air Habis (DRY)");
-        ESP_LOGW(TAG,
-                 "Mematikan Pompa Distribusi (Relay IN2) Seketika!");
-        ESP_LOGW(TAG,
-                 "========================================================");
+                 "Scheduled fertigation interrupted by %s",
+                 s_scheduled_fertigation_abort_requested ? "operator abort" : "safety / emergency stop");
+        interrupted = true;
+        copy_string(abort_reason, sizeof(abort_reason),
+                    s_scheduled_fertigation_abort_requested ? "ABORTED_BY_OPERATOR" : "MIXING_EMERGENCY_STOP");
         break;
       }
-    } else {
-      dry_count = 0;
     }
 
-    if (s_scheduled_fertigation_abort_requested ||
-        actuator_hal_is_emergency_stopped() ||
-        !safety_monitor_allows_commands()) {
-      ESP_LOGW(TAG,
-               "Scheduled fertigation interrupted by %s",
-               s_scheduled_fertigation_abort_requested ? "operator abort" : "safety / emergency stop");
-      interrupted = true;
-      break;
+    /* Stop pump_dist */
+    if (PIN_OUT_DIST_PUMP >= 0) {
+      gpio_set_level(PIN_OUT_DIST_PUMP, 1); /* Active-low relay CH2 OFF (1 = OFF) */
     }
-  }
+    pcf8574_write_pin(PCF_PIN_RELAY_CH2, 1); /* Direct assert: Relay IN2 OFF (1 = OFF) */
+    (void)actuator_hal_request_component(
+        "pump_dist", false, ACTUATOR_SOURCE_FERTIGATION, "fert_stop");
+    (void)actuator_hal_request(ACTUATOR_DIST_PUMP, false,
+                               ACTUATOR_SOURCE_FERTIGATION, "fert_stop_fallback");
+    if (actuator_hal_release_component("pump_dist", ACTUATOR_OWNER_FERTIGATION) != ESP_OK) {
+      (void)actuator_hal_release(ACTUATOR_DIST_PUMP, ACTUATOR_OWNER_FERTIGATION);
+    }
 
-  /* Stop pump_dist */
-  if (PIN_OUT_DIST_PUMP >= 0) {
-    gpio_set_level(PIN_OUT_DIST_PUMP, 1); /* Active-low relay CH2 OFF (1 = OFF) */
+    /* Stop pump_mixing */
+    pcf8574_write_pin(PCF_PIN_RELAY_CH4, 1); /* Direct assert: Relay IN4 OFF (1 = OFF) */
+    (void)actuator_hal_request_component("pump_mixing", false,
+                                         ACTUATOR_SOURCE_FERTIGATION, "fert_agitation_stop");
+    (void)actuator_hal_request(ACTUATOR_MIXING_PUMP, false,
+                               ACTUATOR_SOURCE_FERTIGATION, "fert_agitation_stop_fallback");
+    (void)actuator_hal_release_component("pump_mixing", ACTUATOR_OWNER_FERTIGATION);
+    (void)actuator_hal_release(ACTUATOR_MIXING_PUMP, ACTUATOR_OWNER_FERTIGATION);
+    ESP_LOGI(TAG, "Mixing pump agitation stopped");
   }
-  (void)actuator_hal_request_component(
-      "pump_dist", false, ACTUATOR_SOURCE_FERTIGATION, "fert_stop");
-  (void)actuator_hal_request(ACTUATOR_DIST_PUMP, false,
-                             ACTUATOR_SOURCE_FERTIGATION, "fert_stop_fallback");
-  if (actuator_hal_release_component("pump_dist", ACTUATOR_OWNER_FERTIGATION) != ESP_OK) {
-    (void)actuator_hal_release(ACTUATOR_DIST_PUMP, ACTUATOR_OWNER_FERTIGATION);
-  }
-
-  /* Stop pump_mixing */
-  (void)actuator_hal_request_component("pump_mixing", false,
-                                       ACTUATOR_SOURCE_FERTIGATION, "fert_agitation_stop");
-  (void)actuator_hal_release_component("pump_mixing", ACTUATOR_OWNER_FERTIGATION);
-  ESP_LOGI(TAG, "Mixing pump agitation stopped");
 
   if (s_fertigation_bypass_checks) {
     s_fertigation_bypass_checks = false;
@@ -6480,10 +6544,10 @@ static void scheduled_fertigation_worker_task(void *pvParameters) {
           s_today_occurrences[i].state = OCC_STATE_FAILED;
           copy_string(s_today_occurrences[i].error_code,
                       sizeof(s_today_occurrences[i].error_code),
-                      "MIXING_EMERGENCY_STOP");
+                      abort_reason[0] ? abort_reason : "MIXING_EMERGENCY_STOP");
           ESP_LOGW(TAG,
-                   "Occurrence %s set to FAILED (interrupted by safety / e-stop)",
-                   s_today_occurrences[i].occurrence_id);
+                   "Occurrence %s set to FAILED (reason: %s)",
+                   s_today_occurrences[i].occurrence_id, s_today_occurrences[i].error_code);
         } else {
           s_today_occurrences[i].state = OCC_STATE_COMPLETED;
           s_today_occurrences[i].error_code[0] = '\0';
@@ -6505,11 +6569,14 @@ static void scheduled_fertigation_worker_task(void *pvParameters) {
     xSemaphoreGive(s_mutex);
   }
 
-  ESP_LOGI(TAG, "Water Transfer %s Finished", fert_name);
+  ESP_LOGI(TAG, "Water Transfer %s %s", fert_name, interrupted ? "Failed" : "Finished");
 
   char fin_msg[128];
-  snprintf(fin_msg, sizeof(fin_msg), "Water Transfer %s Finished", fert_name);
-  (void)event_mgr_log(LOG_LEVEL_INFO, "WATER_TRANSFER", "WATER_TRANSFER_FINISHED", fin_msg, NULL);
+  snprintf(fin_msg, sizeof(fin_msg), "Water Transfer %s %s", fert_name, interrupted ? "Failed" : "Finished");
+  (void)event_mgr_log(interrupted ? LOG_LEVEL_WARNING : LOG_LEVEL_INFO,
+                      "WATER_TRANSFER",
+                      interrupted ? "WATER_TRANSFER_FAILED" : "WATER_TRANSFER_FINISHED",
+                      fin_msg, NULL);
 
   /* Append durable fertigation run to MicroSD / SPIFFS fallback */
   cJSON *run_obj = cJSON_CreateObject();
@@ -6630,7 +6697,7 @@ esp_err_t scheduler_start_fertigation_worker(const char *gh_id, const char *occu
 
   s_fertigation_running = true;
   BaseType_t ret = xTaskCreatePinnedToCore(
-      scheduled_fertigation_worker_task, "sched_fert", 4096, fcfg, 5,
+      scheduled_fertigation_worker_task, "sched_fert", 8192, fcfg, 5,
       &s_fertigation_task_handle, 1);
   if (ret != pdPASS) {
     ESP_LOGE(TAG, "Failed to spawn scheduled fertigation worker task");
@@ -6942,6 +7009,7 @@ esp_err_t scheduler_reconcile_mixing_schedule(time_t now) {
           }
           bool occ_done = false;
           bool batch_ready = false;
+          char match_occ_id[48] = {0};
           for (size_t k = 0; k < s_today_occurrence_count; k++) {
             if (strcasecmp(s_today_occurrences[k].gh_id, target_gh) == 0) {
               if (s_today_occurrences[k].scheduled_timestamp == occ_time &&
@@ -6953,6 +7021,7 @@ esp_err_t scheduler_reconcile_mixing_schedule(time_t now) {
                    s_today_occurrences[k].state == OCC_STATE_PENDING) &&
                   s_today_occurrences[k].batch_id[0] != '\0') {
                 batch_ready = true;
+                copy_string(match_occ_id, sizeof(match_occ_id), s_today_occurrences[k].occurrence_id);
                 break;
               }
             }
@@ -6961,14 +7030,15 @@ esp_err_t scheduler_reconcile_mixing_schedule(time_t now) {
             rs->last_fertigation_timestamp = occ_time;
             continue;
           }
-          bool too_close = scheduler_has_upcoming_fertigation_within(target_gh, now, 1800);
+          bool is_late = (now > occ_time + 300);
+          bool too_close = is_late && scheduler_has_upcoming_fertigation_within(target_gh, now, 1800);
           if (batch_ready && !too_close) {
             rs->last_fertigation_timestamp = occ_time;
-            ESP_LOGI(TAG, "Triggering Water Transfer for GH %s (batch ready, late by %llds within execution window)",
+            ESP_LOGI(TAG, "Triggering Water Transfer for GH %s (batch ready, offset %llds within execution window)",
                      target_gh, (long long)(now - occ_time));
-            (void)scheduler_start_fertigation_worker(target_gh, NULL);
+            (void)scheduler_start_fertigation_worker(target_gh, match_occ_id[0] ? match_occ_id : NULL);
           } else if (too_close) {
-            ESP_LOGW(TAG, "Fertigation for GH %s held: another scheduled fertigation is within 30 minutes (anti-overwatering)", target_gh);
+            ESP_LOGW(TAG, "Fertigation for GH %s held: late by %llds and another scheduled fertigation is within 30 minutes (anti-overwatering)", target_gh, (long long)(now - occ_time));
           }
         }
       }

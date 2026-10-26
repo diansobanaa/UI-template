@@ -408,7 +408,7 @@ A strict audit was conducted comparing `esp32/main/config/pin_config.h` against 
 | **7** | `PIN_OUT_BLOWER_FAN` | 7 | Greenhouse Blower Fans (MOSFET #4) | **MATCH** | 100% Consistent. Active-HIGH (1=ON, 0=OFF). Safe boot default = LOW (0V). |
 | **8** | `PIN_I2C_SDA` | 8 | RTC DS3231 SDA (I2C Data) | **MATCH** | 100% Consistent. Hardware I2C port 0 SDA (+ 4.7kΩ pull-up). |
 | **9** | `PIN_I2C_SCL` | 9 | RTC DS3231 SCL (I2C Clock) | **MATCH** | 100% Consistent. Hardware I2C port 0 SCL (+ 4.7kΩ pull-up). |
-| **10** | `PIN_IN_FLOAT_LOWER` | 10 | Lower Float Switch (Safety Interlock) | **MATCH** | 100% Consistent. Left-16 (ex-Relay Ch 3). Active-LOW (0=DRY). |
+| **10** | `PIN_IN_FLOAT_LOWER` | 10 | Lower Float Switch (Safety Interlock) | **MATCH** | 100% Consistent. Left-16 (ex-Relay Ch 3). Active-HIGH (1=DRY / switch open to 3.3V, 0=WATER OK / switch closed to GND). |
 | **11** | `PIN_SPI_SCK` / `PIN_MICROSD_SCK` | 11 | Shared SPI Clock (TFT & MicroSD) | **MATCH** | 100% Consistent. Shared bus. |
 | **12** | `PIN_SPI_MOSI` / `PIN_MICROSD_MOSI`| 12 | Shared SPI MOSI (TFT & MicroSD) | **MATCH** | 100% Consistent. Shared bus. |
 | **13** | `PIN_SPI_MISO` / `PIN_MICROSD_MISO`| 13 | Shared SPI MISO (MicroSD Card Module) | **MATCH** | 100% Consistent. Dedicated to MicroSD Card return. |

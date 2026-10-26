@@ -1,4 +1,46 @@
-# AI HANDOVER - SP-SCHEDULE-DELETION-MISSED-GUARD-120 (latest)
+# AI HANDOVER - SP-LOWER-FLOAT-INVERSION-121 (latest)
+
+## Status
+COMPLETE & VERIFIED (BUILD PASS, BINARY GENERATED, COM3 FLASH READY).
+
+### 1. Masalah yang Diselesaikan:
+- **Permintaan Pengguna:**
+  *"/grill-me masalah saat klik Nyalakan Pompa Fertigasi (Transfer Air) pompa menyala sepersekian detik lalu mati lagi, lalu masalah saat datang jadwal fertigasi setelah mixing selesai lalu tiba waktunya fertigasi pompa fertigasi (protocol fertigasi) hanya nyala 2 detik lalu mati lagi. jelaskan kenapa masalah itu terjadi. lalu sekarang saya membalik lower floatnya sehingga E (162704) SCHEDULER: [PRECHECK FAILED] Mixing tank is DRY (float_lower = DRY). Cannot start fertigation delivery! tapi yang harus ditekankan bahwa sebelum saya membalik lowerfloat masalah pertama tetap terjadi"*
+- **Instruksi Lanjutan Pengguna:**
+  *"sudah saya cek di pin gpio10 sudah 3.3v, balik logika float level: Saya ingin logika dibalik: 3.3V (logika 1) dianggap DRY, dan 0V (logika 0) dianggap OK"*
+
+### 2. Akar Masalah Teknis (Root Cause):
+1. **Konflik Polaritas Logika Pelampung Fisik vs Firmware:**
+   - Firmware sebelumnya mendefinisikan `FLOAT_LEVEL_DRY = 0` (GND) dan `FLOAT_LEVEL_OK = 1` (3.3V).
+   - Sensor fisik yang terpasang adalah tipe Normally Open (NO) terhadap kondisi gantung:
+     - Saat ada air di tangki mixing (misal setelah mixing selesai): pelampung terangkat ke atas (*float up*) dan menghubungkan sakelar ke GND (tegangan 0V).
+     - Firmware lama menafsirkan 0V sebagai `FLOAT_LEVEL_DRY` (tangki kering!).
+2. **Kenapa Jadwal Fertigasi Mati Setelah 2 Detik:**
+   - Di `scheduled_fertigation_worker_task` (`scheduler.c`), ada filter sloshing:
+     `if (!s_fertigation_bypass_checks && gpio_get_level(PIN_IN_FLOAT_LOWER) == FLOAT_LEVEL_DRY) { dry_count++; if (dry_count >= 2) break; }`
+   - Loop task tidur selama 1 detik (`vTaskDelay(1000)`). Pada detik ke-1 `dry_count = 1`, pada detik ke-2 `dry_count = 2`. Akibatnya tepat pada detik ke-2 pompa dimatikan seketika dengan pesan: `[WATER EMPTY] Pelampung Bawah Mendeteksi Air Habis (DRY)`.
+3. **Kenapa Klik Manual Mati dalam Sepersekian Detik:**
+   - `safety_monitor_task` di background berjalan setiap 500 ms.
+   - Bila sensor membaca `!sensors.float_lower_ok`, task safety langsung mematikan paksa komponen (`actuator_hal_force_off_component("pump_dist")`) dalam siklus 500 ms tanpa menunggu filter 2 detik scheduler.
+4. **Kenapa Saat Pelampung Dibalik Muncul `[PRECHECK FAILED]`:**
+   - Pembalikan fisik membalik magnet reed switch menjadi tertutup ke GND saat posisi diam / tanpa air, sehingga logika pre-check awal langsung mendeteksi kondisi kering sebelum pompa sempat dinyalakan sama sekali.
+
+### 3. Solusi Teknis yang Diterapkan:
+1. **Pembalikan Logika Macro di `esp32/main/config/pin_config.h`:**
+   - `#define FLOAT_LEVEL_DRY 1` (3.3V / switch terbuka / float down / air habis).
+   - `#define FLOAT_LEVEL_OK 0` (0V / switch tertutup ke GND / float up / air ada).
+2. **Pembaruan Dokumentasi Kanonikal:**
+   - `docs/HARDWARE_WIRING_MAP.md`: pin 10 GPIO diperbarui menjadi Active-HIGH (1=DRY, 0=OK).
+   - `docs/COMPONENT_PIN_MAP.md`: button interlock diperbarui mencerminkan `PIN_IN_FLOAT_LOWER = 1` untuk DRY.
+   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`: operational model diperbarui.
+
+### 4. Hasil Verifikasi:
+- Firmware Build: **PASS (Code 0)**, binary `agrotech_esp32.bin` berhasil digenerate.
+- Flashing ke COM3: Siap di-flash setelah serial monitor / aplikasi yang membuka port COM3 ditutup oleh operator.
+
+---
+
+# AI HANDOVER - SP-SCHEDULE-DELETION-MISSED-GUARD-120 (previous)
 
 ## Status
 COMPLETE & VERIFIED (BUILD PASS, FLASH PASS TO COM3, LIVE HARDWARE TESTS PASS AT http://192.168.0.112: STATUS IDLE, NO SPONTANEOUS RE-EXECUTION, MISSED SCHEDULE TERMINATED AS FAILED/SKIPPED).

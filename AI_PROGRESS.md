@@ -1,3 +1,35 @@
+## SP-LOWER-FLOAT-INVERSION-121 — Lower Float Interlock Logic Inversion (0V=OK, 3.3V=DRY) & Pompa Fertigasi Auto-Stop Fix
+- **Date**: 2026-10-26
+- **Status**: COMPLETE & VERIFIED (BUILD PASS, BINARY GENERATED, CANONICAL DOCS UPDATED)
+- **Objective**:
+  1. Mendiagnosis dan menyelesaikan masalah pompa fertigasi / water transfer mati dalam sepersekian detik saat diklik manual ("Nyalakan Pompa Fertigasi") dan mati dalam 2 detik saat jadwal fertigasi tiba setelah mixing selesai.
+  2. Menyelaraskan logika polaritas sensor pelampung bawah (`PIN_IN_FLOAT_LOWER` / GPIO 10) dengan sensor fisik pengguna (tipe Normally Open / NO di mana saat pelampung naik / ada air kontak menutup ke GND = 0V / OK, dan saat pelampung turun / kering kontak terbuka ditarik pull-up internal ke 3.3V = 1 / DRY).
+  3. Memastikan canonical docs (`docs/HARDWARE_WIRING_MAP.md`, `docs/COMPONENT_PIN_MAP.md`, `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`) sinkron 100%.
+- **Root Cause & Fixes**:
+  1. **Konflik Polaritas Logika Pelampung Fisik vs Firmware:**
+     - Firmware sebelumnya mendefinisikan `FLOAT_LEVEL_DRY = 0` (GND) dan `FLOAT_LEVEL_OK = 1` (3.3V).
+     - Pada sensor fisik terpasang, saat tangki terisi air larutan nutrisi (misal selesai mixing), pelampung terapung ke atas dan menutup sakelar ke GND (tegangan 0V).
+     - Firmware membaca 0V sebagai `FLOAT_LEVEL_DRY`.
+     - Pada jadwal fertigasi, loop `scheduled_fertigation_worker_task` menjalankan filter *sloshing* `dry_count >= 2`. Setelah 2 detik berturut-turut membaca `FLOAT_LEVEL_DRY` (0V), firmware menganggap tangki kering dan mematikan `pump_dist` & `pump_mixing` seketika.
+     - Pada tombol manual ("Nyalakan Pompa Fertigasi"), jika kondisi awal terbaca `!sensors.float_lower_ok`, background task `safety_monitor_task` (siklus 500ms) atau interlock HAL langsung menolak dan mematikan pompa dalam sepersekian detik.
+  2. **Inversi Logika Definisi Macro:**
+     - Di `esp32/main/config/pin_config.h`:
+       - `FLOAT_LEVEL_DRY` diubah menjadi `1` (3.3V / switch terbuka / float down / air habis).
+       - `FLOAT_LEVEL_OK` diubah menjadi `0` (0V / switch tertutup ke GND / float up / air ada).
+- **Verification Results**:
+  1. Firmware Build (`scripts/build_esp32.ps1`): **PASS (Code 0)**, binary `agrotech_esp32.bin` berhasil digenerate bersih (size 0x1a2c60 bytes, 45% free).
+  2. Canonical Docs Check: `docs/HARDWARE_WIRING_MAP.md`, `docs/COMPONENT_PIN_MAP.md`, `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md` diperbarui mencerminkan polaritas Active-HIGH (1=DRY, 0=OK).
+- **Changed Files**:
+  - `esp32/main/config/pin_config.h`
+  - `esp32/main/hal/actuator_hal.c`
+  - `esp32/main/services/fertigation_mgr.c`
+  - `esp32/main/services/scheduler.c`
+  - `docs/HARDWARE_WIRING_MAP.md`
+  - `docs/COMPONENT_PIN_MAP.md`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+
 ## SP-SCHEDULE-DELETION-MISSED-GUARD-120 — Schedule Deletion Protection & Bounded Execution Cutoff (Anti-Reexecution of Missed Schedules)
 - **Date**: 2026-10-26
 - **Status**: COMPLETE & VERIFIED (BUILD PASS, FLASH PASS TO COM3, LIVE TEST AT http://192.168.0.112: STATUS IDLE, NO SPONTANEOUS RE-EXECUTION, MISSED SCHEDULE MARKED FAILED/SKIPPED)

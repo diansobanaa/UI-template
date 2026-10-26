@@ -817,6 +817,12 @@ esp_err_t actuator_hal_find_id_by_component_id(const char *component_id, actuato
         *out_id = ACTUATOR_WELL_PUMP;
         return ESP_OK;
     }
+    if (strcasecmp(component_id, "pump_dist") == 0 || strcasecmp(component_id, "DIST_PUMP") == 0 ||
+        strcasecmp(component_id, "DISTRIBUTION_PUMP") == 0 || strcasecmp(component_id, "pump_distribution") == 0 ||
+        strcasecmp(component_id, "dist_pump") == 0) {
+        *out_id = ACTUATOR_DIST_PUMP;
+        return ESP_OK;
+    }
     if (strcasecmp(component_id, "pump_dosing_a") == 0 || strcasecmp(component_id, "dosingA") == 0 || strcasecmp(component_id, "DOSING_A") == 0) {
         *out_id = ACTUATOR_DOSING_A;
         return ESP_OK;
