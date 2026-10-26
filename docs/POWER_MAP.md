@@ -166,11 +166,11 @@ To detect power loss without requiring cloud dependencies or cellular modems:
 ## 8. Deep Well Pump Electrical & Mechanical Safety Interlocks
 
 ### 8.1. Autonomous 220V AC Physical Radar Interlock (Tank-Full Cutoff)
-The Deep Well Pump (4-Channel Relay Ch 1, GPIO 1) incorporates an independent, non-software safety interlock:
+The Deep Well Pump (4-Channel Relay Ch 1 via PCF8574 P0) incorporates an independent, non-software safety interlock:
 - **Physical Radar Switch:** An external mechanical 220V AC radar float switch installed inside the raw water storage tank is wired in direct series with the 220V AC live conductor feeding the well pump motor/contactor coil.
 - **Autonomous Mechanical Action:** When the raw water tank fills to capacity, the radar switch mechanically disconnects 220V power to the pump motor, completely independent of the ESP32.
 - **Firmware Authority:** The ESP32 does not monitor the radar switch state directly as electrical telemetry. Commanded ON state indicates that the relay contact is closed; physical motor rotation depends on the radar circuit remaining closed.
-- **No flow-meter dependency:** Deep Well Pump (`pump_well`, Relay Ch 1 / GPIO 1) does not require a water-flow sensor for manual start, schedule start, or runtime watchdog. `FLOW_TIMEOUT` protection applies to flow-feedback pumps such as raw submersible, distribution/delivery, and fertigation pumps.
+- **No flow-meter dependency:** Deep Well Pump (`pump_well`, Relay Ch 1 / PCF8574 P0) does not require a water-flow sensor for manual start, schedule start, or runtime watchdog. `FLOW_TIMEOUT` protection applies to flow-feedback pumps such as raw submersible, distribution/delivery, and fertigation pumps.
 
 ### 8.2. Firmware 60-Minute Hard Manual Safety Clamp
 To prevent well motor overheating or dry-cavitation during unmonitored manual overrides:
@@ -194,12 +194,12 @@ Scope: **Well Pump and Fan/Blower only.** Fertigation, dosing, mixing, raw-water
 - **Verification:** `scripts/test_power_loss_recovery.py` (RTS hard reset on COM3).
 
 ### 9.1. Greenhouse Lighting Safe Startup & Power-Loss Behavior (Manual-ON Only)
-Scope: **Greenhouse Lighting (Relay CH3 / GPIO 10).**
-- **Default State at Boot:** Driven to safe OFF state immediately in early boot (`actuator_hal_bootstrap_safe_off` sets GPIO 10 HIGH / Active-LOW relay de-energized).
+Scope: **Greenhouse Lighting (Relay CH3 / PCF8574 P2).**
+- **Default State at Boot:** Driven to safe OFF state immediately in early boot (`actuator_hal_bootstrap_safe_off` sets PCF8574 shadow byte to `0xFF` / Active-LOW relay de-energized).
 - **Prohibition of Automatic ON:** No startup sequence, reboot, power-loss recovery, backend reconnection, configuration synchronization, or RTC sync may ever turn lighting ON automatically.
 - **Sole Permitted ON Authority:** Explicit manual request only (Web UI manual toggle or physical momentary button on GPIO 46).
 - **Schedule Recovery Behavior:** Lighting schedules are strictly OFF-only (`LIGHTING_OFF`). During power recovery or daily evaluation, `scheduler_reconcile_lighting_schedule` checks if an active lighting OFF schedule is configured and ensures the light is shut off when commanded. It never infers or restores an ON state.
-- **Actuator Isolation:** Lighting commands affect exclusively Relay IN3 (GPIO 10). Blower fan commands affect exclusively MOSFET Module #4 (GPIO 7).
+- **Actuator Isolation:** Lighting commands affect exclusively Relay IN3 (PCF8574 P2). Blower fan commands affect exclusively MOSFET Module #4 (GPIO 7). Lower Float Switch operates independently on liberated GPIO 10.
 
 ---
 

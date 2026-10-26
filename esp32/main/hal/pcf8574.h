@@ -39,6 +39,11 @@ bool pcf8574_is_available(void);
 uint8_t pcf8574_get_address(void);
 
 /**
+ * @brief Get the current shadow port state of PCF8574 (0xFF = all OFF/HIGH).
+ */
+uint8_t pcf8574_get_shadow(void);
+
+/**
  * @brief Set level of a specific output pin (0 to 7).
  * Uses internal shadow register so other pins are preserved.
  * 

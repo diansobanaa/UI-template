@@ -224,6 +224,7 @@ esp_err_t scheduler_purge_occurrences_for_schedule(const char *schedule_id, cons
 bool scheduler_is_mixing_running(void);
 bool scheduler_is_fertigation_running(void);
 esp_err_t scheduler_abort_fertigation(void);
+esp_err_t scheduler_abort_mixing(void);
 esp_err_t scheduler_resume_mixing_from_pool(const mixing_pool_t *pool);
 esp_err_t scheduler_start_mixing_from_payload(const char *json_payload);
 esp_err_t scheduler_start_fertigation_worker(const char *gh_id, const char *occurrence_id);

@@ -1,7 +1,58 @@
-# AI HANDOVER - SP-FERT-MIX-LOG-DEDUP-PRECISION-116 (latest)
+# AI HANDOVER - SP-PCF8574-ALL-RELAYS-MIGRATION-117 (latest)
 
 ## Status
-COMPLETE & VERIFIED (BUILD PASS, 4/4 CONTRACT TESTS PASS, 14/14 CONNECTIVITY TESTS PASS, FIRMWARE COMPILED & FLASHED TO COM3).
+COMPLETE & VERIFIED (BUILD PASS, FLASH PASS TO COM3, LIVE HARDWARE PCF8574 ACTUATION TEST PASS: P0=0xFE, P1=0xFD, P2=0xFB, P3=0xF7, LIVE TELEMETRY VERIFIED AT 192.168.0.112).
+
+### 1. Masalah yang Diselesaikan:
+1. **Pemetaan Seluruh Relay 4-Channel ke PCF8574:**
+   - User directive:
+     - IN1 -> P0: Pompa Sumur (`pump_well`)
+     - IN2 -> P1: Pompa Fertigasi / Transfer Air (`pump_dist`)
+     - IN3 -> P2: Lampu Greenhouse (`gh_lighting`)
+     - IN4 -> P3: Pompa Mixing (`pump_mixing`)
+2. **Masalah 1: Mengapa `pump_dist` tidak menyala secara fisik saat transfer manual?**
+   - Di `actuator_hal.c`, eksekusi pompa distribusi diproteksi oleh dry-run gate: `gpio_get_level(PIN_IN_FLOAT_LOWER) == FLOAT_LEVEL_DRY`.
+   - Pada pin lama (GPIO 16) yang drop ke 0.38V akibat sisa rangkaian pembagi tegangan, pin selalu terbaca LOW (0 = KERING).
+   - Akibatnya, setiap tombol transfer ditekan, HAL langsung menolak dan mengembalikan `ESP_ERR_INVALID_STATE` ("Blocked component 'pump_dist' ON: lower-float dry-run interlock active") sebelum perintah sempat dikirim ke PCF8574.
+   - Dengan pemindahan pelampung ke pin native bersih GPIO 10 (`floatLowerOk: true`, `gpio10Raw: 1`), interlock kering terbuka dan relay fisik dapat menyala normal.
+3. **Masalah 2: Mengapa setiap ESP32 restart melakukan mixing dan fertigasi ulang sehingga tong mixing meluap ("luber")?**
+   - Timestamp eksekusi dan tabel occurrence hari ini disimpan di RAM volatile (`EXT_RAM_BSS_ATTR`), yang terhapus (menjadi 0) setiap kali ESP32 reboot.
+   - Fungsi `hydrate_runtime_markers()` sebelumnya membaca marker dari flash tetapi tidak mengisikan `last_mixing_timestamp` dan `last_fertigation_timestamp`.
+   - Saat scheduler berjalan pasca-reboot, ia mengecek `last_mixing_timestamp != occ_time` (0 != scheduled time), menganggap jadwal hari ini belum jalan, dan langsung memicu worker `scheduled_mixing_worker_task`.
+   - Worker tersebut menyalakan pompa submersible (MOSFET #1, GPIO 4) untuk mengisi 50L air baku ke tong yang fisiknya sudah penuh dari proses sebelum restart. Karena tidak ada sensor pelampung atas di tong mixing, air pun meluap.
+   - Perbaikan: `hydrate_runtime_markers()` kini menghidrasi timestamp dari marker flash berstatus `MARKER_COMPLETE`, dan `scheduler_reconcile_mixing_schedule()` melakukan validasi ganda (mengecek marker flash dan occurrence `OCC_STATE_COMPLETED`) untuk melewati eksekusi jadwal yang sudah pernah berjalan.
+
+### 2. Tindakan Implementasi:
+1. **PCF8574 Driver Hardening (`pcf8574.h` & `pcf8574.c`):**
+   - Auto-probe 16 alamat kandidat (`0x20..0x27` & `0x38..0x3F`). Modul fisik terdeteksi aktif di `0x20`.
+   - Menambahkan fungsi `pcf8574_get_shadow()` untuk mengekspos status byte output register.
+2. **Actuator HAL Safeguard (`actuator_hal.c`):**
+   - Memastikan `actuator_hal_set()` dan `actuator_hal_set_by_component_id()` memverifikasi return code I2C `ESP_OK` sebelum mengubah status di RAM.
+3. **Live Status Diagnostic Telemetry (`api_device_handlers.c`):**
+   - Menambahkan objek `actuators.pcf8574` pada respons `GET /api/v1/status` (available, address, shadow, pins: p0..p3).
+4. **Scheduler Anti-Overflow Guard (`scheduler.c`, `scheduler.h`, `fertigation_mgr.c`):**
+   - Hidrasi timestamp runtime dari flash marker `MARKER_COMPLETE` pada saat boot.
+   - Penambahan check ganda `MARKER_COMPLETE` dan `OCC_STATE_COMPLETED` sebelum memicu mixing worker.
+   - Penambahan `scheduler_abort_mixing()` yang diintegrasikan ke `fertigation_mgr_cancel_batch()`.
+5. **Uji Live Hardware (Real Verification):**
+   - Script `scratch/test_all_pcf8574_relays.py` memicu masing-masing relay selama 2 detik dan memverifikasi shadow byte secara live via API:
+     - IN1 (Well Pump) -> P0: `0xFE` (bit 0 LOW) -> **PASS**
+     - IN2 (Dist Pump) -> P1: `0xFD` (bit 1 LOW) -> **PASS**
+     - IN3 (GH Lighting) -> P2: `0xFB` (bit 2 LOW) -> **PASS**
+     - IN4 (Mixing Pump) -> P3: `0xF7` (bit 3 LOW) -> **PASS**
+     - Reset timeout kembali ke `0xFF` -> **PASS**
+6. **Dokumentasi Kanonikal Disinkronisasi:**
+   - `docs/PCF8574_I2C_EXPANSION_AND_GPIO_MIGRATION_STRATEGY.md`
+   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md` (Chapter 80)
+   - `docs/ESP32_GPIO_PIN_MAP.md`
+   - `docs/COMPONENT_PIN_MAP.md`
+   - `docs/POWER_MAP.md`
+   - `AI_PROGRESS.md`
+
+---
+
+# AI HANDOVER - SP-FERT-MIX-LOG-DEDUP-PRECISION-116
+
 
 ### 1. Masalah yang Diselesaikan:
 - User request:

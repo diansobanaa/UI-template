@@ -591,6 +591,10 @@ static void hydrate_runtime_markers(void) {
                 s_markers[idx].command_id);
     s_runtime[i].pending = s_runtime[i].pending_occurrence_timestamp > 0 &&
                            s_runtime[i].marker_state == MARKER_PENDING;
+    if (s_markers[idx].state == MARKER_COMPLETE) {
+      s_runtime[i].last_mixing_timestamp = s_markers[idx].last_occurrence_timestamp;
+      s_runtime[i].last_fertigation_timestamp = s_markers[idx].last_occurrence_timestamp;
+    }
     if (s_runtime[i].marker_state == MARKER_RUNNING) {
       if (strcmp(s_runtime[i].action, "WATER_PUMP") == 0 ||
           strcmp(s_runtime[i].action, "FAN_TOGGLE") == 0 ||
@@ -6128,6 +6132,15 @@ esp_err_t scheduler_abort_fertigation(void) {
   return ESP_ERR_INVALID_STATE;
 }
 
+esp_err_t scheduler_abort_mixing(void) {
+  if (s_mixing_running) {
+    s_scheduled_mixing_abort_requested = true;
+    ESP_LOGI(TAG, "Mixing protocol abort requested by operator");
+    return ESP_OK;
+  }
+  return ESP_ERR_INVALID_STATE;
+}
+
 static void scheduled_fertigation_worker_task(void *pvParameters) {
   fertigation_protocol_config_t *cfg =
       (fertigation_protocol_config_t *)pvParameters;
@@ -6493,15 +6506,35 @@ esp_err_t scheduler_reconcile_mixing_schedule(time_t now) {
       if (!s_mixing_running && !s_fertigation_running &&
           (int64_t)now >= mix_start_timestamp && (int64_t)now < cutoff) {
         if (rs->last_mixing_timestamp != occ_time) {
+          int m_idx = find_marker(rs->compiled_id);
+          if (m_idx >= 0 && s_markers[m_idx].state == MARKER_COMPLETE &&
+              s_markers[m_idx].last_occurrence_timestamp == occ_time) {
+            rs->last_mixing_timestamp = occ_time;
+            rs->last_fertigation_timestamp = occ_time;
+            continue;
+          }
+
+          bool occurrence_already_done = false;
           bool batch_already_ready = false;
           for (size_t k = 0; k < s_today_occurrence_count; k++) {
-            if (strcasecmp(s_today_occurrences[k].gh_id, rs->gh_id[0] ? rs->gh_id : "gh1") == 0 &&
-                (s_today_occurrences[k].state == OCC_STATE_READY_TO_SEND ||
-                 s_today_occurrences[k].state == OCC_STATE_DISTRIBUTING) &&
-                s_today_occurrences[k].batch_id[0] != '\0') {
-              batch_already_ready = true;
-              break;
+            if (strcasecmp(s_today_occurrences[k].gh_id, rs->gh_id[0] ? rs->gh_id : "gh1") == 0) {
+              if (s_today_occurrences[k].scheduled_timestamp == occ_time &&
+                  s_today_occurrences[k].state == OCC_STATE_COMPLETED) {
+                occurrence_already_done = true;
+                break;
+              }
+              if ((s_today_occurrences[k].state == OCC_STATE_READY_TO_SEND ||
+                   s_today_occurrences[k].state == OCC_STATE_DISTRIBUTING) &&
+                  s_today_occurrences[k].batch_id[0] != '\0') {
+                batch_already_ready = true;
+                break;
+              }
             }
+          }
+          if (occurrence_already_done) {
+            rs->last_mixing_timestamp = occ_time;
+            rs->last_fertigation_timestamp = occ_time;
+            continue;
           }
           if (batch_already_ready) {
             rs->last_mixing_timestamp = occ_time;
@@ -6668,15 +6701,32 @@ esp_err_t scheduler_reconcile_mixing_schedule(time_t now) {
       if (is_fert && !s_fertigation_running && !s_mixing_running &&
           now >= occ_time && now <= cutoff) {
         if (rs->last_fertigation_timestamp != occ_time) {
+          int m_idx = find_marker(rs->compiled_id);
+          if (m_idx >= 0 && s_markers[m_idx].state == MARKER_COMPLETE &&
+              s_markers[m_idx].last_occurrence_timestamp == occ_time) {
+            rs->last_fertigation_timestamp = occ_time;
+            continue;
+          }
+          bool occ_done = false;
           bool batch_ready = false;
           for (size_t k = 0; k < s_today_occurrence_count; k++) {
-            if (strcasecmp(s_today_occurrences[k].gh_id, target_gh) == 0 &&
-                (s_today_occurrences[k].state == OCC_STATE_READY_TO_SEND ||
-                 s_today_occurrences[k].state == OCC_STATE_PENDING) &&
-                s_today_occurrences[k].batch_id[0] != '\0') {
-              batch_ready = true;
-              break;
+            if (strcasecmp(s_today_occurrences[k].gh_id, target_gh) == 0) {
+              if (s_today_occurrences[k].scheduled_timestamp == occ_time &&
+                  s_today_occurrences[k].state == OCC_STATE_COMPLETED) {
+                occ_done = true;
+                break;
+              }
+              if ((s_today_occurrences[k].state == OCC_STATE_READY_TO_SEND ||
+                   s_today_occurrences[k].state == OCC_STATE_PENDING) &&
+                  s_today_occurrences[k].batch_id[0] != '\0') {
+                batch_ready = true;
+                break;
+              }
             }
+          }
+          if (occ_done) {
+            rs->last_fertigation_timestamp = occ_time;
+            continue;
           }
           bool too_close = scheduler_has_upcoming_fertigation_within(target_gh, now, 1800);
           if (batch_ready && !too_close) {

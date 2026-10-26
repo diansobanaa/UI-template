@@ -403,9 +403,15 @@ esp_err_t actuator_hal_set(actuator_id_t id, bool on)
 
     uint8_t pcf_pin = 0xFF;
     if (is_pcf8574_actuator(id, &pcf_pin)) {
+        esp_err_t pcf_err = pcf8574_write_pin(pcf_pin, on ? 0 : 1);
+        if (pcf_err != ESP_OK) {
+            xSemaphoreGive(s_lock);
+            ESP_LOGE(TAG, "PCF8574 actuator '%s' (pin P%d) write FAILED: %s",
+                     s_actuators[id].name, pcf_pin, esp_err_to_name(pcf_err));
+            return pcf_err;
+        }
         bool was_on = s_actuators[id].state;
         s_actuators[id].state = on;
-        esp_err_t pcf_err = pcf8574_write_pin(pcf_pin, on ? 0 : 1);
         const char *cid = (id == ACTUATOR_WELL_PUMP) ? "pump_well" :
                           (id == ACTUATOR_DIST_PUMP) ? "pump_dist" :
                           (id == ACTUATOR_GH_LIGHT) ? "gh_lighting" : "pump_mixing";
@@ -585,6 +591,12 @@ esp_err_t actuator_hal_set_by_component_id(const char *component_id, bool on)
         }
         if (pcf_pin <= 7) {
             esp_err_t pcf_err = pcf8574_write_pin(pcf_pin, on ? 0 : 1);
+            if (pcf_err != ESP_OK) {
+                xSemaphoreGive(s_lock);
+                ESP_LOGE(TAG, "PCF8574 component '%s' (pin P%d) write FAILED: %s",
+                         component_id, pcf_pin, esp_err_to_name(pcf_err));
+                return pcf_err;
+            }
             runtime_set_locked(component_id, on, owner);
             for (size_t i = 0; i < ACTUATOR_MAX_COUNT; i++) {
                 uint8_t a_pcf = 0xFF;

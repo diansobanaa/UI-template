@@ -1,3 +1,61 @@
+## SP-PCF8574-ALL-RELAYS-MIGRATION-117 — 4-Channel Relays Full PCF8574 Migration & Reboot Anti-Overflow Guard
+- **Date**: 2026-10-26
+- **Status**: COMPLETE & VERIFIED (BUILD PASS, FLASH PASS TO COM3, LIVE HARDWARE PCF8574 ACTUATION TEST PASS: P0=0xFE, P1=0xFD, P2=0xFB, P3=0xF7, LIVE TELEMETRY VERIFIED AT 192.168.0.112)
+- **Objective**:
+  1. Memindahkan seluruh 4 channel relay fisik ke ekspander I2C PCF8574:
+     - IN1 -> P0: Pompa Sumur (`pump_well`)
+     - IN2 -> P1: Pompa Fertigasi / Distribusi (`pump_dist`)
+     - IN3 -> P2: Lampu Greenhouse (`gh_lighting`)
+     - IN4 -> P3: Pompa Mixing (`pump_mixing`)
+  2. Menyelesaikan masalah 1 (Kenapa pompa distribusi tidak menyala secara fisik sebelumnya):
+     - Di `actuator_hal.c`, eksekusi pompa distribusi diproteksi oleh dry-run gate: pembacaan level pelampung bawah (`gpio_get_level(PIN_IN_FLOAT_LOWER)`). Pada pin lama yang drop ke 0.38V/mengambang, sensor terbaca KERING (0), sehingga HAL langsung menolak perintah ("Blocked component 'pump_dist' ON: lower-float dry-run interlock active") sebelum sinyal dikirim ke relay.
+     - Setelah pelampung dipindahkan ke GPIO 10 (`floatLowerOk: true`, pin=1), interlock mengizinkan penyalaan.
+  3. Menyelesaikan masalah 2 (Kenapa setiap reboot melakukan mixing dan fertigasi ulang sehingga tong mixing terus terisi dan meluap/luber):
+     - Seluruh jadwal di RAM tereset menjadi `0` saat reboot.
+     - `hydrate_runtime_markers()` sebelumnya memulihkan marker flash tapi lupa mengisikan `last_mixing_timestamp` dan `last_fertigation_timestamp` ke runtime state.
+     - Akibatnya, scheduler melihat `last_mixing_timestamp != occ_time` (0 != scheduled time) dan mengira jadwal hari ini belum jalan, lalu memicu ulang `scheduled_mixing_worker_task`.
+     - Pekerja mixing langsung menyalakan pompa celup (MOSFET #1, GPIO 4) untuk mengisi air baku 50 L ke tong mixing yang sudah penuh. Karena tidak ada pelampung atas (upper float), pengisian berulang ini menyebabkan air meluap (*tank overflow*).
+- **Implementation**:
+  1. `esp32/main/hal/pcf8574.h` & `pcf8574.c`:
+     - Memperluas auto-probe ke 16 alamat (`0x20..0x27` dan `0x38..0x3F`). Mendeteksi modul fisik di `0x20`.
+     - Menambahkan fungsi `uint8_t pcf8574_get_shadow(void)` untuk memonitor register output secara transparan.
+  2. `esp32/main/hal/actuator_hal.c`:
+     - Memastikan fungsi `actuator_hal_set()` dan `actuator_hal_set_by_component_id()` hanya mengubah status internal di RAM jika `pcf8574_write_pin()` mengembalikan `ESP_OK`. Jika bus error, perintah ditolak dan dilaporkan error.
+  3. `esp32/main/http/api_device_handlers.c`:
+     - Menambahkan objek telemetri `actuators.pcf8574` pada respons `/api/v1/status` (status ketersediaan, alamat I2C, shadow byte, dan status per pin relay p0..p3).
+  4. `esp32/main/services/scheduler.c`, `scheduler.h`, `fertigation_mgr.c`:
+     - Di `hydrate_runtime_markers()`: menghidrasi `s_runtime[i].last_mixing_timestamp` dan `last_fertigation_timestamp` dari `m->last_occurrence_timestamp` saat marker berstatus `MARKER_COMPLETE`.
+     - Di `scheduler_reconcile_mixing_schedule()`: menambahkan proteksi ganda jika marker flash sudah `MARKER_COMPLETE` atau occurrence sudah `OCC_STATE_COMPLETED`, scheduler langsung mengupdate timestamp dan melewati eksekusi tanpa menyalakan pompa pengisian air baku.
+     - Menambahkan `scheduler_abort_mixing()` dan menghubungkannya ke `fertigation_mgr_cancel_batch()`.
+  5. Uji Live Hardware Relays P0..P3:
+     - Script `scratch/test_all_pcf8574_relays.py` dijalankan langsung ke ESP32 pada IP `192.168.0.112`.
+     - P0 (Well Pump): Shadow beralih ke `0xFE` (bit 0 = 0) -> PASS.
+     - P1 (Fertigate Pump): Shadow beralih ke `0xFD` (bit 1 = 0) -> PASS.
+     - P2 (Lampu / Lighting): Shadow beralih ke `0xFB` (bit 2 = 0) -> PASS.
+     - P3 (Mixing Pump): Shadow beralih ke `0xF7` (bit 3 = 0) -> PASS.
+     - Seluruh relay aman kembali ke `0xFF` setelah timeout -> PASS.
+  6. Sinkronisasi Dokumentasi Kanonik:
+     - `docs/PCF8574_I2C_EXPANSION_AND_GPIO_MIGRATION_STRATEGY.md`
+     - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md` (Chapter 80)
+     - `docs/ESP32_GPIO_PIN_MAP.md`
+     - `docs/COMPONENT_PIN_MAP.md`
+     - `docs/POWER_MAP.md`
+- **Changed Files**:
+  - `esp32/main/hal/pcf8574.c`
+  - `esp32/main/hal/pcf8574.h`
+  - `esp32/main/hal/actuator_hal.c`
+  - `esp32/main/http/api_device_handlers.c`
+  - `esp32/main/services/scheduler.c`
+  - `esp32/main/services/scheduler.h`
+  - `esp32/main/services/fertigation_mgr.c`
+  - `docs/PCF8574_I2C_EXPANSION_AND_GPIO_MIGRATION_STRATEGY.md`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+  - `docs/ESP32_GPIO_PIN_MAP.md`
+  - `docs/COMPONENT_PIN_MAP.md`
+  - `docs/POWER_MAP.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+
 ## SP-FERT-MIX-LOG-DEDUP-PRECISION-116 — Fertigation & Mixing Audit Log Deduplication and Dynamic Precision
 - **Date**: 2026-10-26
 - **Status**: COMPLETE & VERIFIED (BUILD PASS, 4/4 CONTRACT TESTS PASS, 14/14 CONNECTIVITY TESTS PASS, FIRMWARE COMPILED & FLASHED TO COM3)

@@ -111,6 +111,7 @@ esp_err_t fertigation_mgr_start_from_json(const char *json_payload) {
 }
 
 esp_err_t fertigation_mgr_cancel_batch(void) {
+    (void)scheduler_abort_mixing();
     (void)scheduler_abort_fertigation();
     if (!s_mutex) return ESP_ERR_INVALID_STATE;
     if (xSemaphoreTake(s_mutex, portMAX_DELAY) != pdTRUE) return ESP_FAIL;

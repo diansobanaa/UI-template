@@ -215,7 +215,7 @@ This document specifies the exact mapping from the physical pins of each discret
 | Component | Physical Pin | Pin Function | ESP32 GPIO / Power Rail | Interface | Direction | Active Level / Protocol | Status |
 |:---|:---:|:---|:---|:---:|:---:|:---:|:---:|
 | **DHT22** | **VCC** | Supply Voltage (3.3V–5V) | **3V3 Rail / 5V Rail** | DC Power | Power Input | 3.3V–5V DC | **VERIFIED** |
-| **DHT22** | **DATA / OUT** | Single-Wire Serial Data | **ESP32 GPIO 41** (Right-7) | Single-Wire Bus | Bi-directional | Digital Single-Wire (40-bit) | **VERIFIED SAFE** |
+| **DHT22** | **DATA / OUT** | Single-Wire Serial Data | **ESP32 GPIO 1** (Right-4) | Single-Wire Bus | Bi-directional | Digital Single-Wire (40-bit) | **VERIFIED SAFE (GPIO 1)** |
 | **DHT22** | **GND** | Sensor Ground | **ESP32 GND** | Common Ground | Ground Return | 0V Reference | **VERIFIED** |
 
 *Notes:*

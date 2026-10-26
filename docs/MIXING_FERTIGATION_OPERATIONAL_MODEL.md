@@ -3530,3 +3530,34 @@ Syarat keselamatan fisik mutlak:
    - HTTP handler `api_fertigation_handlers.c` mengekspos `targetWaterMl`, `targetWaterL`, dan `scheduleName`/`recipeName` secara eksplisit pada setiap elemen array `todaySchedule` dan respons `/fertigation/daily`.
    - UI frontend menerima prop `schedules` dari `allSchedules`, memetakan occurrence ID ke konfigurasi jadwal aktif, dan menghitung rasio dosing `ml/L` secara dinamis sesuai parameter riil tanpa nilai statis `80 L` atau `1.88 ml/L`.
 
+---
+
+# 80. Reboot Recovery Hydration & Anti-Overflow Protection (Anti-Luber Guard)
+
+## 80.1 Problem Statement & Risk Analysis
+1. **Reboot Timestamp Wipeout in RAM:**
+   - Seluruh jadwal harian (`s_today_occurrences`) dan timestamp eksekusi runtime (`rs->last_mixing_timestamp`, `rs->last_fertigation_timestamp`) dialokasikan pada RAM volatile (`EXT_RAM_BSS_ATTR`).
+   - Ketika ESP32 mengalami restart/reboot (misal: fluktuasi daya atau update firmware), seluruh variabel timestamp di RAM tereset kembali ke `0`.
+2. **Loop Pengisian Air Berulang & Risiko Luber (Tank Overflow Hazard):**
+   - Fungsi `hydrate_runtime_markers()` sebelumnya memulihkan marker persisten dari NVS flash, namun tidak memulihkan `last_mixing_timestamp` dan `last_fertigation_timestamp` untuk jadwal yang sudah berstatus `MARKER_COMPLETE`.
+   - Akibatnya, pada saat scheduler melakukan rekonsiliasi (`scheduler_reconcile_mixing_schedule`), kondisi perbandingan `rs->last_mixing_timestamp != occ_time` (0 != scheduled time) bernilai TRUE.
+   - Scheduler mengira jadwal tersebut belum pernah dikerjakan hari ini, lalu memicu ulang tugas mixing (`scheduled_mixing_worker_task`).
+   - Pekerja mixing langsung menyalakan pompa submersible (MOSFET #1, GPIO 4) untuk mengisi puluhan liter air baku (misal 50–80 L) ke dalam tong mixing yang fisiknya sudah penuh sejak sebelum reboot. Karena tangki mixing tidak menggunakan pelampung atas (upper float), pengisian berulang ini menyebabkan air meluap/luber (*mixing tank overflow*).
+
+## 80.2 Architectural Resolution
+1. **Hydration Timestamp dari NVS Flash Marker:**
+   - Pada `hydrate_runtime_markers()` (`esp32/main/services/scheduler.c`), ketika marker berstatus `MARKER_COMPLETE` ditemukan untuk jadwal tertentu, sistem kini secara otomatis menghidrasi:
+     ```c
+     s_runtime[i].last_mixing_timestamp = m->last_occurrence_timestamp;
+     s_runtime[i].last_fertigation_timestamp = m->last_occurrence_timestamp;
+     ```
+2. **Double-Guarded Execution Check pada Scheduler:**
+   - Pada `scheduler_reconcile_mixing_schedule()`, sebelum memicu mixing atau fertigate, scheduler melakukan validasi ganda:
+     - Mengecek apakah marker persisten di NVS flash sudah `MARKER_COMPLETE` untuk `occ_time` yang sama.
+     - Mengecek array occurrence hari ini apakah occurrence tersebut berstatus `OCC_STATE_COMPLETED`.
+     - Jika salah satu terpenuhi (sudah selesai), scheduler langsung mengupdate `rs->last_mixing_timestamp = occ_time; rs->last_fertigation_timestamp = occ_time;` dan melewatkan (*skip*) eksekusi tanpa menyalakan pompa pengisian air baku!
+3. **Sinkronisasi Pembatalan (Abort Handshake):**
+   - Menambahkan `scheduler_abort_mixing()` pada `scheduler.h` dan `scheduler.c`.
+   - Mengintegrasikan fungsi abort tersebut ke dalam `fertigation_mgr_cancel_batch()` pada `fertigation_mgr.c` agar pembatalan fertigasi oleh operator mematikan seluruh proses peracikan dan penyaluran air secara instan.
+
+

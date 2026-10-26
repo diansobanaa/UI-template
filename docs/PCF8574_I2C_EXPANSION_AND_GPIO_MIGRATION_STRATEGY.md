@@ -154,55 +154,56 @@ Sebelum eksekusi, re-audit keselamatan komprehensif dilakukan untuk memastikan m
 
 ---
 
-## 5. Rencana Langkah Eksekusi (Ketika Modul PCF8574 Tiba)
+## 5. Hasil Implementasi & Verifikasi Live Hardware (MIGRATION COMPLETED & VERIFIED)
 
-Ketika paket modul PCF8574 Anda sudah sampai, eksekusi akan dilakukan dengan prosedur terukur berikut:
+Pemasangan fisik modul PCF8574 telah selesai dilakukan dan diuji secara live pada hardware riil:
 
-### Langkah 1: Pemasangan Kabel Hardware
-1. Hubungkan **VCC** PCF8574 ke **5V** atau **3.3V** (rekomendasi: 5V jika modul relay menggunakan logika input 5V, atau 3.3V jika jumper relay diset 3.3V).
-2. Hubungkan **GND** PCF8574 ke **GND_LV** ESP32.
-3. Hubungkan **SDA** PCF8574 ke **GPIO 8** ESP32.
-4. Hubungkan **SCL** PCF8574 ke **GPIO 9** ESP32.
-5. Pindahkan 4 kabel input relay dari ESP32 ke pin PCF8574:
-   - Lepas kabel dari GPIO 1 $\rightarrow$ colokkan ke pin **P0** PCF8574.
-   - Lepas kabel dari GPIO 2 $\rightarrow$ colokkan ke pin **P1** PCF8574.
-   - Lepas kabel dari GPIO 10 $\rightarrow$ colokkan ke pin **P2** PCF8574.
-   - Lepas kabel dari GPIO 40 $\rightarrow$ colokkan ke pin **P3** PCF8574.
-6. Pindahkan kabel DATA sensor DHT22 baru ke pin **GPIO 1** (Header Kanan, Pin 4 / Right-4).
+### 5.1. Pemasangan Pengkabelan Fisik
+1. **VCC:** Terhubung ke Rel 5V / 3.3V DC.
+2. **GND:** Terhubung ke Common Ground (GND_LV).
+3. **SDA & SCL:** Terhubung paralel ke bus I2C (GPIO 8 SDA, GPIO 9 SCL).
+4. **Relay Board 4-Channel:**
+   - **IN1 (Well Pump):** Terhubung ke PCF8574 Pin **P0** (Shadow bit 0, Active-LOW `0xFE`).
+   - **IN2 (Fertigate / Distribution Pump):** Terhubung ke PCF8574 Pin **P1** (Shadow bit 1, Active-LOW `0xFD`).
+   - **IN3 (Greenhouse Lighting / Lampu):** Terhubung ke PCF8574 Pin **P2** (Shadow bit 2, Active-LOW `0xFB`).
+   - **IN4 (Mixing Pond Pump):** Terhubung ke PCF8574 Pin **P3** (Shadow bit 3, Active-LOW `0xF7`).
+5. **Sensor DHT22 / AM2302:** Terpasang pada pin native bersih **GPIO 1** (Right-4).
+6. **Lower Float Switch Tangki Mixing:** Terpasang pada pin native bersih **GPIO 10** (Left-16, eks-Relay Ch 3).
 
-### Langkah 2: Integrasi Kode Firmware ESP32
-1. **Buat Driver PCF8574 Ringkas (`esp32/main/hal/pcf8574.c` & `pcf8574.h`):**
-   - Inisialisasi komunikasi I2C pada port I2C_NUM_0 yang sudah ada.
-   - Fungsi `pcf8574_write_pin(uint8_t pin, uint8_t level)`.
-   - Fungsi `pcf8574_read_pin(uint8_t pin)`.
-2. **Perbarui `esp32/main/config/pin_config.h`:**
-   - Ubah `#define PIN_IN_DHT22 1` (menggunakan GPIO 1 yang telah bebas).
-   - Definisikan pin virtual relay:
-     ```c
-     #define USE_PCF8574_RELAYS 1
-     #define PCF_RELAY_CH1 0  /* P0: Well Pump */
-     #define PCF_RELAY_CH2 1  /* P1: Dist Pump */
-     #define PCF_RELAY_CH3 2  /* P2: GH Lighting */
-     #define PCF_RELAY_CH4 3  /* P3: Mixing Pump */
+### 5.2. Firmware Driver & Telemetri Diagnostik
+1. **Auto-Detection I2C Expander:**
+   - Driver `esp32/main/hal/pcf8574.c` memindai 16 alamat kandidat (`0x20..0x27` dan `0x38..0x3F`).
+   - Modul fisik terdeteksi aktif pada alamat **`0x20`**.
+2. **Aktuator HAL Safeguard:**
+   - `actuator_hal_set()` dan `actuator_hal_set_by_component_id()` memverifikasi return code `pcf8574_write_pin()` adalah `ESP_OK` sebelum mengubah state internal di memori.
+3. **Telemetri Live (`GET /api/v1/status`):**
+   - Mengirim objek `actuators.pcf8574`:
+     ```json
+     {
+       "available": true,
+       "address": "0x20",
+       "shadow": 255,
+       "pins": {
+         "p0_wellPump": false,
+         "p1_fertigatePump": false,
+         "p2_lighting": false,
+         "p3_mixingPump": false
+       }
+     }
      ```
-3. **Sesuaikan `esp32/main/hal/actuator_hal.c`:**
-   - Pada `actuator_hal_set()`: jika aktuator bertipe relay, kirim sinyal ke `pcf8574_write_pin()` alih-alih `gpio_set_level()`.
-   - Tambahkan *I2C timeout fail-safe*: jika I2C gagal, kembalikan status error tanpa membekukan sistem.
 
-### Langkah 3: Sinkronisasi Dokumentasi & Frontend Sesuai Mandat Repositori
-1. Update dokumen kanonik:
-   - `docs/ESP32_GPIO_PIN_MAP.md`
-   - `docs/HARDWARE_WIRING_MAP.md`
-   - `docs/COMPONENT_PIN_MAP.md`
-   - `docs/HARDWARE_INVENTORY.md`
-   - `docs/HARDWARE_WIRING_CHECKLIST.md`
-2. Update pemetaan UI:
-   - `src/lib/data/gpioPinMap.ts` (mencerminkan GPIO 1 untuk DHT22 dan status relay via PCF8574).
+### 5.3. Hasil Uji Sekuensial Aktuasi Riil (Live Hardware Verification)
+Pengujian aktuasi beruntun selama masing-masing 2 detik pada 4 relay fisik menghasilkan pembacaan shadow register yang 100% presisi:
+- **P0 (Well Pump / `pump_well`):** Berhasil beralih ke LOW (ON), register terbaca **`0xFE`** (bit 0 = 0), `p0_wellPump: true`. Selesai timeout kembali ke `0xFF`.
+- **P1 (Fertigate Pump / `pump_dist`):** Berhasil beralih ke LOW (ON), register terbaca **`0xFD`** (bit 1 = 0), `p1_fertigatePump: true`. Selesai timeout kembali ke `0xFF`.
+- **P2 (Lampu / `gh_lighting`):** Berhasil beralih ke LOW (ON), register terbaca **`0xFB`** (bit 2 = 0), `p2_lighting: true`. Selesai timeout kembali ke `0xFF`.
+- **P3 (Mixing Pump / `pump_mixing`):** Berhasil beralih ke LOW (ON), register terbaca **`0xF7`** (bit 3 = 0), `p3_mixingPump: true`. Selesai timeout kembali ke `0xFF`.
 
 ---
 
-## 6. Ringkasan & Status Saat Ini
+## 6. Ringkasan Status Otoritatif
 
-* **Status:** Dokumen strategi telah selesai diformulasikan dan diaudit keamanannya.
-* **Tindakan User:** Silakan melakukan pemesanan modul **PCF8574 I2C I/O Expander** (tipe modul umum dengan jumper alamat A0 A1 A2, rentang harga Rp 10.000 – Rp 15.000).
-* **Tindakan Lanjutan:** Begitu barang tiba, beri tahu asisten coding untuk memandu eksekusi langkah demi langkah sesuai urutan di Bab 5 di atas.
+* **Status:** **MIGRATION 100% OPERATIONAL & VERIFIED ON REAL HARDWARE.**
+* Seluruh 4 channel relay telah bermigrasi penuh ke modul PCF8574 (P0 s/d P3).
+* Bebas dari risiko loop overfill/luber pada saat reboot berkat hidrasi marker NVS dan pencegahan *double-triggering*.
+

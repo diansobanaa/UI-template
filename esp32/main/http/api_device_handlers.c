@@ -8,6 +8,7 @@
 #include "esp_timer.h"
 #include "hal/actuator_hal.h"
 #include "hal/hardware_registry.h"
+#include "hal/pcf8574.h"
 #include "hal/rtc_ds3231.h"
 #include "http/http_server.h"
 #include "network/network_mgr.h"
@@ -197,6 +198,22 @@ esp_err_t handler_get_status(httpd_req_t *req) {
                         actuator_hal_get_state(ACTUATOR_ERROR_LAMP));
   cJSON_AddBoolToObject(actuators, "buzzer",
                         actuator_hal_get_state(ACTUATOR_BUZZER));
+
+  /* PCF8574 Expander Status & Pin Shadow Inspection */
+  cJSON *pcf_obj = cJSON_AddObjectToObject(actuators, "pcf8574");
+  bool pcf_avail = pcf8574_is_available();
+  cJSON_AddBoolToObject(pcf_obj, "available", pcf_avail);
+  char pcf_addr_str[10];
+  snprintf(pcf_addr_str, sizeof(pcf_addr_str), "0x%02X", pcf8574_get_address());
+  cJSON_AddStringToObject(pcf_obj, "address", pcf_addr_str);
+  uint8_t shadow = pcf8574_get_shadow();
+  cJSON_AddNumberToObject(pcf_obj, "shadow", shadow);
+  cJSON *pcf_pins = cJSON_AddObjectToObject(pcf_obj, "pins");
+  /* Active-LOW relay coils: 0 = coil energized (ON), 1 = coil de-energized (OFF) */
+  cJSON_AddBoolToObject(pcf_pins, "p0_wellPump", !(shadow & (1 << PCF_PIN_RELAY_CH1)));
+  cJSON_AddBoolToObject(pcf_pins, "p1_fertigatePump", !(shadow & (1 << PCF_PIN_RELAY_CH2)));
+  cJSON_AddBoolToObject(pcf_pins, "p2_lighting", !(shadow & (1 << PCF_PIN_RELAY_CH3)));
+  cJSON_AddBoolToObject(pcf_pins, "p3_mixingPump", !(shadow & (1 << PCF_PIN_RELAY_CH4)));
 
   /* Sensors */
   sensor_readings_t sensors;

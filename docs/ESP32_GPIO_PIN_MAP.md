@@ -134,4 +134,21 @@ Pin 22: GND (Common Signal Ground)
 | **Button 1 (`PIN_BTN_MODE`)** | **GPIO 0** | Input (Active-LOW, 0=Press) | **TFT Display Screen Switch**: Press cycles forward through ST7735 screens (Home/Overview $\to$ Sensors $\to$ Actuators $\to$ Network/Time). Disconnected from old Auto/Manual mode toggle. | Must remain OPEN/HIGH during chip reset/boot. |
 | **Button 2 (`PIN_BTN_MANUAL_A`)** | **GPIO 39** | Input (Active-LOW, 0=Press) | **Manual Well Pump Toggle (5-Min Auto-Shutoff)**:<br>• *State 1 (OFF):* Turns Well Pump ON + starts 5-min non-blocking FreeRTOS timer.<br>• *State 2 (ON via button):* Turns Well Pump OFF immediately + cancels 5-min timer.<br>• *Timer Expiry:* Auto-turns Well Pump OFF after 5 minutes. | **SAFETY INTERLOCK:** Strictly blocked if Lower Float Switch is DRY (`PIN_IN_FLOAT_LOWER` = 1) or Emergency Stop is latched. |
 | **Button 3 (`PIN_BTN_LIGHTING`)** | **GPIO 46** | Input (Active-LOW, 0=Press) | **Manual Greenhouse Lighting Toggle**:<br>• Momentary push button: Press triggers single toggle event (OFF $\to$ ON, or ON $\to$ OFF).<br>• Held button does not produce repeat toggles (debounced).<br>• Routes directly to central `actuator_hal_request(ACTUATOR_GH_LIGHT)`. | Configured with internal pull-up (HIGH when released). Safe at boot. Respects emergency stop and safety interlocks. |
-| **Button 4 (RETIRED) / DHT22 (`PIN_IN_DHT22`)** | **GPIO 41** | Digital Single-Wire Bus | **Greenhouse Temp & Humidity Sensor (DHT22 / AM2302)**:<br>• Repurposed exclusively to DHT22 environmental sensor input.<br>• Physical push button disconnected, `button_hal` polling disabled (`PIN_BTN_RESERVED = -1`). | Built-in module pull-up; 3-second non-blocking sample interval. |
+| **Button 4 (RETIRED)** | **GPIO 41** | N/A | **RETIRED / BROKEN SILICON**: Physical push button disconnected, `button_hal` polling disabled (`PIN_BTN_RESERVED = -1`). Pin physically damaged by reverse polarity; abandoned. Environmental sensor DHT22 relocated to clean native **GPIO 1**. | Do not connect external wire. |
+
+---
+
+## 5. PCF8574 I2C I/O Expander Pin Allocation (Relay Offload)
+
+Untuk membebaskan 4 pin native ESP32 (GPIO 1, 2, 10, 40), modul relay 4-channel dipindahkan secara otoritatif ke ekspander **PCF8574** (I2C address `0x20` pada bus I2C bersama GPIO 8 SDA / GPIO 9 SCL):
+
+| Expander Pin | Register Bit | Relay Input | Komponen / Beban | Logika Kontrol | Active Shadow Byte | Status Verifikasi |
+|:---:|:---:|:---:|:---|:---:|:---:|:---:|
+| **P0** | Bit 0 | **IN1** | **Well Pump** (`pump_well`, Pompa Sumur 220V AC) | Active-LOW (0=ON) | `0xFE` (254) | **VERIFIED ON HARDWARE** |
+| **P1** | Bit 1 | **IN2** | **Fertigate / Distribution Pump** (`pump_dist`, 220V AC) | Active-LOW (0=ON) | `0xFD` (253) | **VERIFIED ON HARDWARE** |
+| **P2** | Bit 2 | **IN3** | **Greenhouse Lighting** (`gh_lighting`, Lampu 220V AC) | Active-LOW (0=ON) | `0xFB` (251) | **VERIFIED ON HARDWARE** |
+| **P3** | Bit 3 | **IN4** | **Mixing Pond Pump** (`pump_mixing`, Pompa Sirkulasi 220V AC) | Active-LOW (0=ON) | `0xF7` (247) | **VERIFIED ON HARDWARE** |
+| **P4..P7** | Bit 4..7 | N/A | Spare / Jalur Ekspansi Masa Depan | Safe Default HIGH | `0xFF` (All OFF) | **SPARE** |
+
+*Safe Boot Guarantee:* PCF8574 secara default mengeluarkan level HIGH pada power-on reset, sehingga seluruh relay coil tetap dalam keadaan de-energized (OFF) saat ESP32 booting.
+

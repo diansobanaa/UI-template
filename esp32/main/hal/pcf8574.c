@@ -30,16 +30,21 @@ esp_err_t pcf8574_init(i2c_port_t port, uint8_t addr)
 
     uint8_t target_addr = addr;
     if (target_addr == 0) {
-        /* Auto-probe: check 0x20 (PCF8574) then 0x38 (PCF8574A) */
-        if (i2c_bus_probe(PCF8574_DEFAULT_ADDR) == ESP_OK) {
-            target_addr = PCF8574_DEFAULT_ADDR;
-            ESP_LOGI(TAG, "Auto-detected PCF8574 at address 0x%02X", target_addr);
-        } else if (i2c_bus_probe(PCF8574A_DEFAULT_ADDR) == ESP_OK) {
-            target_addr = PCF8574A_DEFAULT_ADDR;
-            ESP_LOGI(TAG, "Auto-detected PCF8574A at address 0x%02X", target_addr);
-        } else {
-            ESP_LOGW(TAG, "PCF8574 not responding at 0x%02X or 0x%02X. Operating without expander.",
-                     PCF8574_DEFAULT_ADDR, PCF8574A_DEFAULT_ADDR);
+        /* Auto-probe: check 0x20..0x27 (PCF8574) then 0x38..0x3F (PCF8574A) */
+        const uint8_t candidate_addrs[] = {
+            0x20, 0x21, 0x22, 0x24, 0x25, 0x26, 0x27,
+            0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F,
+            0x23 /* Probe 0x23 last as it may collide with default BH1750 ADDR->GND */
+        };
+        for (size_t i = 0; i < sizeof(candidate_addrs) / sizeof(candidate_addrs[0]); i++) {
+            if (i2c_bus_probe(candidate_addrs[i]) == ESP_OK) {
+                target_addr = candidate_addrs[i];
+                ESP_LOGI(TAG, "Auto-detected PCF8574 expander at address 0x%02X", target_addr);
+                break;
+            }
+        }
+        if (target_addr == 0) {
+            ESP_LOGW(TAG, "PCF8574 not responding at any candidate address (0x20..0x27, 0x38..0x3F). Operating without expander.");
             s_available = false;
             return ESP_ERR_NOT_FOUND;
         }
@@ -76,6 +81,11 @@ bool pcf8574_is_available(void)
 uint8_t pcf8574_get_address(void)
 {
     return s_pcf_addr;
+}
+
+uint8_t pcf8574_get_shadow(void)
+{
+    return s_shadow_port;
 }
 
 esp_err_t pcf8574_write_pin(uint8_t pin, uint8_t level)
