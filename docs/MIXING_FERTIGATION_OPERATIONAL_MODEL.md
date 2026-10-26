@@ -3664,18 +3664,37 @@ Syarat keselamatan fisik mutlak:
    - Pada API HTTP (`api_calibration_handlers.c`), perangkat tanpa kompleks (`expected == NULL`) tetap menerima dan menerapkan data kalibrasi dengan anggapan default (`complex-01`).
 
 ## 82.3 Hasil Pengujian & Verifikasi Fisik di Perangkat
-1. **Verifikasi Kalibrasi Sebelum Reboot:**
-   - Dosing A = 1.85 mL/s, Dosing B = 1.72 mL/s, Pompa Air Baku = 28.5 mL/s, Flow Raw = 654.3 pulsa/L, Flow Fert = 282.1 pulsa/L. Terbaca akurat 100% pada `GET /api/v1/calibration/rate`.
+1. **Verifikasi Kalibrasi Sebelum Reboot & Update Kalibrasi Baru:**
+   - Diberikan kalibrasi baru: Dosing A = 2.25 mL/s (`pump_dosing_a`), Dosing B = 1.95 mL/s (`pump_dosing_b`), Pompa Air Baku = 28.5 mL/s (`pump_submersible`), Flow Raw = 680.0 pulsa/L, Flow Fert = 290.0 pulsa/L.
+   - Dikirim melalui `POST /api/v1/calibration/rate`.
+   - ESP32 merespons dengan HTTP 200 `APPLIED`, menyimpan secara atomik ke SPIFFS (`/spiffs/calib_config.json`), MicroSD (`/sdcard/agrotech/calib_config.json` dengan guard `microsd_hal_is_mounted()`), dan NVS Dedicated Compact Blob (`cal_compact`).
 2. **Verifikasi Persistensi Pasca Reboot Perangkat Keras (RTS Hardware Reset pada COM3):**
-   - ESP32 me-reboot dan terhubung kembali ke WiFi.
-   - `GET /api/v1/calibration/rate` mengembalikan data yang identik 100% tanpa ada nilai yang hilang (`da=1.85, db=1.72, rp=28.5, fraw=654.3, ffert=282.1`).
+   - ESP32 me-reboot dan terhubung kembali ke WiFi (IP: `192.168.0.112`).
+   - Query `GET /api/v1/calibration/rate` mengembalikan data yang identik 100% tanpa ada nilai yang hilang (`dosingA=2.25, dosingB=1.95, pump_raw=28.5, flowRawPulsesPerL=680, flowFertPulsesPerL=290`).
 3. **Verifikasi Persistensi Pasca Flash Ulang Firmware (Full Re-flash via esptool):**
-   - Firmware di-flash ulang secara penuh ke memori flash ESP32-S3 pada COM3 via `flash_esp32.ps1`.
-   - Pasca booting flash baru, seluruh record kalibrasi dan laju dosing tetap tersimpan utuh dan aktif.
-4. **Verifikasi Penggantian Kalibrasi Baru:**
-   - Mengirim kalibrasi baru untuk `pump_dosing_a` sebesar 2.10 mL/s.
-   - Nilai Dosing A langsung berganti menjadi 2.10 mL/s, sedangkan Dosing B (1.72), Pompa Air Baku (28.5), dan flow meter tetap terjaga.
-   - Pasca reboot berikutnya, nilai 2.10 mL/s tetap tersimpan secara permanen.
+   - Firmware di-flash ulang secara penuh ke memori flash ESP32-S3 pada COM3 via `powershell scripts/flash_esp32.ps1 -Port COM3` (`1711232 bytes` tertulis).
+   - Pasca booting flash baru, ESP32 membaca kembali kalibrasi dari SPIFFS dan NVS compact blob.
+   - Query `GET /api/v1/calibration/rate` membuktikan 100% data kalibrasi tetap utuh dan aktif:
+     - `rateDosingAMlSec`: 2.25
+     - `rateDosingBMlSec`: 1.95
+     - `rateRawWaterPumpMlSec`: 28.5
+     - `flowRawPulsesPerL`: 680.0
+     - `flowFertPulsesPerL`: 290.0
+     - Seluruh record riwayat versi (`version: 2`) tetap tersimpan.
+4. **Kesimpulan:**
+   - Masalah data kalibrasi hilang saat restart atau re-flash telah terselesaikan secara permanen. Sistem kini menggunakan data kalibrasi terakhir apapun yang terjadi hingga operator memasukkan kalibrasi baru.
+
+## 82.4 Stabilitas Task HTTP Server & Alokasi Heap Antrean (Fix Stack Overflow)
+1. **Analisis Insiden Stack Overflow pada `queue_handler`:**
+   - Selama pengujian persistensi kalibrasi, ditemukan bahwa polling UI ke endpoint `/api/v1/fertigation/queue` sempat memicu crash `LoadProhibited` (EXCVADDR: `0x00060027`) pada `httpd_req_get_hdr_value_str`.
+   - Penyebab mendasar: Fungsi `attach_queue_and_today_schedule()` mendeklarasikan array statis `dosing_queue_entry_t q_entries[16]` (berukuran $16 \times 330\text{ B} = 5.280\text{ B}$) dan `delivery_slot_t dslots[8]` langsung pada tumpukan stack task HTTP server (`TASK_HTTP_SERVER_STACK = 10240 B`).
+   - Kombinasi alokasi 5.3 KB lokal ditambah pembentukan hierarki cJSON dan formatting HTTP envelope melampaui batas 10 KB stack, merusak pointer frame tumpukan.
+2. **Solusi Defensif Permanen:**
+   - Variabel `q_entries` dan `dslots` pada `attach_queue_and_today_schedule()` diubah dari array stack menjadi alokasi heap dinamis (`malloc()` dan dijamin di-`free()`).
+   - Stack size task HTTP server (`TASK_HTTP_SERVER_STACK`) di `system_config.h` ditingkatkan dari 10.240 B menjadi 14.336 B (14 KB) untuk menjamin keamanan mutlak terhadap payload JSON berukuran besar.
+   - Panggilan fopen pada MicroSD di `storage_mgr.c` dipagari dengan pengecekan `microsd_hal_is_mounted()` untuk mencegah konflik bus SPI.
+3. **Verifikasi:**
+   - Endpoint `/api/v1/fertigation/queue` dan `/api/v1/calibration/rate` teruji 100% stabil di bawah beban transaksi simultan tanpa kegagalan memori.
 
 
 

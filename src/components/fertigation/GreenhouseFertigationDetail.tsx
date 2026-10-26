@@ -103,6 +103,7 @@ export function GreenhouseFertigationDetail({
   className = "",
 }: GreenhouseFertigationDetailProps) {
   const [showPauseConfirm, setShowPauseConfirm] = useState(false);
+  const [showAbortConfirm, setShowAbortConfirm] = useState(false);
   const displayName = formatGreenhouseName(gh);
   const ghCode = displayName;
 
@@ -321,7 +322,7 @@ export function GreenhouseFertigationDetail({
                 {onAbort && (
                   <button
                     type="button"
-                    onClick={onAbort}
+                    onClick={() => setShowAbortConfirm(true)}
                     disabled={isActionLoading}
                     className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/40 bg-rose-500/15 px-3 py-1.5 text-xs font-semibold text-rose-300 transition hover:bg-rose-500/25 active:scale-[0.98] disabled:opacity-50"
                     title="Batalkan batch aktif ini sepenuhnya"
@@ -803,6 +804,51 @@ export function GreenhouseFertigationDetail({
               >
                 <PauseCircle className="h-4 w-4" />
                 Ya, Jeda Sekarang
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Abort Active Batch Confirmation Modal */}
+      {showAbortConfirm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-in fade-in duration-200">
+          <div className="w-full max-w-md rounded-2xl border border-rose-500/40 bg-[#0e1a2a] p-6 shadow-2xl shadow-black/90 space-y-4">
+            <div className="flex items-start gap-3.5">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-rose-500/20 border border-rose-500/40 text-rose-400">
+                <StopCircle className="h-6 w-6" />
+              </div>
+              <div className="flex-1">
+                <h3 className="text-base font-bold text-slate-100">
+                  Batalkan Batch Peracikan {ghCode}?
+                </h3>
+                <p className="mt-1 text-xs text-slate-300 leading-relaxed">
+                  Seluruh pompa (air baku, dosing nutrisi, dan mixing pump) akan segera dimatikan ke status aman (<span className="text-rose-300 font-semibold">Safe OFF</span>).
+                </p>
+                <p className="mt-1.5 text-[11px] text-slate-400 leading-relaxed">
+                  Batch ini akan dibatalkan secara permanen dari antrean dan tidak akan dilanjutkan kembali. Checkpoint interupsi akan dihapus.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-800">
+              <button
+                type="button"
+                onClick={() => setShowAbortConfirm(false)}
+                className="rounded-xl border border-slate-700 bg-slate-800/80 px-4 py-2 text-xs font-semibold text-slate-300 transition hover:bg-slate-700 hover:text-white active:scale-95"
+              >
+                Kembali
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAbortConfirm(false);
+                  onAbort?.();
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/50 bg-rose-600 px-4 py-2 text-xs font-bold text-white shadow-md shadow-rose-950/50 transition hover:bg-rose-500 active:scale-95"
+              >
+                <StopCircle className="h-4 w-4" />
+                Ya, Batalkan Batch
               </button>
             </div>
           </div>

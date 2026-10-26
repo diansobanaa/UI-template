@@ -41,6 +41,30 @@ static void attach_queue_and_today_schedule(cJSON *out) {
         while (cJSON_GetArraySize(qb) > 0) cJSON_DeleteItemFromArray(qb, 0);
     }
 
+    dosing_queue_entry_t *q_entries = (dosing_queue_entry_t *)malloc(sizeof(dosing_queue_entry_t) * 16);
+    size_t q_count = 0;
+    if (q_entries && scheduler_get_dosing_queue(q_entries, 16, &q_count) == ESP_OK) {
+        for (size_t i = 0; i < q_count; i++) {
+            cJSON *qi = cJSON_CreateObject();
+            cJSON_AddStringToObject(qi, "queueId", q_entries[i].queue_id);
+            cJSON_AddStringToObject(qi, "batchId", q_entries[i].batch_id);
+            cJSON_AddStringToObject(qi, "ghId", q_entries[i].gh_id);
+            cJSON_AddStringToObject(qi, "scheduleId", q_entries[i].schedule_id);
+            cJSON_AddStringToObject(qi, "occurrenceId", q_entries[i].occurrence_id);
+            const char *qst = "PENDING";
+            if (q_entries[i].state == QUEUE_STATE_ACTIVE) qst = "ACTIVE";
+            else if (q_entries[i].state == QUEUE_STATE_COMPLETED) qst = "COMPLETED";
+            else if (q_entries[i].state == QUEUE_STATE_FAILED) qst = "FAILED";
+            cJSON_AddStringToObject(qi, "status", qst);
+            cJSON_AddNumberToObject(qi, "state", (double)q_entries[i].state);
+            if (q_entries[i].error_code[0]) {
+                cJSON_AddStringToObject(qi, "errorCode", q_entries[i].error_code);
+            }
+            cJSON_AddItemToArray(qb, qi);
+        }
+    }
+    if (q_entries) free(q_entries);
+
     today_occurrence_t *occs = malloc(sizeof(today_occurrence_t) * 32);
     size_t occ_count = 0;
     if (occs && scheduler_get_today_occurrences(occs, 32, &occ_count) == ESP_OK) {
@@ -96,9 +120,9 @@ static void attach_queue_and_today_schedule(cJSON *out) {
     }
     if (occs) free(occs);
 
-    delivery_slot_t dslots[FERT_MAX_DELIVERY_SLOTS];
+    delivery_slot_t *dslots = (delivery_slot_t *)malloc(sizeof(delivery_slot_t) * FERT_MAX_DELIVERY_SLOTS);
     size_t dslot_count = 0;
-    if (fertigation_mgr_get_delivery_slots(dslots, FERT_MAX_DELIVERY_SLOTS, &dslot_count) == ESP_OK) {
+    if (dslots && fertigation_mgr_get_delivery_slots(dslots, FERT_MAX_DELIVERY_SLOTS, &dslot_count) == ESP_OK) {
         cJSON *ds_arr = cJSON_GetObjectItem(out, "activeDeliveries");
         if (!ds_arr) ds_arr = cJSON_AddArrayToObject(out, "activeDeliveries");
         else {
@@ -131,6 +155,7 @@ static void attach_queue_and_today_schedule(cJSON *out) {
             cJSON_AddItemToArray(ds_arr, ds_item);
         }
     }
+    if (dslots) free(dslots);
     cJSON_AddBoolToObject(out, "dailyTriggerExecuted", scheduler_is_daily_triggered_today());
 }
 
@@ -253,7 +278,8 @@ static esp_err_t stop_handler(httpd_req_t *req){
         return ESP_FAIL;
     }
     cJSON *o = cJSON_CreateObject();
-    cJSON_AddStringToObject(o, "status", "ABORTED");
+    cJSON_AddStringToObject(o, "status", "CANCELLED");
+    cJSON_AddStringToObject(o, "state", "IDLE");
     return http_send_enveloped_response(req, 200, NULL, o);
 }
 
@@ -308,10 +334,6 @@ static esp_err_t discard_handler(httpd_req_t *req){
         if (drain) cJSON_Delete(drain);
     }
     esp_err_t err = fertigation_mgr_discard();
-    if (err == ESP_ERR_INVALID_STATE) {
-        http_send_error(req, 409, "NOT_IN_RECOVERY_HOLD", "Fertigation is not in RECOVERY_HOLD state to discard.", NULL);
-        return ESP_FAIL;
-    }
     if (err != ESP_OK) {
         http_send_error(req, 422, "FERTIGATION_DISCARD_FAILED", "Unable to discard fertigation batch.", NULL);
         return ESP_FAIL;

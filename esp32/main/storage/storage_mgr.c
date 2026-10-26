@@ -1095,20 +1095,22 @@ esp_err_t storage_mgr_load_calibration(char *out_buf, size_t max_len, size_t *ou
     }
 
     /* 2. Try MicroSD card backup storage if mounted */
-    FILE *sd_f = fopen("/sdcard/agrotech/calib_config.json", "r");
-    if (!sd_f) {
-        sd_f = fopen("/sdcard/calib_config.json", "r");
-    }
-    if (sd_f) {
-        size_t r = fread(out_buf, 1, max_len - 1, sd_f);
-        fclose(sd_f);
-        if (r > 0) {
-            out_buf[r] = '\0';
-            if (out_len) *out_len = r;
-            ESP_LOGI(TAG, "Calibration read back from MicroSD card (%u bytes)", (unsigned)r);
-            /* Mirror immediately back to SPIFFS */
-            (void)save_spiffs_string(CALIBRATION_CONFIG_FILE, out_buf);
-            return ESP_OK;
+    if (microsd_hal_is_mounted()) {
+        FILE *sd_f = fopen("/sdcard/agrotech/calib_config.json", "r");
+        if (!sd_f) {
+            sd_f = fopen("/sdcard/calib_config.json", "r");
+        }
+        if (sd_f) {
+            size_t r = fread(out_buf, 1, max_len - 1, sd_f);
+            fclose(sd_f);
+            if (r > 0) {
+                out_buf[r] = '\0';
+                if (out_len) *out_len = r;
+                ESP_LOGI(TAG, "Calibration read back from MicroSD card (%u bytes)", (unsigned)r);
+                /* Mirror immediately back to SPIFFS */
+                (void)save_spiffs_string(CALIBRATION_CONFIG_FILE, out_buf);
+                return ESP_OK;
+            }
         }
     }
 
@@ -1144,13 +1146,15 @@ esp_err_t storage_mgr_save_calibration(const char *json_str)
         ESP_LOGW(TAG, "Calibration SPIFFS save failed (0x%x), attempting secondary backups", spiffs_err);
     }
 
-    /* 2. MicroSD Card backup: ensure directory exists and write backup copy */
-    mkdir("/sdcard/agrotech", 0755);
-    FILE *sd_f = fopen("/sdcard/agrotech/calib_config.json", "w");
-    if (sd_f) {
-        fputs(json_str, sd_f);
-        fclose(sd_f);
-        ESP_LOGI(TAG, "Calibration mirrored to MicroSD (/sdcard/agrotech/calib_config.json)");
+    /* 2. MicroSD Card backup: ensure directory exists and write backup copy if mounted */
+    if (microsd_hal_is_mounted()) {
+        mkdir("/sdcard/agrotech", 0755);
+        FILE *sd_f = fopen("/sdcard/agrotech/calib_config.json", "w");
+        if (sd_f) {
+            fputs(json_str, sd_f);
+            fclose(sd_f);
+            ESP_LOGI(TAG, "Calibration mirrored to MicroSD (/sdcard/agrotech/calib_config.json)");
+        }
     }
 
     /* 3. NVS backup: store string if space allows, but NEVER delete existing data if full */

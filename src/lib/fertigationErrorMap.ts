@@ -233,6 +233,22 @@ const ERROR_DEFINITIONS: Record<string, ErrorDefinition> = {
     actionLabel: "Informasi",
     severity: "info",
   },
+  CANCELLED_BY_OPERATOR: {
+    title: "Batch Dibatalkan Operator",
+    description: () =>
+      "Batch peracikan nutrisi dibatalkan secara manual oleh operator. Seluruh pompa telah dimatikan secara aman.",
+    actionType: "GENERAL",
+    actionLabel: "Informasi",
+    severity: "info",
+  },
+  DISCARDED_BY_OPERATOR: {
+    title: "Batch Ditolak & Dibuang",
+    description: () =>
+      "Batch peracikan nutrisi yang terhenti telah ditolak dan dibuang atas keputusan operator. Sisa takaran tidak dilanjutkan.",
+    actionType: "GENERAL",
+    actionLabel: "Informasi",
+    severity: "info",
+  },
   MISSED_AWAITING_DECISION: {
     title: "Jadwal Terlewat (Menunggu Keputusan)",
     description: () =>

@@ -6170,21 +6170,84 @@ esp_err_t scheduler_abort_fertigation(void) {
   return ESP_ERR_INVALID_STATE;
 }
 
-esp_err_t scheduler_abort_mixing(void) {
+esp_err_t scheduler_cancel_mixing_batch(const char *reason) {
+  const char *err_code_str = (reason && reason[0]) ? reason : "CANCELLED_BY_OPERATOR";
   s_scheduled_mixing_abort_requested = true;
   s_mixing_running = false;
-  ESP_LOGI(TAG, "Mixing protocol abort requested by operator - forcing actuators OFF and deleting pool");
-  (void)actuator_hal_request_component("pump_submersible", false, ACTUATOR_SOURCE_MANUAL, "abort_mixing");
-  (void)actuator_hal_request_component("pump_dosing_a", false, ACTUATOR_SOURCE_MANUAL, "abort_mixing");
-  (void)actuator_hal_request_component("pump_dosing_b", false, ACTUATOR_SOURCE_MANUAL, "abort_mixing");
-  (void)actuator_hal_request_component("pump_mixing", false, ACTUATOR_SOURCE_MANUAL, "abort_mixing");
+  ESP_LOGI(TAG, "Mixing batch %s requested by operator - forcing actuators OFF and clearing queue", err_code_str);
+  (void)actuator_hal_request_component("pump_submersible", false, ACTUATOR_SOURCE_MANUAL, "cancel_mixing");
+  (void)actuator_hal_request_component("pump_dosing_a", false, ACTUATOR_SOURCE_MANUAL, "cancel_mixing");
+  (void)actuator_hal_request_component("pump_dosing_b", false, ACTUATOR_SOURCE_MANUAL, "cancel_mixing");
+  (void)actuator_hal_request_component("pump_mixing", false, ACTUATOR_SOURCE_MANUAL, "cancel_mixing");
   (void)actuator_hal_release_component("pump_submersible", ACTUATOR_OWNER_SCHEDULER);
   (void)actuator_hal_release_component("pump_dosing_a", ACTUATOR_OWNER_SCHEDULER);
   (void)actuator_hal_release_component("pump_dosing_b", ACTUATOR_OWNER_SCHEDULER);
   (void)actuator_hal_release_component("pump_mixing", ACTUATOR_OWNER_SCHEDULER);
   (void)mixing_pool_delete();
   fertigation_mgr_set_recovery_required(false);
+  (void)alarm_mgr_resolve("RAW_WATER_EMPTY", NULL);
+
+  char cancelled_gh[32] = {0};
+  char cancelled_batch[48] = {0};
+  char cancelled_occ[64] = {0};
+
+  if (s_mutex && xSemaphoreTake(s_mutex, pdMS_TO_TICKS(200)) == pdTRUE) {
+    /* 1. Purge head entry from dosing queue if active or pending */
+    if (s_dosing_queue_count > 0) {
+      dosing_queue_entry_t *head = &s_dosing_queue[0];
+      copy_string(cancelled_gh, sizeof(cancelled_gh), head->gh_id);
+      copy_string(cancelled_batch, sizeof(cancelled_batch), head->batch_id);
+      copy_string(cancelled_occ, sizeof(cancelled_occ), head->occurrence_id);
+
+      char cancel_cmd_id[48];
+      snprintf(cancel_cmd_id, sizeof(cancel_cmd_id), "cmd-%.30s", head->queue_id);
+      (void)command_mgr_cancel(cancel_cmd_id);
+
+      for (size_t k = 1; k < s_dosing_queue_count; k++) {
+        s_dosing_queue[k - 1] = s_dosing_queue[k];
+      }
+      s_dosing_queue_count--;
+      ESP_LOGI(TAG, "Removed batch %s from dosing queue (remaining: %u)",
+               cancelled_batch[0] ? cancelled_batch : "head", (unsigned)s_dosing_queue_count);
+    }
+
+    /* 2. Update matching today occurrence */
+    for (size_t i = 0; i < s_today_occurrence_count; i++) {
+      today_occurrence_t *occ = &s_today_occurrences[i];
+      bool match = false;
+      if (cancelled_occ[0] && strcmp(occ->occurrence_id, cancelled_occ) == 0) match = true;
+      else if (cancelled_batch[0] && strcmp(occ->batch_id, cancelled_batch) == 0) match = true;
+      else if (cancelled_gh[0] && strcasecmp(occ->gh_id, cancelled_gh) == 0 &&
+               (occ->state == OCC_STATE_PREPARING || occ->state == OCC_STATE_AWAITING_DECISION || occ->state == OCC_STATE_PENDING)) match = true;
+      else if (occ->state == OCC_STATE_PREPARING || occ->state == OCC_STATE_AWAITING_DECISION) match = true;
+
+      if (match) {
+        occ->state = OCC_STATE_FAILED;
+        copy_string(occ->error_code, sizeof(occ->error_code), err_code_str);
+        runtime_schedule_t *rs = find_schedule_by_id(occ->schedule_id);
+        if (rs) {
+          rs->marker_state = MARKER_SKIPPED;
+          marker_update(rs, MARKER_SKIPPED, occ->scheduled_timestamp, time(NULL), err_code_str);
+        }
+        ESP_LOGI(TAG, "Marked occurrence %s as %s", occ->occurrence_id, err_code_str);
+        break;
+      }
+    }
+    xSemaphoreGive(s_mutex);
+  }
+
+  (void)event_mgr_log(LOG_LEVEL_INFO, "SCHEDULER",
+                      (strcmp(err_code_str, "DISCARDED_BY_OPERATOR") == 0) ? "BATCH_DISCARDED_BY_OPERATOR" : "BATCH_CANCELLED_BY_OPERATOR",
+                      err_code_str, cancelled_gh[0] ? cancelled_gh : NULL);
   return ESP_OK;
+}
+
+esp_err_t scheduler_abort_mixing(void) {
+  return scheduler_cancel_mixing_batch("CANCELLED_BY_OPERATOR");
+}
+
+esp_err_t scheduler_discard_mixing_batch(void) {
+  return scheduler_cancel_mixing_batch("DISCARDED_BY_OPERATOR");
 }
 
 esp_err_t scheduler_pause_mixing(void) {

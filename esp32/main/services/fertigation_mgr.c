@@ -172,8 +172,15 @@ esp_err_t fertigation_mgr_resume(void) {
 }
 
 esp_err_t fertigation_mgr_discard(void) {
+    (void)scheduler_discard_mixing_batch();
+    (void)scheduler_abort_fertigation();
     (void)mixing_pool_delete();
     s_recovery_required = false;
+    (void)actuator_hal_request_component("pump_dist", false, ACTUATOR_SOURCE_MANUAL, "discard_batch");
+    (void)actuator_hal_request_component("pump_mixing", false, ACTUATOR_SOURCE_MANUAL, "discard_batch");
+    (void)actuator_hal_release_component("pump_dist", ACTUATOR_OWNER_FERTIGATION);
+    (void)actuator_hal_release_component("pump_mixing", ACTUATOR_OWNER_FERTIGATION);
+    actuator_hal_set_dist_dry_run_bypass(false);
     (void)alarm_mgr_resolve("RAW_WATER_EMPTY", NULL);
     if (s_mutex && xSemaphoreTake(s_mutex, portMAX_DELAY) == pdTRUE) {
         s_state = FERT_STATE_IDLE;

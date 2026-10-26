@@ -131,6 +131,7 @@ function FertigationQueueDashboardComponent({
   const [syncCountdown, setSyncCountdown] = useState(15);
   const countdownIntervalRef = useRef<NodeJS.Timeout | null>(null);
   const hasTriggeredRemoteRef = useRef(false);
+  const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
 
   // Cycle Timing Analysis Modal State (mirrors Test Mixing Modal calculations)
   const [cycleAnalysisModalOpen, setCycleAnalysisModalOpen] = useState(false);
@@ -1375,7 +1376,19 @@ function FertigationQueueDashboardComponent({
       if (ghId) {
         await fertigationService.stopManual(ghId);
       }
-      toast("Operasi fertigasi berhasil dibatalkan secara aman.", "warning");
+      setLiveStatus((prev: any) =>
+        prev
+          ? {
+              ...prev,
+              state: "IDLE",
+              runtimeState: "IDLE",
+              currentPhase: "IDLE",
+              recoveryRequired: false,
+              recoveryPool: null,
+            }
+          : prev
+      );
+      toast("Batch peracikan berhasil dibatalkan. Seluruh pompa dimatikan (OFF).", "warning");
       await fetchStatus(true);
     } catch (err: any) {
       toast(`Gagal membatalkan: ${err?.message || "Kesalahan kontroler"}`, "error");
@@ -1471,7 +1484,19 @@ function FertigationQueueDashboardComponent({
     setActionInProgress("discard-fertigation");
     try {
       await fertigationService.discardFertigation();
-      toast("Checkpoint interupsi dihapus. Siklus ditandai terganggu akibat power loss.", "info");
+      setLiveStatus((prev: any) =>
+        prev
+          ? {
+              ...prev,
+              state: "IDLE",
+              runtimeState: "IDLE",
+              currentPhase: "IDLE",
+              recoveryRequired: false,
+              recoveryPool: null,
+            }
+          : prev
+      );
+      toast("Batch peracikan berhasil ditolak dan dibuang. Seluruh pompa aman (OFF).", "info");
       await fetchStatus(true);
     } catch (err: any) {
       toast(`Gagal membuang batch interupsi: ${err?.message || "Kesalahan kontroler"}`, "error");
@@ -1677,13 +1702,13 @@ function FertigationQueueDashboardComponent({
           <button
             type="button"
             disabled={actionInProgress !== null}
-            onClick={handleDiscardFertigation}
+            onClick={() => setShowDiscardConfirm(true)}
             className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2 text-xs font-semibold text-rose-300 transition hover:bg-rose-500/20 active:scale-95 disabled:opacity-50"
           >
             {actionInProgress === "discard-fertigation" ? (
               <>
                 <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                Membatalkan...
+                Menolak & Membuang...
               </>
             ) : (
               <>
@@ -2078,6 +2103,51 @@ function FertigationQueueDashboardComponent({
               : undefined
           }
         />
+
+        {/* Discard Interrupted Batch Confirmation Modal */}
+        {showDiscardConfirm && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-in fade-in duration-200">
+            <div className="w-full max-w-md rounded-2xl border border-rose-500/40 bg-[#0e1a2a] p-6 shadow-2xl shadow-black/90 space-y-4">
+              <div className="flex items-start gap-3.5">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-rose-500/20 border border-rose-500/40 text-rose-400">
+                  <Trash2 className="h-6 w-6" />
+                </div>
+                <div className="flex-1">
+                  <h3 className="text-base font-bold text-slate-100">
+                    Tolak & Buang Batch Terhenti?
+                  </h3>
+                  <p className="mt-1 text-xs text-slate-300 leading-relaxed">
+                    Batch peracikan nutrisi yang terhenti akan ditolak dan dibuang dari sistem. Sisa takaran tidak akan dilanjutkan dan antrean peracikan untuk batch ini akan dihapus permanen.
+                  </p>
+                  <p className="mt-1.5 text-[11px] text-slate-400 leading-relaxed">
+                    Seluruh pompa tetap dalam kondisi aman (<span className="text-amber-300 font-semibold">Safe OFF</span>) dan checkpoint interupsi akan dihapus.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setShowDiscardConfirm(false)}
+                  className="rounded-xl border border-slate-700 bg-slate-800/80 px-4 py-2 text-xs font-semibold text-slate-300 transition hover:bg-slate-700 hover:text-white active:scale-95"
+                >
+                  Kembali
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowDiscardConfirm(false);
+                    handleDiscardFertigation();
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/50 bg-rose-600 px-4 py-2 text-xs font-bold text-white shadow-md shadow-rose-950/50 transition hover:bg-rose-500 active:scale-95"
+                >
+                  <Trash2 className="h-4 w-4" />
+                  Ya, Tolak & Buang
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </section>
   );

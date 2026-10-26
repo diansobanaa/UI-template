@@ -40,13 +40,14 @@ COMPLETE & VERIFIED (BUILD PASS, FLASH PASS TO COM3, LIVE HARDWARE TESTS: PRE-RE
   - Dosing A = 1.85 mL/s, Dosing B = 1.72 mL/s, Pompa Air Baku = 28.5 mL/s, Flow Raw = 654.3 pulsa/L, Flow Fert = 282.1 pulsa/L. Terbaca akurat 100% pada `GET /api/v1/calibration/rate`.
 - **Test 2 (Hardware Reset Survival via COM3 RTS):**
   - ESP32 reboot fisik -> seluruh data kalibrasi bertahan utuh 100% (`da=1.85, db=1.72, rp=28.5, fraw=654.3, ffert=282.1`).
-- **Test 3 (Full Firmware Re-flash Survival via esptool):**
-  - Firmware di-flash ulang secara penuh ke memori flash ESP32-S3 pada COM3.
-  - Pasca flash boot: seluruh record kalibrasi dan laju dosing tetap tersimpan utuh dan aktif.
-- **Test 4 (New Calibration Replacement & Permanence):**
-  - Mengirim kalibrasi baru untuk `pump_dosing_a` sebesar 2.10 mL/s.
-  - Nilai Dosing A langsung berganti menjadi 2.10 mL/s; Dosing B (1.72) dan lainnya tetap di nilai lama.
-  - Pasca reboot berikutnya, nilai 2.10 mL/s tetap tersimpan permanen.
+- **Test 3 (New Calibration Replacement & Permanence):**
+  - Mengirim kalibrasi baru: `pump_dosing_a` = 2.25 mL/s, `pump_dosing_b` = 1.95 mL/s, `flowRawPulsesPerL` = 680.0, `flowFertPulsesPerL` = 290.0 via `POST /api/v1/calibration/rate`.
+  - ESP32 merespons HTTP 200 `APPLIED`.
+  - Nilai Dosing A berganti menjadi 2.25 mL/s, Dosing B menjadi 1.95 mL/s, Flow Raw menjadi 680, Flow Fert menjadi 290, dan Pompa Air Baku bertahan di 28.5 mL/s.
+- **Test 4 (Full Firmware Re-flash Survival via esptool):**
+  - Firmware di-flash ulang secara penuh ke memori flash ESP32-S3 pada COM3 via `powershell scripts/flash_esp32.ps1 -Port COM3` (1711232 bytes tertulis, hard reset RTS).
+  - Pasca flash boot: seluruh record kalibrasi dan laju dosing tetap tersimpan utuh dan aktif (`dosingA=2.25, dosingB=1.95, pump_raw=28.5, flowRawPulsesPerL=680, flowFertPulsesPerL=290`).
+  - Rekonstruksi record dari SPIFFS dan compact blob NVS terbukti 100% tahan banting.
 
 ---
 

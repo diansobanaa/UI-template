@@ -30,15 +30,17 @@
   3. Full Firmware Re-Flash Test via `flash_esp32.ps1`:
      - Flash memori app, bootloader, partition table, otadata.
      - Pasca flash boot: `GET /api/v1/calibration/rate` -> seluruh record dan rate tetap utuh dan aktif.
-  4. New Calibration Update Test:
-     - `POST /api/v1/calibration/record` mengupdate `pump_dosing_a` ke 2.10 mL/s.
-     - Dosing A langsung berganti ke 2.10 mL/s; Dosing B dan pompa lainnya tetap di nilai lama.
-     - Pasca reboot berikutnya, nilai 2.10 mL/s tetap tersimpan permanen.
+  5. HTTP Stack & Queue Heap Optimization:
+     - Merelokasi array `q_entries[16]` (5.3 KB) dan `dslots[8]` dari stack lokal `attach_queue_and_today_schedule()` ke heap dinamis (`malloc`/`free`).
+     - Meningkatkan `TASK_HTTP_SERVER_STACK` di `system_config.h` dari 10.240 B ke 14.336 B (14 KB) untuk menjamin stabilitas rendering JSON besar tanpa risiko stack corruption.
+     - Melindungi pemanggilan file MicroSD di `storage_mgr.c` dengan `microsd_hal_is_mounted()`.
 - **Changed Files**:
   - `esp32/main/storage/storage_mgr.h`
   - `esp32/main/storage/storage_mgr.c`
   - `esp32/main/services/calibration_mgr.c`
   - `esp32/main/http/api_calibration_handlers.c`
+  - `esp32/main/http/api_fertigation_handlers.c`
+  - `esp32/main/config/system_config.h`
   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md` (Chapter 82)
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`

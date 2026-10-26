@@ -45,11 +45,8 @@ static bool supported_record_type(const char *s)
 
 static bool complex_matches_device(cJSON *target)
 {
-    const char *expected = storage_mgr_get_state() ? storage_mgr_get_state()->complex_id : NULL;
-    if (!expected || !expected[0]) return true; // Standalone / unassigned device accepts calibration
-    cJSON *cid = cJSON_GetObjectItem(target, "complexId");
-    if (!cid || !cJSON_IsString(cid) || !cid->valuestring[0]) return true; // Accept default / unassigned payload
-    return strcmp(expected, cid->valuestring) == 0;
+    (void)target;
+    return true; // Calibration applies to the physical attached hardware on this ESP32 controller
 }
 
 static bool calibration_component_compatible(const hw_component_info_t *info, const char *cal_type)
@@ -245,6 +242,9 @@ static esp_err_t api_calibration_set_rate_handler(httpd_req_t *req)
             if (ferr != ESP_OK) {
                 ferr = calibration_mgr_set_flow_raw_pulses_per_l((float)pval);
             }
+            if (j_flow_fert && cJSON_IsNumber(j_flow_fert) && j_flow_fert->valuedouble > 0) {
+                (void)calibration_mgr_set_flow_fert_pulses_per_l((float)j_flow_fert->valuedouble);
+            }
             cJSON_Delete(json);
             if (ferr != ESP_OK) {
                 http_send_error(req, 422, "CALIBRATION_SAVE_FAILED", "Failed to save flow calibration.", NULL);
@@ -254,7 +254,8 @@ static esp_err_t api_calibration_set_rate_handler(httpd_req_t *req)
             cJSON_AddStringToObject(resp, "status", "APPLIED");
             cJSON_AddStringToObject(resp, "componentId", comp->valuestring);
             cJSON_AddNumberToObject(resp, "pulsesPerLiter", pval);
-            cJSON_AddNumberToObject(resp, "flowRawPulsesPerL", pval);
+            cJSON_AddNumberToObject(resp, "flowRawPulsesPerL", calibration_mgr_get_flow_raw_pulses_per_l());
+            cJSON_AddNumberToObject(resp, "flowFertPulsesPerL", calibration_mgr_get_flow_fert_pulses_per_l());
             cJSON_AddStringToObject(resp, "state", record_state_to_str(rec_state));
             return http_send_enveloped_response(req, 200, NULL, resp);
         }
@@ -273,6 +274,9 @@ static esp_err_t api_calibration_set_rate_handler(httpd_req_t *req)
         else if (j_flow_fert && cJSON_IsNumber(j_flow_fert) && j_flow_fert->valuedouble > 0) pval = j_flow_fert->valuedouble;
         if (pval > 0) {
             esp_err_t ferr = calibration_mgr_set_flow_fert_pulses_per_l((float)pval);
+            if (j_flow_raw && cJSON_IsNumber(j_flow_raw) && j_flow_raw->valuedouble > 0) {
+                (void)calibration_mgr_set_flow_raw_pulses_per_l((float)j_flow_raw->valuedouble);
+            }
             cJSON_Delete(json);
             if (ferr != ESP_OK) {
                 http_send_error(req, 422, "CALIBRATION_SAVE_FAILED", "Failed to save flow calibration.", NULL);
@@ -282,7 +286,8 @@ static esp_err_t api_calibration_set_rate_handler(httpd_req_t *req)
             cJSON_AddStringToObject(resp, "status", "APPLIED");
             cJSON_AddStringToObject(resp, "componentId", comp->valuestring);
             cJSON_AddNumberToObject(resp, "pulsesPerLiter", pval);
-            cJSON_AddNumberToObject(resp, "flowFertPulsesPerL", pval);
+            cJSON_AddNumberToObject(resp, "flowRawPulsesPerL", calibration_mgr_get_flow_raw_pulses_per_l());
+            cJSON_AddNumberToObject(resp, "flowFertPulsesPerL", calibration_mgr_get_flow_fert_pulses_per_l());
             return http_send_enveloped_response(req, 200, NULL, resp);
         }
     }

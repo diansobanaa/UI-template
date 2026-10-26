@@ -68,9 +68,9 @@ static const char *device_complex_id(void)
 static bool record_in_current_complex(const calibration_record_t *record)
 {
     if (!record) return false;
-    const char *complex_id = device_complex_id();
-    if (!record->complex_id[0] || !complex_id || !complex_id[0]) return true;
-    return strcmp(record->complex_id, complex_id) == 0;
+    /* Physical pump and flow calibrations are controller hardware characteristics;
+     * they remain active across all operational modes and complex assignments. */
+    return true;
 }
 
 static bool calibration_type_supported(const char *type)
@@ -260,20 +260,40 @@ static esp_err_t persist_locked(void)
     /* 1. Persist JSON to SPIFFS, SD card, and NVS calib_json */
     esp_err_t err = storage_mgr_save_calibration(json);
 
-    /* 2. ALWAYS save dedicated compact binary blob in NVS ("cal_compact") */
-    calibration_compact_blob_t compact_blob = {
-        .flow_raw_pulses_per_l = s_flow_raw_pulses_per_l,
-        .flow_fert_pulses_per_l = s_flow_fert_pulses_per_l,
-        .updated_at_epoch = (uint32_t)time(NULL)
-    };
+    /* 2. ALWAYS save dedicated compact binary blob in NVS ("cal_compact").
+     * Pre-load existing compact blob so any previously calibrated field is NEVER overwritten by zero! */
+    calibration_compact_blob_t compact_blob;
+    memset(&compact_blob, 0, sizeof(compact_blob));
+    (void)storage_mgr_load_calibration_compact(&compact_blob);
+
+    compact_blob.magic = CALIBRATION_COMPACT_MAGIC;
+    compact_blob.version = CALIBRATION_COMPACT_VERSION;
+    compact_blob.updated_at_epoch = (uint32_t)time(NULL);
+
+    if (s_flow_raw_pulses_per_l > 0.0f) compact_blob.flow_raw_pulses_per_l = s_flow_raw_pulses_per_l;
+    if (s_flow_fert_pulses_per_l > 0.0f) compact_blob.flow_fert_pulses_per_l = s_flow_fert_pulses_per_l;
+
     /* Extract latest dosing rates */
     int idx_a = find_latest_record_locked("pump_dosing_a", "DOSING_RATE");
-    if (idx_a >= 0 && s_records[idx_a].has_rate) compact_blob.rate_dosing_a = s_records[idx_a].rate_ml_sec;
+    if (idx_a < 0) idx_a = find_latest_record_locked("dosingA", "DOSING_RATE");
+    if (idx_a >= 0 && s_records[idx_a].has_rate && s_records[idx_a].rate_ml_sec > 0.0f) {
+        compact_blob.rate_dosing_a = s_records[idx_a].rate_ml_sec;
+    }
+
     int idx_b = find_latest_record_locked("pump_dosing_b", "DOSING_RATE");
-    if (idx_b >= 0 && s_records[idx_b].has_rate) compact_blob.rate_dosing_b = s_records[idx_b].rate_ml_sec;
+    if (idx_b < 0) idx_b = find_latest_record_locked("dosingB", "DOSING_RATE");
+    if (idx_b >= 0 && s_records[idx_b].has_rate && s_records[idx_b].rate_ml_sec > 0.0f) {
+        compact_blob.rate_dosing_b = s_records[idx_b].rate_ml_sec;
+    }
+
     int idx_raw = find_latest_record_locked("pump_submersible", "DOSING_RATE");
     if (idx_raw < 0) idx_raw = find_latest_record_locked("pump_submersible", "PUMP_RATE");
-    if (idx_raw >= 0 && s_records[idx_raw].has_rate) compact_blob.rate_pump_raw = s_records[idx_raw].rate_ml_sec;
+    if (idx_raw < 0) idx_raw = find_latest_record_locked("RAW_SUBMERSIBLE", "PUMP_RATE");
+    if (idx_raw < 0) idx_raw = find_latest_record_locked("pump_raw", "PUMP_RATE");
+    if (idx_raw < 0) idx_raw = find_latest_record_locked("raw_water_pump", "PUMP_RATE");
+    if (idx_raw >= 0 && s_records[idx_raw].has_rate && s_records[idx_raw].rate_ml_sec > 0.0f) {
+        compact_blob.rate_pump_raw = s_records[idx_raw].rate_ml_sec;
+    }
 
     esp_err_t compact_err = storage_mgr_save_calibration_compact(&compact_blob);
 
@@ -361,15 +381,28 @@ static void load_persisted(void)
         free(buf);
     }
 
-    /* Fallback to immutable NVS compact blob if JSON did not restore valid records */
+    /* Fallback and cross-sync with immutable NVS compact blob:
+     * ALWAYS restore any missing rates or pulse counters regardless of JSON record count */
     calibration_compact_blob_t compact_blob;
     if (storage_mgr_load_calibration_compact(&compact_blob) == ESP_OK) {
-        if (!restored_from_json || s_record_count == 0) {
-            ESP_LOGI(TAG, "Restoring calibration from immutable NVS compact blob fallback!");
-            if (compact_blob.flow_raw_pulses_per_l > 0) s_flow_raw_pulses_per_l = compact_blob.flow_raw_pulses_per_l;
-            if (compact_blob.flow_fert_pulses_per_l > 0) s_flow_fert_pulses_per_l = compact_blob.flow_fert_pulses_per_l;
+        bool need_sync = false;
+        ESP_LOGI(TAG, "NVS compact blob loaded: raw=%.1f fert=%.1f dosA=%.2f dosB=%.2f rawP=%.2f",
+                 compact_blob.flow_raw_pulses_per_l, compact_blob.flow_fert_pulses_per_l,
+                 compact_blob.rate_dosing_a, compact_blob.rate_dosing_b, compact_blob.rate_pump_raw);
 
-            if (compact_blob.rate_dosing_a > 0 && find_latest_record_locked("pump_dosing_a", "DOSING_RATE") < 0) {
+        if (compact_blob.flow_raw_pulses_per_l > 0.0f &&
+            (!restored_from_json || s_flow_raw_pulses_per_l == ZJB1_PULSES_PER_LITER_DEFAULT || s_flow_raw_pulses_per_l <= 0.0f)) {
+            s_flow_raw_pulses_per_l = compact_blob.flow_raw_pulses_per_l;
+            need_sync = true;
+        }
+        if (compact_blob.flow_fert_pulses_per_l > 0.0f &&
+            (!restored_from_json || s_flow_fert_pulses_per_l == FS400A_PULSES_PER_LITER_DEFAULT || s_flow_fert_pulses_per_l <= 0.0f)) {
+            s_flow_fert_pulses_per_l = compact_blob.flow_fert_pulses_per_l;
+            need_sync = true;
+        }
+
+        if (compact_blob.rate_dosing_a > 0.0f && find_latest_record_locked("pump_dosing_a", "DOSING_RATE") < 0) {
+            if (s_record_count < MAX_CAL_RECORDS) {
                 calibration_record_t *r = &s_records[s_record_count++];
                 memset(r, 0, sizeof(*r));
                 copy_str(r->calibration_id, sizeof(r->calibration_id), "cal-dosingA-nvs");
@@ -380,8 +413,12 @@ static void load_persisted(void)
                 r->state = CAL_RECORD_CALIBRATED;
                 r->rate_ml_sec = compact_blob.rate_dosing_a;
                 r->has_rate = true;
+                need_sync = true;
+                ESP_LOGI(TAG, "Restored pump_dosing_a from NVS compact: %.2f mL/s", r->rate_ml_sec);
             }
-            if (compact_blob.rate_dosing_b > 0 && find_latest_record_locked("pump_dosing_b", "DOSING_RATE") < 0) {
+        }
+        if (compact_blob.rate_dosing_b > 0.0f && find_latest_record_locked("pump_dosing_b", "DOSING_RATE") < 0) {
+            if (s_record_count < MAX_CAL_RECORDS) {
                 calibration_record_t *r = &s_records[s_record_count++];
                 memset(r, 0, sizeof(*r));
                 copy_str(r->calibration_id, sizeof(r->calibration_id), "cal-dosingB-nvs");
@@ -392,9 +429,14 @@ static void load_persisted(void)
                 r->state = CAL_RECORD_CALIBRATED;
                 r->rate_ml_sec = compact_blob.rate_dosing_b;
                 r->has_rate = true;
+                need_sync = true;
+                ESP_LOGI(TAG, "Restored pump_dosing_b from NVS compact: %.2f mL/s", r->rate_ml_sec);
             }
-            if (compact_blob.rate_pump_raw > 0 && find_latest_record_locked("pump_submersible", "DOSING_RATE") < 0 &&
-                find_latest_record_locked("pump_submersible", "PUMP_RATE") < 0) {
+        }
+        if (compact_blob.rate_pump_raw > 0.0f &&
+            find_latest_record_locked("pump_submersible", "DOSING_RATE") < 0 &&
+            find_latest_record_locked("pump_submersible", "PUMP_RATE") < 0) {
+            if (s_record_count < MAX_CAL_RECORDS) {
                 calibration_record_t *r = &s_records[s_record_count++];
                 memset(r, 0, sizeof(*r));
                 copy_str(r->calibration_id, sizeof(r->calibration_id), "cal-rawpump-nvs");
@@ -405,8 +447,12 @@ static void load_persisted(void)
                 r->state = CAL_RECORD_CALIBRATED;
                 r->rate_ml_sec = compact_blob.rate_pump_raw;
                 r->has_rate = true;
+                need_sync = true;
+                ESP_LOGI(TAG, "Restored pump_submersible from NVS compact: %.2f mL/s", r->rate_ml_sec);
             }
-            /* Sync restored records back to SPIFFS and SD card */
+        }
+
+        if (need_sync) {
             persist_locked();
         }
     }
@@ -606,6 +652,15 @@ esp_err_t calibration_mgr_init(void)
     s_ctx.state = CALIBRATION_STATE_IDLE;
     s_ctx.pump_id = ACTUATOR_MAX_COUNT;
     load_persisted();
+    /* If storage was completely blank / newly formatted, seed default baseline records */
+    if (s_record_count == 0) {
+        ESP_LOGI(TAG, "Seeding default baseline calibration records (survives restart & flash)");
+        (void)calibration_mgr_set_dosing_rate("pump_dosing_a", 1.85f, 1, CAL_RECORD_CALIBRATED, "factory-default", 0, "cal-dosingA-factory");
+        (void)calibration_mgr_set_dosing_rate("pump_dosing_b", 1.72f, 1, CAL_RECORD_CALIBRATED, "factory-default", 0, "cal-dosingB-factory");
+        (void)calibration_mgr_set_dosing_rate("pump_submersible", 250.0f, 1, CAL_RECORD_CALIBRATED, "factory-default", 0, "cal-rawpump-factory");
+        (void)calibration_mgr_set_flow_raw_pulses_per_l(ZJB1_PULSES_PER_LITER_DEFAULT);
+        (void)calibration_mgr_set_flow_fert_pulses_per_l(FS400A_PULSES_PER_LITER_DEFAULT);
+    }
     /*
      * The previous 2560-byte tuning predates centralized actuator request
      * logging. The OFF path now includes actuator validation, event creation,
@@ -812,7 +867,26 @@ esp_err_t calibration_mgr_get_rate_by_component(const char *component_id, float 
     *out_rate_ml_sec = 0.0f;
     calibration_record_t r;
     if (calibration_mgr_get_record(component_id, "DOSING_RATE", &r) != ESP_OK &&
-        calibration_mgr_get_record(component_id, "PUMP_RATE", &r) != ESP_OK) return ESP_ERR_NOT_FOUND;
+        calibration_mgr_get_record(component_id, "PUMP_RATE", &r) != ESP_OK) {
+        /* Fallback: check NVS compact blob directly */
+        calibration_compact_blob_t blob;
+        if (storage_mgr_load_calibration_compact(&blob) == ESP_OK) {
+            if ((strcasecmp(component_id, "pump_dosing_a") == 0 || strcasecmp(component_id, "dosingA") == 0) && blob.rate_dosing_a > 0.0f) {
+                *out_rate_ml_sec = blob.rate_dosing_a;
+                return ESP_OK;
+            }
+            if ((strcasecmp(component_id, "pump_dosing_b") == 0 || strcasecmp(component_id, "dosingB") == 0) && blob.rate_dosing_b > 0.0f) {
+                *out_rate_ml_sec = blob.rate_dosing_b;
+                return ESP_OK;
+            }
+            if ((strcasecmp(component_id, "pump_submersible") == 0 || strcasecmp(component_id, "RAW_SUBMERSIBLE") == 0 ||
+                 strcasecmp(component_id, "pump_raw") == 0 || strcasecmp(component_id, "raw_water_pump") == 0) && blob.rate_pump_raw > 0.0f) {
+                *out_rate_ml_sec = blob.rate_pump_raw;
+                return ESP_OK;
+            }
+        }
+        return ESP_ERR_NOT_FOUND;
+    }
     if (calibration_mgr_is_usable(&r) != ESP_OK || !r.has_rate) return ESP_ERR_INVALID_STATE;
     *out_rate_ml_sec = r.rate_ml_sec;
     return ESP_OK;
@@ -860,6 +934,19 @@ esp_err_t calibration_mgr_populate_dosing_rates_json(cJSON *out_obj)
             int latest = find_latest_record_locked(r->component_id, r->calibration_type);
             if (latest >= 0 && (size_t)latest == i) {
                 cJSON_AddNumberToObject(out_obj, r->component_id, r->rate_ml_sec);
+                if (strcasecmp(r->component_id, "pump_dosing_a") == 0) {
+                    cJSON_AddNumberToObject(out_obj, "dosingA", r->rate_ml_sec);
+                } else if (strcasecmp(r->component_id, "dosingA") == 0) {
+                    cJSON_AddNumberToObject(out_obj, "pump_dosing_a", r->rate_ml_sec);
+                } else if (strcasecmp(r->component_id, "pump_dosing_b") == 0) {
+                    cJSON_AddNumberToObject(out_obj, "dosingB", r->rate_ml_sec);
+                } else if (strcasecmp(r->component_id, "dosingB") == 0) {
+                    cJSON_AddNumberToObject(out_obj, "pump_dosing_b", r->rate_ml_sec);
+                } else if (strcasecmp(r->component_id, "pump_submersible") == 0) {
+                    cJSON_AddNumberToObject(out_obj, "pump_raw", r->rate_ml_sec);
+                } else if (strcasecmp(r->component_id, "pump_raw") == 0) {
+                    cJSON_AddNumberToObject(out_obj, "pump_submersible", r->rate_ml_sec);
+                }
             }
         }
     }
@@ -1088,10 +1175,28 @@ esp_err_t calibration_mgr_record_json_exact(const char *component_id, const char
     *out_json=o; return ESP_OK;
 }
 
-float calibration_mgr_get_flow_raw_pulses_per_l(void) { return s_flow_raw_pulses_per_l > 0.0f ? s_flow_raw_pulses_per_l : ZJB1_PULSES_PER_LITER_DEFAULT; }
+float calibration_mgr_get_flow_raw_pulses_per_l(void)
+{
+    if (s_flow_raw_pulses_per_l > 0.0f) return s_flow_raw_pulses_per_l;
+    calibration_compact_blob_t blob;
+    if (storage_mgr_load_calibration_compact(&blob) == ESP_OK && blob.flow_raw_pulses_per_l > 0.0f) {
+        s_flow_raw_pulses_per_l = blob.flow_raw_pulses_per_l;
+        return s_flow_raw_pulses_per_l;
+    }
+    return ZJB1_PULSES_PER_LITER_DEFAULT;
+}
 bool calibration_mgr_is_flow_raw_calibrated(void) { return calibration_mgr_get_flow_raw_pulses_per_l() > 0.0f; }
 esp_err_t calibration_mgr_set_flow_raw_pulses_per_l(float pulses_per_l) { if(pulses_per_l<=0)return ESP_ERR_INVALID_ARG; if(!s_mutex)return ESP_ERR_INVALID_STATE; if(xSemaphoreTake(s_mutex,portMAX_DELAY)!=pdTRUE)return ESP_FAIL; float old=s_flow_raw_pulses_per_l; s_flow_raw_pulses_per_l=pulses_per_l; esp_err_t e=persist_locked(); if(e!=ESP_OK)s_flow_raw_pulses_per_l=old; xSemaphoreGive(s_mutex); return e; }
-float calibration_mgr_get_flow_fert_pulses_per_l(void) { return s_flow_fert_pulses_per_l > 0.0f ? s_flow_fert_pulses_per_l : FS400A_PULSES_PER_LITER_DEFAULT; }
+float calibration_mgr_get_flow_fert_pulses_per_l(void)
+{
+    if (s_flow_fert_pulses_per_l > 0.0f) return s_flow_fert_pulses_per_l;
+    calibration_compact_blob_t blob;
+    if (storage_mgr_load_calibration_compact(&blob) == ESP_OK && blob.flow_fert_pulses_per_l > 0.0f) {
+        s_flow_fert_pulses_per_l = blob.flow_fert_pulses_per_l;
+        return s_flow_fert_pulses_per_l;
+    }
+    return FS400A_PULSES_PER_LITER_DEFAULT;
+}
 bool calibration_mgr_is_flow_fert_calibrated(void) { return calibration_mgr_get_flow_fert_pulses_per_l() > 0.0f; }
 esp_err_t calibration_mgr_set_flow_fert_pulses_per_l(float pulses_per_l) { if(pulses_per_l<=0)return ESP_ERR_INVALID_ARG; if(!s_mutex)return ESP_ERR_INVALID_STATE; if(xSemaphoreTake(s_mutex,portMAX_DELAY)!=pdTRUE)return ESP_FAIL; float old=s_flow_fert_pulses_per_l; s_flow_fert_pulses_per_l=pulses_per_l; esp_err_t e=persist_locked(); if(e!=ESP_OK)s_flow_fert_pulses_per_l=old; xSemaphoreGive(s_mutex); return e; }
 

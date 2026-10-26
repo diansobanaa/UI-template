@@ -23,12 +23,8 @@ extern "C" {
 #define AGROTECH_BACKEND_BASE_URL ""
 #endif
 
-// STACK-FIX (2026-09-29): increased 8192 -> 10240. Field evidence: boot 4649
-// panicked with LoadProhibited at _vfprintf_r inside httpd_thread
-// (httpd_process_session -> http_send_enveloped_response -> cJSON_PrintUnformatted
-// -> lwip_send). Actual call chain peak measured at 9,184 bytes, exceeding 8192 by
-// 992 bytes. 10240 provides a 1KB safety margin.
-#define TASK_HTTP_SERVER_STACK 10240
+// STACK-FIX: increased 10240 -> 14336. Provides 4KB extra headroom for complex JSON responses.
+#define TASK_HTTP_SERVER_STACK 14336
 #define TASK_HTTP_SERVER_PRIO 5
 
 // STACK-TUNING: measured peak used 2192 B idle, but command handling with JSON payloads requires headroom to prevent stack overflow. 7168 B provides safe margin.

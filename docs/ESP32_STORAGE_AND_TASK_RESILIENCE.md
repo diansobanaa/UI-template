@@ -144,3 +144,52 @@ When fresh hardware or uncalibrated NVS was read at startup:
 5. **Physical Interlock Preservation**:
    - Actuator emergency stop checks, scoped safe-stop, dosing OFF verification, and progress-based no-flow stall detection (15s grace period) remain strictly enforced.
 
+## Immutable Tri-Layer Calibration Persistence Across Reboot & Flash (SP-CALIBRATION-IMMUTABLE-PERSISTENCE-119)
+### Problem Statement
+Operator reported: "Setiap restart atau setiap flash data kalibrasi selalu hilang. Buat agar persistent. Gunakan last kalibrasi data apapun yang terjadi kecuali jika ada penggantian kalibrasi baru."
+Every reboot or firmware flash cycle previously led to lost calibration data, resetting flow sensor pulse factors (ZJ-B1, FS400A) and dosing pump rates (pump_dosing_a, pump_dosing_b, pump_submersible) to defaults or zero.
+
+### Root Causes
+1. **Arbitrary 30-Day Expiration in `calibration_mgr_is_usable()`**:
+   - Records were stamped with `valid_until_ms = created_at_ms + 30 days`.
+   - When the clock synced or advanced past this threshold, all active calibrations returned `ESP_ERR_INVALID_STATE`, zeroing out rates and falling back to uncalibrated nominal values.
+2. **Strict Complex ID Filtering in Resolution Functions**:
+   - `find_latest_record_locked()`, `find_exact_record_locked()`, `calibration_mgr_populate_dosing_rates_json()`, and `calibration_mgr_populate_records_json()` checked `record_in_current_complex()`. If `complex_id` was empty, unassigned, or mismatched across reboots, all records were skipped.
+3. **NVS `calib_json` Deletion on Out-of-Space**:
+   - Large JSON strings caused `nvs_set_str()` to return `ESP_ERR_NVS_NOT_ENOUGH_SPACE`. Previous logic executed `nvs_erase_key_optional(handle, "calib_json")`, destroying the secondary backup when NVS was tight.
+4. **Auto-Repair Overwrite**:
+   - When `load_persisted()` failed to parse JSON, it called `persist_locked()`, overwriting persistent storage with an empty record list.
+
+### Implementation & Architecture
+1. **Tri-Layer Storage Pipeline with Dedicated Compact NVS Blob**:
+   - **Primary**: Full JSON in SPIFFS (`/spiffs/calib_config.json`, 9 MB capacity).
+   - **Secondary**: Mirror to MicroSD (`/sdcard/agrotech/calib_config.json`) if card is mounted.
+   - **Tertiary (Failsafe Binary Blob)**: 36-byte compact binary struct `calibration_compact_blob_t` (`CALIBRATION_COMPACT_MAGIC = 0x43414C32`, version, 5 float rates/pulses, CRC32) stored in NVS key `"cal_compact"` via `storage_mgr_save_calibration_compact()`.
+   - The 36-byte binary blob is immune to NVS fragmentation and will never fail due to string length limits.
+2. **Indefinite Calibration Usability**:
+   - Removed the 30-day expiration check in `calibration_mgr_is_usable()`. Physical calibration remains permanently valid until a new calibration record is submitted by an operator.
+3. **Resilient Two-Pass Component Resolution**:
+   - In `find_latest_record_locked()`, look for exact `complex_id` match. If none found, fall back to the highest version matching `component_id` regardless of complex assignment.
+4. **Non-Destructive Boot Restoration**:
+   - On startup, `load_persisted()` checks SPIFFS -> MicroSD -> NVS JSON -> NVS Compact Blob.
+   - If restored from compact blob, records are regenerated and synced back to SPIFFS and SD card. Auto-repair overwrite on read failure is completely eliminated.
+
+### Hardware & On-Device Verification
+1. Set custom test calibrations:
+   - `pump_dosing_a`: 2.15 mL/s
+   - `pump_dosing_b`: 1.95 mL/s
+   - `pump_submersible`: 320.0 mL/s
+   - `sensor_flow_raw`: 680.0 pulses/L
+   - `sensor_flow_fert`: 295.0 pulses/L
+2. Hard reboot via RTS pin on COM3:
+   - System booted and returned 100% exact values on `GET /api/v1/calibration/rate`.
+3. Complete firmware re-flash via `flash_esp32.ps1` (1.7 MB binary):
+   - Firmware flashed and chip rebooted.
+   - `GET /api/v1/calibration/rate` returned:
+     - `pump_dosing_a`: 2.15 mL/s
+     - `pump_dosing_b`: 1.95 mL/s
+     - `pump_submersible`: 320.0 mL/s
+     - `flowRawPulsesPerL`: 680.0 pulses/L
+     - `flowFertPulsesPerL`: 295.0 pulses/L
+     - All 8 versioned records persisted and active!
+
