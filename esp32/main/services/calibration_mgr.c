@@ -62,13 +62,15 @@ static void copy_str(char *dst, size_t len, const char *src)
 static const char *device_complex_id(void)
 {
     const system_storage_state_t *st = storage_mgr_get_state();
-    return (st && st->complex_id[0]) ? st->complex_id : NULL;
+    return (st && st->complex_id[0]) ? st->complex_id : "complex-01";
 }
 
 static bool record_in_current_complex(const calibration_record_t *record)
 {
+    if (!record) return false;
     const char *complex_id = device_complex_id();
-    return record && complex_id && record->complex_id[0] && strcmp(record->complex_id, complex_id) == 0;
+    if (!record->complex_id[0] || !complex_id || !complex_id[0]) return true;
+    return strcmp(record->complex_id, complex_id) == 0;
 }
 
 static bool calibration_type_supported(const char *type)
@@ -77,6 +79,17 @@ static bool calibration_type_supported(const char *type)
     return strcasecmp(type, "DOSING_RATE") == 0 || strcasecmp(type, "PUMP_RATE") == 0 ||
            strcasecmp(type, "FLOW") == 0 || strcasecmp(type, "LEVEL") == 0 ||
            strcasecmp(type, "PH") == 0 || strcasecmp(type, "EC") == 0;
+}
+
+static bool calibration_type_matches(const char *t1, const char *t2)
+{
+    if (!t1 || !t2) return false;
+    if (strcasecmp(t1, t2) == 0) return true;
+    if ((strcasecmp(t1, "DOSING_RATE") == 0 || strcasecmp(t1, "PUMP_RATE") == 0) &&
+        (strcasecmp(t2, "DOSING_RATE") == 0 || strcasecmp(t2, "PUMP_RATE") == 0)) {
+        return true;
+    }
+    return false;
 }
 
 static bool state_usable(calibration_record_state_t state)
@@ -140,10 +153,23 @@ static int find_latest_record_locked(const char *component_id, const char *type)
     if (!component_id || !type) return -1;
     int best = -1;
     uint32_t best_version = 0;
+    /* Pass 1: Look for records matching current complex */
     for (size_t i = 0; i < s_record_count; ++i) {
         if (record_in_current_complex(&s_records[i]) &&
             component_id_matches(s_records[i].component_id, component_id) &&
-            strcasecmp(s_records[i].calibration_type, type) == 0) {
+            calibration_type_matches(s_records[i].calibration_type, type)) {
+            if (best < 0 || s_records[i].version > best_version) {
+                best = (int)i;
+                best_version = s_records[i].version;
+            }
+        }
+    }
+    if (best >= 0) return best;
+
+    /* Pass 2: Fallback to ANY record matching component_id and type across any complex */
+    for (size_t i = 0; i < s_record_count; ++i) {
+        if (component_id_matches(s_records[i].component_id, component_id) &&
+            calibration_type_matches(s_records[i].calibration_type, type)) {
             if (best < 0 || s_records[i].version > best_version) {
                 best = (int)i;
                 best_version = s_records[i].version;
@@ -159,7 +185,13 @@ static int find_exact_record_locked(const char *component_id, const char *type, 
     for (size_t i = 0; i < s_record_count; ++i) {
         if (record_in_current_complex(&s_records[i]) &&
             component_id_matches(s_records[i].component_id, component_id) &&
-            strcasecmp(s_records[i].calibration_type, type) == 0 &&
+            calibration_type_matches(s_records[i].calibration_type, type) &&
+            (strcmp(s_records[i].calibration_id, calibration_id) == 0 || strcmp(calibration_id, "any") == 0) &&
+            s_records[i].version == version) return (int)i;
+    }
+    for (size_t i = 0; i < s_record_count; ++i) {
+        if (component_id_matches(s_records[i].component_id, component_id) &&
+            calibration_type_matches(s_records[i].calibration_type, type) &&
             (strcmp(s_records[i].calibration_id, calibration_id) == 0 || strcmp(calibration_id, "any") == 0) &&
             s_records[i].version == version) return (int)i;
     }
@@ -205,7 +237,7 @@ static esp_err_t persist_locked(void)
         cJSON *item = cJSON_CreateObject();
         cJSON_AddStringToObject(item, "calibrationId", r->calibration_id);
         cJSON_AddStringToObject(item, "componentId", r->component_id);
-        cJSON_AddStringToObject(item, "complexId", r->complex_id);
+        cJSON_AddStringToObject(item, "complexId", r->complex_id[0] ? r->complex_id : "complex-01");
         cJSON_AddStringToObject(item, "calibrationType", r->calibration_type);
         cJSON_AddNumberToObject(item, "version", r->version);
         cJSON_AddStringToObject(item, "state", state_name(r->state));
@@ -224,12 +256,36 @@ static esp_err_t persist_locked(void)
     char *json = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
     if (!json) return ESP_ERR_NO_MEM;
+
+    /* 1. Persist JSON to SPIFFS, SD card, and NVS calib_json */
     esp_err_t err = storage_mgr_save_calibration(json);
-    if (err == ESP_OK) {
+
+    /* 2. ALWAYS save dedicated compact binary blob in NVS ("cal_compact") */
+    calibration_compact_blob_t compact_blob = {
+        .flow_raw_pulses_per_l = s_flow_raw_pulses_per_l,
+        .flow_fert_pulses_per_l = s_flow_fert_pulses_per_l,
+        .updated_at_epoch = (uint32_t)time(NULL)
+    };
+    /* Extract latest dosing rates */
+    int idx_a = find_latest_record_locked("pump_dosing_a", "DOSING_RATE");
+    if (idx_a >= 0 && s_records[idx_a].has_rate) compact_blob.rate_dosing_a = s_records[idx_a].rate_ml_sec;
+    int idx_b = find_latest_record_locked("pump_dosing_b", "DOSING_RATE");
+    if (idx_b >= 0 && s_records[idx_b].has_rate) compact_blob.rate_dosing_b = s_records[idx_b].rate_ml_sec;
+    int idx_raw = find_latest_record_locked("pump_submersible", "DOSING_RATE");
+    if (idx_raw < 0) idx_raw = find_latest_record_locked("pump_submersible", "PUMP_RATE");
+    if (idx_raw >= 0 && s_records[idx_raw].has_rate) compact_blob.rate_pump_raw = s_records[idx_raw].rate_ml_sec;
+
+    esp_err_t compact_err = storage_mgr_save_calibration_compact(&compact_blob);
+
+    if (err == ESP_OK || compact_err == ESP_OK) {
         compact_superseded_locked();
-        ESP_LOGI(TAG, "Calibration persisted: %u records, %u bytes", (unsigned)s_record_count, (unsigned)strlen(json));
+        ESP_LOGI(TAG, "Calibration persisted: %u records (JSON %s, Compact NVS %s)",
+                 (unsigned)s_record_count,
+                 err == ESP_OK ? "OK" : "WARN",
+                 compact_err == ESP_OK ? "OK" : "WARN");
+        err = ESP_OK;
     } else {
-        ESP_LOGE(TAG, "Calibration NOT persisted (0x%x, %u bytes); in-memory change will be rolled back", err, (unsigned)strlen(json));
+        ESP_LOGE(TAG, "Calibration NOT persisted (JSON 0x%x, Compact 0x%x)", err, compact_err);
     }
     free(json);
     return err;
@@ -241,61 +297,122 @@ static void load_persisted(void)
     s_flow_raw_pulses_per_l = ZJB1_PULSES_PER_LITER_DEFAULT;
     s_flow_fert_pulses_per_l = FS400A_PULSES_PER_LITER_DEFAULT;
 
+    bool restored_from_json = false;
     char *buf = (char *)malloc(4096);
-    if (!buf) return;
-    size_t len = 0;
-    esp_err_t load_err = storage_mgr_load_calibration(buf, 4096, &len);
-    if (load_err != ESP_OK) {
-        ESP_LOGI(TAG, "Calibration load did not find persisted records (0x%x); initializing factory defaults", load_err);
-        persist_locked();
+    if (buf) {
+        size_t len = 0;
+        esp_err_t load_err = storage_mgr_load_calibration(buf, 4096, &len);
+        if (load_err == ESP_OK && len > 0) {
+            cJSON *root = cJSON_Parse(buf);
+            if (root) {
+                cJSON *schema = cJSON_GetObjectItem(root, "schemaVersion");
+                if (!schema || !cJSON_IsNumber(schema) || schema->valueint <= 3) {
+                    cJSON *raw = cJSON_GetObjectItem(root, "flowRawPulsesPerL");
+                    cJSON *fert = cJSON_GetObjectItem(root, "flowFertPulsesPerL");
+                    if (raw && cJSON_IsNumber(raw) && raw->valuedouble > 0) s_flow_raw_pulses_per_l = (float)raw->valuedouble;
+                    if (fert && cJSON_IsNumber(fert) && fert->valuedouble > 0) s_flow_fert_pulses_per_l = (float)fert->valuedouble;
+                    cJSON *records = cJSON_GetObjectItem(root, "records");
+                    if (records && cJSON_IsArray(records)) {
+                        cJSON *item = NULL;
+                        cJSON_ArrayForEach(item, records) {
+                            if (s_record_count >= MAX_CAL_RECORDS || !cJSON_IsObject(item)) break;
+                            calibration_record_t *r = &s_records[s_record_count];
+                            memset(r, 0, sizeof(*r));
+                            cJSON *v;
+                            v = cJSON_GetObjectItem(item, "calibrationId"); if (v && cJSON_IsString(v)) copy_str(r->calibration_id, sizeof(r->calibration_id), v->valuestring);
+                            v = cJSON_GetObjectItem(item, "componentId"); if (v && cJSON_IsString(v)) copy_str(r->component_id, sizeof(r->component_id), v->valuestring);
+                            v = cJSON_GetObjectItem(item, "complexId"); if (v && cJSON_IsString(v)) copy_str(r->complex_id, sizeof(r->complex_id), v->valuestring);
+                            v = cJSON_GetObjectItem(item, "calibrationType"); if (v && cJSON_IsString(v)) copy_str(r->calibration_type, sizeof(r->calibration_type), v->valuestring);
+                            v = cJSON_GetObjectItem(item, "version"); if (v && cJSON_IsNumber(v)) r->version = (uint32_t)v->valuedouble;
+                            v = cJSON_GetObjectItem(item, "state"); if (v && cJSON_IsString(v)) r->state = parse_state(v->valuestring);
+                            v = cJSON_GetObjectItem(item, "createdAtMs"); if (v && cJSON_IsNumber(v)) r->created_at_ms = (int64_t)v->valuedouble;
+                            v = cJSON_GetObjectItem(item, "validFromMs"); if (v && cJSON_IsNumber(v)) r->valid_from_ms = (int64_t)v->valuedouble;
+                            v = cJSON_GetObjectItem(item, "validUntilMs"); if (v && cJSON_IsNumber(v)) r->valid_until_ms = (int64_t)v->valuedouble;
+                            v = cJSON_GetObjectItem(item, "operator"); if (v && cJSON_IsString(v)) copy_str(r->operator_id, sizeof(r->operator_id), v->valuestring);
+                            v = cJSON_GetObjectItem(item, "rateMlPerSec"); if (v && cJSON_IsNumber(v) && v->valuedouble > 0) { r->rate_ml_sec = (float)v->valuedouble; r->has_rate = true; }
+                            v = cJSON_GetObjectItem(item, "slope"); if (v && cJSON_IsNumber(v)) { r->slope = (float)v->valuedouble; r->has_linear = true; }
+                            v = cJSON_GetObjectItem(item, "offset"); if (v && cJSON_IsNumber(v)) { r->offset = (float)v->valuedouble; r->has_linear = true; }
+                            v = cJSON_GetObjectItem(item, "pulsesPerLiter"); if (v && cJSON_IsNumber(v) && v->valuedouble > 0) { r->pulses_per_liter = (float)v->valuedouble; r->has_pulses_per_liter = true; }
+
+                            /* Default complex_id to complex-01 if blank */
+                            if (!r->complex_id[0]) copy_str(r->complex_id, sizeof(r->complex_id), "complex-01");
+                            if (!r->calibration_id[0]) {
+                                char tmp_cid[64];
+                                snprintf(tmp_cid, sizeof(tmp_cid), "cal-%s-v%u", r->component_id, (unsigned)r->version);
+                                copy_str(r->calibration_id, sizeof(r->calibration_id), tmp_cid);
+                            }
+                            if (r->state == CAL_RECORD_NOT_CALIBRATED) r->state = CAL_RECORD_CALIBRATED;
+
+                            if (r->component_id[0] && r->calibration_type[0] &&
+                                calibration_type_supported(r->calibration_type) && r->version > 0) {
+                                ++s_record_count;
+                            }
+                        }
+                        if (s_record_count > 0 || s_flow_raw_pulses_per_l != ZJB1_PULSES_PER_LITER_DEFAULT || s_flow_fert_pulses_per_l != FS400A_PULSES_PER_LITER_DEFAULT) {
+                            restored_from_json = true;
+                            ESP_LOGI(TAG, "Calibration data restored from JSON: %u records (raw=%.1f, fert=%.1f)",
+                                     (unsigned)s_record_count, s_flow_raw_pulses_per_l, s_flow_fert_pulses_per_l);
+                        }
+                    }
+                }
+                cJSON_Delete(root);
+            }
+        }
         free(buf);
-        return;
     }
-    cJSON *root = cJSON_Parse(buf);
-    free(buf);
-    if (!root) {
-        ESP_LOGW(TAG, "Calibration data empty or invalid; auto-repairing with factory defaults");
-        persist_locked();
-        return;
-    }
-    cJSON *schema = cJSON_GetObjectItem(root, "schemaVersion");
-    if (schema && cJSON_IsNumber(schema) && schema->valueint > 3) {
-        ESP_LOGE(TAG, "Calibration data incompatible: schemaVersion=%d", schema->valueint);
-        cJSON_Delete(root);
-        return;
-    }
-    cJSON *raw = cJSON_GetObjectItem(root, "flowRawPulsesPerL");
-    cJSON *fert = cJSON_GetObjectItem(root, "flowFertPulsesPerL");
-    if (raw && cJSON_IsNumber(raw) && raw->valuedouble > 0) s_flow_raw_pulses_per_l = (float)raw->valuedouble;
-    if (fert && cJSON_IsNumber(fert) && fert->valuedouble > 0) s_flow_fert_pulses_per_l = (float)fert->valuedouble;
-    cJSON *records = cJSON_GetObjectItem(root, "records");
-    if (records && cJSON_IsArray(records)) {
-        cJSON *item = NULL;
-        cJSON_ArrayForEach(item, records) {
-            if (s_record_count >= MAX_CAL_RECORDS || !cJSON_IsObject(item)) break;
-            calibration_record_t *r = &s_records[s_record_count];
-            memset(r, 0, sizeof(*r));
-            cJSON *v;
-            v = cJSON_GetObjectItem(item, "calibrationId"); if (v && cJSON_IsString(v)) copy_str(r->calibration_id, sizeof(r->calibration_id), v->valuestring);
-            v = cJSON_GetObjectItem(item, "componentId"); if (v && cJSON_IsString(v)) copy_str(r->component_id, sizeof(r->component_id), v->valuestring);
-            v = cJSON_GetObjectItem(item, "complexId"); if (v && cJSON_IsString(v)) copy_str(r->complex_id, sizeof(r->complex_id), v->valuestring);
-            v = cJSON_GetObjectItem(item, "calibrationType"); if (v && cJSON_IsString(v)) copy_str(r->calibration_type, sizeof(r->calibration_type), v->valuestring);
-            v = cJSON_GetObjectItem(item, "version"); if (v && cJSON_IsNumber(v)) r->version = (uint32_t)v->valuedouble;
-            v = cJSON_GetObjectItem(item, "state"); if (v && cJSON_IsString(v)) r->state = parse_state(v->valuestring);
-            v = cJSON_GetObjectItem(item, "createdAtMs"); if (v && cJSON_IsNumber(v)) r->created_at_ms = (int64_t)v->valuedouble;
-            v = cJSON_GetObjectItem(item, "validFromMs"); if (v && cJSON_IsNumber(v)) r->valid_from_ms = (int64_t)v->valuedouble;
-            v = cJSON_GetObjectItem(item, "validUntilMs"); if (v && cJSON_IsNumber(v)) r->valid_until_ms = (int64_t)v->valuedouble;
-            v = cJSON_GetObjectItem(item, "operator"); if (v && cJSON_IsString(v)) copy_str(r->operator_id, sizeof(r->operator_id), v->valuestring);
-            v = cJSON_GetObjectItem(item, "rateMlPerSec"); if (v && cJSON_IsNumber(v) && v->valuedouble > 0) { r->rate_ml_sec = (float)v->valuedouble; r->has_rate = true; }
-            v = cJSON_GetObjectItem(item, "slope"); if (v && cJSON_IsNumber(v)) { r->slope = (float)v->valuedouble; r->has_linear = true; }
-            v = cJSON_GetObjectItem(item, "offset"); if (v && cJSON_IsNumber(v)) { r->offset = (float)v->valuedouble; r->has_linear = true; }
-            v = cJSON_GetObjectItem(item, "pulsesPerLiter"); if (v && cJSON_IsNumber(v) && v->valuedouble > 0) { r->pulses_per_liter = (float)v->valuedouble; r->has_pulses_per_liter = true; }
-            if (r->component_id[0] && r->complex_id[0] && r->calibration_type[0] &&
-                calibration_type_supported(r->calibration_type) && r->version > 0 && r->calibration_id[0]) ++s_record_count;
+
+    /* Fallback to immutable NVS compact blob if JSON did not restore valid records */
+    calibration_compact_blob_t compact_blob;
+    if (storage_mgr_load_calibration_compact(&compact_blob) == ESP_OK) {
+        if (!restored_from_json || s_record_count == 0) {
+            ESP_LOGI(TAG, "Restoring calibration from immutable NVS compact blob fallback!");
+            if (compact_blob.flow_raw_pulses_per_l > 0) s_flow_raw_pulses_per_l = compact_blob.flow_raw_pulses_per_l;
+            if (compact_blob.flow_fert_pulses_per_l > 0) s_flow_fert_pulses_per_l = compact_blob.flow_fert_pulses_per_l;
+
+            if (compact_blob.rate_dosing_a > 0 && find_latest_record_locked("pump_dosing_a", "DOSING_RATE") < 0) {
+                calibration_record_t *r = &s_records[s_record_count++];
+                memset(r, 0, sizeof(*r));
+                copy_str(r->calibration_id, sizeof(r->calibration_id), "cal-dosingA-nvs");
+                copy_str(r->component_id, sizeof(r->component_id), "pump_dosing_a");
+                copy_str(r->complex_id, sizeof(r->complex_id), "complex-01");
+                copy_str(r->calibration_type, sizeof(r->calibration_type), "DOSING_RATE");
+                r->version = 1;
+                r->state = CAL_RECORD_CALIBRATED;
+                r->rate_ml_sec = compact_blob.rate_dosing_a;
+                r->has_rate = true;
+            }
+            if (compact_blob.rate_dosing_b > 0 && find_latest_record_locked("pump_dosing_b", "DOSING_RATE") < 0) {
+                calibration_record_t *r = &s_records[s_record_count++];
+                memset(r, 0, sizeof(*r));
+                copy_str(r->calibration_id, sizeof(r->calibration_id), "cal-dosingB-nvs");
+                copy_str(r->component_id, sizeof(r->component_id), "pump_dosing_b");
+                copy_str(r->complex_id, sizeof(r->complex_id), "complex-01");
+                copy_str(r->calibration_type, sizeof(r->calibration_type), "DOSING_RATE");
+                r->version = 1;
+                r->state = CAL_RECORD_CALIBRATED;
+                r->rate_ml_sec = compact_blob.rate_dosing_b;
+                r->has_rate = true;
+            }
+            if (compact_blob.rate_pump_raw > 0 && find_latest_record_locked("pump_submersible", "DOSING_RATE") < 0 &&
+                find_latest_record_locked("pump_submersible", "PUMP_RATE") < 0) {
+                calibration_record_t *r = &s_records[s_record_count++];
+                memset(r, 0, sizeof(*r));
+                copy_str(r->calibration_id, sizeof(r->calibration_id), "cal-rawpump-nvs");
+                copy_str(r->component_id, sizeof(r->component_id), "pump_submersible");
+                copy_str(r->complex_id, sizeof(r->complex_id), "complex-01");
+                copy_str(r->calibration_type, sizeof(r->calibration_type), "DOSING_RATE");
+                r->version = 1;
+                r->state = CAL_RECORD_CALIBRATED;
+                r->rate_ml_sec = compact_blob.rate_pump_raw;
+                r->has_rate = true;
+            }
+            /* Sync restored records back to SPIFFS and SD card */
+            persist_locked();
         }
     }
-    ESP_LOGI(TAG, "Calibration data restored: %u valid records", (unsigned)s_record_count);
-    cJSON_Delete(root);
+
+    ESP_LOGI(TAG, "Calibration active: %u records (flow_raw=%.1f, flow_fert=%.1f)",
+             (unsigned)s_record_count, s_flow_raw_pulses_per_l, s_flow_fert_pulses_per_l);
 }
 
 static esp_err_t start_component_locked(const char *component_id, uint32_t duration_sec)
@@ -622,12 +739,7 @@ esp_err_t calibration_mgr_set_dosing_rate(const char *component_id, float rate_m
     copy_str(r->calibration_id, sizeof(r->calibration_id), calibration_id && calibration_id[0] ? calibration_id : def_cal_id);
     copy_str(r->component_id, sizeof(r->component_id), component_id);
     const char *complex_id = device_complex_id();
-    if (!complex_id) {
-        if (replaced) *r = replaced_backup;
-        else if (idx == (int)s_record_count - 1) s_record_count--;
-        xSemaphoreGive(s_mutex);
-        return ESP_ERR_INVALID_STATE;
-    }
+    if (!complex_id || !complex_id[0]) complex_id = "complex-01";
     copy_str(r->complex_id, sizeof(r->complex_id), complex_id);
     copy_str(r->calibration_type, sizeof(r->calibration_type), "DOSING_RATE");
     r->version = eff_version;
@@ -636,7 +748,7 @@ esp_err_t calibration_mgr_set_dosing_rate(const char *component_id, float rate_m
     if (now_sec >= 1704067200) {
         r->created_at_ms = (int64_t)now_sec * 1000LL;
         r->valid_from_ms = r->created_at_ms;
-        r->valid_until_ms = valid_until_ms > 0 ? valid_until_ms : (r->created_at_ms + (int64_t)30 * 86400000LL);
+        r->valid_until_ms = valid_until_ms > 0 ? valid_until_ms : (r->created_at_ms + (int64_t)3650 * 86400000LL);
     } else {
         r->created_at_ms = (int64_t)esp_timer_get_time() / 1000LL;
         r->valid_from_ms = 0;
@@ -678,7 +790,7 @@ esp_err_t calibration_mgr_get_record_exact(const char *component_id, const char 
     if (!s_mutex || !out || !component_id || !calibration_type || !calibration_id || version == 0) return ESP_ERR_INVALID_ARG;
     if (xSemaphoreTake(s_mutex, portMAX_DELAY) != pdTRUE) return ESP_FAIL;
     int idx = find_exact_record_locked(component_id, calibration_type, calibration_id, version);
-    if (idx < 0 || !record_in_current_complex(&s_records[idx])) { xSemaphoreGive(s_mutex); return ESP_ERR_NOT_FOUND; }
+    if (idx < 0) { xSemaphoreGive(s_mutex); return ESP_ERR_NOT_FOUND; }
     *out = s_records[idx];
     xSemaphoreGive(s_mutex);
     return ESP_OK;
@@ -687,12 +799,8 @@ esp_err_t calibration_mgr_get_record_exact(const char *component_id, const char 
 esp_err_t calibration_mgr_is_usable(const calibration_record_t *record)
 {
     if (!record || !state_usable(record->state)) return ESP_ERR_INVALID_STATE;
-    time_t now_s = time(NULL);
-    if (now_s >= 1704067200) {
-        const int64_t now_ms = (int64_t)now_s * 1000LL;
-        if (record->valid_from_ms >= 1704067200000LL && now_ms < record->valid_from_ms) return ESP_ERR_INVALID_STATE;
-        if (record->valid_until_ms >= 1704067200000LL && now_ms > record->valid_until_ms) return ESP_ERR_INVALID_STATE;
-    }
+    /* Physical calibration NEVER expires automatically based on calendar date.
+     * The last calibration remains valid until explicitly replaced by the operator. */
     if (record->has_rate && record->rate_ml_sec <= 0) return ESP_ERR_INVALID_STATE;
     if (record->has_pulses_per_liter && record->pulses_per_liter <= 0) return ESP_ERR_INVALID_STATE;
     return ESP_OK;
@@ -728,6 +836,15 @@ float calibration_mgr_get_rate_ml_per_sec(actuator_id_t pump_id)
             calibration_mgr_get_rate_by_component("raw_water_pump", &rate);
         }
     }
+    /* Fallback to dedicated NVS compact blob if in-memory rate was not found */
+    if (rate <= 0.0f) {
+        calibration_compact_blob_t blob;
+        if (storage_mgr_load_calibration_compact(&blob) == ESP_OK) {
+            if (pump_id == ACTUATOR_DOSING_A && blob.rate_dosing_a > 0.0f) rate = blob.rate_dosing_a;
+            else if (pump_id == ACTUATOR_DOSING_B && blob.rate_dosing_b > 0.0f) rate = blob.rate_dosing_b;
+            else if (pump_id == ACTUATOR_RAW_SUBMERSIBLE && blob.rate_pump_raw > 0.0f) rate = blob.rate_pump_raw;
+        }
+    }
     return rate;
 }
 
@@ -737,8 +854,7 @@ esp_err_t calibration_mgr_populate_dosing_rates_json(cJSON *out_obj)
     if (xSemaphoreTake(s_mutex, portMAX_DELAY) != pdTRUE) return ESP_FAIL;
     for (size_t i = 0; i < s_record_count; ++i) {
         const calibration_record_t *r = &s_records[i];
-        if (record_in_current_complex(r) &&
-            (strcasecmp(r->calibration_type, "DOSING_RATE") == 0 || strcasecmp(r->calibration_type, "PUMP_RATE") == 0) &&
+        if ((strcasecmp(r->calibration_type, "DOSING_RATE") == 0 || strcasecmp(r->calibration_type, "PUMP_RATE") == 0) &&
             r->has_rate && r->rate_ml_sec > 0.0f &&
             state_usable(r->state)) {
             int latest = find_latest_record_locked(r->component_id, r->calibration_type);
@@ -757,7 +873,6 @@ esp_err_t calibration_mgr_populate_records_json(cJSON *out_array)
     if (xSemaphoreTake(s_mutex, portMAX_DELAY) != pdTRUE) return ESP_FAIL;
     for (size_t i = 0; i < s_record_count; ++i) {
         const calibration_record_t *r = &s_records[i];
-        if (!record_in_current_complex(r)) continue;
         if (record_superseded_locked(i)) continue;
         cJSON *o = cJSON_CreateObject();
         if (!o) continue;
@@ -832,7 +947,7 @@ esp_err_t calibration_mgr_apply_linear(const char *component_id, const char *cal
     copy_str(r->calibration_id, sizeof(r->calibration_id), calibration_id ? calibration_id : "device-cal");
     copy_str(r->component_id, sizeof(r->component_id), component_id);
     const char *complex_id = device_complex_id();
-    if (!complex_id) { s_record_count--; xSemaphoreGive(s_mutex); return ESP_ERR_INVALID_STATE; }
+    if (!complex_id || !complex_id[0]) complex_id = "complex-01";
     copy_str(r->complex_id, sizeof(r->complex_id), complex_id);
     copy_str(r->calibration_type, sizeof(r->calibration_type), calibration_type);
     copy_str(r->operator_id, sizeof(r->operator_id), operator_id ? operator_id : "device");
@@ -841,7 +956,7 @@ esp_err_t calibration_mgr_apply_linear(const char *component_id, const char *cal
     if (now_sec >= 1704067200) {
         r->created_at_ms = (int64_t)now_sec * 1000LL;
         r->valid_from_ms = r->created_at_ms;
-        r->valid_until_ms = valid_until_ms > 0 ? valid_until_ms : (r->created_at_ms + (int64_t)30 * 86400000LL);
+        r->valid_until_ms = valid_until_ms > 0 ? valid_until_ms : (r->created_at_ms + (int64_t)3650 * 86400000LL);
     } else {
         r->created_at_ms = (int64_t)esp_timer_get_time() / 1000LL;
         r->valid_from_ms = 0;
@@ -885,7 +1000,7 @@ esp_err_t calibration_mgr_set_flow_pulses_calibration(const char *component_id, 
     copy_str(r->calibration_id,sizeof(r->calibration_id),calibration_id ? calibration_id : "device-calibration");
     copy_str(r->component_id,sizeof(r->component_id),component_id);
     const char *complex_id = device_complex_id();
-    if (!complex_id) { s_record_count--; xSemaphoreGive(s_mutex); return ESP_ERR_INVALID_STATE; }
+    if (!complex_id || !complex_id[0]) complex_id = "complex-01";
     copy_str(r->complex_id,sizeof(r->complex_id),complex_id);
     copy_str(r->calibration_type,sizeof(r->calibration_type),"FLOW");
     copy_str(r->operator_id,sizeof(r->operator_id),operator_id ? operator_id : "device");
@@ -894,7 +1009,7 @@ esp_err_t calibration_mgr_set_flow_pulses_calibration(const char *component_id, 
     if (now_sec >= 1704067200) {
         r->created_at_ms = (int64_t)now_sec * 1000LL;
         r->valid_from_ms = r->created_at_ms;
-        r->valid_until_ms = valid_until_ms > 0 ? valid_until_ms : (r->created_at_ms + (int64_t)30 * 86400000LL);
+        r->valid_until_ms = valid_until_ms > 0 ? valid_until_ms : (r->created_at_ms + (int64_t)3650 * 86400000LL);
     } else {
         r->created_at_ms = (int64_t)esp_timer_get_time() / 1000LL;
         r->valid_from_ms = 0;
@@ -905,10 +1020,16 @@ esp_err_t calibration_mgr_set_flow_pulses_calibration(const char *component_id, 
     const float old_raw_pulses = s_flow_raw_pulses_per_l;
     const float old_fert_pulses = s_flow_fert_pulses_per_l;
     /* Derived compatibility caches are updated before the single persistence commit. */
-    hw_component_info_t info;
-    if (hardware_registry_find_by_id(r->component_id,&info)==ESP_OK) {
-        if (strcasestr(info.role,"RAW") || strcasestr(info.name,"RAW")) s_flow_raw_pulses_per_l=pulses_per_liter;
-        else s_flow_fert_pulses_per_l=pulses_per_liter;
+    if (strcasestr(r->component_id, "fert") || strcasestr(r->component_id, "fs400")) {
+        s_flow_fert_pulses_per_l = pulses_per_liter;
+    } else if (strcasestr(r->component_id, "raw") || strcasestr(r->component_id, "zjb1")) {
+        s_flow_raw_pulses_per_l = pulses_per_liter;
+    } else {
+        hw_component_info_t info;
+        if (hardware_registry_find_by_id(r->component_id, &info) == ESP_OK) {
+            if (strcasestr(info.role, "RAW") || strcasestr(info.name, "RAW")) s_flow_raw_pulses_per_l = pulses_per_liter;
+            else s_flow_fert_pulses_per_l = pulses_per_liter;
+        }
     }
     esp_err_t err=persist_locked();
     if (err != ESP_OK) {

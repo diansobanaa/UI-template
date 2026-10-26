@@ -1094,62 +1094,142 @@ esp_err_t storage_mgr_load_calibration(char *out_buf, size_t max_len, size_t *ou
         return ESP_OK;
     }
 
-    /* 2. Fallback to NVS */
-    nvs_handle_t handle;
-    esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READONLY, &handle);
-    if (err != ESP_OK) {
-        ESP_LOGW(TAG, "Calibration load failed: NVS open (0x%x)", err);
-        return err;
+    /* 2. Try MicroSD card backup storage if mounted */
+    FILE *sd_f = fopen("/sdcard/agrotech/calib_config.json", "r");
+    if (!sd_f) {
+        sd_f = fopen("/sdcard/calib_config.json", "r");
+    }
+    if (sd_f) {
+        size_t r = fread(out_buf, 1, max_len - 1, sd_f);
+        fclose(sd_f);
+        if (r > 0) {
+            out_buf[r] = '\0';
+            if (out_len) *out_len = r;
+            ESP_LOGI(TAG, "Calibration read back from MicroSD card (%u bytes)", (unsigned)r);
+            /* Mirror immediately back to SPIFFS */
+            (void)save_spiffs_string(CALIBRATION_CONFIG_FILE, out_buf);
+            return ESP_OK;
+        }
     }
 
-    size_t len = max_len;
-    err = nvs_get_str(handle, "calib_json", out_buf, &len);
-    nvs_close(handle);
+    /* 3. Fallback to NVS JSON */
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READONLY, &handle);
     if (err == ESP_OK) {
-        if (out_len) *out_len = len;
-        ESP_LOGI(TAG, "Calibration read back from NVS (%u bytes)", (unsigned)len);
-        return ESP_OK;
+        size_t len = max_len;
+        err = nvs_get_str(handle, "calib_json", out_buf, &len);
+        nvs_close(handle);
+        if (err == ESP_OK && len > 0) {
+            if (out_len) *out_len = len;
+            ESP_LOGI(TAG, "Calibration read back from NVS (%u bytes)", (unsigned)len);
+            /* Mirror immediately back to SPIFFS */
+            (void)save_spiffs_string(CALIBRATION_CONFIG_FILE, out_buf);
+            return ESP_OK;
+        }
     }
-    if (err == ESP_ERR_NVS_NOT_FOUND) {
-        ESP_LOGW(TAG, "Calibration data missing from NVS and SPIFFS");
-    } else {
-        ESP_LOGE(TAG, "Calibration load failed: NVS read (0x%x)", err);
-    }
-    return err;
+
+    ESP_LOGW(TAG, "Calibration JSON missing from SPIFFS, MicroSD, and NVS");
+    return ESP_ERR_NOT_FOUND;
 }
 
 esp_err_t storage_mgr_save_calibration(const char *json_str)
 {
     if (!json_str) return ESP_ERR_INVALID_ARG;
 
-    /* Primary: persist to SPIFFS (9 MB capacity, non-fragmenting file) */
+    /* 1. Primary: persist to SPIFFS (9 MB capacity, non-fragmenting file) */
     esp_err_t spiffs_err = save_spiffs_string(CALIBRATION_CONFIG_FILE, json_str);
     if (spiffs_err == ESP_OK) {
         ESP_LOGI(TAG, "Calibration persisted to SPIFFS (%u bytes)", (unsigned)strlen(json_str));
     } else {
-        ESP_LOGW(TAG, "Calibration SPIFFS save failed (0x%x), attempting NVS fallback", spiffs_err);
+        ESP_LOGW(TAG, "Calibration SPIFFS save failed (0x%x), attempting secondary backups", spiffs_err);
     }
 
-    /* Secondary: mirror to NVS if space allows; reclaim NVS space if full */
+    /* 2. MicroSD Card backup: ensure directory exists and write backup copy */
+    mkdir("/sdcard/agrotech", 0755);
+    FILE *sd_f = fopen("/sdcard/agrotech/calib_config.json", "w");
+    if (sd_f) {
+        fputs(json_str, sd_f);
+        fclose(sd_f);
+        ESP_LOGI(TAG, "Calibration mirrored to MicroSD (/sdcard/agrotech/calib_config.json)");
+    }
+
+    /* 3. NVS backup: store string if space allows, but NEVER delete existing data if full */
     nvs_handle_t handle;
     esp_err_t nvs_err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle);
     if (nvs_err == ESP_OK) {
         nvs_err = nvs_set_str(handle, "calib_json", json_str);
         if (nvs_err == ESP_OK) {
             (void)nvs_commit(handle);
+            ESP_LOGI(TAG, "Calibration mirrored to NVS calib_json");
         } else if (nvs_err == ESP_ERR_NVS_NOT_ENOUGH_SPACE) {
-            /* If NVS partition has no room for this large JSON, erase old key to reclaim pages */
-            (void)nvs_erase_key_optional(handle, "calib_json");
-            (void)nvs_commit(handle);
-            ESP_LOGW(TAG, "NVS space constrained (0x1105); erased stale calib_json from NVS; SPIFFS holds authority");
+            /* Keep existing NVS data instead of deleting it! */
+            ESP_LOGW(TAG, "NVS space constrained (0x1105); calib_json retained; compact NVS blob and SPIFFS protect data");
         }
         nvs_close(handle);
     }
 
-    /* If SPIFFS succeeded, operation is durable and successful */
-    if (spiffs_err == ESP_OK) {
-        return ESP_OK;
-    }
+    if (spiffs_err == ESP_OK) return ESP_OK;
     return (nvs_err == ESP_OK) ? ESP_OK : spiffs_err;
+}
+
+esp_err_t storage_mgr_save_calibration_compact(const calibration_compact_blob_t *blob)
+{
+    if (!blob) return ESP_ERR_INVALID_ARG;
+
+    calibration_compact_blob_t to_write = *blob;
+    to_write.magic = CALIBRATION_COMPACT_MAGIC;
+    to_write.version = CALIBRATION_COMPACT_VERSION;
+    to_write.crc32 = esp_rom_crc32_le(0, (const uint8_t *)&to_write, offsetof(calibration_compact_blob_t, crc32));
+
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Compact calibration save failed: nvs_open (0x%x)", err);
+        return err;
+    }
+
+    err = nvs_set_blob(handle, "cal_compact", &to_write, sizeof(to_write));
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+        ESP_LOGI(TAG, "Compact calibration saved to NVS (%u bytes, CRC: 0x%08" PRIx32 ")",
+                 (unsigned)sizeof(to_write), to_write.crc32);
+    } else {
+        ESP_LOGE(TAG, "Compact calibration save failed: nvs_set_blob (0x%x)", err);
+    }
+    nvs_close(handle);
+    return err;
+}
+
+esp_err_t storage_mgr_load_calibration_compact(calibration_compact_blob_t *out_blob)
+{
+    if (!out_blob) return ESP_ERR_INVALID_ARG;
+
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READONLY, &handle);
+    if (err != ESP_OK) return err;
+
+    size_t len = sizeof(calibration_compact_blob_t);
+    err = nvs_get_blob(handle, "cal_compact", out_blob, &len);
+    nvs_close(handle);
+
+    if (err != ESP_OK) return err;
+    if (len != sizeof(calibration_compact_blob_t)) return ESP_ERR_INVALID_SIZE;
+    if (out_blob->magic != CALIBRATION_COMPACT_MAGIC) {
+        ESP_LOGW(TAG, "Compact calibration magic mismatch: 0x%08" PRIx32 " != 0x%08x",
+                 out_blob->magic, CALIBRATION_COMPACT_MAGIC);
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    uint32_t expected_crc = esp_rom_crc32_le(0, (const uint8_t *)out_blob, offsetof(calibration_compact_blob_t, crc32));
+    if (out_blob->crc32 != expected_crc) {
+        ESP_LOGE(TAG, "Compact calibration CRC mismatch: read 0x%08" PRIx32 ", expected 0x%08" PRIx32,
+                 out_blob->crc32, expected_crc);
+        return ESP_ERR_INVALID_CRC;
+    }
+
+    ESP_LOGI(TAG, "Compact calibration loaded from NVS: raw=%.1f fert=%.1f dosA=%.2f dosB=%.2f rawP=%.2f",
+             out_blob->flow_raw_pulses_per_l, out_blob->flow_fert_pulses_per_l,
+             out_blob->rate_dosing_a, out_blob->rate_dosing_b, out_blob->rate_pump_raw);
+    return ESP_OK;
 }
 

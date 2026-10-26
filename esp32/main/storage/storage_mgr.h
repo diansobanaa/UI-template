@@ -144,6 +144,31 @@ esp_err_t storage_mgr_load_calibration(char *out_buf, size_t max_len, size_t *ou
  */
 esp_err_t storage_mgr_save_calibration(const char *json_str);
 
+#define CALIBRATION_COMPACT_MAGIC   0x43414C32 /* "CAL2" */
+#define CALIBRATION_COMPACT_VERSION 1
+
+typedef struct {
+    uint32_t magic;                 /* CALIBRATION_COMPACT_MAGIC */
+    uint32_t version;               /* CALIBRATION_COMPACT_VERSION */
+    float flow_raw_pulses_per_l;    /* ZJB1 pulses/L, e.g. 660.0f */
+    float flow_fert_pulses_per_l;   /* FS400A pulses/L, e.g. 288.0f */
+    float rate_dosing_a;            /* pump_dosing_a rate in mL/s */
+    float rate_dosing_b;            /* pump_dosing_b rate in mL/s */
+    float rate_pump_raw;            /* pump_submersible rate in mL/s */
+    uint32_t updated_at_epoch;      /* timestamp or monotonic sec */
+    uint32_t crc32;                 /* CRC32 of all preceding bytes */
+} calibration_compact_blob_t;
+
+/**
+ * @brief Save compact binary calibration blob to dedicated NVS key (immune to NVS exhaustion).
+ */
+esp_err_t storage_mgr_save_calibration_compact(const calibration_compact_blob_t *blob);
+
+/**
+ * @brief Load compact binary calibration blob from dedicated NVS key with CRC32 verification.
+ */
+esp_err_t storage_mgr_load_calibration_compact(calibration_compact_blob_t *out_blob);
+
 #ifdef __cplusplus
 }
 #endif

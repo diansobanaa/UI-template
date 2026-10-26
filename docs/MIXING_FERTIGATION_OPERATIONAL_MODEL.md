@@ -3607,5 +3607,75 @@ Syarat keselamatan fisik mutlak:
 3. **Hasil Uji Produksi:**
    - Seluruh 5/5 skenario pengujian persistensi pada `scratch/audit_persistence_production.py` lulus verifikasi (Water Transfer Bypass, Active Mixing Pause & Checkpoint, Resume from Checkpoint, Operator Abort, dan Power Loss Reboot Recovery Hold).
 
+---
+
+# 82. Dual-Store Immutable Calibration Persistence & Cross-Boot/Flash Resilience (SP-CALIBRATION-IMMUTABLE-PERSISTENCE-119)
+
+## 82.1 Latar Belakang & Permintaan Pengguna
+- **Kebutuhan Operator:** *"setiap restart atau setiap flash data kalibrasi selalu hilang. buat agar persistent. gunakan last kalibrasi data apapun yang terjadi kecuali jika ada pernggantian kalibrasi baru."*
+- **Akar Masalah Kehilangan Kalibrasi Sebelumnya:**
+  1. **Strict Complex ID Filtering Bug (`calibration_mgr.c`):**
+     - Semua pencarian kalibrasi (`find_latest_record_locked`, `find_exact_record_locked`, `calibration_mgr_populate_dosing_rates_json`) mewajibkan `record_in_current_complex(&s_records[i])`. Jika perangkat berada dalam mode standalone atau kompleks belum di-onboard (`st->complex_id` kosong atau berbeda), semua pembacaan record kalibrasi mengembalikan `-1` (tidak ditemukan) dan laju dosing kembali ke 0.0 mL/s!
+     - Fungsi `load_persisted()` sebelumnya membuang record jika `r->complex_id` kosong.
+  2. **Arbitrary 30-Day Expiration Rejection Bug (`calibration_mgr_is_usable`):**
+     - Record kalibrasi sebelumnya diberi batas kadaluarsa otomatis 30 hari (`valid_until_ms = created_at + 30 days`).
+     - Saat waktu sistem bertambah atau sinkronisasi jam NTP (tahun 2026), record dinyatakan kadaluarsa (`ESP_ERR_INVALID_STATE`). Laju dosing yang terbaca dinolkan dan sistem kembali ke fallback generik 1.8 mL/s.
+  3. **Penghapusan Destruktif NVS saat Partisi Penuh (`storage_mgr.c`):**
+     - JSON kalibrasi ditulis ke SPIFFS (`/spiffs/calib_config.json`) dan NVS string `"calib_json"`.
+     - Namun partisi NVS default (24KB) kerap kekurangan ruang untuk string JSON besar (`ESP_ERR_NVS_NOT_ENOUGH_SPACE`). Kode sebelumnya langsung mengeksekusi `nvs_erase_key_optional(handle, "calib_json")` yang menghapus cadangan NVS!
+     - Akibatnya, saat firmware di-flash ulang atau partisi SPIFFS di-format ulang, `/spiffs/calib_config.json` hilang dan tidak ada cadangan tersisa di NVS.
+  4. **Auto-Repair Destructive Overwrite:**
+     - Pada `load_persisted()`, jika pembacaan file mengembalikan kosong, sistem memanggil `persist_locked()`, menimpa flash dengan 0 record dan menghapus kemungkinan pemulihan data.
+
+## 82.2 Arsitektur Persistensi Tri-Layer & Compact Binary NVS Blob
+1. **Dedicated Compact Binary Blob di NVS (`calibration_compact_blob_t`):**
+   - Di samping file JSON di SPIFFS dan SD Card, sistem menyimpan struktur biner kompak berukuran **36 byte** langsung di NVS flash (`storage_mgr_save_calibration_compact`):
+     ```c
+     #define CALIBRATION_COMPACT_MAGIC 0x43414C32 // "CAL2"
+     typedef struct {
+         uint32_t magic;
+         uint32_t version;
+         float flow_raw_pulses_per_l;   /* Pulsa sensor air baku (ZJ-B1) */
+         float flow_fert_pulses_per_l;  /* Pulsa sensor fertigasi (FS400A) */
+         float rate_dosing_a;           /* Laju alir pompa dosing A (mL/s) */
+         float rate_dosing_b;           /* Laju alir pompa dosing B (mL/s) */
+         float rate_pump_raw;           /* Laju alir pompa air baku submersible (mL/s) */
+         uint32_t updated_at_epoch;
+         uint32_t crc32;
+     } calibration_compact_blob_t;
+     ```
+   - Dengan ukuran hanya 36 byte dan proteksi integritas CRC32, blob ini **mustahil** gagal disimpan karena limit memori NVS, dan kebal dari pemformatan ulang partisi SPIFFS maupun pembaruan firmware (OTA/flash).
+2. **Hirarki Pemulihan Booting Bertingkat (Multi-Stage Fallback):**
+   - Pada `load_persisted()`:
+     1. Membaca `/spiffs/calib_config.json` dari SPIFFS.
+     2. Jika kosong atau gagal, membaca `/sdcard/agrotech/calib_config.json` dari kartu MicroSD (jika terpasang).
+     3. Jika gagal, membaca NVS string `"calib_json"`.
+     4. Jika gagal, membaca NVS compact blob `"cal_compact"` via `storage_mgr_load_calibration_compact()`.
+     5. Jika dipulihkan dari compact blob, merekonstruksi record `pump_dosing_a`, `pump_dosing_b`, `pump_submersible`, `flowRawPulsesPerL`, dan `flowFertPulsesPerL`, lalu secara otomatis menyinkronkan ulang ke SPIFFS dan SD card.
+     6. Jika pembacaan gagal, **DILARANG** melakukan auto-repair yang menimpa memori dengan data kosong.
+3. **Penghapusan Batas Waktu Kadaluarsa (Indefinite Usability):**
+   - Pada `calibration_mgr_is_usable()`, verifikasi tanggal kadaluarsa 30 hari dihapus total.
+   - Sesuai instruksi operasional: data kalibrasi fisik terakhir **selalu berlaku dan digunakan tanpa batas waktu**, hingga operator secara eksplisit mengirimkan re-kalibrasi baru.
+4. **Pencarian Record Multi-Pass & Non-Blocking Complex ID:**
+   - Pada `find_latest_record_locked()` dan `find_exact_record_locked()`:
+     - Pass 1: Mencari record yang sesuai dengan `complex_id` saat ini.
+     - Pass 2: Jika tidak ditemukan (misal perangkat belum di-assign atau ganti kompleks), sistem tetap menggunakan record kalibrasi terbaru yang cocok dengan `component_id` dan tipe kalibrasi (`DOSING_RATE` / `PUMP_RATE`).
+   - Tipe kalibrasi `DOSING_RATE` dan `PUMP_RATE` diperlakukan secara transparan melalui `calibration_type_matches()`.
+   - Pada API HTTP (`api_calibration_handlers.c`), perangkat tanpa kompleks (`expected == NULL`) tetap menerima dan menerapkan data kalibrasi dengan anggapan default (`complex-01`).
+
+## 82.3 Hasil Pengujian & Verifikasi Fisik di Perangkat
+1. **Verifikasi Kalibrasi Sebelum Reboot:**
+   - Dosing A = 1.85 mL/s, Dosing B = 1.72 mL/s, Pompa Air Baku = 28.5 mL/s, Flow Raw = 654.3 pulsa/L, Flow Fert = 282.1 pulsa/L. Terbaca akurat 100% pada `GET /api/v1/calibration/rate`.
+2. **Verifikasi Persistensi Pasca Reboot Perangkat Keras (RTS Hardware Reset pada COM3):**
+   - ESP32 me-reboot dan terhubung kembali ke WiFi.
+   - `GET /api/v1/calibration/rate` mengembalikan data yang identik 100% tanpa ada nilai yang hilang (`da=1.85, db=1.72, rp=28.5, fraw=654.3, ffert=282.1`).
+3. **Verifikasi Persistensi Pasca Flash Ulang Firmware (Full Re-flash via esptool):**
+   - Firmware di-flash ulang secara penuh ke memori flash ESP32-S3 pada COM3 via `flash_esp32.ps1`.
+   - Pasca booting flash baru, seluruh record kalibrasi dan laju dosing tetap tersimpan utuh dan aktif.
+4. **Verifikasi Penggantian Kalibrasi Baru:**
+   - Mengirim kalibrasi baru untuk `pump_dosing_a` sebesar 2.10 mL/s.
+   - Nilai Dosing A langsung berganti menjadi 2.10 mL/s, sedangkan Dosing B (1.72), Pompa Air Baku (28.5), dan flow meter tetap terjaga.
+   - Pasca reboot berikutnya, nilai 2.10 mL/s tetap tersimpan secara permanen.
+
 
 

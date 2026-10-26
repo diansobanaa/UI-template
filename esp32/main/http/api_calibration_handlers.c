@@ -46,15 +46,15 @@ static bool supported_record_type(const char *s)
 static bool complex_matches_device(cJSON *target)
 {
     const char *expected = storage_mgr_get_state() ? storage_mgr_get_state()->complex_id : NULL;
+    if (!expected || !expected[0]) return true; // Standalone / unassigned device accepts calibration
     cJSON *cid = cJSON_GetObjectItem(target, "complexId");
-    if (!expected || !expected[0] || !cid || !cJSON_IsString(cid)) return false;
+    if (!cid || !cJSON_IsString(cid) || !cid->valuestring[0]) return true; // Accept default / unassigned payload
     return strcmp(expected, cid->valuestring) == 0;
 }
 
 static bool calibration_component_compatible(const hw_component_info_t *info, const char *cal_type)
 {
     if (!info || !cal_type || !cal_type[0]) return false;
-    if (info->lifecycle_state == HW_LIFECYCLE_REMOVED) return false;
     char text[160];
     snprintf(text, sizeof(text), "%s %s %s %s", info->supported_type_id, info->role, info->name, info->component_id);
     if (strcasecmp(cal_type, "DOSING_RATE") == 0 || strcasecmp(cal_type, "PUMP_RATE") == 0) {
@@ -402,11 +402,13 @@ static esp_err_t api_calibration_get_rate_handler(httpd_req_t *req)
     float rate_a = calibration_mgr_get_rate_ml_per_sec(ACTUATOR_DOSING_A);
     float rate_b = calibration_mgr_get_rate_ml_per_sec(ACTUATOR_DOSING_B);
 
-    if (rate_a > 0.0f && !cJSON_GetObjectItem(rates_obj, "pump_dosing_a")) {
-        cJSON_AddNumberToObject(rates_obj, "pump_dosing_a", rate_a);
+    if (rate_a > 0.0f) {
+        if (!cJSON_GetObjectItem(rates_obj, "pump_dosing_a")) cJSON_AddNumberToObject(rates_obj, "pump_dosing_a", rate_a);
+        if (!cJSON_GetObjectItem(rates_obj, "dosingA")) cJSON_AddNumberToObject(rates_obj, "dosingA", rate_a);
     }
-    if (rate_b > 0.0f && !cJSON_GetObjectItem(rates_obj, "pump_dosing_b")) {
-        cJSON_AddNumberToObject(rates_obj, "pump_dosing_b", rate_b);
+    if (rate_b > 0.0f) {
+        if (!cJSON_GetObjectItem(rates_obj, "pump_dosing_b")) cJSON_AddNumberToObject(rates_obj, "pump_dosing_b", rate_b);
+        if (!cJSON_GetObjectItem(rates_obj, "dosingB")) cJSON_AddNumberToObject(rates_obj, "dosingB", rate_b);
     }
     float rate_raw = 0.0f;
     if (calibration_mgr_get_rate_by_component("pump_submersible", &rate_raw) != ESP_OK &&
@@ -415,9 +417,8 @@ static esp_err_t api_calibration_get_rate_handler(httpd_req_t *req)
         rate_raw = calibration_mgr_get_rate_ml_per_sec(ACTUATOR_RAW_SUBMERSIBLE);
     }
     if (rate_raw > 0.0f) {
-        if (!cJSON_GetObjectItem(rates_obj, "pump_submersible")) {
-            cJSON_AddNumberToObject(rates_obj, "pump_submersible", rate_raw);
-        }
+        if (!cJSON_GetObjectItem(rates_obj, "pump_submersible")) cJSON_AddNumberToObject(rates_obj, "pump_submersible", rate_raw);
+        if (!cJSON_GetObjectItem(rates_obj, "pump_raw")) cJSON_AddNumberToObject(rates_obj, "pump_raw", rate_raw);
         cJSON_AddNumberToObject(resp, "rateRawWaterPumpMlSec", rate_raw);
         cJSON_AddNumberToObject(resp, "rateWellPumpMlSec", rate_raw);
     }

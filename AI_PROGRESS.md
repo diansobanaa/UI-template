@@ -1,3 +1,48 @@
+## SP-CALIBRATION-IMMUTABLE-PERSISTENCE-119 — Tri-Layer Immutable Calibration Persistence Across Reboot and Flash
+- **Date**: 2026-10-26
+- **Status**: COMPLETE & VERIFIED (BUILD PASS, FLASH PASS TO COM3, LIVE TEST: PRE-REBOOT PASS, HARDWARE RTS REBOOT PASS, FULL FIRMWARE RE-FLASH PASS, MULTI-VALUE RE-CALIBRATION PASS AT http://192.168.0.112)
+- **Objective**:
+  1. Memastikan seluruh data kalibrasi (pulsa flow sensor air baku ZJB1 & fertigasi FS400A, laju alir dosing pump A & B, dan pompa air baku submersible) persisten dan kebal dari reboot, restart, mati lampu, serta re-flash firmware.
+  2. Menggunakan data kalibrasi terakhir apapun yang terjadi tanpa kadaluarsa 30 hari otomatis, dan tanpa terblokir oleh ketiadaan complex ID atau ketidakcocokan complex.
+  3. Memastikan kalibrasi baru hanya menggantikan nilai lama jika ada input kalibrasi baru dari operator.
+- **Root Cause & Fixes**:
+  1. **Complex ID Filter Blockage:** `find_latest_record_locked()`, `find_exact_record_locked()`, `calibration_mgr_populate_dosing_rates_json()`, dan `load_persisted()` sebelumnya membuang record jika `complex_id` kosong atau tidak cocok dengan state device. Diperbaiki dengan pencarian multi-pass (memprioritaskan complex saat ini, lalu fallback ke record aktif manapun yang cocok dengan `component_id` dan tipe), serta default kompleks ke `"complex-01"`.
+  2. **Arbitrary 30-Day Expiration:** `calibration_mgr_is_usable()` sebelumnya menolak record yang melewati batas waktu 30 hari (`now_ms > record->valid_until_ms`). Diperbaiki dengan menghapus penolakan berbasis waktu kalender sehingga kalibrasi fisik terakhir berlaku seumur hidup hingga digantikan oleh operator.
+  3. **Penghapusan Destruktif NVS saat Partisi Penuh:** `storage_mgr_save_calibration()` sebelumnya menghapus key NVS `"calib_json"` jika penyimpanan string JSON gagal karena `ESP_ERR_NVS_NOT_ENOUGH_SPACE`. Diperbaiki dengan menghentikan penghapusan destruktif dan menambahkan blob biner kompak berukuran 36 byte (`calibration_compact_blob_t`) ber-CRC32 (`"cal_compact"`), yang mustahil kehabisan memori di partisi NVS dan kebal dari format SPIFFS maupun flashing app partition.
+  4. **Hirarki Pemulihan Booting Bertingkat (Tri-Layer Fallback):**
+     - Layer 1: SPIFFS `/spiffs/calib_config.json`
+     - Layer 2: MicroSD `/sdcard/agrotech/calib_config.json`
+     - Layer 3: NVS `"calib_json"`
+     - Layer 4: NVS compact blob `"cal_compact"`
+     - Sinkronisasi otomatis ke seluruh layer saat pemulihan berhasil.
+  5. **Tipe Kalibrasi Transparan:** `calibration_type_matches()` menyelaraskan `DOSING_RATE` dan `PUMP_RATE` agar saling kompatibel dalam pencarian record exact/latest.
+  6. **Flow Sensor Cache:** `calibration_mgr_set_flow_pulses_calibration()` memetakan pulsa langsung ke `s_flow_raw_pulses_per_l` (ZJB1) atau `s_flow_fert_pulses_per_l` (FS400A).
+- **Verification Results**:
+  1. Live API `POST /api/v1/calibration/record`:
+     - `pump_dosing_a`: 1.85 mL/s -> HTTP 200 `APPLIED`.
+     - `pump_dosing_b`: 1.72 mL/s -> HTTP 200 `APPLIED`.
+     - `pump_submersible`: 28.5 mL/s -> HTTP 200 `APPLIED`.
+     - `sensor_flow_raw`: 654.3 pulsa/L -> HTTP 200 `APPLIED`.
+     - `sensor_flow_fert`: 282.1 pulsa/L -> HTTP 200 `APPLIED`.
+  2. Live Hardware Reboot Test (RTS pin reset via COM3):
+     - ESP32 reboot dan reconnect WiFi.
+     - `GET /api/v1/calibration/rate` -> seluruh data utuh 100%: DosingA=1.85, DosingB=1.72, RawPump=28.5, FlowRaw=654.3, FlowFert=282.1.
+  3. Full Firmware Re-Flash Test via `flash_esp32.ps1`:
+     - Flash memori app, bootloader, partition table, otadata.
+     - Pasca flash boot: `GET /api/v1/calibration/rate` -> seluruh record dan rate tetap utuh dan aktif.
+  4. New Calibration Update Test:
+     - `POST /api/v1/calibration/record` mengupdate `pump_dosing_a` ke 2.10 mL/s.
+     - Dosing A langsung berganti ke 2.10 mL/s; Dosing B dan pompa lainnya tetap di nilai lama.
+     - Pasca reboot berikutnya, nilai 2.10 mL/s tetap tersimpan permanen.
+- **Changed Files**:
+  - `esp32/main/storage/storage_mgr.h`
+  - `esp32/main/storage/storage_mgr.c`
+  - `esp32/main/services/calibration_mgr.c`
+  - `esp32/main/http/api_calibration_handlers.c`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md` (Chapter 82)
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+
 ## SP-MIXING-PAUSE-STOP-BYPASS-PERSISTENCE-118 — Water Transfer Bypass, Mixing Pause/Stop Persistence & Reboot Recovery Hold
 - **Date**: 2026-10-26
 - **Status**: COMPLETE & VERIFIED (BUILD PASS, FLASH PASS TO COM3, LIVE HARDWARE AUDIT PASS: 5/5 SIMULATIONS PASSED AT http://192.168.0.112)
