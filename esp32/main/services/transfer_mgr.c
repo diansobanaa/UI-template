@@ -579,7 +579,12 @@ static void generic_transfer_task(void *arg) {
   }
 }
 
+static bool s_initialized = false;
+
 esp_err_t transfer_mgr_init(void) {
+  if (s_initialized) {
+    return ESP_OK;
+  }
   if (!s_mutex) {
     s_mutex = xSemaphoreCreateMutex();
     if (!s_mutex) return ESP_ERR_NO_MEM;
@@ -593,6 +598,7 @@ esp_err_t transfer_mgr_init(void) {
     ESP_LOGE(TAG, "Failed to create transfer_mgr task");
     return ESP_FAIL;
   }
+  s_initialized = true;
   ESP_LOGI(TAG, "Water Transfer & Fertigation Protocol Manager initialized.");
   return ESP_OK;
 }
@@ -837,10 +843,12 @@ esp_err_t protocol_water_transfer_start(const transfer_protocol_request_t *req,
                                   resolved.batch_id,
                                   resolved.delivery_pump_id);
 
-  TaskHandle_t task_h = psram_task_create_pinned(
+  /* Use internal DRAM stack (xTaskCreatePinnedToCore) because water_transfer_worker_task
+   * persists ready_slots.json and fertigation run records to SPIFFS/MicroSD. */
+  BaseType_t task_ok = xTaskCreatePinnedToCore(
       water_transfer_worker_task, "water_xfer_wrk", 6144,
       (void *)(uintptr_t)free_idx, 5, &slot->task_handle, 1);
-  if (task_h == NULL) {
+  if (task_ok != pdPASS) {
     ESP_LOGE(TAG,
              "protocol_water_transfer_start (GH=%s): failed to spawn worker task — stopping actuators.",
              resolved.gh_id);

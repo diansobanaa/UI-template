@@ -3434,6 +3434,13 @@ typedef struct {
   int64_t cycle_fert_ts;
 } gh_schedule_cycle_t;
 
+/* Scratch buffers in external PSRAM BSS (exclusively accessed under s_mutex)
+ * to keep stack usage tiny on main_task / scheduler_task. */
+static EXT_RAM_BSS_ATTR char s_recovery_gh_list[MAX_TODAY_OCCURRENCES][40];
+static EXT_RAM_BSS_ATTR gh_schedule_cycle_t s_recovery_cycles[MAX_TODAY_OCCURRENCES];
+static EXT_RAM_BSS_ATTR mixing_pool_t s_scratch_pool;
+static EXT_RAM_BSS_ATTR delivery_slot_t s_scratch_dslots[FERT_MAX_DELIVERY_SLOTS];
+
 static void remove_occurrence_from_dosing_queue(const char *occurrence_id) {
   if (!occurrence_id || !occurrence_id[0]) return;
   size_t q = 0;
@@ -3470,7 +3477,6 @@ static void remove_occurrence_from_dosing_queue(const char *occurrence_id) {
 static void enforce_latest_missed_schedule_policy(time_t now) {
   if (!local_clock_valid(now) || s_today_occurrence_count == 0) return;
 
-  char gh_list[MAX_TODAY_OCCURRENCES][40];
   size_t gh_count = 0;
   for (size_t i = 0; i < s_today_occurrence_count; i++) {
     const char *gh = s_today_occurrences[i].gh_id[0]
@@ -3478,23 +3484,22 @@ static void enforce_latest_missed_schedule_policy(time_t now) {
                          : "gh1";
     bool seen = false;
     for (size_t g = 0; g < gh_count; g++) {
-      if (strcasecmp(gh_list[g], gh) == 0) {
+      if (strcasecmp(s_recovery_gh_list[g], gh) == 0) {
         seen = true;
         break;
       }
     }
     if (!seen && gh_count < MAX_TODAY_OCCURRENCES) {
-      copy_string(gh_list[gh_count++], sizeof(gh_list[0]), gh);
+      copy_string(s_recovery_gh_list[gh_count++], sizeof(s_recovery_gh_list[0]), gh);
     }
   }
 
-  mixing_pool_t pool_check;
-  bool pool_loaded = (mixing_pool_load(&pool_check) == ESP_OK &&
-                      pool_check.is_active && !pool_check.is_test);
+  bool pool_loaded = (mixing_pool_load(&s_scratch_pool) == ESP_OK &&
+                      s_scratch_pool.is_active && !s_scratch_pool.is_test);
 
   for (size_t g = 0; g < gh_count; g++) {
-    const char *gh_id = gh_list[g];
-    gh_schedule_cycle_t cycles[MAX_TODAY_OCCURRENCES];
+    const char *gh_id = s_recovery_gh_list[g];
+    gh_schedule_cycle_t *cycles = s_recovery_cycles;
     bool grouped[MAX_TODAY_OCCURRENCES] = {false};
     size_t cycle_count = 0;
 
@@ -3639,7 +3644,7 @@ static void enforce_latest_missed_schedule_policy(time_t now) {
     int64_t cutoff =
         scheduler_get_fertigation_execution_cutoff(gh_id, lat->cycle_fert_ts);
     bool has_gh_pool =
-        (pool_loaded && strcasecmp(pool_check.gh_id, gh_id) == 0);
+        (pool_loaded && strcasecmp(s_scratch_pool.gh_id, gh_id) == 0);
 
     if ((int64_t)now <= cutoff) {
       /* Check Scenario C: Mixing for this cycle already completed, fertigation not yet run */
@@ -3669,22 +3674,21 @@ static void enforce_latest_missed_schedule_policy(time_t now) {
       }
 
       if (!mix_done && lat->fert_occ) {
-        delivery_slot_t dslots[FERT_MAX_DELIVERY_SLOTS];
         size_t dcnt = 0;
-        if (fertigation_mgr_get_delivery_slots(dslots, FERT_MAX_DELIVERY_SLOTS,
+        if (fertigation_mgr_get_delivery_slots(s_scratch_dslots, FERT_MAX_DELIVERY_SLOTS,
                                                &dcnt) == ESP_OK) {
           for (size_t s = 0; s < dcnt; s++) {
-            if (dslots[s].occupied &&
-                strcasecmp(dslots[s].gh_id, gh_id) == 0 &&
-                dslots[s].state == DELIVERY_SLOT_READY_TO_SEND) {
-              if (!dslots[s].occurrence_id[0] ||
-                  strcmp(dslots[s].occurrence_id,
+            if (s_scratch_dslots[s].occupied &&
+                strcasecmp(s_scratch_dslots[s].gh_id, gh_id) == 0 &&
+                s_scratch_dslots[s].state == DELIVERY_SLOT_READY_TO_SEND) {
+              if (!s_scratch_dslots[s].occurrence_id[0] ||
+                  strcmp(s_scratch_dslots[s].occurrence_id,
                          lat->fert_occ->occurrence_id) == 0 ||
                   (lat->mix_occ &&
-                   strcmp(dslots[s].occurrence_id,
+                   strcmp(s_scratch_dslots[s].occurrence_id,
                           lat->mix_occ->occurrence_id) == 0)) {
                 mix_done = true;
-                copy_string(ready_batch, sizeof(ready_batch), dslots[s].batch_id);
+                copy_string(ready_batch, sizeof(ready_batch), s_scratch_dslots[s].batch_id);
                 break;
               }
             }
@@ -4042,9 +4046,8 @@ static void materialize_today_schedule(time_t now) {
         bool decided = false;
         if (strcmp(rs->action, "FERTIGATION") == 0 ||
             strcmp(rs->action, "MIXING") == 0) {
-          mixing_pool_t pool_check;
-          bool has_pool = (mixing_pool_load(&pool_check) == ESP_OK && pool_check.is_active && !pool_check.is_test &&
-                           strcasecmp(pool_check.gh_id, rs->gh_id) == 0);
+          bool has_pool = (mixing_pool_load(&s_scratch_pool) == ESP_OK && s_scratch_pool.is_active && !s_scratch_pool.is_test &&
+                           strcasecmp(s_scratch_pool.gh_id, rs->gh_id) == 0);
           bool is_completed = (m_idx >= 0 &&
                                s_markers[m_idx].last_occurrence_timestamp == (int64_t)occ_time &&
                                s_markers[m_idx].state == MARKER_COMPLETE);
@@ -4110,15 +4113,14 @@ static void try_enqueue_pending_preparations(time_t now) {
           fertigation_mgr_is_batch_ready(occ->gh_id, occ->occurrence_id) ||
           fertigation_mgr_is_batch_ready(occ->gh_id, NULL);
       if (!ready) {
-        delivery_slot_t dslots[FERT_MAX_DELIVERY_SLOTS];
         size_t dslot_count = 0;
-        if (fertigation_mgr_get_delivery_slots(dslots, FERT_MAX_DELIVERY_SLOTS,
+        if (fertigation_mgr_get_delivery_slots(s_scratch_dslots, FERT_MAX_DELIVERY_SLOTS,
                                                &dslot_count) == ESP_OK) {
           for (size_t s = 0; s < dslot_count; s++) {
-            if (dslots[s].occupied &&
-                strcasecmp(dslots[s].gh_id, occ->gh_id) == 0 &&
-                (dslots[s].state == DELIVERY_SLOT_READY_TO_SEND ||
-                 dslots[s].state == DELIVERY_SLOT_DISTRIBUTING)) {
+            if (s_scratch_dslots[s].occupied &&
+                strcasecmp(s_scratch_dslots[s].gh_id, occ->gh_id) == 0 &&
+                (s_scratch_dslots[s].state == DELIVERY_SLOT_READY_TO_SEND ||
+                 s_scratch_dslots[s].state == DELIVERY_SLOT_DISTRIBUTING)) {
               ready = true;
               break;
             }
@@ -4361,8 +4363,7 @@ static void force_due_fertigation_trigger(time_t now) { (void)now; }
 static void rebuild_dosing_queue_on_boot(time_t now) {
   /* On boot, if any occurrence was stuck in PREPARING or WAITING_BATCH but
    * queue was lost in RAM, check if a mixing_pool checkpoint exists */
-  mixing_pool_t pool;
-  bool pool_avail = (mixing_pool_load(&pool) == ESP_OK && pool.is_active && !pool.is_test);
+  bool pool_avail = (mixing_pool_load(&s_scratch_pool) == ESP_OK && s_scratch_pool.is_active && !s_scratch_pool.is_test);
 
   for (size_t i = 0; i < s_today_occurrence_count; i++) {
     if (s_today_occurrences[i].state == OCC_STATE_PREPARING ||
@@ -4386,8 +4387,8 @@ static void rebuild_dosing_queue_on_boot(time_t now) {
           /* Physical mixing is actively running; preserve active state */
           continue;
         }
-        if (pool_avail && (strcasecmp(pool.gh_id, s_today_occurrences[i].gh_id) == 0 ||
-                           (s_today_occurrences[i].batch_id[0] && strcmp(pool.batch_id, s_today_occurrences[i].batch_id) == 0))) {
+        if (pool_avail && (strcasecmp(s_scratch_pool.gh_id, s_today_occurrences[i].gh_id) == 0 ||
+                           (s_today_occurrences[i].batch_id[0] && strcmp(s_scratch_pool.batch_id, s_today_occurrences[i].batch_id) == 0))) {
           s_today_occurrences[i].state = OCC_STATE_AWAITING_DECISION;
           copy_string(s_today_occurrences[i].error_code, sizeof(s_today_occurrences[i].error_code), "MISSED_AWAITING_DECISION");
           runtime_schedule_t *rs = find_schedule_by_id(s_today_occurrences[i].schedule_id);
@@ -4704,18 +4705,17 @@ static void process_dosing_queue(time_t now) {
         fertigation_mgr_is_batch_ready(head->gh_id, head->occurrence_id);
     if (!batch_is_ready) {
       /* Also check if any delivery slot for this GH has this batch ready */
-      delivery_slot_t dslots[FERT_MAX_DELIVERY_SLOTS];
       size_t dslot_count = 0;
-      if (fertigation_mgr_get_delivery_slots(dslots, FERT_MAX_DELIVERY_SLOTS,
+      if (fertigation_mgr_get_delivery_slots(s_scratch_dslots, FERT_MAX_DELIVERY_SLOTS,
                                              &dslot_count) == ESP_OK) {
         for (size_t s = 0; s < dslot_count; s++) {
-          if (dslots[s].occupied &&
-              strcasecmp(dslots[s].gh_id, head->gh_id) == 0 &&
-              (dslots[s].state == DELIVERY_SLOT_READY_TO_SEND ||
-               dslots[s].state == DELIVERY_SLOT_DISTRIBUTING)) {
-            if (strcmp(dslots[s].batch_id, head->batch_id) == 0 ||
-                (dslots[s].occurrence_id[0] &&
-                 strcmp(dslots[s].occurrence_id, head->occurrence_id) == 0)) {
+          if (s_scratch_dslots[s].occupied &&
+              strcasecmp(s_scratch_dslots[s].gh_id, head->gh_id) == 0 &&
+              (s_scratch_dslots[s].state == DELIVERY_SLOT_READY_TO_SEND ||
+               s_scratch_dslots[s].state == DELIVERY_SLOT_DISTRIBUTING)) {
+            if (strcmp(s_scratch_dslots[s].batch_id, head->batch_id) == 0 ||
+                (s_scratch_dslots[s].occurrence_id[0] &&
+                 strcmp(s_scratch_dslots[s].occurrence_id, head->occurrence_id) == 0)) {
               batch_is_ready = true;
               break;
             }
