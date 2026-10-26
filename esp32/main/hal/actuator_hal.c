@@ -87,6 +87,7 @@ static actuator_descriptor_t s_actuators[ACTUATOR_MAX_COUNT] = {
 };
 
 static bool s_emergency_stop_latched = false;
+static bool s_dist_dry_run_bypass = false;
 static SemaphoreHandle_t s_lock = NULL;
 
 static const char *source_name(actuator_source_t source)
@@ -394,7 +395,7 @@ esp_err_t actuator_hal_set(actuator_id_t id, bool on)
     }
 
     if (on && (id == ACTUATOR_DIST_PUMP)) {
-        if (gpio_get_level(PIN_IN_FLOAT_LOWER) == FLOAT_LEVEL_DRY) {
+        if (!s_dist_dry_run_bypass && gpio_get_level(PIN_IN_FLOAT_LOWER) == FLOAT_LEVEL_DRY) {
             xSemaphoreGive(s_lock);
             ESP_LOGW(TAG, "Blocked %s ON: lower-float dry-run interlock active.", s_actuators[id].name);
             return ESP_ERR_INVALID_STATE;
@@ -548,7 +549,7 @@ esp_err_t actuator_hal_set_by_component_id(const char *component_id, bool on)
     }
 
     if (on && ((has_info && strcmp(info.role, "DISTRIBUTION_PUMP") == 0) || fallback_act_id == ACTUATOR_DIST_PUMP)) {
-        if (gpio_get_level(PIN_IN_FLOAT_LOWER) == FLOAT_LEVEL_DRY) {
+        if (!s_dist_dry_run_bypass && gpio_get_level(PIN_IN_FLOAT_LOWER) == FLOAT_LEVEL_DRY) {
             xSemaphoreGive(s_lock);
             ESP_LOGW(TAG, "Blocked component '%s' ON: lower-float dry-run interlock active.", component_id);
             return ESP_ERR_INVALID_STATE;
@@ -1117,6 +1118,17 @@ void actuator_hal_resume(void)
     // Notify centralized alarm manager that E-Stop conditions are resolved
     (void)alarm_mgr_resolve("EMERGENCY_STOP_ACTIVE", NULL);
     (void)alarm_mgr_resolve("EMERGENCY_STOP_LATCHED", NULL);
+}
+
+void actuator_hal_set_dist_dry_run_bypass(bool bypass)
+{
+    s_dist_dry_run_bypass = bypass;
+    ESP_LOGI(TAG, "Distribution pump dry-run bypass set to: %s", bypass ? "ENABLED" : "DISABLED");
+}
+
+bool actuator_hal_get_dist_dry_run_bypass(void)
+{
+    return s_dist_dry_run_bypass;
 }
 
 bool actuator_hal_is_emergency_stopped(void)

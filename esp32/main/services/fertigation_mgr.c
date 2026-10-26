@@ -2,6 +2,7 @@
 #include "services/scheduler.h"
 #include "services/protocol_mixing.h"
 #include "services/alarm_mgr.h"
+#include "hal/actuator_hal.h"
 #include "config/pin_config.h"
 #include "driver/gpio.h"
 #include "esp_log.h"
@@ -17,6 +18,7 @@ static const char *TAG = "FERTIGATION_MGR";
 
 static SemaphoreHandle_t s_mutex = NULL;
 static fertigation_state_t s_state = FERT_STATE_IDLE;
+static volatile bool s_recovery_required = false;
 static fertigation_batch_config_t s_batch;
 static char s_last_rejection_code[48] = {0};
 static char s_last_rejection_component[48] = {0};
@@ -35,11 +37,23 @@ esp_err_t fertigation_mgr_init(void) {
     if (s_mutex) return ESP_OK;
     s_mutex = xSemaphoreCreateMutex();
     if (!s_mutex) return ESP_ERR_NO_MEM;
-    s_state = FERT_STATE_IDLE;
-    memset(&s_batch, 0, sizeof(s_batch));
+
+    mixing_pool_t pool;
+    if (mixing_pool_load(&pool) == ESP_OK && pool.is_active && !pool.is_test) {
+        s_recovery_required = true;
+        s_state = FERT_STATE_RECOVERY_HOLD;
+        safe_copy(s_batch.gh_id, sizeof(s_batch.gh_id), pool.gh_id);
+        safe_copy(s_batch.run_id, sizeof(s_batch.run_id), pool.batch_id);
+        safe_copy(s_batch.batch_id, sizeof(s_batch.batch_id), pool.batch_id);
+        ESP_LOGI(TAG, "Fertigation manager recovered checkpoint on boot: gh=%s, batch=%s", pool.gh_id, pool.batch_id);
+    } else {
+        s_recovery_required = false;
+        s_state = FERT_STATE_IDLE;
+        memset(&s_batch, 0, sizeof(s_batch));
+    }
     s_last_rejection_code[0] = '\0';
     s_last_rejection_component[0] = '\0';
-    ESP_LOGI(TAG, "Fertigation manager initialized (clean minimal reset state).");
+    ESP_LOGI(TAG, "Fertigation manager initialized (state=%d, recovery=%d).", s_state, s_recovery_required);
     return ESP_OK;
 }
 
@@ -113,6 +127,13 @@ esp_err_t fertigation_mgr_start_from_json(const char *json_payload) {
 esp_err_t fertigation_mgr_cancel_batch(void) {
     (void)scheduler_abort_mixing();
     (void)scheduler_abort_fertigation();
+    (void)mixing_pool_delete();
+    s_recovery_required = false;
+    (void)actuator_hal_request_component("pump_dist", false, ACTUATOR_SOURCE_MANUAL, "abort_batch");
+    (void)actuator_hal_request_component("pump_mixing", false, ACTUATOR_SOURCE_MANUAL, "abort_batch");
+    (void)actuator_hal_release_component("pump_dist", ACTUATOR_OWNER_FERTIGATION);
+    (void)actuator_hal_release_component("pump_mixing", ACTUATOR_OWNER_FERTIGATION);
+    actuator_hal_set_dist_dry_run_bypass(false);
     if (!s_mutex) return ESP_ERR_INVALID_STATE;
     if (xSemaphoreTake(s_mutex, portMAX_DELAY) != pdTRUE) return ESP_FAIL;
     s_state = FERT_STATE_IDLE;
@@ -122,7 +143,15 @@ esp_err_t fertigation_mgr_cancel_batch(void) {
 }
 
 esp_err_t fertigation_mgr_pause(void) {
-    return ESP_OK;
+    esp_err_t err = scheduler_pause_mixing();
+    if (err == ESP_OK) {
+        s_recovery_required = true;
+        if (s_mutex && xSemaphoreTake(s_mutex, portMAX_DELAY) == pdTRUE) {
+            s_state = FERT_STATE_RECOVERY_HOLD;
+            xSemaphoreGive(s_mutex);
+        }
+    }
+    return err;
 }
 
 esp_err_t fertigation_mgr_resume(void) {
@@ -132,6 +161,7 @@ esp_err_t fertigation_mgr_resume(void) {
     }
     esp_err_t err = scheduler_resume_mixing_from_pool(&pool);
     if (err == ESP_OK) {
+        s_recovery_required = false;
         (void)alarm_mgr_resolve("RAW_WATER_EMPTY", NULL);
         if (s_mutex && xSemaphoreTake(s_mutex, portMAX_DELAY) == pdTRUE) {
             s_state = FERT_STATE_MIXING;
@@ -143,6 +173,7 @@ esp_err_t fertigation_mgr_resume(void) {
 
 esp_err_t fertigation_mgr_discard(void) {
     (void)mixing_pool_delete();
+    s_recovery_required = false;
     (void)alarm_mgr_resolve("RAW_WATER_EMPTY", NULL);
     if (s_mutex && xSemaphoreTake(s_mutex, portMAX_DELAY) == pdTRUE) {
         s_state = FERT_STATE_IDLE;
@@ -153,11 +184,19 @@ esp_err_t fertigation_mgr_discard(void) {
 }
 
 bool fertigation_mgr_is_recovery_required(void) {
-    mixing_pool_t pool;
-    if (mixing_pool_load(&pool) == ESP_OK && pool.is_active && !pool.is_test) {
-        return true;
+    return s_recovery_required;
+}
+
+void fertigation_mgr_set_recovery_required(bool required) {
+    s_recovery_required = required;
+    if (required) {
+        if (s_mutex && xSemaphoreTake(s_mutex, pdMS_TO_TICKS(100)) == pdTRUE) {
+            s_state = FERT_STATE_RECOVERY_HOLD;
+            xSemaphoreGive(s_mutex);
+        } else {
+            s_state = FERT_STATE_RECOVERY_HOLD;
+        }
     }
-    return false;
 }
 
 esp_err_t fertigation_mgr_get_status(fertigation_runtime_snapshot_t *out) {
@@ -176,6 +215,7 @@ esp_err_t fertigation_mgr_get_status(fertigation_runtime_snapshot_t *out) {
 fertigation_state_t fertigation_mgr_get_state(void) {
     if (scheduler_is_mixing_running()) return FERT_STATE_MIXING;
     if (scheduler_is_fertigation_running()) return FERT_STATE_DELIVERING;
+    if (s_recovery_required) return FERT_STATE_RECOVERY_HOLD;
     if (s_state == FERT_STATE_MIXING || s_state == FERT_STATE_DELIVERING) {
         s_state = FERT_STATE_IDLE;
     }
@@ -189,7 +229,7 @@ esp_err_t fertigation_mgr_get_active_snapshot(cJSON **out_json) {
 
     bool is_mix = scheduler_is_mixing_running();
     bool is_fert = scheduler_is_fertigation_running();
-    bool rec_req = !is_mix && !is_fert && fertigation_mgr_is_recovery_required();
+    bool rec_req = !is_mix && !is_fert && s_recovery_required;
 
     const char *st_str = is_mix ? "MIXING" : (is_fert ? "DELIVERING" : (rec_req ? "RECOVERY_HOLD" : "IDLE"));
     cJSON_AddStringToObject(root, "state", st_str);
@@ -380,6 +420,10 @@ bool fertigation_mgr_is_batch_ready(const char *gh_id, const char *occurrence_id
 
 esp_err_t fertigation_mgr_trigger_distribution(const char *gh_id, const char *occurrence_id) {
     return scheduler_start_fertigation_worker(gh_id, occurrence_id);
+}
+
+esp_err_t fertigation_mgr_trigger_distribution_bypass(const char *gh_id, uint32_t duration_sec) {
+    return scheduler_start_fertigation_worker_bypass(gh_id, duration_sec);
 }
 
 esp_err_t fertigation_mgr_get_last_rejection(char *out_code, size_t code_len, char *out_comp, size_t comp_len) {

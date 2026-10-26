@@ -50,7 +50,9 @@ static mixing_protocol_config_t s_active_mixing_cfg = {0};
 static volatile bool s_fertigation_running = false;
 static TaskHandle_t s_fertigation_task_handle = NULL;
 static volatile bool s_scheduled_mixing_abort_requested = false;
+static volatile bool s_scheduled_mixing_pause_requested = false;
 static volatile bool s_scheduled_fertigation_abort_requested = false;
+static volatile bool s_fertigation_bypass_checks = false;
 
 #define MAX_COMPILED_SCHEDULES 32
 #define MAX_RUNTIME_COMPONENTS 16
@@ -3664,6 +3666,9 @@ static void try_enqueue_pending_preparations(time_t now) {
   if (st && st->safe_boot_active) {
     return;
   }
+  if (fertigation_mgr_is_recovery_required()) {
+    return;
+  }
   if (s_dosing_queue_count >= MAX_DOSING_QUEUE) {
     return;
   }
@@ -3832,7 +3837,7 @@ static void process_dosing_queue(time_t now) {
     if (st_check && st_check->safe_boot_active) {
       return;
     }
-    if (fert_st == FERT_STATE_IDLE) {
+    if (fert_st == FERT_STATE_IDLE && !fertigation_mgr_is_recovery_required()) {
       runtime_schedule_t *sched = find_schedule_by_id(head->schedule_id);
       if (sched && sched->fertigation_payload_json[0]) {
         command_item_t *cmd = calloc(1, sizeof(command_item_t));
@@ -5646,6 +5651,11 @@ static bool scheduled_mixing_abort_check(void *ctx) {
          !safety_monitor_allows_commands();
 }
 
+static bool scheduled_mixing_pause_check(void *ctx) {
+  (void)ctx;
+  return s_scheduled_mixing_pause_requested;
+}
+
 typedef struct {
   char batch_id[48];
   char occurrence_id[64];
@@ -5695,6 +5705,7 @@ static void scheduled_mixing_worker_task(void *pvParameters) {
   (void)event_mgr_log(LOG_LEVEL_INFO, "MIXING", "START_MIXING", mem_msg, NULL);
 
   s_scheduled_mixing_abort_requested = false;
+  s_scheduled_mixing_pause_requested = false;
   s_mixing_running = true;
   s_mixing_start_time_us = esp_timer_get_time();
   s_mixing_start_epoch = time(NULL);
@@ -5709,6 +5720,8 @@ static void scheduled_mixing_worker_task(void *pvParameters) {
                 cfg->channels[i].component_id);
     s_active_mixing_live_res.channels[i].target_volume_ml = cfg->channels[i].target_volume_ml;
   }
+  cfg->abort_check = scheduled_mixing_abort_check;
+  cfg->pause_check = scheduled_mixing_pause_check;
   s_active_mixing_cfg = *cfg;
   cfg->live_result = &s_active_mixing_live_res;
 
@@ -5797,6 +5810,29 @@ static void scheduled_mixing_worker_task(void *pvParameters) {
       ESP_LOGI(TAG, "Catch-up execution: Fertigation delivery time has arrived/passed (within execution window). Triggering Water Transfer for %s!", mix_name);
       (void)scheduler_start_fertigation_worker(cfg->gh_id, catch_up_occ_id[0] ? catch_up_occ_id : NULL);
     }
+  } else if (res.status == MIXING_RESULT_PAUSED) {
+    ESP_LOGI(TAG, "Scheduled mixing %s paused by operator. Occurrence held for decision.", mix_name);
+    s_mixing_running = false;
+    fertigation_mgr_set_recovery_required(true);
+    if (s_mutex && xSemaphoreTake(s_mutex, pdMS_TO_TICKS(200)) == pdTRUE) {
+      if (s_dosing_queue_count > 0) {
+        s_dosing_queue[0].state = QUEUE_STATE_PENDING;
+        copy_string(s_dosing_queue[0].error_code, sizeof(s_dosing_queue[0].error_code), "MIXING_PAUSED");
+      }
+      for (size_t i = 0; i < s_today_occurrence_count; i++) {
+        if (strcasecmp(s_today_occurrences[i].gh_id, cfg->gh_id) == 0 &&
+            (s_today_occurrences[i].state == OCC_STATE_PREPARING ||
+             s_today_occurrences[i].state == OCC_STATE_PENDING ||
+             s_today_occurrences[i].state == OCC_STATE_WAITING_BATCH)) {
+          s_today_occurrences[i].state = OCC_STATE_AWAITING_DECISION;
+          copy_string(s_today_occurrences[i].error_code,
+                      sizeof(s_today_occurrences[i].error_code),
+                      "MIXING_PAUSED");
+          break;
+        }
+      }
+      xSemaphoreGive(s_mutex);
+    }
   } else {
     ESP_LOGW(TAG, "Scheduled mixing ended with status %s: %s",
              mixing_status_to_string(res.status), res.message);
@@ -5837,6 +5873,8 @@ static void scheduled_mixing_worker_task(void *pvParameters) {
 esp_err_t scheduler_resume_mixing_from_pool(const mixing_pool_t *pool) {
   if (!pool || !pool->is_active) return ESP_ERR_INVALID_ARG;
   if (s_mixing_running) return ESP_ERR_INVALID_STATE;
+
+  fertigation_mgr_set_recovery_required(false);
 
   mixing_protocol_config_t *cfg = calloc(1, sizeof(mixing_protocol_config_t));
   if (!cfg) return ESP_ERR_NO_MEM;
@@ -6133,9 +6171,30 @@ esp_err_t scheduler_abort_fertigation(void) {
 }
 
 esp_err_t scheduler_abort_mixing(void) {
+  s_scheduled_mixing_abort_requested = true;
+  s_mixing_running = false;
+  ESP_LOGI(TAG, "Mixing protocol abort requested by operator - forcing actuators OFF and deleting pool");
+  (void)actuator_hal_request_component("pump_submersible", false, ACTUATOR_SOURCE_MANUAL, "abort_mixing");
+  (void)actuator_hal_request_component("pump_dosing_a", false, ACTUATOR_SOURCE_MANUAL, "abort_mixing");
+  (void)actuator_hal_request_component("pump_dosing_b", false, ACTUATOR_SOURCE_MANUAL, "abort_mixing");
+  (void)actuator_hal_request_component("pump_mixing", false, ACTUATOR_SOURCE_MANUAL, "abort_mixing");
+  (void)actuator_hal_release_component("pump_submersible", ACTUATOR_OWNER_SCHEDULER);
+  (void)actuator_hal_release_component("pump_dosing_a", ACTUATOR_OWNER_SCHEDULER);
+  (void)actuator_hal_release_component("pump_dosing_b", ACTUATOR_OWNER_SCHEDULER);
+  (void)actuator_hal_release_component("pump_mixing", ACTUATOR_OWNER_SCHEDULER);
+  (void)mixing_pool_delete();
+  fertigation_mgr_set_recovery_required(false);
+  return ESP_OK;
+}
+
+esp_err_t scheduler_pause_mixing(void) {
   if (s_mixing_running) {
-    s_scheduled_mixing_abort_requested = true;
-    ESP_LOGI(TAG, "Mixing protocol abort requested by operator");
+    s_scheduled_mixing_pause_requested = true;
+    ESP_LOGI(TAG, "Mixing protocol pause requested by operator - pausing actuators");
+    (void)actuator_hal_request_component("pump_submersible", false, ACTUATOR_SOURCE_MANUAL, "pause_mixing");
+    (void)actuator_hal_request_component("pump_dosing_a", false, ACTUATOR_SOURCE_MANUAL, "pause_mixing");
+    (void)actuator_hal_request_component("pump_dosing_b", false, ACTUATOR_SOURCE_MANUAL, "pause_mixing");
+    (void)actuator_hal_request_component("pump_mixing", false, ACTUATOR_SOURCE_MANUAL, "pause_mixing");
     return ESP_OK;
   }
   return ESP_ERR_INVALID_STATE;
@@ -6230,8 +6289,8 @@ static void scheduled_fertigation_worker_task(void *pvParameters) {
     elapsed_sec++;
 
     /* Active Tank Dry-Run Protection: Stop pump immediately when lower float
-     * switch indicates dry tank */
-    if (gpio_get_level(PIN_IN_FLOAT_LOWER) == FLOAT_LEVEL_DRY) {
+     * switch indicates dry tank, UNLESS in operator bypass mode */
+    if (!s_fertigation_bypass_checks && gpio_get_level(PIN_IN_FLOAT_LOWER) == FLOAT_LEVEL_DRY) {
       dry_count++;
       if (dry_count >= 2) { /* 2 consecutive seconds to filter water sloshing */
         ESP_LOGW(TAG,
@@ -6276,6 +6335,11 @@ static void scheduled_fertigation_worker_task(void *pvParameters) {
                                        ACTUATOR_SOURCE_FERTIGATION, "fert_agitation_stop");
   (void)actuator_hal_release_component("pump_mixing", ACTUATOR_OWNER_FERTIGATION);
   ESP_LOGI(TAG, "Mixing pump agitation stopped");
+
+  if (s_fertigation_bypass_checks) {
+    s_fertigation_bypass_checks = false;
+    actuator_hal_set_dist_dry_run_bypass(false);
+  }
 
   ESP_LOGI(TAG, "stop distribution pump for %lu second target %lu ml",
            (unsigned long)elapsed_sec, (unsigned long)cfg->target_volume_ml);
@@ -6463,6 +6527,48 @@ esp_err_t scheduler_start_fertigation_worker(const char *gh_id, const char *occu
   return ESP_OK;
 }
 
+esp_err_t scheduler_start_fertigation_worker_bypass(const char *gh_id, uint32_t duration_sec) {
+  if (s_fertigation_running) {
+    ESP_LOGW(TAG, "Cannot start fertigation bypass: already running");
+    return ESP_ERR_INVALID_STATE;
+  }
+
+  s_fertigation_bypass_checks = true;
+  actuator_hal_set_dist_dry_run_bypass(true);
+
+  fertigation_protocol_config_t *fcfg = calloc(1, sizeof(fertigation_protocol_config_t));
+  if (!fcfg) {
+    s_fertigation_bypass_checks = false;
+    actuator_hal_set_dist_dry_run_bypass(false);
+    return ESP_ERR_NO_MEM;
+  }
+
+  const char *target_gh = (gh_id && gh_id[0]) ? gh_id : "gh1";
+  strncpy(fcfg->gh_id, target_gh, sizeof(fcfg->gh_id) - 1);
+  snprintf(fcfg->batch_id, sizeof(fcfg->batch_id), "bypass-%s-%lld",
+           fcfg->gh_id, (long long)time(NULL));
+  strncpy(fcfg->schedule_name, "Water Transfer (Bypass)", sizeof(fcfg->schedule_name) - 1);
+  fcfg->target_volume_ml = 80000;
+  fcfg->duration_sec = (duration_sec > 0 && duration_sec <= 1800) ? duration_sec : 300; // default 5 min (300s)
+
+  s_fertigation_running = true;
+  BaseType_t ret = xTaskCreatePinnedToCore(
+      scheduled_fertigation_worker_task, "sched_fert_byp", 4096, fcfg, 5,
+      &s_fertigation_task_handle, 1);
+  if (ret != pdPASS) {
+    ESP_LOGE(TAG, "Failed to spawn bypass fertigation task");
+    free(fcfg);
+    s_fertigation_running = false;
+    s_fertigation_bypass_checks = false;
+    actuator_hal_set_dist_dry_run_bypass(false);
+    return ESP_ERR_NO_MEM;
+  }
+
+  ESP_LOGI(TAG, "Scheduled fertigation bypass task spawned for GH '%s' duration %lu s",
+           fcfg->gh_id, (unsigned long)fcfg->duration_sec);
+  return ESP_OK;
+}
+
 esp_err_t scheduler_reconcile_mixing_schedule(time_t now) {
   if (!local_clock_valid(now))
     return ESP_ERR_INVALID_STATE;
@@ -6503,6 +6609,9 @@ esp_err_t scheduler_reconcile_mixing_schedule(time_t now) {
       int64_t cutoff = scheduler_get_fertigation_execution_cutoff(rs->gh_id, occ_time);
 
       /* 1. MIXING TRIGGER: When mixing lead time arrives and within execution window */
+      if (fertigation_mgr_is_recovery_required()) {
+        continue;
+      }
       if (!s_mixing_running && !s_fertigation_running &&
           (int64_t)now >= mix_start_timestamp && (int64_t)now < cutoff) {
         if (rs->last_mixing_timestamp != occ_time) {

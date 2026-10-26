@@ -103,6 +103,7 @@ esp_err_t fertigation_mgr_pause(void);
 esp_err_t fertigation_mgr_resume(void);
 esp_err_t fertigation_mgr_discard(void);
 bool fertigation_mgr_is_recovery_required(void);
+void fertigation_mgr_set_recovery_required(bool required);
 esp_err_t fertigation_mgr_get_status(fertigation_runtime_snapshot_t *out);
 fertigation_state_t fertigation_mgr_get_state(void);
 esp_err_t fertigation_mgr_get_active_snapshot(cJSON **out_json);
@@ -128,6 +129,7 @@ esp_err_t fertigation_mgr_get_correlation(char *out_queue_id, size_t queue_id_le
                                           char *out_gh_id, size_t gh_id_len);
 bool fertigation_mgr_is_batch_ready(const char *gh_id, const char *occurrence_id);
 esp_err_t fertigation_mgr_trigger_distribution(const char *gh_id, const char *occurrence_id);
+esp_err_t fertigation_mgr_trigger_distribution_bypass(const char *gh_id, uint32_t duration_sec);
 esp_err_t fertigation_mgr_get_last_rejection(char *out_code, size_t code_len, char *out_comp, size_t comp_len);
 
 typedef struct {

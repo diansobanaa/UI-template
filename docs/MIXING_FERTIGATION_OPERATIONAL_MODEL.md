@@ -3560,4 +3560,52 @@ Syarat keselamatan fisik mutlak:
    - Menambahkan `scheduler_abort_mixing()` pada `scheduler.h` dan `scheduler.c`.
    - Mengintegrasikan fungsi abort tersebut ke dalam `fertigation_mgr_cancel_batch()` pada `fertigation_mgr.c` agar pembatalan fertigasi oleh operator mematikan seluruh proses peracikan dan penyaluran air secara instan.
 
+---
+
+# 81. Operator Manual Water Transfer Bypass & Mixing Pause/Stop Persistence Architecture (SP-MIXING-PAUSE-STOP-BYPASS-PERSISTENCE-118)
+
+## 81.1 Operator Manual Water Transfer Bypass
+1. **Latar Belakang & Kebutuhan:**
+   - Operator sering kali memerlukan transfer air darurat atau pembuangan sisa air tangki mixing ke greenhouse tanpa harus menunggu jadwal atau memenuhi prasyarat batch/resep fertigasi.
+   - Sebelumnya, transfer air terhalang oleh interlock pelampung bawah (`FLOAT_LOWER` / `isDry`), ketiadaan batch terdaftar, atau antrean penjadwalan.
+2. **Arsitektur Bypass (`actuator_hal` & `scheduler`):**
+   - Ditambahkan API HAL: `actuator_hal_set_dist_dry_run_bypass(bool bypass)` dan `actuator_hal_get_dist_dry_run_bypass(void)`.
+   - Pengecekan pelampung bawah pada `actuator_hal_set()` dan `actuator_hal_set_by_component_id()` diguard dengan `!s_dist_dry_run_bypass`.
+   - Ditambahkan endpoint REST: `POST /api/v1/fertigation/deliver-bypass` (dan alias `/transfer-bypass`). Menerima payload `{ "ghId": "gh1", "durationSec": 300, "bypass": true }`.
+   - Watchdog pengaman: Durasi bypass dibatasi maksimal 1800 detik (default 300 detik) dan dapat dihentikan seketika oleh operator melalui tombol Stop (`POST /api/v1/fertigation/stop` atau E-Stop).
+3. **Integrasi UI Web:**
+   - Pada `GreenhouseMixingTanks.tsx` dan `FertigationQueueDashboard.tsx`, ditambahkan tombol **"⚡ Transfer Air (Bypass)"** berwarna violet/purple.
+   - Mengirimkan instruksi transfer bypass langsung ke ESP32 tanpa memerlukan persiapan batch di RAM.
+
+## 81.2 Audit Tombol Jeda (Pause) & Berhenti (Stop) Serta Persistensi
+1. **Analisis Masalah Tombol Jeda & Berhenti Sebelumnya:**
+   - Tombol Pause pada UI tidak memiliki handler terhubung di firmware scheduler (`s_scheduled_mixing_pause_requested` tidak diimplementasikan).
+   - Saat tombol Stop ditekan, scheduler tidak melepaskan ownership aktuator dan file checkpoint pool tertinggal di SPIFFS dalam keadaan menggantung.
+2. **Implementasi Jeda (Pause) dengan Preservasi Matematika Akumulasi:**
+   - Endpoint: `POST /api/v1/fertigation/pause`.
+   - Memanggil `scheduler_pause_mixing()`: menandai `s_scheduled_mixing_pause_requested = true` dan mematikan aktuator fisik (`pump_submersible`, `pump_dosing_a`, `pump_dosing_b`, `pump_mixing`) secara instan.
+   - `protocol_mixing_execute()` mendeteksi interupsi jeda, menyimpan snapshot ke `/spiffs/mixing_pool.bin` (`mixing_pool_save()`), dan keluar dengan status `MIXING_RESULT_PAUSED`.
+   - Scheduler menandai occurrence ke status `OCC_STATE_AWAITING_DECISION` dan queue entry ke `QUEUE_STATE_PENDING` dengan kode `"MIXING_PAUSED"`.
+   - State machine beralih ke `FERT_STATE_RECOVERY_HOLD`.
+3. **Implementasi Lanjutkan (Resume):**
+   - Endpoint: `POST /api/v1/fertigation/resume`.
+   - Memulihkan checkpoint dari flash SPIFFS: volume air baku yang sudah terisi dipertahankan, dan durasi dosing pupuk A & B dihitung ulang dari sisa waktu runtime (`remainingRuntimeMs = expected - observed`). Tidak ada peracikan ganda (double-dosing prevention).
+4. **Implementasi Berhenti (Stop / Abort):**
+   - Endpoint: `POST /api/v1/fertigation/stop`.
+   - Memanggil `fertigation_mgr_cancel_batch()` dan `scheduler_abort_mixing()`: mematikan seluruh aktuator, melepaskan kepemilikan komponen, menghapus file checkpoint `/spiffs/mixing_pool.bin`, mereset bypass flag, dan mengembalikan status ke `FERT_STATE_IDLE`.
+
+## 81.3 Audit & Resolusi Bug Persistensi Saat Reboot (Production Simulations)
+1. **Bug Reboot Dispatch Leak (Simulation 5):**
+   - Saat ESP32 reboot dalam kondisi batch terhenti di `RECOVERY_HOLD` (paused), variabel RAM `s_state` reinitialisasi menjadi `FERT_STATE_IDLE`.
+   - Fungsi `process_dosing_queue()` mengecek `if (fert_st == FERT_STATE_IDLE)`, yang bernilai true, lalu mendispatch batch antrean berikutnya dan menimpa checkpoint `mixing_pool` yang tersimpan di flash.
+   - **Solusi:** `fertigation_mgr_get_state()` dan `process_dosing_queue()` kini memverifikasi `fertigation_mgr_is_recovery_required()`. Jika checkpoint aktif ada di flash, scheduler menahan antrean dan mencegah dispatch liar.
+2. **Bug Fatal SPI Flash Cache Disable Assertion:**
+   - Stack `tft_screen_task` dialokasikan pada external PSRAM (`0x3c...`).
+   - Fungsi `draw_screen1_process()` memanggil `fertigation_mgr_get_state()`. Jika `fertigation_mgr_is_recovery_required()` melakukan `fopen("/spiffs/mixing_pool.bin")` setiap panggilan, ESP-IDF mematikan flash cache selama I/O flash SPI, memicu assertion kegagalan:
+     `assert failed: spi_flash_disable_interrupts_caches_and_other_cpu cache_utils.c:127 (esp_task_stack_is_sane_cache_disabled())`
+   - **Solusi:** State `s_recovery_required` di-cache dalam memori RAM (`static volatile bool`). Pada saat boot, file checkpoint diperiksa **satu kali saja** di `fertigation_mgr_init()` (pada konteks `main_task` bertumpuk internal RAM). Getter `fertigation_mgr_get_state()` dan `fertigation_mgr_is_recovery_required()` berjalan O(1) tanpa I/O flash, menjamin kestabilan 100% untuk semua task ber-stack PSRAM.
+3. **Hasil Uji Produksi:**
+   - Seluruh 5/5 skenario pengujian persistensi pada `scratch/audit_persistence_production.py` lulus verifikasi (Water Transfer Bypass, Active Mixing Pause & Checkpoint, Resume from Checkpoint, Operator Abort, dan Power Loss Reboot Recovery Hold).
+
+
 

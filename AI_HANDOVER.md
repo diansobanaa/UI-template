@@ -1,4 +1,44 @@
-# AI HANDOVER - SP-PCF8574-ALL-RELAYS-MIGRATION-117 (latest)
+# AI HANDOVER - SP-MIXING-PAUSE-STOP-BYPASS-PERSISTENCE-118 (latest)
+
+## Status
+COMPLETE & VERIFIED (BUILD PASS, FLASH PASS TO COM3, LIVE HARDWARE AUDIT PASS: 5/5 SIMULATIONS PASSED AT http://192.168.0.112).
+
+### 1. Masalah yang Diselesaikan:
+1. **Permintaan 1: Tombol Water Transfer Tanpa Pengecekan (Bypass):**
+   - Operator memerlukan transfer air darurat tanpa terhalang dry-run float lower (`FLOAT_LOWER`), ketiadaan batch terdaftar, atau antrean penjadwalan.
+   - Solusi:
+     - `actuator_hal_set_dist_dry_run_bypass(bool bypass)` pada `actuator_hal.c`.
+     - `scheduler_start_fertigation_worker_bypass(gh_id, duration_sec)` pada `scheduler.c`.
+     - Endpoints: `POST /api/v1/fertigation/deliver-bypass` dan `/transfer-bypass`.
+     - Tombol UI **"⚡ Transfer Air (Bypass)"** di header `FertigationQueueDashboard.tsx` dan kartu `GreenhouseMixingTanks.tsx`.
+2. **Permintaan 2: Audit Tombol Jeda (Pause) dan Berhenti (Stop) & Persistensi:**
+   - Tombol jeda dan berhenti sebelumnya tidak terhubung ke scheduler task dan meninggalkan pool menggantung.
+   - Solusi:
+     - `scheduler_pause_mixing()`: mematikan aktuator (`pump_submersible`, `pump_dosing_a`, `pump_dosing_b`, `pump_mixing`) seketika, menyimpan checkpoint ke flash SPIFFS (`mixing_pool.bin`), dan mengubah state ke `FERT_STATE_RECOVERY_HOLD`.
+     - `fertigation_mgr_resume()`: memulihkan akumulasi air baku dan melanjutkan runtime dosing yang tersisa tanpa double dosing.
+     - `scheduler_abort_mixing()`: mematikan fisik aktuator, menghapus checkpoint pool, dan mereset state ke `FERT_STATE_IDLE`.
+3. **Permintaan 3 & 4: Audit Persistensi Produksi & Perbaikan Bug:**
+   - Script audit `scratch/audit_persistence_production.py` mengeksekusi 5 skenario produksi nyata.
+   - **Bug 1 (Simulation 5 Reboot Dispatch Leak):** Saat reboot dalam kondisi paused, scheduler mendispatch batch antrean berikutnya karena mengira idle. Diperbaiki dengan mengunci `process_dosing_queue()` dan `try_enqueue_pending_preparations()` jika `fertigation_mgr_is_recovery_required()` aktif.
+   - **Bug 2 (Fatal SPI Flash Cache Disable Assertion):** `draw_screen1_process()` dari task TFT (`tft_screen_task`) yang ber-stack di PSRAM memanggil `fertigation_mgr_get_state()`, yang membuka file SPIFFS via `fopen()`. Hal ini memicu assertion kegagalan ESP-IDF karena flash cache dimatikan saat I/O flash. Diperbaiki dengan meng-cache `s_recovery_required` di RAM volatile dan hanya membaca SPIFFS satu kali pada saat boot di `fertigation_mgr_init()`. Getter berjalan O(1) in-memory tanpa I/O disk.
+
+### 2. Verifikasi Lapangan (Live Results):
+- **Simulation 1 (Water Transfer Bypass):**
+  - POST `/deliver-bypass` -> status `DISTRIBUTING_BYPASS`, PCF8574 shadow `0xF5` (bit 1 Relay IN2 `pump_dist` aktif).
+  - POST `/stop` -> shadow kembali ke `0xF7`/`0xFF`, `pump_dist` mati seketika. [PASS]
+- **Simulation 2 (Active Mixing Pause & Checkpoint):**
+  - Mixing dimulai -> air terisi 389 mL -> POST `/pause` -> status `RECOVERY_HOLD`, recoveryRequired `true`, checkpoint Seq #5 tersimpan di SPIFFS. Aktuator mati seketika. [PASS]
+- **Simulation 3 (Resume from Checkpoint):**
+  - POST `/resume` -> status `RESUMED`, mixing berlanjut dengan air bertambah ke 873 mL tanpa dosing ganda. [PASS]
+- **Simulation 4 (Stop / Abort Cleanup):**
+  - POST `/stop` -> status `IDLE`, recoveryRequired `false`, pool dihapus, shadow PCF8574 kembali ke 255 (semua relay OFF). [PASS]
+- **Simulation 5 (Power Loss / Reboot Survival):**
+  - Batch dijeda pada 359 mL air baku -> hardware RTS reset dikirimkan ke COM3 -> ESP32 reboot.
+  - Pasca-reboot: state tetap `RECOVERY_HOLD`, recoveryRequired `true`, checkpoint Seq #4 (359 mL) dipertahankan utuh tanpa auto-flood. [PASS]
+
+---
+
+# AI HANDOVER - SP-PCF8574-ALL-RELAYS-MIGRATION-117
 
 ## Status
 COMPLETE & VERIFIED (BUILD PASS, FLASH PASS TO COM3, LIVE HARDWARE PCF8574 ACTUATION TEST PASS: P0=0xFE, P1=0xFD, P2=0xFB, P3=0xF7, LIVE TELEMETRY VERIFIED AT 192.168.0.112).

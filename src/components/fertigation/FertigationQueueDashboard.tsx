@@ -1355,6 +1355,19 @@ function FertigationQueueDashboardComponent({
     }
   };
 
+  const handleDeliverBypassGh = async (ghId: string) => {
+    setActionInProgress(`deliver-bypass-${ghId}`);
+    try {
+      await esp32Client.triggerDistributionBypass(ghId, 300);
+      toast(`⚡ Water Transfer (Bypass) berhasil dinyalakan tanpa pengecekan pelampung & batch! Pengaman otomatis 5 menit aktif.`, "success");
+      await fetchStatus(true);
+    } catch (err: any) {
+      toast(`Gagal menyalakan water transfer bypass: ${err?.message || "Kesalahan kontroler"}`, "error");
+    } finally {
+      setActionInProgress(null);
+    }
+  };
+
   const handleAbort = async () => {
     setActionInProgress("abort");
     try {
@@ -1974,6 +1987,17 @@ function FertigationQueueDashboardComponent({
 
           <button
             type="button"
+            onClick={() => handleDeliverBypassGh(ghs[0]?.id || "gh1")}
+            disabled={actionInProgress !== null}
+            title="⚡ Salurkan / Kuras Air langsung tanpa pengecekan pelampung kering & status batch (Manual Bypass Operator). Dilengkapi pengaman otomatis 5 menit."
+            className="inline-flex items-center gap-1.5 rounded-full border border-violet-500/50 bg-gradient-to-r from-violet-600/90 to-purple-600/90 px-3 py-1 text-[11px] font-bold text-white shadow-md shadow-purple-950/50 transition hover:from-violet-500 hover:to-purple-500 active:scale-95 disabled:opacity-50"
+          >
+            <Zap className="h-3 w-3 text-amber-300" />
+            {actionInProgress?.startsWith("deliver-bypass") ? "Mentransfer..." : "⚡ Transfer Air (Bypass)"}
+          </button>
+
+          <button
+            type="button"
             onClick={() => fetchStatus(true)}
             disabled={refreshing}
             title="Refresh status real-time"
@@ -1996,6 +2020,7 @@ function FertigationQueueDashboardComponent({
           tanks={mixingTanks}
           onPreMix={handlePreMixGh}
           onDeliver={handleDeliverGh}
+          onDeliverBypass={handleDeliverBypassGh}
           onOpenCycleAnalysis={handleOpenTankAnalysis}
           isActionLoading={actionInProgress !== null}
         />

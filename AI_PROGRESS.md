@@ -1,3 +1,50 @@
+## SP-MIXING-PAUSE-STOP-BYPASS-PERSISTENCE-118 — Water Transfer Bypass, Mixing Pause/Stop Persistence & Reboot Recovery Hold
+- **Date**: 2026-10-26
+- **Status**: COMPLETE & VERIFIED (BUILD PASS, FLASH PASS TO COM3, LIVE HARDWARE AUDIT PASS: 5/5 SIMULATIONS PASSED AT http://192.168.0.112)
+- **Objective**:
+  1. Membuat 1 tombol untuk melakukan water transfer manual tanpa pengecekan (bypassing float lower check, batch preparation, dan schedule constraints).
+  2. Mengaudit tombol Jeda (Pause) dan Berhenti (Stop) mixing yang sebelumnya tidak berfungsi, serta mengimplementasikan persistensi checkpoint.
+  3. Mengaudit persistensi kode dengan berbagai simulasi produksi (5 skenario pengujian komprehensif: Bypass ON/OFF, Pause & Checkpoint, Resume without Double-Dosing, Stop Abort, and Power-Loss Reboot Recovery Hold).
+  4. Memperbaiki segala bug dan kelemahan yang ditemukan selama audit.
+- **Root Cause & Fixes During Audit**:
+  1. **Tombol Jeda & Berhenti Tidak Berfungsi:**
+     - `s_scheduled_mixing_pause_requested` tidak diimplementasikan di worker task scheduler; pause check tidak dipasang pada `protocol_mixing_execute()`.
+     - Handler abort tidak melepaskan ownership aktuator dan meninggalkan file checkpoint menggantung di SPIFFS.
+     - *Solusi:* Diimplementasikan `scheduler_pause_mixing()`, `scheduled_mixing_pause_check()`, pemadaman instan aktuator fisik, penulisan checkpoint SPIFFS, dan transisi state machine ke `FERT_STATE_RECOVERY_HOLD`.
+  2. **Water Transfer Bypass Tanpa Pengecekan:**
+     - Ditambahkan `actuator_hal_set_dist_dry_run_bypass(bool bypass)` pada `actuator_hal.c` & `.h`.
+     - Ditambahkan endpoint `POST /api/v1/fertigation/deliver-bypass` (dan `/transfer-bypass`) dengan durasi default 300s (maksimal 1800s watchdog).
+     - Ditambahkan tombol **"⚡ Transfer Air (Bypass)"** pada `GreenhouseMixingTanks.tsx` dan `FertigationQueueDashboard.tsx`.
+  3. **Bug Reboot Dispatch Leak (Simulation 5):**
+     - Saat ESP32 reboot dalam kondisi batch terhenti di `RECOVERY_HOLD`, variabel RAM `s_state` tereset ke `FERT_STATE_IDLE`. `process_dosing_queue()` mengecek `fert_st == FERT_STATE_IDLE` dan mendispatch batch berikutnya sehingga menimpa checkpoint.
+     - *Solusi:* `fertigation_mgr_get_state()` dan `process_dosing_queue()` memvalidasi `fertigation_mgr_is_recovery_required()`, menahan antrean secara aman hingga operator memutuskan.
+  4. **Bug Fatal SPI Flash Cache Disable Assertion:**
+     - Pemanggilan `fertigation_mgr_get_state()` dari task TFT (`tft_screen_task`) yang ber-stack di PSRAM (`0x3c...`) memicu `assert failed: spi_flash_disable_interrupts_caches_and_other_cpu cache_utils.c:127` karena `fertigation_mgr_is_recovery_required()` membuka file SPIFFS via `fopen()`.
+     - *Solusi:* State recovery di-cache ke variabel memori `s_recovery_required`. Pembacaan flash SPIFFS hanya dilakukan 1 kali pada `fertigation_mgr_init()` di konteks `main_task` (internal RAM stack). Getter berjalan O(1) in-memory tanpa I/O disk, menjamin 100% thread safety untuk semua task dengan stack PSRAM.
+- **Verification Results**:
+  - `python -u scratch/audit_persistence_production.py` -> 5 / 5 SIMULATIONS PASSED:
+    - [PASS] Simulation 1.1: Water Transfer Bypass started successfully without float dry-run cutoff.
+    - [PASS] Simulation 1.2: Water Transfer Bypass stopped immediately, Relay IN2 de-energized.
+    - [PASS] Simulation 2: Mixing paused cleanly by operator! Checkpoint pool saved persistently to SPIFFS.
+    - [PASS] Simulation 3: Mixing resumed smoothly from persistent checkpoint without dosing reset.
+    - [PASS] Simulation 4: Batch aborted, actuators immediately shut down, and pool deleted cleanly.
+    - [PASS] Simulation 5: Checkpoint survived reboot! System held in safe RECOVERY_HOLD without auto-flood.
+- **Changed Files**:
+  - `esp32/main/hal/actuator_hal.c`
+  - `esp32/main/hal/actuator_hal.h`
+  - `esp32/main/services/fertigation_mgr.c`
+  - `esp32/main/services/fertigation_mgr.h`
+  - `esp32/main/services/scheduler.c`
+  - `esp32/main/services/scheduler.h`
+  - `esp32/main/http/api_fertigation_handlers.c`
+  - `src/components/fertigation/GreenhouseMixingTanks.tsx`
+  - `src/components/fertigation/FertigationQueueDashboard.tsx`
+  - `src/lib/api/esp32-client.ts`
+  - `src/lib/services.ts`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md` (Chapter 81)
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+
 ## SP-PCF8574-ALL-RELAYS-MIGRATION-117 — 4-Channel Relays Full PCF8574 Migration & Reboot Anti-Overflow Guard
 - **Date**: 2026-10-26
 - **Status**: COMPLETE & VERIFIED (BUILD PASS, FLASH PASS TO COM3, LIVE HARDWARE PCF8574 ACTUATION TEST PASS: P0=0xFE, P1=0xFD, P2=0xFB, P3=0xF7, LIVE TELEMETRY VERIFIED AT 192.168.0.112)

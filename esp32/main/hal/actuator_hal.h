@@ -140,6 +140,13 @@ void actuator_hal_resume(void);
 esp_err_t actuator_hal_buzzer_set_raw(bool on);
 
 /**
+ * @brief Enable or disable dry-run interlock bypass for distribution pump (pump_dist).
+ * Used for operator-initiated water transfer bypass and tank draining.
+ */
+void actuator_hal_set_dist_dry_run_bypass(bool bypass);
+bool actuator_hal_get_dist_dry_run_bypass(void);
+
+/**
  * @brief Check if emergency stop is currently latched.
  */
 bool actuator_hal_is_emergency_stopped(void);

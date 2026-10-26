@@ -195,17 +195,54 @@ static esp_err_t deliver_handler(httpd_req_t *req){
     cJSON *gh = cJSON_GetObjectItem(target, "ghId");
     if (!gh) gh = cJSON_GetObjectItem(target, "targetGhId");
     cJSON *occ = cJSON_GetObjectItem(target, "occurrenceId");
+    cJSON *dur = cJSON_GetObjectItem(target, "durationSec");
+    bool bypass = cJSON_IsTrue(cJSON_GetObjectItem(target, "bypass")) ||
+                  cJSON_IsTrue(cJSON_GetObjectItem(target, "bypassChecks")) ||
+                  cJSON_IsTrue(cJSON_GetObjectItem(target, "force"));
     const char *gh_id = (gh && cJSON_IsString(gh)) ? gh->valuestring : NULL;
     const char *occ_id = (occ && cJSON_IsString(occ)) ? occ->valuestring : NULL;
-    esp_err_t err = fertigation_mgr_trigger_distribution(gh_id, occ_id);
+    uint32_t duration_sec = (dur && cJSON_IsNumber(dur)) ? (uint32_t)dur->valueint : 300;
+
+    esp_err_t err;
+    if (bypass) {
+        err = fertigation_mgr_trigger_distribution_bypass(gh_id, duration_sec);
+    } else {
+        err = fertigation_mgr_trigger_distribution(gh_id, occ_id);
+    }
     cJSON_Delete(body);
     if (err != ESP_OK) {
         http_send_error(req, err == ESP_ERR_NOT_FOUND ? 404 : 409, "DISTRIBUTION_FAILED",
-                        "No batch in MIX_READY state found to distribute.", NULL);
+                        bypass ? "Failed to start bypass distribution." : "No batch in MIX_READY state found to distribute.", NULL);
         return ESP_FAIL;
     }
     cJSON *o = cJSON_CreateObject();
-    cJSON_AddStringToObject(o, "status", "DISTRIBUTING");
+    cJSON_AddStringToObject(o, "status", bypass ? "DISTRIBUTING_BYPASS" : "DISTRIBUTING");
+    return http_send_enveloped_response(req, 200, NULL, o);
+}
+
+static esp_err_t deliver_bypass_handler(httpd_req_t *req){
+    if (http_check_auth(req) != ESP_OK) return ESP_OK;
+    const char *gh_id = NULL;
+    uint32_t duration_sec = 300;
+    cJSON *body = NULL;
+    if (req->content_len > 0 && http_parse_json_body(req, &body) == ESP_OK && body) {
+        cJSON *payload = cJSON_GetObjectItem(body, "payload");
+        cJSON *target = payload ? payload : body;
+        cJSON *gh = cJSON_GetObjectItem(target, "ghId");
+        if (!gh) gh = cJSON_GetObjectItem(target, "targetGhId");
+        if (gh && cJSON_IsString(gh)) gh_id = gh->valuestring;
+        cJSON *dur = cJSON_GetObjectItem(target, "durationSec");
+        if (dur && cJSON_IsNumber(dur) && dur->valueint > 0) duration_sec = (uint32_t)dur->valueint;
+        cJSON_Delete(body);
+    }
+    esp_err_t err = fertigation_mgr_trigger_distribution_bypass(gh_id, duration_sec);
+    if (err != ESP_OK) {
+        http_send_error(req, 409, "DISTRIBUTION_BYPASS_FAILED", "Failed to start bypass distribution.", NULL);
+        return ESP_FAIL;
+    }
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "status", "DISTRIBUTING_BYPASS");
+    cJSON_AddNumberToObject(o, "durationSec", duration_sec);
     return http_send_enveloped_response(req, 200, NULL, o);
 }
 
@@ -779,6 +816,8 @@ void register_api_fertigation_handlers(httpd_handle_t server){
     httpd_uri_t b={.uri="/api/v1/fertigation/status",.method=HTTP_GET,.handler=status_handler,.user_ctx=NULL};httpd_register_uri_handler(server,&b);
     httpd_uri_t q={.uri="/api/v1/fertigation/queue",.method=HTTP_GET,.handler=queue_handler,.user_ctx=NULL};httpd_register_uri_handler(server,&q);
     httpd_uri_t d={.uri="/api/v1/fertigation/deliver",.method=HTTP_POST,.handler=deliver_handler,.user_ctx=NULL};httpd_register_uri_handler(server,&d);
+    httpd_uri_t dbyp={.uri="/api/v1/fertigation/deliver-bypass",.method=HTTP_POST,.handler=deliver_bypass_handler,.user_ctx=NULL};httpd_register_uri_handler(server,&dbyp);
+    httpd_uri_t tbyp={.uri="/api/v1/fertigation/transfer-bypass",.method=HTTP_POST,.handler=deliver_bypass_handler,.user_ctx=NULL};httpd_register_uri_handler(server,&tbyp);
     httpd_uri_t c={.uri="/api/v1/fertigation/stop",.method=HTTP_POST,.handler=stop_handler,.user_ctx=NULL};httpd_register_uri_handler(server,&c);
     httpd_uri_t pse={.uri="/api/v1/fertigation/pause",.method=HTTP_POST,.handler=pause_handler,.user_ctx=NULL};httpd_register_uri_handler(server,&pse);
     httpd_uri_t res={.uri="/api/v1/fertigation/resume",.method=HTTP_POST,.handler=resume_handler,.user_ctx=NULL};httpd_register_uri_handler(server,&res);

@@ -738,6 +738,22 @@ export class Esp32Client {
     }
   }
 
+  async triggerDistributionBypass(ghId: string, durationSec: number = 300): Promise<any> {
+    const payload = {
+      ghId,
+      targetGhId: ghId,
+      durationSec,
+      bypass: true,
+      bypassChecks: true,
+      source: "WEB_UI_BYPASS",
+    };
+    try {
+      return await this.postEnveloped<any>("/api/v1/fertigation/deliver-bypass", payload);
+    } catch {
+      return await this.postEnveloped<any>("/api/v1/fertigation/deliver", payload);
+    }
+  }
+
   /* -------------------------- Recipes (MicroSD) -------------------------- */
 
   async getRecipes(): Promise<{ total: number; recipes: any[]; storageStatus?: string }> {

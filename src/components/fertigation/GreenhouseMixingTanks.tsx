@@ -17,6 +17,7 @@ import {
   Sparkles,
   Timer,
   Waves,
+  Zap,
 } from "lucide-react";
 
 export type HumanMixingState =
@@ -78,6 +79,7 @@ interface GreenhouseMixingTanksProps {
   tanks: GreenhouseTankInfo[];
   onPreMix?: (ghId: string) => void;
   onDeliver?: (ghId: string) => void;
+  onDeliverBypass?: (ghId: string) => void;
   /** Dipanggil setelah clear manual sukses — parent memakai ini untuk fetch ulang / reconcile. Opsional. */
   onClearReady?: (ghId: string) => void | Promise<void>;
   onOpenCycleAnalysis?: (tank: GreenhouseTankInfo) => void;
@@ -89,6 +91,7 @@ export function GreenhouseMixingTanks({
   tanks,
   onPreMix,
   onDeliver,
+  onDeliverBypass,
   onClearReady,
   onOpenCycleAnalysis,
   isActionLoading = false,
@@ -423,6 +426,19 @@ export function GreenhouseMixingTanks({
                       >
                         <Waves className="h-3.5 w-3.5 text-teal-300" />
                         Transfer Air (Manual)
+                      </button>
+                    )}
+
+                    {!tank.canDeliverNow && tank.status !== "Fertigation in progress" && tank.status !== "Mixing" && onDeliverBypass && (
+                      <button
+                        type="button"
+                        onClick={() => onDeliverBypass(tank.ghId)}
+                        disabled={isActionLoading}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-violet-500/40 bg-gradient-to-r from-violet-700/90 to-purple-700/90 hover:from-violet-600 hover:to-purple-600 px-3 py-1.5 text-xs font-bold text-white shadow-sm shadow-purple-950/50 transition active:scale-95 disabled:opacity-50"
+                        title="⚡ Transfer Air / Kuras Langsung tanpa pengecekan pelampung & batch (Manual Bypass Operator). Dilengkapi pengaman otomatis 5 menit."
+                      >
+                        <Zap className="h-3.5 w-3.5 text-amber-300" />
+                        Transfer Air (Bypass)
                       </button>
                     )}
 

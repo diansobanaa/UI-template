@@ -3418,6 +3418,13 @@ export const fertigationService = {
     return { status: "DISCARDED" };
   },
 
+  async deliverBypass(ghId: string, durationSec: number = 300): Promise<any> {
+    if (isDirectEsp32Enabled()) {
+      return await esp32Client.triggerDistributionBypass(ghId, durationSec);
+    }
+    return { status: "DISTRIBUTING_BYPASS" };
+  },
+
   /** ESP32 sync: pending → synced on success; error path preserves state (spec #26/#34). */
   async syncEsp32(complexId: string): Promise<void> {
     const complex = assertFound(complexService.get(complexId), "Complex");
