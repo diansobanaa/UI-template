@@ -670,11 +670,14 @@ static esp_err_t persist_markers_from_buffer(const scheduler_marker_t *buf) {
     }
     if (write_ok && fsync(fd) != 0)
       write_ok = false;
+    esp_task_wdt_reset();
     bool close_ok = close(fd) == 0;
     if (!close_ok)
       write_ok = false;
+    esp_task_wdt_reset();
     if (write_ok && offset == to_write) {
       (void)unlink(SPIFFS_SCHEDULE_MARKERS_FILE);
+      esp_task_wdt_reset();
       if (rename(SPIFFS_SCHEDULE_MARKERS_TMP_FILE,
                  SPIFFS_SCHEDULE_MARKERS_FILE) != 0) {
         /* Fallback direct rewrite to primary file */
@@ -686,14 +689,20 @@ static esp_err_t persist_markers_from_buffer(const scheduler_marker_t *buf) {
           (void)close(pfd);
         }
       }
+      esp_task_wdt_reset();
       (void)unlink(SPIFFS_SCHEDULE_MARKERS_TMP_FILE);
-      /* Ensure legacy sched_marks is scrubbed from NVS */
-      nvs_handle_t handle;
-      if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle) == ESP_OK) {
-        (void)nvs_erase_key(handle, NVS_KEY_MARKERS);
-        (void)nvs_commit(handle);
-        nvs_close(handle);
+      /* Ensure legacy sched_marks is scrubbed from NVS once */
+      static bool s_legacy_nvs_scrubbed = false;
+      if (!s_legacy_nvs_scrubbed) {
+        s_legacy_nvs_scrubbed = true;
+        nvs_handle_t handle;
+        if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle) == ESP_OK) {
+          (void)nvs_erase_key(handle, NVS_KEY_MARKERS);
+          (void)nvs_commit(handle);
+          nvs_close(handle);
+        }
       }
+      esp_task_wdt_reset();
       return ESP_OK;
     }
     (void)unlink(SPIFFS_SCHEDULE_MARKERS_TMP_FILE);
@@ -769,16 +778,20 @@ static void marker_persist_task(void *pvParameters) {
     // Loop untuk memproses multiple pending writes yang mungkin terjadi selama
     // satu siklus persist. Jika flag masih setelah snapshot, ulangi.
     for (;;) {
-      // Stage 1: Akuisisi s_mutex singkat hanya untuk menyalin s_markers[] ke
-      // buffer lokal. Kritikal section ini hanya berisi memcpy, jadi sangat
-      // cepat.
-      if (s_mutex && xSemaphoreTake(s_mutex, portMAX_DELAY) == pdTRUE) {
-        memcpy(s_marker_snapshot, s_markers, sizeof(s_markers));
-        xSemaphoreGive(s_mutex);
-      } else {
-        // Mutex belum siap (init belum selesai?) — coba lagi nanti.
+      esp_task_wdt_reset();
+      if (!s_mutex) {
         break;
       }
+      // Stage 1: Akuisisi s_mutex dengan timeout terbatas (200ms) agar
+      // marker_persist_task tidak pernah terblokir tanpa batas waktu dan selalu
+      // dapat mereset WDT.
+      if (xSemaphoreTake(s_mutex, pdMS_TO_TICKS(200)) != pdTRUE) {
+        esp_task_wdt_reset();
+        vTaskDelay(pdMS_TO_TICKS(50));
+        continue;
+      }
+      memcpy(s_marker_snapshot, s_markers, sizeof(s_markers));
+      xSemaphoreGive(s_mutex);
 
       // Clear flag setelah snapshot diambil. Jika marker_update() menulis lagi
       // selama NVS I/O, flag akan kembali set dan loop akan mengulang.
@@ -786,8 +799,10 @@ static void marker_persist_task(void *pvParameters) {
       s_marker_persist_pending = false;
       portEXIT_CRITICAL(&s_marker_spinlock);
 
-      // Stage 2: Tulis NVS di LUAR s_mutex. Bisa memakan 100-500ms.
+      // Stage 2: Tulis SPIFFS/NVS di LUAR s_mutex.
+      esp_task_wdt_reset();
       esp_err_t persist_err = persist_markers_from_buffer(s_marker_snapshot);
+      esp_task_wdt_reset();
       if (persist_err != ESP_OK) {
         // PATCH-10 (D4): exponential backoff 5s/10s/20s/40s instead of the old
         // self-notify that retried every ~2s forever and spammed the log.
@@ -2522,19 +2537,36 @@ static void marker_update(runtime_schedule_t *sched, marker_state_t state,
   if (idx < 0)
     return;
   scheduler_marker_t *m = &s_markers[idx];
+  uint32_t cfg_ver = storage_mgr_get_state()->config_version;
+  int64_t occ_ts =
+      occurrence > 0 ? occurrence : sched->last_occurrence_timestamp;
+  int64_t exec_ts =
+      execution > 0 ? execution : sched->last_execution_timestamp;
+  int64_t pend_ts =
+      sched->pending ? sched->pending_occurrence_timestamp : 0;
+  const char *cmd_str =
+      (command_id && command_id[0]) ? command_id : sched->current_command_id;
+
+  if (m->valid == 1 && m->state == (uint8_t)state &&
+      m->configuration_version == cfg_ver &&
+      m->last_occurrence_timestamp == occ_ts &&
+      m->last_execution_timestamp == exec_ts &&
+      m->pending_occurrence_timestamp == pend_ts &&
+      strcmp(m->compiled_id, sched->compiled_id) == 0 &&
+      strncmp(m->command_id, cmd_str ? cmd_str : "", sizeof(m->command_id) - 1) == 0) {
+    sched->marker_state = state;
+    return;
+  }
+
   memset(m, 0, sizeof(*m));
   m->valid = 1;
   m->state = (uint8_t)state;
   copy_string(m->compiled_id, sizeof(m->compiled_id), sched->compiled_id);
-  m->configuration_version = storage_mgr_get_state()->config_version;
-  m->last_occurrence_timestamp =
-      occurrence > 0 ? occurrence : sched->last_occurrence_timestamp;
-  m->last_execution_timestamp =
-      execution > 0 ? execution : sched->last_execution_timestamp;
-  m->pending_occurrence_timestamp =
-      sched->pending ? sched->pending_occurrence_timestamp : 0;
-  copy_string(m->command_id, sizeof(m->command_id),
-              command_id ? command_id : sched->current_command_id);
+  m->configuration_version = cfg_ver;
+  m->last_occurrence_timestamp = occ_ts;
+  m->last_execution_timestamp = exec_ts;
+  m->pending_occurrence_timestamp = pend_ts;
+  copy_string(m->command_id, sizeof(m->command_id), cmd_str ? cmd_str : "");
 
   // RC-1: Jangan panggil persist_markers() (NVS write 100-500ms) di dalam
   // s_mutex. Set flag persist pending secara atomik dan kirim notifikasi ke
@@ -3705,15 +3737,21 @@ static void enforce_latest_missed_schedule_policy(time_t now) {
             snprintf(ready_batch, sizeof(ready_batch), "batch-%s-%lld", gh_id,
                      (long long)lat->fert_occ->scheduled_timestamp);
           }
-          copy_string(lat->fert_occ->batch_id, sizeof(lat->fert_occ->batch_id),
-                      ready_batch);
-          fertigation_mgr_register_ready_batch(
-              gh_id, lat->fert_occ->occurrence_id, ready_batch, "pump_mixing",
-              "pump_dist", lat->fert_occ->target_water_ml);
-          fertigation_mgr_link_delivery_slot(gh_id, lat->fert_occ->occurrence_id,
-                                             lat->fert_occ->schedule_id);
-          lat->fert_occ->state = OCC_STATE_READY_TO_SEND;
-          lat->fert_occ->error_code[0] = '\0';
+          bool already_ready =
+              (lat->fert_occ->state == OCC_STATE_READY_TO_SEND &&
+               strcmp(lat->fert_occ->batch_id, ready_batch) == 0 &&
+               fertigation_mgr_is_batch_ready(gh_id, lat->fert_occ->occurrence_id));
+          if (!already_ready) {
+            copy_string(lat->fert_occ->batch_id, sizeof(lat->fert_occ->batch_id),
+                        ready_batch);
+            fertigation_mgr_register_ready_batch(
+                gh_id, lat->fert_occ->occurrence_id, ready_batch, "pump_mixing",
+                "pump_dist", lat->fert_occ->target_water_ml);
+            fertigation_mgr_link_delivery_slot(gh_id, lat->fert_occ->occurrence_id,
+                                               lat->fert_occ->schedule_id);
+            lat->fert_occ->state = OCC_STATE_READY_TO_SEND;
+            lat->fert_occ->error_code[0] = '\0';
+          }
           runtime_schedule_t *frs =
               find_schedule_by_id(lat->fert_occ->schedule_id);
           if (frs) {
@@ -4169,9 +4207,9 @@ static void try_enqueue_pending_preparations(time_t now) {
 
   /* 0. Reconcile existing delivery slots per strict origin verification (Rule 1
    * & Rule 2) */
-  delivery_slot_t *dslots =
-      calloc(FERT_MAX_DELIVERY_SLOTS, sizeof(delivery_slot_t));
-  if (dslots) {
+  delivery_slot_t *dslots = s_scratch_dslots;
+  memset(dslots, 0, sizeof(s_scratch_dslots));
+  {
     size_t dslot_count = 0;
     if (fertigation_mgr_get_delivery_slots(dslots, FERT_MAX_DELIVERY_SLOTS,
                                            &dslot_count) == ESP_OK) {
@@ -4202,6 +4240,10 @@ static void try_enqueue_pending_preparations(time_t now) {
               ESP_LOGW(TAG,
                        "Slot %s for GH %s originates from disabled/failed schedule %s; skipping distribution",
                        dslots[s].batch_id, dslots[s].gh_id, occ->schedule_id);
+              continue;
+            }
+            int64_t cutoff = scheduler_get_fertigation_execution_cutoff(occ->gh_id, occ->scheduled_timestamp);
+            if ((int64_t)now > cutoff) {
               continue;
             }
             if (occ->state != OCC_STATE_DISTRIBUTING) {
@@ -4236,7 +4278,6 @@ static void try_enqueue_pending_preparations(time_t now) {
         }
       }
     }
-    free(dslots);
   }
 
   /* Just-In-Time (JIT) Mixing Execution:

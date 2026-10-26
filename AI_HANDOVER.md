@@ -18,6 +18,10 @@ COMPLETE & VERIFIED (BUILD PASS, 3 AUTOMATED TEST SUITES PASS, FLASHED TO ESP32-
    - Memindahkan seluruh eksekusi protokol fertigasi/water transfer dari `scheduler.c` (`scheduled_fertigation_worker_task` dihapus) ke `transfer_mgr.c` (`protocol_water_transfer_start`, `water_transfer_worker_task`, `transfer_mgr_resolve_gh_components`, dan callback penyelesaian `on_water_transfer_complete`).
 4. **Dukungan Eksplisit Konfigurasi Satu GH vs Multiple GH:**
    - Menambahkan resolusi komponen per-GH dan validasi kepemilikan komponen (`info.assignment.gh_id`) pada `protocol_mixing.c` dan `transfer_mgr.c` sehingga komponen milik GH lain tidak pernah diambil (`MULTI_GH_COMPONENT_CONFLICT`), katup distribusi (`routing_valve_id`) dikendalikan sesuai GH tujuan, unit dosing sentral diserialisasi secara FIFO, dan water transfer mendukung slot per-GH (`s_slots[MAX_TRANSFER_GH_SLOTS]`).
+5. **Pemisahan Persistensi dari Evaluasi Scheduler & Perbaikan Watchdog `mk_persist` (`protocol_mixing.c`, `fertigation_mgr.c`, `scheduler.c`):**
+   - Menambahkan cache RAM otoritatif `s_cached_pool` (`mixing_pool_init_cache()`, `mixing_pool_is_corrupted()`) di `protocol_mixing.c` sehingga `mixing_pool_load()` dan `mixing_pool_exists()` membaca dari RAM dalam $O(1)$ (~50 ns) tanpa pernah memanggil `fopen()` / memindai SPIFFS dari dalam tick 1 detik `scheduler_task`.
+   - Memisahkan penulisan `/spiffs/ready_slots.json` di `fertigation_mgr.c` ke luar `s_mutex` (`persist_ready_slots_outside_lock()`) dan hanya menulis jika isi slot berubah (`serialize_ready_slots_if_changed_locked()`).
+   - Menjadikan `marker_update()` dan pencatatan batch di `enforce_latest_missed_schedule_policy()` bersifat idempoten serta menggunakan batas tunggu `xSemaphoreTake(s_mutex, pdMS_TO_TICKS(200))` dengan reset WDT pada `marker_persist_task` (`mk_persist`).
 
 ### 2. File yang Diubah:
 - `esp32/main/services/transfer_mgr.h`

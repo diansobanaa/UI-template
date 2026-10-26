@@ -3799,3 +3799,16 @@ Investigasi forensik kode firmware dan web client mengungkap rantai penyebab mul
 3. **Serialisasi Dosing Sentral vs Konkurensi Water Transfer per-GH:**
    - Unit dosing & pompa air baku sentral diserialisasi secara aman melalui mutex dan `s_dosing_queue` FIFO, sembari membuka `routing_valve_id` khusus milik GH tujuan selama pengisian & dosing lalu menutupnya saat selesai.
    - Eksekusi water transfer menggunakan slot per-GH (`s_slots[MAX_TRANSFER_GH_SLOTS]`), sehingga beberapa GH yang memiliki pompa distribusi independen dapat menyiram secara paralel tanpa saling menimpa state, namun jika dua GH berbagi pompa fisik atau katup yang sama, sistem mendeteksinya (`SHARED_ACTUATOR_BUSY`) dan melakukan serialisasi.
+
+## 84.5 Pemisahan Persistensi dari Evaluasi Scheduler (Zero-I/O Scheduler Tick & Perbaikan Watchdog `mk_persist`)
+1. **Akar Masalah Watchdog `mk_persist` / `scheduler` (`SPIFFS_open` Contention pada CPU 1):**
+   - Evaluasi periodik 1 detik pada `scheduler_task` (Priority 4, CPU 1) memanggil `enforce_latest_missed_schedule_policy(now)`, yang sebelumnya memanggil `mixing_pool_load()` -> `fopen("/spiffs/mixing_pool.bin", "rb")` setiap detik sembari memegang `s_mutex`.
+   - Ketika file checkpoint tidak ada di SPIFFS, `SPIFFS_open` memindai tabel objek flash 9 MB (`spiffs_object_find_object_index_header_by_name` -> `spi_flash_disable_interrupts_caches_and_other_cpu`), mematikan cache CPU dan menahan lock VFS SPIFFS setiap detik.
+   - Selain itu, `marker_update()` dan `fertigation_mgr_register_ready_batch()` sebelumnya tidak idempoten sehingga terus memicu penulisan ulang ke SPIFFS dan membuat task `mk_persist` (Priority 2, CPU 1) kelaparan CPU/mutex hingga memicu Task Watchdog pada detik ke-17.
+2. **Cache RAM Otoritatif untuk `mixing_pool_t` (`protocol_mixing.c`):**
+   - Menambahkan `mixing_pool_init_cache()` yang membaca dan memvalidasi CRC32 `mixing_pool.bin` dari penyimpanan hanya **satu kali saat boot** ke dalam cache PSRAM `s_cached_pool` yang dilindungi `s_pool_spinlock`.
+   - Jika data penyimpanan korup (CRC/header tidak cocok), `s_pool_storage_corrupted` ditandai `true` (`mixing_pool_is_corrupted()`), sistem mengembalikan `ESP_ERR_INVALID_CRC`, dan menolak membuat batch siap palsu.
+   - Setelah inisialisasi boot, `mixing_pool_load()` dan `mixing_pool_exists()` membaca langsung dari `s_cached_pool` di RAM dalam waktu $O(1)$ (~50 ns) **tanpa pernah memanggil `fopen()` atau menyentuh SPIFFS/MicroSD dari jalur evaluasi scheduler**.
+3. **Pelepasan `s_mutex` Sebelum I/O Penyimpanan & Deduplikasi Perubahan (`fertigation_mgr.c` & `scheduler.c`):**
+   - Pada `fertigation_mgr.c`, `serialize_ready_slots_if_changed_locked()` membandingkan JSON slot terhadap `s_last_persisted_slots_json` di bawah `s_mutex` dan hanya melakukan penulisan file via `persist_ready_slots_outside_lock()` **setelah `s_mutex` dilepas** serta hanya ketika state benar-benar berubah.
+   - Pada `scheduler.c`, `marker_update()` kini bersifat idempoten (tidak membangunkan `mk_persist` jika isi marker identik), dan `marker_persist_task` (`mk_persist`) menggunakan batas tunggu `xSemaphoreTake(s_mutex, pdMS_TO_TICKS(200))` disertai reset WDT di antara tahapan `fsync`/`close`/`rename`.

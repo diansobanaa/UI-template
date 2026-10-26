@@ -15,9 +15,18 @@
 #include <stdio.h>
 #include <unistd.h>
 #include "esp_rom_crc.h"
+#include "esp_attr.h"
 #include "hal/microsd_hal.h"
 
 static const char *TAG = "MIXING_CORE";
+
+static portMUX_TYPE s_pool_spinlock = portMUX_INITIALIZER_UNLOCKED;
+static EXT_RAM_BSS_ATTR mixing_pool_t s_cached_pool;
+static bool s_pool_cache_initialized = false;
+static bool s_pool_has_valid_active = false;
+static bool s_pool_storage_corrupted = false;
+static bool s_pool_storage_has_file = false;
+static int64_t s_last_spiffs_pool_write_ms = 0;
 
 static bool contains_case_insensitive(const char *haystack, const char *needle) {
     if (!haystack || !needle) return false;
@@ -318,11 +327,85 @@ static inline void sync_live_result(const mixing_protocol_config_t *config, cons
     }
 }
 
+esp_err_t mixing_pool_init_cache(void)
+{
+    const char *paths[] = { MIXING_POOL_FILE, MIXING_POOL_FALLBACK_FILE };
+    mixing_pool_t temp;
+    bool found_any_file = false;
+    bool corrupted = false;
+
+    for (size_t p = 0; p < 2; ++p) {
+        if (p == 0 && !microsd_hal_is_mounted()) continue;
+        FILE *f = fopen(paths[p], "rb");
+        if (!f) continue;
+        found_any_file = true;
+        memset(&temp, 0, sizeof(temp));
+        size_t n = fread(&temp, 1, sizeof(temp), f);
+        fclose(f);
+        if (n == sizeof(temp) &&
+            temp.magic == MIXING_POOL_MAGIC &&
+            temp.version == MIXING_POOL_VERSION) {
+            uint32_t expected_crc = esp_rom_crc32_le(0, (const uint8_t *)&temp, offsetof(mixing_pool_t, crc32));
+            if (temp.crc32 == expected_crc) {
+                if (temp.is_active) {
+                    portENTER_CRITICAL(&s_pool_spinlock);
+                    s_cached_pool = temp;
+                    s_pool_has_valid_active = true;
+                    s_pool_storage_corrupted = false;
+                    s_pool_storage_has_file = true;
+                    s_pool_cache_initialized = true;
+                    portEXIT_CRITICAL(&s_pool_spinlock);
+                    ESP_LOGI(TAG, "Mixing pool cache initialized from %s (batch=%s, seq=%u)",
+                             paths[p], temp.batch_id, (unsigned)temp.sequence);
+                    return ESP_OK;
+                }
+            } else {
+                ESP_LOGE(TAG, "Mixing pool CRC mismatch on %s — marking corrupted and refusing untrusted state", paths[p]);
+                corrupted = true;
+            }
+        } else if (n > 0) {
+            ESP_LOGE(TAG, "Mixing pool header/size invalid on %s (read=%u/%u) — marking corrupted and refusing untrusted state",
+                     paths[p], (unsigned)n, (unsigned)sizeof(temp));
+            corrupted = true;
+        }
+    }
+
+    portENTER_CRITICAL(&s_pool_spinlock);
+    memset(&s_cached_pool, 0, sizeof(s_cached_pool));
+    s_pool_has_valid_active = false;
+    s_pool_storage_corrupted = corrupted;
+    s_pool_storage_has_file = found_any_file;
+    s_pool_cache_initialized = true;
+    portEXIT_CRITICAL(&s_pool_spinlock);
+
+    return corrupted ? ESP_ERR_INVALID_CRC : ESP_ERR_NOT_FOUND;
+}
+
+bool mixing_pool_is_corrupted(void)
+{
+    bool corrupted = false;
+    portENTER_CRITICAL(&s_pool_spinlock);
+    corrupted = s_pool_storage_corrupted;
+    portEXIT_CRITICAL(&s_pool_spinlock);
+    return corrupted;
+}
+
 esp_err_t mixing_pool_save(const mixing_pool_t *pool)
 {
     if (!pool) return ESP_ERR_INVALID_ARG;
     mixing_pool_t cp = *pool;
     cp.crc32 = esp_rom_crc32_le(0, (const uint8_t *)&cp, offsetof(mixing_pool_t, crc32));
+
+    uint8_t prev_phase = 0xFF;
+    portENTER_CRITICAL(&s_pool_spinlock);
+    if (s_pool_has_valid_active) {
+        prev_phase = s_cached_pool.current_phase;
+    }
+    s_cached_pool = cp;
+    s_pool_has_valid_active = cp.is_active;
+    s_pool_storage_corrupted = false;
+    s_pool_cache_initialized = true;
+    portEXIT_CRITICAL(&s_pool_spinlock);
 
     if (microsd_hal_is_mounted()) {
         FILE *f = fopen(MIXING_POOL_FILE, "wb");
@@ -330,9 +413,22 @@ esp_err_t mixing_pool_save(const mixing_pool_t *pool)
             size_t written = fwrite(&cp, 1, sizeof(cp), f);
             fclose(f);
             if (written == sizeof(cp)) {
+                portENTER_CRITICAL(&s_pool_spinlock);
+                s_pool_storage_has_file = true;
+                portEXIT_CRITICAL(&s_pool_spinlock);
                 return ESP_OK;
             }
         }
+    }
+
+    int64_t now_ms = esp_timer_get_time() / 1000LL;
+    bool force_spiffs_flush = (cp.sequence <= 1) ||
+                              (cp.current_phase != prev_phase) ||
+                              (cp.current_phase == (uint8_t)MIXING_PHASE_PAUSED) ||
+                              (cp.current_phase == (uint8_t)MIXING_PHASE_ERROR) ||
+                              ((now_ms - s_last_spiffs_pool_write_ms) >= 5000LL);
+    if (!force_spiffs_flush) {
+        return ESP_OK;
     }
 
     FILE *f = fopen(MIXING_POOL_FALLBACK_FILE, "wb");
@@ -340,6 +436,10 @@ esp_err_t mixing_pool_save(const mixing_pool_t *pool)
         size_t written = fwrite(&cp, 1, sizeof(cp), f);
         fclose(f);
         if (written == sizeof(cp)) {
+            s_last_spiffs_pool_write_ms = now_ms;
+            portENTER_CRITICAL(&s_pool_spinlock);
+            s_pool_storage_has_file = true;
+            portEXIT_CRITICAL(&s_pool_spinlock);
             return ESP_OK;
         }
     }
@@ -349,45 +449,66 @@ esp_err_t mixing_pool_save(const mixing_pool_t *pool)
 esp_err_t mixing_pool_load(mixing_pool_t *out_pool)
 {
     if (!out_pool) return ESP_ERR_INVALID_ARG;
-    const char *paths[] = { MIXING_POOL_FILE, MIXING_POOL_FALLBACK_FILE };
-    mixing_pool_t temp;
 
-    for (size_t p = 0; p < 2; ++p) {
-        if (p == 0 && !microsd_hal_is_mounted()) continue;
-        FILE *f = fopen(paths[p], "rb");
-        if (!f) continue;
-        size_t n = fread(&temp, 1, sizeof(temp), f);
-        fclose(f);
-        if (n == sizeof(temp) &&
-            temp.magic == MIXING_POOL_MAGIC &&
-            temp.version == MIXING_POOL_VERSION &&
-            temp.is_active) {
-            uint32_t expected_crc = esp_rom_crc32_le(0, (const uint8_t *)&temp, offsetof(mixing_pool_t, crc32));
-            if (temp.crc32 == expected_crc) {
-                *out_pool = temp;
-                return ESP_OK;
-            } else {
-                ESP_LOGW(TAG, "Mixing pool CRC mismatch on %s", paths[p]);
-            }
-        }
+    bool initialized = false;
+    portENTER_CRITICAL(&s_pool_spinlock);
+    initialized = s_pool_cache_initialized;
+    portEXIT_CRITICAL(&s_pool_spinlock);
+
+    if (!initialized) {
+        (void)mixing_pool_init_cache();
     }
-    return ESP_ERR_NOT_FOUND;
+
+    esp_err_t ret = ESP_ERR_NOT_FOUND;
+    portENTER_CRITICAL(&s_pool_spinlock);
+    if (s_pool_has_valid_active && !s_pool_storage_corrupted) {
+        *out_pool = s_cached_pool;
+        ret = ESP_OK;
+    } else if (s_pool_storage_corrupted) {
+        ret = ESP_ERR_INVALID_CRC;
+    }
+    portEXIT_CRITICAL(&s_pool_spinlock);
+    return ret;
 }
 
 esp_err_t mixing_pool_delete(void)
 {
-    if (microsd_hal_is_mounted()) {
-        unlink(MIXING_POOL_FILE);
+    bool had_file = false;
+    portENTER_CRITICAL(&s_pool_spinlock);
+    had_file = s_pool_storage_has_file;
+    memset(&s_cached_pool, 0, sizeof(s_cached_pool));
+    s_pool_has_valid_active = false;
+    s_pool_storage_corrupted = false;
+    s_pool_storage_has_file = false;
+    s_pool_cache_initialized = true;
+    portEXIT_CRITICAL(&s_pool_spinlock);
+
+    if (had_file) {
+        if (microsd_hal_is_mounted()) {
+            unlink(MIXING_POOL_FILE);
+        }
+        unlink(MIXING_POOL_FALLBACK_FILE);
+        ESP_LOGI(TAG, "Mixing checkpoint pool unlinked and deleted.");
     }
-    unlink(MIXING_POOL_FALLBACK_FILE);
-    ESP_LOGI(TAG, "Mixing checkpoint pool unlinked and deleted.");
     return ESP_OK;
 }
 
 bool mixing_pool_exists(void)
 {
-    mixing_pool_t temp;
-    return (mixing_pool_load(&temp) == ESP_OK);
+    bool initialized = false;
+    portENTER_CRITICAL(&s_pool_spinlock);
+    initialized = s_pool_cache_initialized;
+    portEXIT_CRITICAL(&s_pool_spinlock);
+
+    if (!initialized) {
+        (void)mixing_pool_init_cache();
+    }
+
+    bool active = false;
+    portENTER_CRITICAL(&s_pool_spinlock);
+    active = (s_pool_has_valid_active && !s_pool_storage_corrupted);
+    portEXIT_CRITICAL(&s_pool_spinlock);
+    return active;
 }
 
 esp_err_t mixing_pool_get_status_json(cJSON **out_json)

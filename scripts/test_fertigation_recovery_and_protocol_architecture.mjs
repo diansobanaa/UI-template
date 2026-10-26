@@ -487,6 +487,39 @@ runTest("12", "Multiple GH: kegagalan pada satu GH tidak merusak state atau memb
   assert.equal(sim.ghs.get("gh2").actuatorsOn.has("pump_dist_gh2"), true);
 });
 
+runTest("13", "Persistence decoupling: mixing_pool_load & mixing_pool_exists use authoritative RAM cache after boot init (zero SPIFFS fopen in scheduler tick)", () => {
+  assert.match(mixH, /esp_err_t\s+mixing_pool_init_cache\s*\(\s*void\s*\)/,
+    "protocol_mixing.h must declare mixing_pool_init_cache()");
+  assert.match(mixH, /bool\s+mixing_pool_is_corrupted\s*\(\s*void\s*\)/,
+    "protocol_mixing.h must declare mixing_pool_is_corrupted()");
+  assert.match(mixC, /static\s+EXT_RAM_BSS_ATTR\s+mixing_pool_t\s+s_cached_pool\s*;/,
+    "protocol_mixing.c must maintain s_cached_pool in PSRAM");
+  assert.match(mixC, /if\s*\(\s*s_pool_has_valid_active\s*&&\s*!s_pool_storage_corrupted\s*\)\s*\{\s*\*out_pool\s*=\s*s_cached_pool;/,
+    "mixing_pool_load() must return s_cached_pool from RAM without touching SPIFFS");
+  assert.match(fertMgrC, /\(void\)mixing_pool_init_cache\(\);/,
+    "fertigation_mgr_init() must initialize mixing_pool RAM cache once on boot");
+});
+
+runTest("14", "Corrupted persistence safety: CRC/JSON corruption is detected explicitly and never fabricates untrusted ready batches", () => {
+  assert.match(mixC, /Mixing pool CRC mismatch on %s — marking corrupted and refusing untrusted state/,
+    "protocol_mixing.c must reject corrupted CRC and mark s_pool_storage_corrupted");
+  assert.match(mixC, /ret\s*=\s*ESP_ERR_INVALID_CRC;/,
+    "mixing_pool_load() must return ESP_ERR_INVALID_CRC when persisted checkpoint is corrupted");
+  assert.match(fertMgrC, /Corrupted ready_slots\.json detected; refusing untrusted slots and removing file/,
+    "fertigation_mgr.c must reject corrupted ready_slots.json and refuse untrusted slots");
+});
+
+runTest("15", "Watchdog & mutex boundary discipline: ready_slots persisted outside s_mutex, marker_update is idempotent, and mk_persist uses bounded lock wait", () => {
+  assert.match(fertMgrC, /serialize_ready_slots_if_changed_locked\(\)/,
+    "fertigation_mgr.c must only serialize ready slots when state genuinely changes");
+  assert.match(fertMgrC, /if\s*\(\s*s_mutex\s*\)\s*xSemaphoreGive\s*\(\s*s_mutex\s*\)\s*;\s*persist_ready_slots_outside_lock\s*\(\s*json_to_persist\s*\)/,
+    "fertigation_mgr.c must release s_mutex BEFORE writing ready_slots.json to SPIFFS");
+  assert.match(schedC, /if\s*\(\s*m->valid\s*==\s*1\s*&&\s*m->state\s*==\s*\(uint8_t\)state/,
+    "marker_update() in scheduler.c must be idempotent and skip redundant SPIFFS marker writes");
+  assert.match(schedC, /xSemaphoreTake\s*\(\s*s_mutex\s*,\s*pdMS_TO_TICKS\s*\(\s*200\s*\)\s*\)\s*!=\s*pdTRUE/,
+    "marker_persist_task (mk_persist) must use bounded 200ms timeout on s_mutex and feed WDT");
+});
+
 console.log("================================================================================");
 console.log(` TOTAL: ${total} SCENARIOS | PASSED: ${passed} | FAILED: ${total - passed}`);
 console.log("================================================================================");

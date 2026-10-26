@@ -15,12 +15,17 @@
   6. **Missed Schedule Recovery (`enforce_latest_missed_schedule_policy`):** Mengelompokkan pasangan siklus per-GH secara kronologis, membatalkan seluruh siklus lama sebelum siklus jatuh tempo terakhir ($c < L$) dengan `SCHEDULE_MISSED_SUPERSEDED`, tidak menjalankan siklus lama ketika siklus berikutnya sudah jatuh tempo (`SCHEDULE_EXPIRED_BY_NEXT_CYCLE`), dan memulihkan siklus yang sudah selesai mixing langsung ke `OCC_STATE_READY_TO_SEND` tanpa mengulang mixing.
   7. **Pemisahan Modul Water Transfer Protocol (`transfer_mgr.h` / `transfer_mgr.c`):** Menghapus `scheduled_fertigation_worker_task` dari `scheduler.c` dan memindahkan seluruh orkestrasi eksekusi water transfer ke `transfer_mgr.c` (`protocol_water_transfer_start`, `water_transfer_worker_task`, callback penyelesaian `on_water_transfer_complete`).
   8. **Dukungan Eksplisit Single-GH vs Multi-GH (`protocol_mixing` & `transfer_mgr`):** Menambahkan resolusi komponen per-GH (`mixing_tank_id`, `routing_valve_id`, `delivery_pump_id`, `mixing_pump_id`, `level_sensor_id`, `flow_sensor_id`), penolakan lintas-GH (`MULTI_GH_COMPONENT_CONFLICT`), dan serialisasi sumber daya bersama (`SHARED_ACTUATOR_BUSY`).
+  9. **Perbaikan Stack Overflow `main_task` & Inisialisasi Idempoten (`scheduler.c` & `transfer_mgr.c`):** Memindahkan buffer kerja pemulihan (`s_recovery_gh_list`, `s_recovery_cycles`, `s_scratch_pool`, `s_scratch_dslots`) ke PSRAM (`EXT_RAM_BSS_ATTR`) agar stack `main_task` tidak penuh saat boot, serta menjadikan `transfer_mgr_init()` idempoten.
+  10. **Pemisahan Persistensi dari Evaluasi Scheduler & Perbaikan Watchdog `mk_persist` (`protocol_mixing.c`, `fertigation_mgr.c`, `scheduler.c`):**
+      - Menghilangkan pembacaan berulang SPIFFS `fopen("/spiffs/mixing_pool.bin", "rb")` dari tick 1 detik `scheduler_task` dengan menambahkan cache RAM otoritatif `s_cached_pool` (`mixing_pool_init_cache()`, `mixing_pool_is_corrupted()`) yang hanya membaca flash sekali saat boot dan menolak data korup (`ESP_ERR_INVALID_CRC`).
+      - Memisahkan penulisan `/spiffs/ready_slots.json` di `fertigation_mgr.c` agar hanya diserialisasi ketika state berubah (`serialize_ready_slots_if_changed_locked()`) dan ditulis ke SPIFFS di luar `s_mutex` (`persist_ready_slots_outside_lock()`).
+      - Menjadikan `marker_update()` idempoten sehingga tidak membangunkan `mk_persist` jika isi marker tidak berubah, serta memberi batas tunggu `xSemaphoreTake(s_mutex, pdMS_TO_TICKS(200))` dan reset WDT di `marker_persist_task` (`mk_persist`).
 - **Verification Results**:
   1. Automated Test Suites:
-     - `node scripts/test_fertigation_recovery_and_protocol_architecture.mjs`: **13 / 13 PASSED** (mencakup seluruh 12 skenario wajib + verifikasi arsitektur kode).
+     - `node scripts/test_fertigation_recovery_and_protocol_architecture.mjs`: **16 / 16 PASSED** (mencakup seluruh 12 skenario wajib + verifikasi arsitektur kode + verifikasi pemisahan persistensi & proteksi WDT).
      - `node scripts/test_protocol_mixing.mjs`: **PASSED (100%)**.
      - `node scripts/test_paired_mixing_fertigation_scheduling.mjs`: **7 / 7 PASSED**.
-  2. Firmware Build (`scripts/build_esp32.ps1`): **PASS (Code 0)**, `agrotech_esp32.bin` generated (`0x1a7a70` bytes, 45% free).
+  2. Firmware Build (`scripts/build_esp32.ps1`): **PASS (Code 0)**, `agrotech_esp32.bin` generated (`0x1a8090` bytes, 45% free).
   3. Firmware Flash (`scripts/flash_esp32.ps1 -Port COM3`): **PASS**.
 - **Changed Files**:
   - `esp32/main/services/transfer_mgr.h`

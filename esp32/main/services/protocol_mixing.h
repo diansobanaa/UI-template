@@ -199,8 +199,10 @@ const char *mixing_phase_to_string(mixing_phase_t phase);
 esp_err_t stop_mixing_protocol_actuators(const mixing_protocol_config_t *config);
 
 /**
- * @brief Checkpoint pool management API (1-second persistent storage for safe resume).
+ * @brief Checkpoint pool management API (RAM-cached with persistent storage for safe resume).
  */
+esp_err_t mixing_pool_init_cache(void);
+bool mixing_pool_is_corrupted(void);
 esp_err_t mixing_pool_save(const mixing_pool_t *pool);
 esp_err_t mixing_pool_load(mixing_pool_t *out_pool);
 esp_err_t mixing_pool_delete(void);
