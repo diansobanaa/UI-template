@@ -80,6 +80,15 @@ static void attach_queue_and_today_schedule(cJSON *out) {
             if (occs[i].affected_component_id[0]) {
                 cJSON_AddStringToObject(item, "affectedComponent", occs[i].affected_component_id);
             }
+            if (occs[i].target_water_ml > 0) {
+                cJSON_AddNumberToObject(item, "targetWaterMl", (double)occs[i].target_water_ml);
+                cJSON_AddNumberToObject(item, "targetWaterL", (double)(occs[i].target_water_ml / 1000.0));
+            }
+            if (occs[i].schedule_name[0]) {
+                cJSON_AddStringToObject(item, "scheduleName", occs[i].schedule_name);
+                cJSON_AddStringToObject(item, "name", occs[i].schedule_name);
+                cJSON_AddStringToObject(item, "recipeName", occs[i].schedule_name);
+            }
             mixing_tank_state_t t_st = fertigation_mgr_get_mixing_tank_state(occs[i].gh_id);
             cJSON_AddStringToObject(item, "mixingTankState", fertigation_mgr_mixing_tank_state_to_str(t_st));
             cJSON_AddItemToArray(ts, item);
@@ -115,6 +124,7 @@ static void attach_queue_and_today_schedule(cJSON *out) {
             }
             if (dslots[i].delivery_target_ml > 0) {
                 cJSON_AddNumberToObject(ds_item, "deliveryTargetMl", (double)dslots[i].delivery_target_ml);
+                cJSON_AddNumberToObject(ds_item, "targetWaterL", (double)(dslots[i].delivery_target_ml / 1000.0));
             }
             mixing_tank_state_t dt_st = fertigation_mgr_get_mixing_tank_state(dslots[i].gh_id);
             cJSON_AddStringToObject(ds_item, "mixingTankState", fertigation_mgr_mixing_tank_state_to_str(dt_st));
@@ -623,8 +633,8 @@ static esp_err_t fertigation_daily_handler(httpd_req_t *req) {
     cJSON_AddStringToObject(it, "time", time_s);
     cJSON_AddStringToObject(it, "ghId", o->gh_id);
     cJSON_AddStringToObject(it, "ghCode", o->gh_id);
-    cJSON_AddStringToObject(it, "recipeName", "");
-    cJSON_AddNumberToObject(it, "targetWaterL", 0);
+    cJSON_AddStringToObject(it, "recipeName", o->schedule_name[0] ? o->schedule_name : "");
+    cJSON_AddNumberToObject(it, "targetWaterL", o->target_water_ml > 0 ? (double)(o->target_water_ml / 1000.0) : 0);
     cJSON_AddStringToObject(it, "status", fert_ui_occ_status(o));
     cJSON_AddBoolToObject(it, "tankReady", o->state == OCC_STATE_READY_TO_SEND);
     cJSON_AddItemToArray(arr, it);

@@ -29,7 +29,7 @@ import { esp32Client } from "@/lib/api/esp32-client";
 import { greenhouseService, complexService } from "@/lib/services";
 import { formatGreenhouseName } from "@/lib/format";
 import { subscribeOperationalState } from "@/lib/operational-state";
-import type { Greenhouse } from "@/lib/types";
+import type { Greenhouse, FertigationSchedule } from "@/lib/types";
 
 export type OperationType = "MIXING" | "FERTIGATION";
 export type OperationStatus = "COMPLETED" | "FAILED" | "ABORTED" | "RUNNING" | "PAUSED" | "SKIPPED" | "AWAITING_DECISION";
@@ -65,6 +65,7 @@ export interface FertigationMixingLogContainerProps {
   complexName?: string;
   selectedGhId?: string;
   greenhouses?: Greenhouse[];
+  schedules?: FertigationSchedule[];
   todaySchedule?: any[];
   activeDeliveries?: any[];
   className?: string;
@@ -79,6 +80,7 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
   complexName,
   selectedGhId,
   greenhouses = [],
+  schedules = [],
   todaySchedule = [],
   activeDeliveries = [],
   className = "",
@@ -186,6 +188,16 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
             if ((item.timestampMs || 0) > now + 120000) {
               return false;
             }
+            // Discard duplicate intermediate actuator events (e.g. sub-step pulses)
+            if (
+              item.source === "ESP32_EVENT" &&
+              !item.id.includes("FINISHED") &&
+              !item.id.includes("FAILED") &&
+              !item.id.includes("COMPLETE") &&
+              item.status !== "FAILED"
+            ) {
+              return false;
+            }
             return true;
           })
           .map((item) => {
@@ -288,17 +300,6 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
           let hasNewItem = false;
           events.forEach((evt: any) => {
             const code = (evt.code || "").toUpperCase();
-            const isMixing =
-              code.includes("MIX") ||
-              code.includes("BATCH") ||
-              code === "FILL_STARTED" ||
-              code.includes("DOSING");
-            const isFertigation =
-              code.includes("DELIVER") ||
-              code.includes("FERTIGATION") ||
-              code.includes("FLOW_FAULT");
-
-            if (!isMixing && !isFertigation) return;
 
             const isFailed =
               evt.level === "ERROR" ||
@@ -308,6 +309,24 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
               code.includes("TIMEOUT");
 
             const isPaused = code === "FERTIGATION_PAUSED";
+
+            // Only capture terminal events (completion or failure), NOT intermediate telemetry sub-steps
+            // (e.g. START_MIXING, START_MIXING_PUMP, START_DOSING, STOP_DOSING, START_DIST_PUMP, STOP_DIST_PUMP)
+            const isMixingTerminal =
+              code === "MIXING_FINISHED" ||
+              code === "BATCH_COMPLETE" ||
+              code === "MIX_COMPLETE" ||
+              ((code.includes("MIX") || code.includes("RAW_WATER") || code.includes("DOSING")) && isFailed);
+
+            const isFertTerminal =
+              code === "WATER_TRANSFER_FINISHED" ||
+              code === "DELIVERY_COMPLETE" ||
+              code === "FERTIGATION_FINISHED" ||
+              ((code.includes("DELIVER") || code.includes("FERTIGATION") || code.includes("WATER_TRANSFER")) && isFailed);
+
+            if (!isMixingTerminal && !isFertTerminal) return;
+
+            const isMixing = isMixingTerminal;
 
             const logStatus: OperationStatus = isFailed
               ? "FAILED"
@@ -319,6 +338,44 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
             const gh = effectiveGreenhouses.find((g: Greenhouse) => g.id.toLowerCase() === targetGhId.toLowerCase());
             const ghCode = gh?.code || targetGhId || "GH";
             const ghName = formatGreenhouseName(gh, 0);
+
+            // Match schedule to retrieve operator-configured volume and dosing amounts
+            const matchedSched = schedules.find((s) =>
+              (evt.commandId && s.id === evt.commandId) ||
+              (targetGhId && s.ghId && s.ghId.toLowerCase() === targetGhId.toLowerCase())
+            );
+
+            const resolvedWaterL = Number(
+              evt.targetWaterL ||
+              (evt.targetWaterMl ? evt.targetWaterMl / 1000 : 0) ||
+              matchedSched?.targetWaterL ||
+              gh?.recipes?.[0]?.waterL ||
+              50
+            );
+
+            const resolvedDosingA = isMixing
+              ? (evt.dosingAml ||
+                 matchedSched?.dosingAml ||
+                 matchedSched?.dosingChannels?.[0]?.requestedMl ||
+                 gh?.recipes?.[0]?.dosingAml ||
+                 Math.round(resolvedWaterL * 4))
+              : undefined;
+
+            const resolvedDosingB = isMixing
+              ? (evt.dosingBml ||
+                 matchedSched?.dosingBml ||
+                 matchedSched?.dosingChannels?.[1]?.requestedMl ||
+                 gh?.recipes?.[0]?.dosingBml ||
+                 Math.round(resolvedWaterL * 4))
+              : undefined;
+
+            const resolvedRecipeName = evt.commandId
+              ? `Batch ${evt.commandId}`
+              : matchedSched?.name
+              ? (isMixing ? `Peracikan (${matchedSched.name})` : `Penyaluran (${matchedSched.name})`)
+              : isMixing
+              ? "Peracikan Nutrisi"
+              : "Penyaluran Nutrisi ke Tanaman";
 
             const errCode = isFailed ? evt.message || code : undefined;
             const diag = errCode ? resolveFertigationError(errCode, evt.componentId) : undefined;
@@ -345,10 +402,10 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
                 ghId: targetGhId,
                 ghCode,
                 ghName,
-                recipeName: evt.commandId ? `Batch ${evt.commandId}` : isMixing ? "Peracikan Nutrisi" : "Penyaluran Drip",
-                targetWaterL: isMixing ? 80 : 80,
-                dosingAml: isMixing ? (evt.dosingAml || 150) : undefined,
-                dosingBml: isMixing ? (evt.dosingBml || 150) : undefined,
+                recipeName: resolvedRecipeName,
+                targetWaterL: resolvedWaterL,
+                dosingAml: resolvedDosingA,
+                dosingBml: resolvedDosingB,
                 targetEc: isMixing ? evt.targetEc : undefined,
                 targetPpm: isMixing ? evt.targetPpm : undefined,
                 status: logStatus,
@@ -382,7 +439,7 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
         setIsRefreshing(false);
       }
     }
-  }, [selectedGhId, effectiveGreenhouses, resetCutoff]);
+  }, [selectedGhId, effectiveGreenhouses, schedules, resetCutoff]);
 
   // Initial passive fetch on mount (once)
   useEffect(() => {
@@ -495,6 +552,44 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
 
           const opType: "FERTIGATION" | "MIXING" = isFert ? "FERTIGATION" : isMix ? "MIXING" : "MIXING";
 
+          const occSchedId = occ.scheduleId || occ.schedule_id;
+          const matchedSched = schedules.find((s) =>
+            (occSchedId && s.id === occSchedId) ||
+            (targetGhId && s.ghId && s.ghId.toLowerCase() === targetGhId.toLowerCase())
+          );
+
+          const resolvedWaterL = Number(
+            occ.targetWaterL ||
+            (occ.targetWaterMl ? occ.targetWaterMl / 1000 : 0) ||
+            matchedSched?.targetWaterL ||
+            gh?.recipes?.[0]?.waterL ||
+            50
+          );
+
+          const resolvedDosingA = opType === "MIXING"
+            ? (occ.dosingAml ||
+               matchedSched?.dosingAml ||
+               matchedSched?.dosingChannels?.[0]?.requestedMl ||
+               gh?.recipes?.[0]?.dosingAml ||
+               Math.round(resolvedWaterL * 4))
+            : undefined;
+
+          const resolvedDosingB = opType === "MIXING"
+            ? (occ.dosingBml ||
+               matchedSched?.dosingBml ||
+               matchedSched?.dosingChannels?.[1]?.requestedMl ||
+               gh?.recipes?.[0]?.dosingBml ||
+               Math.round(resolvedWaterL * 4))
+            : undefined;
+
+          const resolvedRecipeName = opType === "FERTIGATION"
+            ? (occ.recipeName && !occ.recipeName.toLowerCase().includes("formula")
+                ? occ.recipeName
+                : matchedSched?.name
+                ? `Penyaluran (${matchedSched.name})`
+                : "Penyaluran Nutrisi ke Tanaman")
+            : (occ.recipeName || (matchedSched?.name ? `Peracikan (${matchedSched.name})` : "Formula Nutrisi Terjadwal"));
+
           if (!existingMap.has(logId) || isFailed || isAwaiting || existingMap.get(logId)?.type !== opType) {
             existingMap.set(logId, {
               id: logId,
@@ -510,12 +605,10 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
               ghId: targetGhId,
               ghCode,
               ghName,
-              recipeName: opType === "FERTIGATION"
-                ? (occ.recipeName && !occ.recipeName.toLowerCase().includes("formula") ? occ.recipeName : "Penyaluran Nutrisi ke Tanaman")
-                : (occ.recipeName || "Formula Nutrisi Terjadwal"),
-              targetWaterL: occ.targetWaterL || 80,
-              dosingAml: opType === "MIXING" ? (occ.dosingAml || occ.recipe?.dosingAml || Math.round((occ.targetWaterL || 80) * 1.875)) : undefined,
-              dosingBml: opType === "MIXING" ? (occ.dosingBml || occ.recipe?.dosingBml || Math.round((occ.targetWaterL || 80) * 1.875)) : undefined,
+              recipeName: resolvedRecipeName,
+              targetWaterL: resolvedWaterL,
+              dosingAml: resolvedDosingA,
+              dosingBml: resolvedDosingB,
               targetEc: opType === "MIXING" ? (occ.targetEc || occ.recipe?.targetEc) : undefined,
               targetPpm: opType === "MIXING" ? (occ.targetPpm || occ.recipe?.targetPpm) : undefined,
               deliveryPumpId: opType === "FERTIGATION" ? (occ.deliveryPumpId || "pump_dist") : undefined,
@@ -551,6 +644,15 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
           const errCode = slot.fault || (isFailed ? "DELIVERY_FAULT" : undefined);
           const diag = errCode ? resolveFertigationError(errCode, slot.deliveryPumpId) : undefined;
 
+          const matchedSched = schedules.find((s) =>
+            (slot.scheduleId && s.id === slot.scheduleId) ||
+            (slot.occurrenceId && s.id === slot.occurrenceId) ||
+            (targetGhId && s.ghId && s.ghId.toLowerCase() === targetGhId.toLowerCase())
+          );
+          const resolvedWaterL = slot.deliveryTargetMl
+            ? slot.deliveryTargetMl / 1000
+            : (matchedSched?.targetWaterL || gh?.recipes?.[0]?.waterL || 50);
+
           const logId = `dlv-${slot.occurrenceId || slot.occurrence_id || idx}`;
           existingMap.set(logId, {
             id: logId,
@@ -565,8 +667,8 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
             ghId: targetGhId,
             ghCode,
             ghName,
-            recipeName: "Penyaluran Nutrisi ke Tanaman",
-            targetWaterL: slot.deliveryTargetMl ? slot.deliveryTargetMl / 1000 : 80,
+            recipeName: matchedSched?.name ? `Penyaluran (${matchedSched.name})` : "Penyaluran Nutrisi ke Tanaman",
+            targetWaterL: resolvedWaterL,
             deliveryPumpId: slot.deliveryPumpId || "pump_dist",
             status: isFailed ? "FAILED" : isDistributing ? "RUNNING" : "COMPLETED",
             errorCode: errCode,
@@ -603,7 +705,7 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
       } catch {}
       return merged;
     });
-  }, [todaySchedule, activeDeliveries, effectiveGreenhouses, resetCutoff]);
+  }, [todaySchedule, activeDeliveries, effectiveGreenhouses, schedules, resetCutoff]);
 
   // Authoritative live log list (no fake history injection when reset)
   const allLogs = useMemo(() => {
@@ -832,11 +934,17 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
               const diag = item.diagnostic || (item.errorCode ? resolveFertigationError(item.errorCode, item.affectedComponent) : undefined);
               const targetOccId = (item.occurrenceId || item.id).replace(/^(sched-)+/, "");
 
-              const waterVol = item.actualWaterL || item.targetWaterL || 80;
-              const dosA = item.dosingAml ?? (isMixing ? Math.round(waterVol * 1.875) : undefined);
-              const dosB = item.dosingBml ?? (isMixing ? Math.round(waterVol * 1.875) : undefined);
-              const ratioA = waterVol > 0 && dosA !== undefined ? (dosA / waterVol).toFixed(2) : "1.88";
-              const ratioB = waterVol > 0 && dosB !== undefined ? (dosB / waterVol).toFixed(2) : "1.88";
+              const matchedSched = schedules.find((s) =>
+                (item.occurrenceId && s.id === item.occurrenceId) ||
+                (targetOccId && s.id === targetOccId) ||
+                (item.ghId && s.ghId && s.ghId.toLowerCase() === item.ghId.toLowerCase())
+              );
+
+              const waterVol = item.actualWaterL || item.targetWaterL || matchedSched?.targetWaterL || 50;
+              const dosA = item.dosingAml ?? (isMixing ? (matchedSched?.dosingAml || matchedSched?.dosingChannels?.[0]?.requestedMl || Math.round(waterVol * 4)) : undefined);
+              const dosB = item.dosingBml ?? (isMixing ? (matchedSched?.dosingBml || matchedSched?.dosingChannels?.[1]?.requestedMl || Math.round(waterVol * 4)) : undefined);
+              const ratioA = waterVol > 0 && dosA !== undefined ? (dosA / waterVol).toFixed(2) : "—";
+              const ratioB = waterVol > 0 && dosB !== undefined ? (dosB / waterVol).toFixed(2) : "—";
 
               return (
                 <div key={item.id} className="border-b border-slate-900 pb-3 last:border-b-0 space-y-1">

@@ -1,3 +1,57 @@
+## SP-FERT-MIX-LOG-DEDUP-PRECISION-116 — Fertigation & Mixing Audit Log Deduplication and Dynamic Precision
+- **Date**: 2026-10-26
+- **Status**: COMPLETE & VERIFIED (BUILD PASS, 4/4 CONTRACT TESTS PASS, 14/14 CONNECTIVITY TESTS PASS, FIRMWARE COMPILED & FLASHED TO COM3)
+- **Objective**: Memperbaiki spamming log peracikan (4 log mixing beruntun per siklus) menjadi tepat 2 log (1 log mixing, 1 log fertigasi), serta memperbaiki inakurasi data log (volume 80L hardcoded padahal jadwal 50L, rasio dosis 150ml statis padahal jadwal 200ml) dan tampilan estimasi harian di Cadence card.
+- **Root Cause & Diagnosis**:
+  1. *Spamming Log Peracikan*:
+     - ESP32 memancarkan event granular per tahap aktuator (`START_MIXING`, `START_MIXING_PUMP`, `START_DOSING`, `STOP_DOSING`).
+     - Di `FertigationMixingLogContainer.tsx`, kondisi filter `code.includes("MIX") || code.includes("DOSING")` memperlakukan setiap pergerakan pompa menengah sebagai batch selesai (`[SUKSES]`), menghasilkan 4 entri log mixing untuk 1 jadwal.
+  2. *Inakurasi Volume & Dosis*:
+     - `FertigationMixingLogContainer.tsx` tidak menerima prop `schedules`, sehingga tidak bisa mencari detail jadwal `dddd` dan jatuh ke fallback statis `targetWaterL = 80` dan `dosing = 150 ml (1.88 ml/L)`.
+     - Firmware `scheduler.c` memiliki hardcoded default `cfg->raw_water_target_ml = 80000;` dan `150 ml` di `scheduler_reconcile_mixing_schedule()`.
+     - Struct `today_occurrence_t` tidak menyimpan `target_water_ml` dan `schedule_name`.
+     - Endpoint `/api/v1/fertigation/status` (`todaySchedule`) dan `/api/v1/fertigation/daily` tidak mengirimkan `targetWaterMl`, `targetWaterL`, dan `recipeName`.
+     - Di `GreenhouseFertigationDetail.tsx:677`, template string harian menggunakan fallback statis `~80L`.
+- **Implementation**:
+  1. `src/components/fertigation/FertigationMixingLogContainer.tsx`:
+     - Menambahkan prop `schedules?: FertigationSchedule[]`.
+     - Memfilter event ESP32 secara ketat hanya pada event terminal siklus: `MIXING_FINISHED`, `BATCH_COMPLETE`, `MIX_COMPLETE` (atau error/abort) untuk Mixing; `WATER_TRANSFER_FINISHED`, `DELIVERY_COMPLETE` (atau error/fault) untuk Fertigasi.
+     - Menyaring intermediate event IDs (`START_DOSING`, `STOP_DOSING`, `START_MIXING_PUMP`, dll.) saat inisialisasi state agar log lama yang terlanjur tersimpan di localStorage dibersihkan secara otomatis.
+     - Menyelesaikan `targetWaterL`, `dosingAml`, `dosingBml`, dan `recipeName` dari konfigurasi jadwal aktif `schedules.find(...)` dengan fallback dinamis (default 50L bila tidak ditemukan, bukan 80L).
+     - Menghitung rasio dosing `ratioA = (dosingAml / targetWaterL).toFixed(2)` secara dinamis per entri log.
+  2. `src/components/fertigation/FertigationQueueDashboard.tsx`:
+     - Meneruskan `schedules={allSchedules}` ke `<FertigationMixingLogContainer />` di scoped view dan overview.
+     - Memperbaiki `summary.targetWaterL` agar mengacu pada jadwal aktif atau rata-rata harian (bukan null).
+  3. `src/components/fertigation/GreenhouseFertigationDetail.tsx`:
+     - Memperbaiki baris 677 agar rasio per siklus menggunakan `targetWaterL || (totalCyclesToday > 0 ? Math.round(targetLiters / totalCyclesToday) : 50)` dan bukan angka statis 80.
+  4. `esp32/main/services/scheduler.h`:
+     - Menambahkan `int32_t target_water_ml;` dan `char schedule_name[64];` pada `today_occurrence_t`.
+  5. `esp32/main/services/scheduler.c`:
+     - Di `sync_intents_locked()`: mem-parse `name`/`scheduleName` dan `targetWaterMl`/`targetWaterL`, serta men-serialize payload JSON ke `rs->fertigation_payload_json`.
+     - Di `materialize_today_schedule()` dan `find_occurrence_for_decision()`: mengisi `target_water_ml` dan `schedule_name` pada occurrence.
+     - Di `scheduler_reconcile_mixing_schedule()`: mengganti hardcoded `80000` dengan `rs->raw_water_ml > 0 ? (uint32_t)rs->raw_water_ml : 50000;`, dan menambahkan fallback dosing parsing dari intent jadwal.
+  6. `esp32/main/http/api_fertigation_handlers.c`:
+     - Di `attach_queue_and_today_schedule()`: menambahkan field `targetWaterMl`, `targetWaterL`, `scheduleName`, `name`, `recipeName` pada setiap item `todaySchedule`, dan `targetWaterL` pada `activeDeliveries`.
+     - Di `fertigation_daily_handler()`: mengisi `recipeName` dan `targetWaterL` dari occurrence.
+  7. `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`:
+     - Menambahkan Section 79 mendokumentasikan normalisasi audit log dan resolusi data presisi.
+- **Verification Evidence**:
+  - `npm run build`: PASS (Code 0, 1781 modules transformed cleanly, 0 errors).
+  - `powershell -File scripts/build_esp32.ps1`: PASS (Code 0, ninja build clean, ELF linked, binary `agrotech_esp32.bin` generated).
+  - `powershell -File scripts/flash_esp32.ps1 -Port COM3`: PASS (Code 0, flashed 1.7MB at 460800 baud, hash verified, hard reset via RTS).
+  - `npm run test`: PASS (Code 0, 4/4 E2E contracts pass).
+  - `npm run test:connectivity`: PASS (Code 0, 14/14 connection liveness tests pass).
+- **Changed Files**:
+  - `src/components/fertigation/FertigationMixingLogContainer.tsx`
+  - `src/components/fertigation/FertigationQueueDashboard.tsx`
+  - `src/components/fertigation/GreenhouseFertigationDetail.tsx`
+  - `esp32/main/services/scheduler.h`
+  - `esp32/main/services/scheduler.c`
+  - `esp32/main/http/api_fertigation_handlers.c`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+
 ## SP-FLOAT-LOWER-GPIO10-MIGRATION-115 — Lower Float Switch Migration to Clean Liberated GPIO 10
 - **Date**: 2026-10-26
 - **Status**: COMPLETE & VERIFIED (BUILD PASS, FLASH PASS, COM3 PHYSICAL FLASH, LIVE API VERIFIED AT 192.168.0.112: floatLowerGpio: 10, floatLowerRawPin: 1, floatLowerOk: true)

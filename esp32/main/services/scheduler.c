@@ -1696,6 +1696,39 @@ static esp_err_t sync_intents_locked(void) {
     snprintf(rs->compiled_id, sizeof(rs->compiled_id), "int-%s", sched_id);
     copy_string(rs->owner_id, sizeof(rs->owner_id), sched_id);
 
+    const char *s_name = json_string(it, "name");
+    if (!s_name || !s_name[0]) s_name = json_string(it, "scheduleName");
+    if (s_name && s_name[0]) {
+      copy_string(rs->schedule_name, sizeof(rs->schedule_name), s_name);
+    }
+
+    int32_t tw_ml = (int32_t)json_i64(it, "targetWaterMl", 0);
+    if (tw_ml <= 0) {
+      cJSON *tw_l = cJSON_GetObjectItem(it, "targetWaterL");
+      if (tw_l && cJSON_IsNumber(tw_l) && tw_l->valuedouble > 0) {
+        tw_ml = (int32_t)(tw_l->valuedouble * 1000.0);
+      }
+    }
+    if (tw_ml <= 0) {
+      cJSON *prm = cJSON_GetObjectItem(it, "parameters");
+      if (prm) {
+        tw_ml = (int32_t)json_i64(prm, "targetWaterMl", 0);
+        if (tw_ml <= 0) {
+          cJSON *tw_l = cJSON_GetObjectItem(prm, "targetWaterL");
+          if (tw_l && cJSON_IsNumber(tw_l) && tw_l->valuedouble > 0) {
+            tw_ml = (int32_t)(tw_l->valuedouble * 1000.0);
+          }
+        }
+      }
+    }
+    rs->raw_water_ml = tw_ml > 0 ? tw_ml : 50000;
+
+    char *printed = cJSON_PrintUnformatted(it);
+    if (printed) {
+      copy_string(rs->fertigation_payload_json, sizeof(rs->fertigation_payload_json), printed);
+      free(printed);
+    }
+
     const char *cid = json_string(it, "complexId");
     copy_string(rs->complex_id, sizeof(rs->complex_id),
                 (cid && cid[0]) ? cid : default_complex_id);
@@ -3318,6 +3351,8 @@ static void materialize_today_schedule(time_t now) {
                       rs->complex_id);
           copy_string(new_occ->gh_id, sizeof(new_occ->gh_id), rs->gh_id);
           new_occ->scheduled_timestamp = (int64_t)t_cur;
+          new_occ->target_water_ml = rs->raw_water_ml > 0 ? rs->raw_water_ml : 50000;
+          copy_string(new_occ->schedule_name, sizeof(new_occ->schedule_name), rs->schedule_name);
 
           int m_idx = find_marker(rs->compiled_id);
           int64_t active_duration =
@@ -3392,6 +3427,8 @@ static void materialize_today_schedule(time_t now) {
                   rs->complex_id);
       copy_string(new_occ->gh_id, sizeof(new_occ->gh_id), rs->gh_id);
       new_occ->scheduled_timestamp = (int64_t)occ_time;
+      new_occ->target_water_ml = rs->raw_water_ml > 0 ? rs->raw_water_ml : 50000;
+      copy_string(new_occ->schedule_name, sizeof(new_occ->schedule_name), rs->schedule_name);
 
       int m_idx = find_marker(rs->compiled_id);
       int64_t active_duration = rs->duration_sec > 0 ? rs->duration_sec : 3600;
@@ -4967,6 +5004,8 @@ static today_occurrence_t *find_occurrence_for_decision(const char *clean_id,
       copy_string(new_occ->complex_id, sizeof(new_occ->complex_id), rs_match->complex_id);
       copy_string(new_occ->gh_id, sizeof(new_occ->gh_id), rs_match->gh_id);
       new_occ->scheduled_timestamp = (int64_t)time(NULL);
+      new_occ->target_water_ml = rs_match->raw_water_ml > 0 ? rs_match->raw_water_ml : 50000;
+      copy_string(new_occ->schedule_name, sizeof(new_occ->schedule_name), rs_match->schedule_name);
       new_occ->state = OCC_STATE_AWAITING_DECISION;
       return new_occ;
     }
@@ -6473,16 +6512,16 @@ esp_err_t scheduler_reconcile_mixing_schedule(time_t now) {
           mixing_protocol_config_t *cfg =
               calloc(1, sizeof(mixing_protocol_config_t));
           if (cfg) {
-            cfg->raw_water_target_ml = 80000;
+            cfg->raw_water_target_ml = rs->raw_water_ml > 0 ? (uint32_t)rs->raw_water_ml : 50000;
             cfg->threshold_percent = 20;
             cfg->post_mix_duration_sec = 0;
             cfg->channel_count = 2;
             strncpy(cfg->channels[0].component_id, "pump_dosing_a",
                     sizeof(cfg->channels[0].component_id) - 1);
-            cfg->channels[0].target_volume_ml = 150;
+            cfg->channels[0].target_volume_ml = 200;
             strncpy(cfg->channels[1].component_id, "pump_dosing_b",
                     sizeof(cfg->channels[1].component_id) - 1);
-            cfg->channels[1].target_volume_ml = 150;
+            cfg->channels[1].target_volume_ml = 200;
 
             strncpy(cfg->raw_water_component_id, "pump_submersible",
                     sizeof(cfg->raw_water_component_id) - 1);
@@ -6581,6 +6620,23 @@ esp_err_t scheduler_reconcile_mixing_schedule(time_t now) {
                         }
                       }
                     }
+                  }
+                }
+
+                if (cfg->channel_count == 0 || cfg->channels[0].target_volume_ml == 200) {
+                  cJSON *da = cJSON_GetObjectItem(plan, "dosingAml");
+                  if (!da) da = cJSON_GetObjectItem(root, "dosingAml");
+                  if (!da) da = cJSON_GetObjectItem(plan, "nutrientAml");
+                  if (!da) da = cJSON_GetObjectItem(root, "nutrientAml");
+                  if (da && cJSON_IsNumber(da) && da->valuedouble > 0) {
+                    cfg->channels[0].target_volume_ml = (uint32_t)da->valuedouble;
+                  }
+                  cJSON *db = cJSON_GetObjectItem(plan, "dosingBml");
+                  if (!db) db = cJSON_GetObjectItem(root, "dosingBml");
+                  if (!db) db = cJSON_GetObjectItem(plan, "nutrientBml");
+                  if (!db) db = cJSON_GetObjectItem(root, "nutrientBml");
+                  if (db && cJSON_IsNumber(db) && db->valuedouble > 0) {
+                    cfg->channels[1].target_volume_ml = (uint32_t)db->valuedouble;
                   }
                 }
                 cJSON_Delete(root);

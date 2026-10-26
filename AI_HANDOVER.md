@@ -1,23 +1,56 @@
-# AI HANDOVER - SP-FLOAT-LOWER-GPIO10-MIGRATION-115 (latest)
+# AI HANDOVER - SP-FERT-MIX-LOG-DEDUP-PRECISION-116 (latest)
 
 ## Status
-COMPLETE & VERIFIED (BUILD PASS, FLASH PASS, COM3 PHYSICAL VERIFIED, LIVE API VERIFIED AT 192.168.0.112: floatLowerGpio: 10, floatLowerRawPin: 1, floatLowerOk: true, gpio10Raw: 1).
+COMPLETE & VERIFIED (BUILD PASS, 4/4 CONTRACT TESTS PASS, 14/14 CONNECTIVITY TESTS PASS, FIRMWARE COMPILED & FLASHED TO COM3).
 
 ### 1. Masalah yang Diselesaikan:
 - User request:
-  - *"masalah ini sudah pernah terjadi sebelumnya. kamu menyarankan saya untuk memindahkan ke bekas pin gpio flow sensor well pump. saya turuti dan berhasil. pin berapa itu? lalu saat saya pindahkan permanen saya tanya lagi pin gpio untuk lower float pin berapa. kamu bilang pin gpio 16!!"*
-  - *"gak ada bekas Bekas jalur flow sensor air baku ZJ-B1. itu masih dipake tolol!!"*
-  - *"cari yang paling cocok bekas relay"*
-  - *"ya pindahkan ke gpio 10"*
-- Akar masalah:
-  - Pin GPIO 16 (Header Kiri Pin 9) sebelumnya merupakan jalur flow sensor FS400A dengan rangkaian voltage divider / resistor pull-down. Multimeter membaca saat ada air 0.38V dan saat tidak ada air 0.0V.
-  - Tegangan 0.38V selalu dibaca ESP32 sebagai logika `0` (kering / LOW), memicu proteksi dry-run 2 detik yang mematikan pompa seketika.
-  - Pemindahan pelampung bawah (`float_lower`) disepakati ke **GPIO 10 (Header Kiri Pin ke-16)**, yaitu pin native bersih bekas Relay Channel 3 (lampu) yang 100% kosong karena relay telah dialihkan ke I2C expander PCF8574 P2.
+  - *"sangat banyak sekali log yang dilakukan padahal hanya 1 jadwal saja. seharusnya hanya perlu 2 log yaitu mixing berhasil atau tidak dan fertigasi berhasil atau tidak"*
+  - *"lalu isi di dalam log juga tidak tepat. harusnya 50l tapi di log ditulis 80 l, perbaiki ketepatan data"*
+  - *"analisa dulu apa yang terjadi"*
+- Root Cause:
+  1. *Spamming Log*: Event ESP32 `event_mgr` memancarkan log telemetri granular untuk setiap sub-tahap aktuator (`START_MIXING`, `START_MIXING_PUMP`, `START_DOSING`, `STOP_DOSING`). Log container frontend sebelumnya mencocokkan string `code.includes("MIX") || code.includes("DOSING")` dan menandai setiap langkah menengah sebagai batch peracikan selesai (`[SUKSES]`), sehingga tercatat 4 entri peracikan.
+  2. *Inakurasi Data (80 L vs 50 L, 150 ml vs 200 ml)*:
+     - `FertigationMixingLogContainer` tidak memiliki akses ke `schedules`, sehingga selalu jatuh ke fallback statis `80 L` dan `150 ml (1.88 ml/L)`.
+     - Firmware `scheduler.c` memiliki hardcoded `80000` mL dan `150` mL pada fungsi `scheduler_reconcile_mixing_schedule()`.
+     - Struct `today_occurrence_t` tidak menyimpan nama jadwal dan target air dari schedule intent.
+     - Endpoint `/api/v1/fertigation/status` (`todaySchedule`) dan `/api/v1/fertigation/daily` tidak mengirimkan target air dan nama resep ke frontend.
+     - Di `GreenhouseFertigationDetail.tsx:677`, teks cadence harian memiliki fallback `~80L`.
 
 ### 2. Tindakan Implementasi:
-1. **Firmware Header (`pin_config.h`)**:
-   - `#define PIN_IN_FLOAT_LOWER 10`
-   - Mempertahankan `PIN_IN_FLOW_RAW_ZJB1 15` untuk sensor air baku aktif.
+1. **Frontend Deduplication & Filtering (`FertigationMixingLogContainer.tsx`)**:
+   - Menambahkan prop `schedules?: FertigationSchedule[]`.
+   - Mengubah filter event ESP32 agar HANYA mencatat event terminal per siklus:
+     - Mixing Selesai: `MIXING_FINISHED`, `BATCH_COMPLETE`, `MIX_COMPLETE` (atau error trip).
+     - Fertigasi Selesai: `WATER_TRANSFER_FINISHED`, `DELIVERY_COMPLETE` (atau error trip).
+   - Mengabaikan event pergerakan pompa menengah (`START_DOSING`, `STOP_DOSING`, `START_MIXING_PUMP`).
+   - Membersihkan log intermediate yang tersimpan di state/localStorage saat initial load.
+   - Menyelesaikan `targetWaterL`, `dosingAml`, `dosingBml`, dan `recipeName` langsung dari data `schedules` yang cocok dengan ID jadwal, dengan fallback dinamis 50 L.
+   - Menghitung rasio `ratioA = (dosingAml / targetWaterL).toFixed(2)` secara dinamis.
+2. **Dashboard Data Binding (`FertigationQueueDashboard.tsx` & `GreenhouseFertigationDetail.tsx`)**:
+   - Meneruskan `schedules={allSchedules}` ke `FertigationMixingLogContainer`.
+   - Memperbaiki `summary.targetWaterL` dan baris 677 `GreenhouseFertigationDetail` agar mengestimasi berdasarkan rata-rata volume jadwal aktif atau fallback 50L (bukan 80L statis).
+3. **Firmware Scheduler (`scheduler.h` & `scheduler.c`)**:
+   - Menambahkan `int32_t target_water_ml` dan `char schedule_name[64]` pada struct `today_occurrence_t`.
+   - Menyimpan raw payload JSON ke `rs->fertigation_payload_json` di `sync_intents_locked()`.
+   - Memetakan `target_water_ml` dan `schedule_name` saat materialisasi occurrence hari ini (`materialize_today_schedule()`).
+   - Memperbarui `scheduler_reconcile_mixing_schedule()` agar menggunakan `rs->raw_water_ml` (bukan 80000 mL) dan mem-parse parameter dosing dari intent jadwal.
+4. **Firmware API Handlers (`api_fertigation_handlers.c`)**:
+   - Mengekspos `targetWaterMl`, `targetWaterL`, `scheduleName`, `name`, `recipeName` pada setiap item di array `todaySchedule` dan `activeDeliveries`.
+   - Mengisi `recipeName` dan `targetWaterL` pada respons endpoint `/fertigation/daily`.
+5. **Dokumentasi Kanonikal**:
+   - Menambahkan Section 79 pada `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`.
+
+### 3. Bukti Verifikasi:
+- TypeScript Build: `npm run build` -> PASS (Code 0, 1781 modules transformed, 0 error).
+- Firmware Build: `powershell -File scripts/build_esp32.ps1` -> PASS (Code 0, `agrotech_esp32.bin` linked).
+- Firmware Flash: `powershell -File scripts/flash_esp32.ps1 -Port COM3` -> PASS (Code 0, flashed 1.7MB at 460800 baud).
+- Contract Tests: `npm run test` -> PASS (4/4 E2E contracts verified).
+- Connectivity Tests: `npm run test:connectivity` -> PASS (14/14 tests verified).
+
+---
+
+# AI HANDOVER - SP-FLOAT-LOWER-GPIO10-MIGRATION-115 (previous)
 2. **HAL Sensor (`sensor_hal.c`)**:
    - Menambahkan bitmask GPIO 10 pada konfigurasi input buffer pelampung (`float_conf`).
    - Mengaktifkan internal pull-up murni pada GPIO 10 (`gpio_set_pull_mode(10, GPIO_PULLUP_ONLY)`).

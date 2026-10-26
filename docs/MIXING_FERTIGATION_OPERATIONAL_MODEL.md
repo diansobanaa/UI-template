@@ -3505,3 +3505,28 @@ Syarat keselamatan fisik mutlak:
      - `POST /api/v1/fertigation/deliver`: status langsung transisi ke `DISTRIBUTING`.
      - Debounce sensor pelampung bawah mendeteksi kering (`FLOAT_LEVEL_DRY`): berhenti otomatis dalam 2 detik dan kembali ke `IDLE`.
      - `POST /api/v1/fertigation/stop`: membatalkan transfer seketika dengan respon `ABORTED`.
+
+---
+
+# 79. Audit Log Normalization & Data Precision Alignment
+
+## 79.1 Problem Statement & Root Cause
+1. **Spamming Log Siklus (Multiple False Mixing Success Logs):**
+   - Telemetri ESP32 memancarkan event granular per transisi sub-aktuator fisik (`START_MIXING`, `START_MIXING_PUMP`, `START_DOSING`, `STOP_DOSING`).
+   - Filter frontend (`FertigationMixingLogContainer.tsx`) sebelumnya melakukan pencocokan longgar `code.includes("MIX") || code.includes("DOSING")` dan memperlakukan setiap event transisi aktuator menengah sebagai siklus peracikan nutrisi selesai (`[SUKSES]`), menghasilkan 4 entri log peracikan beruntun untuk 1 eksekusi jadwal.
+2. **Inakurasi Data Volume & Rasio (Hardcoded 80 L vs Jadwal Konfigurasi 50 L):**
+   - Firmware fallback pada `scheduler_reconcile_mixing_schedule` memiliki fallback statis `cfg->raw_water_target_ml = 80000;` dan dosing `150 ml`.
+   - Di sisi HTTP handler (`api_fertigation_handlers.c`), item `todaySchedule` dan endpoint `/fertigation/daily` tidak mengekspos `targetWaterMl`, `targetWaterL`, dan `recipeName`.
+   - Container frontend memiliki fallback statis `targetWaterL = 80` dan `150 ml (1.88 ml/L)`.
+
+## 79.2 Architectural Resolution
+1. **Deduplikasi Log & Batas Siklus Terminal:**
+   - Event audit log frontend (`FertigationMixingLogContainer`) kini membatasi event mixing hanya pada event terminal:
+     - Mixing Selesai: `MIXING_FINISHED`, `BATCH_COMPLETE`, `MIX_COMPLETE` (atau error trip `ABORTED`, `FAULT`).
+     - Fertigasi Selesai: `WATER_TRANSFER_FINISHED`, `DELIVERY_COMPLETE` (atau error trip).
+   - Event pergerakan aktuator menengah (`START_DOSING`, `STOP_DOSING`, `START_MIXING_PUMP`, dsb.) difilter keluar dari daftar audit log tingkat makro sehingga per jadwal hanya muncul tepat 2 log (1 Mixing, 1 Fertigasi).
+2. **Resolusi Data Otoritatif:**
+   - Firmware `scheduler.c` menyimpan payload jadwal utuh (`rs->fertigation_payload_json`) dan memetakan `target_water_ml` serta `schedule_name` ke struct `today_occurrence_t`.
+   - HTTP handler `api_fertigation_handlers.c` mengekspos `targetWaterMl`, `targetWaterL`, dan `scheduleName`/`recipeName` secara eksplisit pada setiap elemen array `todaySchedule` dan respons `/fertigation/daily`.
+   - UI frontend menerima prop `schedules` dari `allSchedules`, memetakan occurrence ID ke konfigurasi jadwal aktif, dan menghitung rasio dosing `ml/L` secara dinamis sesuai parameter riil tanpa nilai statis `80 L` atau `1.88 ml/L`.
+

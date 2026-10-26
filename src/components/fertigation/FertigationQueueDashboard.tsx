@@ -1294,7 +1294,7 @@ function FertigationQueueDashboardComponent({
         statusDesc,
         nextScheduleTime: displayNextTime,
         nextRecipeName: gh.recipes?.find((r) => r.id === nextSched?.recipeId)?.name || (nextSched ? "Nutrisi Standar" : null),
-        targetWaterL: nextSched?.targetWaterL || null,
+        targetWaterL: nextSched?.targetWaterL || scheds[0]?.targetWaterL || (totalCyclesToday > 0 && totalTargetLitersToday > 0 ? Math.round(totalTargetLitersToday / totalCyclesToday) : 50),
         cyclesCompletedToday,
         totalCyclesToday,
         cyclesFailedToday,
@@ -1873,6 +1873,7 @@ function FertigationQueueDashboardComponent({
             complexName={complex?.code || effectiveComplexId || "complex-01"}
             selectedGhId={gh.id}
             greenhouses={[gh]}
+            schedules={allSchedules}
             todaySchedule={liveStatus?.todaySchedule || EMPTY_OCCURRENCES_LIST}
             activeDeliveries={liveStatus?.activeDeliveries || EMPTY_DELIVERIES_LIST}
             onOccurrenceDecision={handleOccurrenceDecision}
@@ -2016,6 +2017,7 @@ function FertigationQueueDashboardComponent({
           complexId={effectiveComplexId}
           complexName={complex?.code || effectiveComplexId || "complex-01"}
           greenhouses={ghs}
+          schedules={allSchedules}
           todaySchedule={liveStatus?.todaySchedule || EMPTY_OCCURRENCES_LIST}
           activeDeliveries={liveStatus?.activeDeliveries || EMPTY_DELIVERIES_LIST}
           onOccurrenceDecision={handleOccurrenceDecision}

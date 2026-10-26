@@ -674,7 +674,7 @@ export function GreenhouseFertigationDetail({
                 <span className="font-mono text-slate-200 font-semibold">
                   {totalCyclesToday === 0
                     ? "0 Liter (Jadwal Nonaktif)"
-                    : `${targetLiters} Liter (${totalCyclesToday} siklus × ~${targetWaterL || 80}L)`}
+                    : `${targetLiters} Liter (${totalCyclesToday} siklus × ~${targetWaterL || (totalCyclesToday > 0 ? Math.round(targetLiters / totalCyclesToday) : 50)}L)`}
                 </span>
               </div>
               {failedCount > 0 && failedLiters > 0 && (

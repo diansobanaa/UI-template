@@ -188,6 +188,8 @@ typedef struct {
     char batch_id[48];
     char error_code[32];
     char affected_component_id[32];
+    int32_t target_water_ml;
+    char schedule_name[64];
 } today_occurrence_t;
 
 esp_err_t scheduler_get_dosing_queue(dosing_queue_entry_t *out_entries, size_t max_entries, size_t *out_count);
