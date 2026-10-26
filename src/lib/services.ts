@@ -1977,7 +1977,25 @@ export const scheduleService = {
     // Standard User Action: Create TWO separate paired schedules:
     const baseTs = Date.now();
     const fertId = (input as any).id || `fert-${baseTs}`;
+    const mixId = `mix-${baseTs}`;
     const mixLead = Number(input.mixingLeadTimeMinutes) || 15;
+    const resolvedMixTime = this.resolveCollisionFreeMixingTime(gh.complexId, input.time, mixLead, [fertId, mixId]);
+
+    const mixingSchedule: FertigationSchedule = {
+      ...input,
+      id: mixId,
+      name: input.name.trim(),
+      time: resolvedMixTime,
+      kind: "mixing",
+      action: "MIXING",
+      mixingLeadTimeMinutes: mixLead,
+      targetFertigationTime: input.time,
+      linkedScheduleId: fertId,
+      targetWaterL: targetWater,
+      dosingAml: resolvedDosingA,
+      dosingBml: resolvedDosingB,
+      dosingChannels: resolvedChannels,
+    } as FertigationSchedule;
 
     const fertSchedule: FertigationSchedule = {
       ...input,
@@ -1988,11 +2006,22 @@ export const scheduleService = {
       action: "FERTIGATION",
       mixingLeadTimeMinutes: mixLead,
       targetFertigationTime: input.time,
+      linkedScheduleId: mixId,
       targetWaterL: targetWater,
       dosingAml: resolvedDosingA,
       dosingBml: resolvedDosingB,
       dosingChannels: resolvedChannels,
     } as FertigationSchedule;
+
+    const mixIntent = {
+      ...mixingSchedule,
+      kind: "mixing",
+      action: "MIXING",
+      trigger: firmwareTriggerFor(mixingSchedule),
+      complexId: gh.complexId,
+      ghId: gh.id,
+      executionPlan: await buildIntentExecutionPlan(mixingSchedule, gh.complexId),
+    };
 
     const fertIntent = {
       ...fertSchedule,
@@ -2004,19 +2033,22 @@ export const scheduleService = {
       executionPlan: await buildIntentExecutionPlan(fertSchedule, gh.complexId),
     };
 
-    // 1. Authoritative persistence on ESP32 (single clean schedule)
+    // 1. Authoritative persistence on ESP32 (both paired intents saved)
     if (isDirectEsp32Enabled()) {
+      await esp32Client.saveScheduleIntent(mixIntent as any);
       await esp32Client.saveScheduleIntent(fertIntent as any);
     }
     if (isPythonBackendEnabled() && !isDirectEsp32Enabled()) {
+      operationalPythonClient.createSchedule(gh.complexId, "fertigation", mixIntent as any).catch(() => { });
       operationalPythonClient.createSchedule(gh.complexId, "fertigation", fertIntent as any).catch(() => { });
     }
 
-    // 2. Update RAM state with schedule
+    // 2. Update RAM state with both paired schedules
     replaceGreenhouse({
       ...gh,
       fertigationSchedules: [
-        ...gh.fertigationSchedules.filter((s) => s.id !== fertId),
+        ...gh.fertigationSchedules.filter((s) => s.id !== fertId && s.id !== mixId),
+        mixingSchedule,
         fertSchedule,
       ],
     });

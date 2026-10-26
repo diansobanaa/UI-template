@@ -1,3 +1,42 @@
+## SP-FERTIGATION-EXECUTION-RECOVERY-WATER-TRANSFER-122 — Fix Mixing → Fertigation Execution, Latest-Only Missed Schedule Recovery, Water Transfer Protocol Separation & Single/Multi-GH Support
+- **Date**: 2026-10-27
+- **Status**: COMPLETE & VERIFIED (BUILD PASS, 3 AUTOMATED TEST SUITES 100% PASS, FLASHED TO ESP32-S3 ON COM3, CANONICAL DOCS UPDATED)
+- **Objective**:
+  1. Memperbaiki integrasi `scheduler`, `protocol_mixing`, dan protokol water transfer/fertigasi sehingga ketika mixing selesai dan waktu fertigasi tiba, protokol water transfer benar-benar dieksekusi dan menggerakkan aktuator fisik (`pump_dist`, `pump_mixing`, `routing_valve`), bukan hanya mengubah status menjadi aktif.
+  2. Mengimplementasikan kebijakan *Missed Schedule Recovery — Latest-Only*: jika beberapa jadwal terlewat karena mati listrik/kehilangan koneksi, jalankan hanya satu jadwal terakhir yang terlewat selama jadwal berikutnya belum memasuki waktu eksekusinya, serta pertahankan integritas pasangan siklus mixing dan fertigasi (termasuk Skenario C: tidak mengulang mixing jika mixing siklus tersebut sudah selesai).
+  3. Memindahkan implementasi protokol fertigasi/water transfer dari `scheduler.c` ke modul `esp32/main/services/transfer_mgr.h` & `esp32/main/services/transfer_mgr.c` (`protocol_water_transfer_start` & `water_transfer_worker_task`).
+  4. Memastikan `protocol_mixing` dan `transfer_mgr` mendukung konfigurasi satu GH maupun beberapa GH secara eksplisit (isolasi kepemilikan komponen per-GH, katup distribusi `routing_valve`, serialisasi unit dosing/air baku sentral, serta konkurensi slot transfer per-GH).
+- **Root Cause & Fixes**:
+  1. **Ghost-Slot Wipeout (`scheduler.c` & `fertigation_mgr.c`):** `fertigation_mgr_get_delivery_slots()` sebelumnya hanya berupa fungsi stub yang selalu mengembalikan `0` slot, sehingga `try_enqueue_pending_preparations()` me-reset occurrence `OCC_STATE_READY_TO_SEND` kembali ke `OCC_STATE_PENDING` pada detik berikutnya. Diperbaiki dengan mengimplementasikan slot pengiriman per-GH (`s_delivery_slots[FERT_MAX_DELIVERY_SLOTS]`) beserta persistensi `/spiffs/ready_slots.json`.
+  2. **Zero-Window Cutoff (`scheduler.c`):** `scheduler_get_fertigation_execution_cutoff()` sebelumnya memperlakukan jadwal `FERTIGATION` pasangan sebagai siklus berikutnya yang berkompetisi terhadap jadwal `MIXING` di siklus yang sama, sehingga memotong jendela cutoff menjadi 0 detik. Diperbaiki dengan mengenali pasangan `MIXING` + `FERTIGATION` dalam satu siklus.
+  3. **Broken Paired Handoff (`scheduled_mixing_worker_task`):** Saat mixing selesai, occurrence `MIXING` kini ditandai `OCC_STATE_COMPLETED`, slot siap kirim didaftarkan ke `fertigation_mgr_register_ready_batch()`, dan occurrence `FERTIGATION` pasangannya diubah menjadi `OCC_STATE_READY_TO_SEND`. Jika waktu sekarang sudah mencapai `fert_target->scheduled_timestamp` dan berada di dalam cutoff, `protocol_water_transfer_start()` langsung dipanggil (*catch-up*).
+  4. **Outer-Loop `continue` & Premature `last_fertigation_timestamp` Lock (`scheduler_reconcile_mixing_schedule`):** Menghapus `continue;` dan pengisian dini `last_fertigation_timestamp` pada Section 1 (`MIXING TRIGGER`) agar Section 2 (`FERTIGATION TRIGGER`) selalu dievaluasi, serta melewati Section 1 untuk jadwal `FERTIGATION` yang memiliki jadwal `MIXING` pasangan (`has_paired_mixing_schedule_for_cycle()`).
+  5. **Sinkronisasi Status vs Aktivasi Aktuator (`transfer_mgr.c`):** Status `OCC_STATE_DISTRIBUTING`, `DELIVERY_SLOT_DISTRIBUTING`, dan `slot->status.active = true` hanya diaktifkan setelah seluruh precheck (`SAFETY_INTERLOCK_ACTIVE`, `MISSING_DELIVERY_PUMP`, `TANK_EMPTY_DRY_RUN`) lulus dan aktuator fisik berhasil dinyalakan.
+  6. **Missed Schedule Recovery (`enforce_latest_missed_schedule_policy`):** Mengelompokkan pasangan siklus per-GH secara kronologis, membatalkan seluruh siklus lama sebelum siklus jatuh tempo terakhir ($c < L$) dengan `SCHEDULE_MISSED_SUPERSEDED`, tidak menjalankan siklus lama ketika siklus berikutnya sudah jatuh tempo (`SCHEDULE_EXPIRED_BY_NEXT_CYCLE`), dan memulihkan siklus yang sudah selesai mixing langsung ke `OCC_STATE_READY_TO_SEND` tanpa mengulang mixing.
+  7. **Pemisahan Modul Water Transfer Protocol (`transfer_mgr.h` / `transfer_mgr.c`):** Menghapus `scheduled_fertigation_worker_task` dari `scheduler.c` dan memindahkan seluruh orkestrasi eksekusi water transfer ke `transfer_mgr.c` (`protocol_water_transfer_start`, `water_transfer_worker_task`, callback penyelesaian `on_water_transfer_complete`).
+  8. **Dukungan Eksplisit Single-GH vs Multi-GH (`protocol_mixing` & `transfer_mgr`):** Menambahkan resolusi komponen per-GH (`mixing_tank_id`, `routing_valve_id`, `delivery_pump_id`, `mixing_pump_id`, `level_sensor_id`, `flow_sensor_id`), penolakan lintas-GH (`MULTI_GH_COMPONENT_CONFLICT`), dan serialisasi sumber daya bersama (`SHARED_ACTUATOR_BUSY`).
+- **Verification Results**:
+  1. Automated Test Suites:
+     - `node scripts/test_fertigation_recovery_and_protocol_architecture.mjs`: **13 / 13 PASSED** (mencakup seluruh 12 skenario wajib + verifikasi arsitektur kode).
+     - `node scripts/test_protocol_mixing.mjs`: **PASSED (100%)**.
+     - `node scripts/test_paired_mixing_fertigation_scheduling.mjs`: **7 / 7 PASSED**.
+  2. Firmware Build (`scripts/build_esp32.ps1`): **PASS (Code 0)**, `agrotech_esp32.bin` generated (`0x1a7a70` bytes, 45% free).
+  3. Firmware Flash (`scripts/flash_esp32.ps1 -Port COM3`): **PASS**.
+- **Changed Files**:
+  - `esp32/main/services/transfer_mgr.h`
+  - `esp32/main/services/transfer_mgr.c`
+  - `esp32/main/services/fertigation_mgr.h`
+  - `esp32/main/services/fertigation_mgr.c`
+  - `esp32/main/services/protocol_mixing.h`
+  - `esp32/main/services/protocol_mixing.c`
+  - `esp32/main/services/scheduler.c`
+  - `esp32/main/http/api_fertigation_handlers.c`
+  - `src/lib/services.ts`
+  - `scripts/test_fertigation_recovery_and_protocol_architecture.mjs`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md` (Chapter 84)
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+
 ## SP-LOWER-FLOAT-INVERSION-121 — Lower Float Interlock Logic Inversion (0V=OK, 3.3V=DRY) & Pompa Fertigasi Auto-Stop Fix
 - **Date**: 2026-10-26
 - **Status**: COMPLETE & VERIFIED (BUILD PASS, BINARY GENERATED, CANONICAL DOCS UPDATED)

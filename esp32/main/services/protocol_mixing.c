@@ -3,6 +3,7 @@
 #include "services/alarm_mgr.h"
 #include "hal/actuator_hal.h"
 #include "hal/sensor_hal.h"
+#include "hal/hardware_registry.h"
 #include "services/calibration_mgr.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -55,6 +56,7 @@ typedef struct {
 typedef struct {
     scoped_actuator_t raw_water;
     scoped_actuator_t mixing_pump;
+    scoped_actuator_t routing_valve;
     scoped_actuator_t dosing[MAX_MIXING_DOSING_CHANNELS];
     uint32_t channel_count;
 } mixing_job_actuators_t;
@@ -249,6 +251,7 @@ static void stop_job_scoped_actuators(mixing_job_actuators_t *job)
     for (uint32_t i = 0; i < job->channel_count && i < MAX_MIXING_DOSING_CHANNELS; ++i) {
         release_scoped_actuator(&job->dosing[i]);
     }
+    release_scoped_actuator(&job->routing_valve);
     ESP_LOGI(TAG, "Safe Stop: job-scoped actuators forced OFF and released.");
 }
 
@@ -297,6 +300,11 @@ esp_err_t stop_mixing_protocol_actuators(const mixing_protocol_config_t *config)
             (void)set_actuator_state(config->channels[i].component_id, false);
             (void)release_actuator(config->channels[i].component_id, ACTUATOR_OWNER_FERTIGATION);
         }
+    }
+
+    if (config->routing_valve_id[0]) {
+        (void)set_actuator_state(config->routing_valve_id, false);
+        (void)release_actuator(config->routing_valve_id, ACTUATOR_OWNER_FERTIGATION);
     }
 
     ESP_LOGI(TAG, "Safe Stop: protocol actuators for configured job forced OFF and released without affecting unowned actuators.");
@@ -625,9 +633,54 @@ mixing_result_t protocol_mixing(const mixing_protocol_config_t *config)
     const char *mixing_pump_id = config->mixing_pump_id[0]
                                 ? config->mixing_pump_id : "pump_mixing";
 
+    /* Multi-GH ownership guard: ensure mixing tank / mixing pump is not explicitly assigned to a different GH */
+    if (config->gh_id[0] != '\0') {
+        hw_component_info_t comp_info;
+        if (config->mixing_tank_id[0] != '\0' &&
+            hardware_registry_find_by_id(config->mixing_tank_id, &comp_info) == ESP_OK &&
+            comp_info.assignment.gh_id[0] != '\0' &&
+            strcasecmp(comp_info.assignment.gh_id, config->gh_id) != 0) {
+            result.status = MIXING_RESULT_INVALID_CONFIG;
+            result.error_code = mixing_status_to_string(result.status);
+            result.current_phase = MIXING_PHASE_ERROR;
+            result.final_phase = MIXING_PHASE_ERROR;
+            snprintf(result.message, sizeof(result.message),
+                     "Mixing tank '%.20s' belongs to GH '%.16s', not target GH '%.16s'.",
+                     config->mixing_tank_id, comp_info.assignment.gh_id, config->gh_id);
+            return result;
+        }
+        if (hardware_registry_find_by_id(mixing_pump_id, &comp_info) == ESP_OK &&
+            comp_info.assignment.gh_id[0] != '\0' &&
+            strcasecmp(comp_info.assignment.gh_id, config->gh_id) != 0) {
+            result.status = MIXING_RESULT_INVALID_CONFIG;
+            result.error_code = mixing_status_to_string(result.status);
+            result.current_phase = MIXING_PHASE_ERROR;
+            result.final_phase = MIXING_PHASE_ERROR;
+            snprintf(result.message, sizeof(result.message),
+                     "Mixing pump '%.20s' belongs to GH '%.16s', not target GH '%.16s'.",
+                     mixing_pump_id, comp_info.assignment.gh_id, config->gh_id);
+            return result;
+        }
+    }
+
     mixing_job_actuators_t job_actuators;
     memset(&job_actuators, 0, sizeof(job_actuators));
     job_actuators.channel_count = config->channel_count;
+
+    if (config->routing_valve_id[0] != '\0') {
+        if (acquire_scoped_actuator(&job_actuators.routing_valve, config->routing_valve_id, ACTUATOR_MAX_COUNT) != ESP_OK ||
+            set_scoped_actuator_state(&job_actuators.routing_valve, true) != ESP_OK) {
+            result.status = MIXING_RESULT_ACTUATOR_ERROR;
+            result.error_code = mixing_status_to_string(result.status);
+            result.current_phase = MIXING_PHASE_ERROR;
+            result.final_phase = MIXING_PHASE_ERROR;
+            snprintf(result.message, sizeof(result.message),
+                     "Failed to acquire/open routing valve '%.20s' for GH '%.16s'.",
+                     config->routing_valve_id, config->gh_id);
+            stop_job_scoped_actuators(&job_actuators);
+            return result;
+        }
+    }
 
     if (acquire_scoped_actuator(&job_actuators.raw_water, raw_pump_id, ACTUATOR_RAW_SUBMERSIBLE) != ESP_OK) {
         result.status = MIXING_RESULT_ACTUATOR_ERROR;

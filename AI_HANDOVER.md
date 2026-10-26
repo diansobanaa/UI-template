@@ -1,4 +1,45 @@
-# AI HANDOVER - SP-LOWER-FLOAT-INVERSION-121 (latest)
+# AI HANDOVER - SP-FERTIGATION-EXECUTION-RECOVERY-WATER-TRANSFER-122 (latest)
+
+## Status
+COMPLETE & VERIFIED (BUILD PASS, 3 AUTOMATED TEST SUITES PASS, FLASHED TO ESP32-S3 ON COM3, CANONICAL DOCS UPDATED).
+
+### 1. Ringkasan Pekerjaan yang Diselesaikan:
+1. **Perbaikan Integrasi Mixing → Fertigasi (Water Transfer):**
+   - Mengimplementasikan slot batch siap kirim nyata per-GH di `fertigation_mgr.c` (`s_delivery_slots[FERT_MAX_DELIVERY_SLOTS]`) lengkap dengan persistensi `/spiffs/ready_slots.json`, menggantikan fungsi stub lama yang menyebabkan status `OCC_STATE_READY_TO_SEND` terhapus setiap detik oleh `try_enqueue_pending_preparations()`.
+   - Memperbaiki perhitungan `scheduler_get_fertigation_execution_cutoff()` agar jadwal `FERTIGATION` pasangan dalam siklus yang sama tidak memangkas cutoff jadwal `MIXING` menjadi 0 detik.
+   - Memperbaiki handoff di `scheduled_mixing_worker_task()` agar setelah mixing selesai, occurrence `MIXING` menjadi `OCC_STATE_COMPLETED` dan occurrence `FERTIGATION` pasangannya menjadi `OCC_STATE_READY_TO_SEND`, lalu langsung memicu water transfer jika waktu fertigasi sudah tiba.
+   - Menghapus `continue;` dan pengisian dini `last_fertigation_timestamp` pada Section 1 `scheduler_reconcile_mixing_schedule()`, sehingga Section 2 (`FERTIGATION TRIGGER`) selalu dieksekusi saat waktu fertigasi tiba.
+   - Menjamin status `OCC_STATE_DISTRIBUTING` / `DELIVERY_SLOT_DISTRIBUTING` / `slot->status.active = true` hanya diset setelah seluruh prasyarat keselamatan & sensor (`float_lower == 0 / WET`) lulus dan aktuator fisik berhasil diaktifkan.
+2. **Missed Schedule Recovery — Eksekusi Hanya Jadwal Terakhir (`enforce_latest_missed_schedule_policy`):**
+   - Mengelompokkan pasangan siklus `MIXING` + `FERTIGATION` per-GH secara kronologis dan membatalkan seluruh siklus lama yang terlewat sebelum siklus jatuh tempo terakhir ($c < L$) dengan kode `SCHEDULE_MISSED_SUPERSEDED`.
+   - Tidak mengeksekusi jadwal lama apabila jadwal berikutnya sudah memasuki waktu eksekusinya (`SCHEDULE_EXPIRED_BY_NEXT_CYCLE`).
+   - Mendukung Skenario C: apabila mixing untuk siklus terakhir sudah selesai sebelum gangguan/reboot, sistem tidak mengulang mixing dan langsung melanjutkan ke water transfer (`OCC_STATE_READY_TO_SEND`).
+3. **Pemisahan Protokol Fertigasi ke Modul Water Transfer Protocol (`transfer_mgr.h` / `transfer_mgr.c`):**
+   - Memindahkan seluruh eksekusi protokol fertigasi/water transfer dari `scheduler.c` (`scheduled_fertigation_worker_task` dihapus) ke `transfer_mgr.c` (`protocol_water_transfer_start`, `water_transfer_worker_task`, `transfer_mgr_resolve_gh_components`, dan callback penyelesaian `on_water_transfer_complete`).
+4. **Dukungan Eksplisit Konfigurasi Satu GH vs Multiple GH:**
+   - Menambahkan resolusi komponen per-GH dan validasi kepemilikan komponen (`info.assignment.gh_id`) pada `protocol_mixing.c` dan `transfer_mgr.c` sehingga komponen milik GH lain tidak pernah diambil (`MULTI_GH_COMPONENT_CONFLICT`), katup distribusi (`routing_valve_id`) dikendalikan sesuai GH tujuan, unit dosing sentral diserialisasi secara FIFO, dan water transfer mendukung slot per-GH (`s_slots[MAX_TRANSFER_GH_SLOTS]`).
+
+### 2. File yang Diubah:
+- `esp32/main/services/transfer_mgr.h`
+- `esp32/main/services/transfer_mgr.c`
+- `esp32/main/services/fertigation_mgr.h`
+- `esp32/main/services/fertigation_mgr.c`
+- `esp32/main/services/protocol_mixing.h`
+- `esp32/main/services/protocol_mixing.c`
+- `esp32/main/services/scheduler.c`
+- `esp32/main/http/api_fertigation_handlers.c`
+- `src/lib/services.ts`
+- `scripts/test_fertigation_recovery_and_protocol_architecture.mjs`
+- `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+- `AI_PROGRESS.md`
+- `AI_HANDOVER.md`
+
+### 3.Langkah Selanjutnya (Next Action):
+- Pantau jalannya siklus jadwal harian berikutnya pada perangkat fisik atau jalankan uji siklus terpadu melalui UI.
+
+---
+
+# AI HANDOVER - SP-LOWER-FLOAT-INVERSION-121 (previous)
 
 ## Status
 COMPLETE & VERIFIED (BUILD PASS, BINARY GENERATED, COM3 FLASH READY).

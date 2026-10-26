@@ -143,6 +143,10 @@ typedef struct {
     char recipe_id[40];
     char schedule_name[64];                /**< Fertigation/schedule name for logging */
     char fertigation_time_str[16];         /**< Scheduled transfer time string, e.g. "06:00" */
+    char mixing_tank_id[40];               /**< Target GH mixing tank ID */
+    char routing_valve_id[40];             /**< Optional routing/inlet valve ID for Multi-GH dosing/raw water routing */
+    char level_sensor_id[40];              /**< Target GH lower float sensor ID */
+    char cycle_id[64];                     /**< Stable cycle ID linking mixing to fertigation for the same GH */
 } mixing_protocol_config_t;
 
 /** Result metrics for an individual dosing channel. */

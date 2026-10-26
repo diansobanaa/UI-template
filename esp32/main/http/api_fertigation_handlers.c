@@ -567,9 +567,20 @@ static void fertigation_auto_task(void *arg) {
       if (o->gh_id[0] == '\0' || o->occurrence_id[0] == '\0') {
         continue;
       }
+      if (strstr(o->occurrence_id, "-mix-") != NULL ||
+          strstr(o->schedule_id, "mix-") != NULL) {
+        continue;
+      }
       /* Spec user: tong ready menunggu HINGGA JAM FERTIGASI TIBA.
        * Jangan distribusi sebelum scheduled_timestamp tercapai. */
       if (o->scheduled_timestamp > 0 && (int64_t)now < o->scheduled_timestamp) {
+        continue;
+      }
+      int64_t cutoff = scheduler_get_fertigation_execution_cutoff(o->gh_id, o->scheduled_timestamp);
+      if (cutoff > 0 && (int64_t)now > cutoff) {
+        continue;
+      }
+      if (scheduler_is_mixing_running() || scheduler_is_fertigation_running()) {
         continue;
       }
       /* Dilewati bila operator sudah clear manual. */

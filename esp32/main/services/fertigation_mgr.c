@@ -1,6 +1,7 @@
 #include "services/fertigation_mgr.h"
 #include "services/scheduler.h"
 #include "services/protocol_mixing.h"
+#include "services/transfer_mgr.h"
 #include "services/alarm_mgr.h"
 #include "hal/actuator_hal.h"
 #include "config/pin_config.h"
@@ -11,10 +12,12 @@
 #include "freertos/semphr.h"
 #include "cJSON.h"
 #include <string.h>
+#include <strings.h>
 #include <stdio.h>
 #include <stdlib.h>
 
 static const char *TAG = "FERTIGATION_MGR";
+#define READY_SLOTS_FILE "/spiffs/ready_slots.json"
 
 static SemaphoreHandle_t s_mutex = NULL;
 static fertigation_state_t s_state = FERT_STATE_IDLE;
@@ -25,6 +28,18 @@ static char s_last_rejection_component[48] = {0};
 static int64_t s_run_start_ms = 0;
 static int64_t s_run_end_ms = 0;
 
+static delivery_slot_t s_delivery_slots[FERT_MAX_DELIVERY_SLOTS] = {0};
+static fertigation_last_terminal_t s_last_terminal = {0};
+static fertigation_daily_stats_t s_daily_stats = {0};
+
+typedef struct {
+    char gh_id[32];
+    char state_str[24];
+    float liters;
+} gh_tank_cache_t;
+
+static gh_tank_cache_t s_tank_cache[FERT_MAX_DELIVERY_SLOTS] = {0};
+
 static void safe_copy(char *dst, size_t dst_len, const char *src) {
     if (!dst || dst_len == 0) return;
     dst[0] = '\0';
@@ -33,10 +48,136 @@ static void safe_copy(char *dst, size_t dst_len, const char *src) {
     dst[dst_len - 1] = '\0';
 }
 
+static void save_ready_slots_locked(void) {
+    cJSON *arr = cJSON_CreateArray();
+    if (!arr) return;
+    for (size_t i = 0; i < FERT_MAX_DELIVERY_SLOTS; i++) {
+        if (!s_delivery_slots[i].occupied ||
+            s_delivery_slots[i].state != DELIVERY_SLOT_READY_TO_SEND) {
+            continue;
+        }
+        cJSON *it = cJSON_CreateObject();
+        if (!it) continue;
+        cJSON_AddStringToObject(it, "ghId", s_delivery_slots[i].gh_id);
+        cJSON_AddStringToObject(it, "occurrenceId", s_delivery_slots[i].occurrence_id);
+        cJSON_AddStringToObject(it, "batchId", s_delivery_slots[i].batch_id);
+        cJSON_AddStringToObject(it, "scheduleId", s_delivery_slots[i].schedule_id);
+        cJSON_AddStringToObject(it, "mixingPumpId", s_delivery_slots[i].mixing_pump_id);
+        cJSON_AddStringToObject(it, "deliveryPumpId", s_delivery_slots[i].delivery_pump_id);
+        cJSON_AddNumberToObject(it, "deliveryTargetMl", s_delivery_slots[i].delivery_target_ml);
+        cJSON_AddItemToArray(arr, it);
+    }
+    char *s = cJSON_PrintUnformatted(arr);
+    cJSON_Delete(arr);
+    if (!s) return;
+    FILE *f = fopen(READY_SLOTS_FILE, "w");
+    if (f) {
+        fwrite(s, 1, strlen(s), f);
+        fclose(f);
+    }
+    free(s);
+}
+
+static void load_ready_slots_locked(void) {
+    FILE *f = fopen(READY_SLOTS_FILE, "r");
+    if (!f) return;
+    fseek(f, 0, SEEK_END);
+    long sz = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (sz <= 0 || sz > 4096) {
+        fclose(f);
+        return;
+    }
+    char *buf = calloc(1, (size_t)sz + 1);
+    if (!buf) {
+        fclose(f);
+        return;
+    }
+    (void)fread(buf, 1, (size_t)sz, f);
+    fclose(f);
+
+    cJSON *arr = cJSON_Parse(buf);
+    free(buf);
+    if (!arr || !cJSON_IsArray(arr)) {
+        if (arr) cJSON_Delete(arr);
+        return;
+    }
+
+    bool float_ok = (gpio_get_level(PIN_IN_FLOAT_LOWER) == FLOAT_LEVEL_OK);
+    if (!float_ok) {
+        ESP_LOGW(TAG, "Boot check: lower float is DRY — clearing stale persisted ready slots.");
+        cJSON_Delete(arr);
+        remove(READY_SLOTS_FILE);
+        return;
+    }
+
+    size_t idx = 0;
+    cJSON *it = NULL;
+    cJSON_ArrayForEach(it, arr) {
+        if (idx >= FERT_MAX_DELIVERY_SLOTS) break;
+        cJSON *gh = cJSON_GetObjectItem(it, "ghId");
+        if (!gh || !cJSON_IsString(gh) || !gh->valuestring[0]) continue;
+        delivery_slot_t *slot = &s_delivery_slots[idx++];
+        memset(slot, 0, sizeof(*slot));
+        slot->occupied = true;
+        slot->state = DELIVERY_SLOT_READY_TO_SEND;
+        safe_copy(slot->gh_id, sizeof(slot->gh_id), gh->valuestring);
+        cJSON *occ = cJSON_GetObjectItem(it, "occurrenceId");
+        if (occ && cJSON_IsString(occ)) safe_copy(slot->occurrence_id, sizeof(slot->occurrence_id), occ->valuestring);
+        cJSON *bat = cJSON_GetObjectItem(it, "batchId");
+        if (bat && cJSON_IsString(bat)) {
+            safe_copy(slot->batch_id, sizeof(slot->batch_id), bat->valuestring);
+            safe_copy(slot->run_id, sizeof(slot->run_id), bat->valuestring);
+        }
+        cJSON *sch = cJSON_GetObjectItem(it, "scheduleId");
+        if (sch && cJSON_IsString(sch)) safe_copy(slot->schedule_id, sizeof(slot->schedule_id), sch->valuestring);
+        cJSON *mp = cJSON_GetObjectItem(it, "mixingPumpId");
+        if (mp && cJSON_IsString(mp)) safe_copy(slot->mixing_pump_id, sizeof(slot->mixing_pump_id), mp->valuestring);
+        cJSON *dp = cJSON_GetObjectItem(it, "deliveryPumpId");
+        if (dp && cJSON_IsString(dp)) safe_copy(slot->delivery_pump_id, sizeof(slot->delivery_pump_id), dp->valuestring);
+        cJSON *tm = cJSON_GetObjectItem(it, "deliveryTargetMl");
+        if (tm && cJSON_IsNumber(tm)) slot->delivery_target_ml = tm->valueint;
+        ESP_LOGI(TAG, "Recovered ready batch slot on boot: gh=%s occ=%s batch=%s",
+                 slot->gh_id, slot->occurrence_id, slot->batch_id);
+    }
+    cJSON_Delete(arr);
+}
+
+static delivery_slot_t *find_or_alloc_slot_locked(const char *gh_id) {
+    if (!gh_id || !gh_id[0]) return NULL;
+    int free_idx = -1;
+    for (size_t i = 0; i < FERT_MAX_DELIVERY_SLOTS; i++) {
+        if (s_delivery_slots[i].occupied &&
+            strcasecmp(s_delivery_slots[i].gh_id, gh_id) == 0) {
+            return &s_delivery_slots[i];
+        }
+        if (!s_delivery_slots[i].occupied && free_idx < 0) {
+            free_idx = (int)i;
+        }
+    }
+    if (free_idx >= 0) {
+        memset(&s_delivery_slots[free_idx], 0, sizeof(delivery_slot_t));
+        s_delivery_slots[free_idx].occupied = true;
+        safe_copy(s_delivery_slots[free_idx].gh_id,
+                  sizeof(s_delivery_slots[free_idx].gh_id), gh_id);
+        return &s_delivery_slots[free_idx];
+    }
+    return &s_delivery_slots[0];
+}
+
 esp_err_t fertigation_mgr_init(void) {
     if (s_mutex) return ESP_OK;
     s_mutex = xSemaphoreCreateMutex();
     if (!s_mutex) return ESP_ERR_NO_MEM;
+
+    memset(s_delivery_slots, 0, sizeof(s_delivery_slots));
+    memset(&s_last_terminal, 0, sizeof(s_last_terminal));
+    memset(&s_daily_stats, 0, sizeof(s_daily_stats));
+    memset(s_tank_cache, 0, sizeof(s_tank_cache));
+
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    load_ready_slots_locked();
+    xSemaphoreGive(s_mutex);
 
     mixing_pool_t pool;
     if (mixing_pool_load(&pool) == ESP_OK && pool.is_active && !pool.is_test) {
@@ -83,6 +224,9 @@ esp_err_t fertigation_mgr_start_from_json(const char *json_payload) {
     v = cJSON_GetObjectItem(root, "batchId");
     if (!v) v = cJSON_GetObjectItem(p, "batchId");
     if (v && cJSON_IsString(v)) safe_copy(s_batch.batch_id, sizeof(s_batch.batch_id), v->valuestring);
+    if (s_batch.run_id[0] == '\0' && s_batch.batch_id[0] != '\0') {
+        safe_copy(s_batch.run_id, sizeof(s_batch.run_id), s_batch.batch_id);
+    }
 
     v = cJSON_GetObjectItem(root, "ghId");
     if (!v) v = cJSON_GetObjectItem(root, "targetGhId");
@@ -126,6 +270,7 @@ esp_err_t fertigation_mgr_start_from_json(const char *json_payload) {
 
 esp_err_t fertigation_mgr_cancel_batch(void) {
     (void)scheduler_abort_mixing();
+    (void)transfer_mgr_stop_all("USER_CANCEL");
     (void)scheduler_abort_fertigation();
     (void)mixing_pool_delete();
     s_recovery_required = false;
@@ -173,6 +318,7 @@ esp_err_t fertigation_mgr_resume(void) {
 
 esp_err_t fertigation_mgr_discard(void) {
     (void)scheduler_discard_mixing_batch();
+    (void)transfer_mgr_stop_all("USER_DISCARD");
     (void)scheduler_abort_fertigation();
     (void)mixing_pool_delete();
     s_recovery_required = false;
@@ -185,6 +331,8 @@ esp_err_t fertigation_mgr_discard(void) {
     if (s_mutex && xSemaphoreTake(s_mutex, portMAX_DELAY) == pdTRUE) {
         s_state = FERT_STATE_IDLE;
         memset(&s_batch, 0, sizeof(s_batch));
+        memset(s_delivery_slots, 0, sizeof(s_delivery_slots));
+        remove(READY_SLOTS_FILE);
         xSemaphoreGive(s_mutex);
     }
     return ESP_OK;
@@ -211,7 +359,7 @@ esp_err_t fertigation_mgr_get_status(fertigation_runtime_snapshot_t *out) {
     if (!s_mutex) return ESP_ERR_INVALID_STATE;
     if (xSemaphoreTake(s_mutex, portMAX_DELAY) != pdTRUE) return ESP_FAIL;
     memset(out, 0, sizeof(*out));
-    out->state = s_state;
+    out->state = fertigation_mgr_get_state();
     safe_copy(out->run_id, sizeof(out->run_id), s_batch.run_id);
     out->start_timestamp_ms = s_run_start_ms;
     out->end_timestamp_ms = s_run_end_ms;
@@ -221,7 +369,9 @@ esp_err_t fertigation_mgr_get_status(fertigation_runtime_snapshot_t *out) {
 
 fertigation_state_t fertigation_mgr_get_state(void) {
     if (scheduler_is_mixing_running()) return FERT_STATE_MIXING;
-    if (scheduler_is_fertigation_running()) return FERT_STATE_DELIVERING;
+    if (transfer_mgr_is_fertigation_running() || scheduler_is_fertigation_running()) {
+        return FERT_STATE_DELIVERING;
+    }
     if (s_recovery_required) return FERT_STATE_RECOVERY_HOLD;
     if (s_state == FERT_STATE_MIXING || s_state == FERT_STATE_DELIVERING) {
         s_state = FERT_STATE_IDLE;
@@ -235,7 +385,7 @@ esp_err_t fertigation_mgr_get_active_snapshot(cJSON **out_json) {
     if (!root) return ESP_ERR_NO_MEM;
 
     bool is_mix = scheduler_is_mixing_running();
-    bool is_fert = scheduler_is_fertigation_running();
+    bool is_fert = transfer_mgr_is_fertigation_running() || scheduler_is_fertigation_running();
     bool rec_req = !is_mix && !is_fert && s_recovery_required;
 
     const char *st_str = is_mix ? "MIXING" : (is_fert ? "DELIVERING" : (rec_req ? "RECOVERY_HOLD" : "IDLE"));
@@ -357,7 +507,7 @@ esp_err_t fertigation_mgr_get_active_snapshot(cJSON **out_json) {
         mt_status = "DISTRIBUTING";
         mt_volume_l = (float)actual_water_ml / 1000.0f;
         mt_level_pct = 50.0f;
-    } else if (scheduler_is_batch_ready(mix_gh_id)) {
+    } else if (fertigation_mgr_is_batch_ready(mix_gh_id, NULL)) {
         mt_status = "READY_TO_FERTIGATE";
         if (target_water_ml > 0) {
             mt_volume_l = (float)target_water_ml / 1000.0f;
@@ -396,17 +546,47 @@ esp_err_t fertigation_mgr_get_active_snapshot(cJSON **out_json) {
 
 esp_err_t fertigation_mgr_get_last_terminal(fertigation_last_terminal_t *out) {
     if (!out) return ESP_ERR_INVALID_ARG;
-    memset(out, 0, sizeof(*out));
-    out->state = FERT_STATE_IDLE;
-    return ESP_ERR_NOT_FOUND;
+    if (s_mutex) xSemaphoreTake(s_mutex, portMAX_DELAY);
+    *out = s_last_terminal;
+    bool found = (s_last_terminal.run_id[0] != '\0');
+    if (s_mutex) xSemaphoreGive(s_mutex);
+    return found ? ESP_OK : ESP_ERR_NOT_FOUND;
 }
 
 esp_err_t fertigation_mgr_get_last_terminal_for_run(const char *run_id, fertigation_last_terminal_t *out) {
-    (void)run_id;
     if (!out) return ESP_ERR_INVALID_ARG;
     memset(out, 0, sizeof(*out));
     out->state = FERT_STATE_IDLE;
-    return ESP_ERR_NOT_FOUND;
+    if (!run_id || !run_id[0]) return ESP_ERR_NOT_FOUND;
+    if (s_mutex) xSemaphoreTake(s_mutex, portMAX_DELAY);
+    bool found = false;
+    if (s_last_terminal.run_id[0] != '\0' &&
+        strcmp(s_last_terminal.run_id, run_id) == 0) {
+        *out = s_last_terminal;
+        found = true;
+    } else {
+        for (size_t i = 0; i < FERT_MAX_DELIVERY_SLOTS; i++) {
+            if (s_delivery_slots[i].occupied &&
+                (strcmp(s_delivery_slots[i].batch_id, run_id) == 0 ||
+                 strcmp(s_delivery_slots[i].run_id, run_id) == 0)) {
+                if (s_delivery_slots[i].state == DELIVERY_SLOT_COMPLETE ||
+                    s_delivery_slots[i].state == DELIVERY_SLOT_FAULTED) {
+                    safe_copy(out->run_id, sizeof(out->run_id), run_id);
+                    out->state = (s_delivery_slots[i].state == DELIVERY_SLOT_COMPLETE)
+                                     ? FERT_STATE_COMPLETE
+                                     : FERT_STATE_FAULTED;
+                    safe_copy(out->fault, sizeof(out->fault), s_delivery_slots[i].fault);
+                    safe_copy(out->component_id, sizeof(out->component_id),
+                              s_delivery_slots[i].delivery_pump_id);
+                    out->completed_at_ms = s_delivery_slots[i].completed_at_ms;
+                    found = true;
+                    break;
+                }
+            }
+        }
+    }
+    if (s_mutex) xSemaphoreGive(s_mutex);
+    return found ? ESP_OK : ESP_ERR_NOT_FOUND;
 }
 
 esp_err_t fertigation_mgr_get_correlation(char *out_queue_id, size_t queue_id_len,
@@ -420,9 +600,123 @@ esp_err_t fertigation_mgr_get_correlation(char *out_queue_id, size_t queue_id_le
     return ESP_OK;
 }
 
+void fertigation_mgr_register_ready_batch(const char *gh_id, const char *occurrence_id,
+                                          const char *batch_id, const char *mixing_pump_id,
+                                          const char *delivery_pump_id, uint32_t target_water_ml) {
+    const char *gh = (gh_id && gh_id[0]) ? gh_id : "gh1";
+    if (s_mutex) xSemaphoreTake(s_mutex, portMAX_DELAY);
+    delivery_slot_t *slot = find_or_alloc_slot_locked(gh);
+    if (slot) {
+        slot->occupied = true;
+        slot->state = DELIVERY_SLOT_READY_TO_SEND;
+        safe_copy(slot->gh_id, sizeof(slot->gh_id), gh);
+        if (occurrence_id && occurrence_id[0]) {
+            safe_copy(slot->occurrence_id, sizeof(slot->occurrence_id), occurrence_id);
+        }
+        if (batch_id && batch_id[0]) {
+            safe_copy(slot->batch_id, sizeof(slot->batch_id), batch_id);
+            safe_copy(slot->run_id, sizeof(slot->run_id), batch_id);
+        }
+        safe_copy(slot->mixing_pump_id, sizeof(slot->mixing_pump_id),
+                  (mixing_pump_id && mixing_pump_id[0]) ? mixing_pump_id : "pump_mixing");
+        safe_copy(slot->delivery_pump_id, sizeof(slot->delivery_pump_id),
+                  (delivery_pump_id && delivery_pump_id[0]) ? delivery_pump_id : "pump_dist");
+        slot->delivery_target_ml = (int32_t)target_water_ml;
+        slot->agitation_active = false;
+        slot->fault[0] = '\0';
+        slot->completed_at_ms = 0;
+        save_ready_slots_locked();
+    }
+    if (!scheduler_is_mixing_running() && !transfer_mgr_is_fertigation_running()) {
+        s_state = FERT_STATE_IDLE;
+    }
+    if (s_mutex) xSemaphoreGive(s_mutex);
+    fertigation_mgr_set_mixing_tank_state(gh, "ready", (float)target_water_ml / 1000.0f);
+}
+
+void fertigation_mgr_mark_delivering(const char *gh_id, const char *occurrence_id,
+                                     const char *batch_id, const char *delivery_pump_id) {
+    const char *gh = (gh_id && gh_id[0]) ? gh_id : "gh1";
+    if (s_mutex) xSemaphoreTake(s_mutex, portMAX_DELAY);
+    delivery_slot_t *slot = find_or_alloc_slot_locked(gh);
+    if (slot) {
+        slot->occupied = true;
+        slot->state = DELIVERY_SLOT_DISTRIBUTING;
+        if (occurrence_id && occurrence_id[0]) {
+            safe_copy(slot->occurrence_id, sizeof(slot->occurrence_id), occurrence_id);
+        }
+        if (batch_id && batch_id[0]) {
+            safe_copy(slot->batch_id, sizeof(slot->batch_id), batch_id);
+            safe_copy(slot->run_id, sizeof(slot->run_id), batch_id);
+        }
+        if (delivery_pump_id && delivery_pump_id[0]) {
+            safe_copy(slot->delivery_pump_id, sizeof(slot->delivery_pump_id), delivery_pump_id);
+        }
+        slot->fault[0] = '\0';
+        slot->delivery_start_ms = (uint32_t)(esp_timer_get_time() / 1000LL);
+        save_ready_slots_locked();
+    }
+    s_state = FERT_STATE_DELIVERING;
+    if (s_mutex) xSemaphoreGive(s_mutex);
+}
+
+void fertigation_mgr_complete_delivery(const char *gh_id, const char *occurrence_id,
+                                       bool success, const char *fault_code) {
+    const char *gh = (gh_id && gh_id[0]) ? gh_id : "gh1";
+    int64_t now_ms = esp_timer_get_time() / 1000LL;
+    if (s_mutex) xSemaphoreTake(s_mutex, portMAX_DELAY);
+    delivery_slot_t *slot = find_or_alloc_slot_locked(gh);
+    if (slot) {
+        if (occurrence_id && occurrence_id[0]) {
+            safe_copy(slot->occurrence_id, sizeof(slot->occurrence_id), occurrence_id);
+        }
+        slot->state = success ? DELIVERY_SLOT_COMPLETE : DELIVERY_SLOT_FAULTED;
+        slot->agitation_active = false;
+        slot->completed_at_ms = now_ms;
+        if (!success && fault_code && fault_code[0]) {
+            safe_copy(slot->fault, sizeof(slot->fault), fault_code);
+        } else {
+            slot->fault[0] = '\0';
+        }
+        if (success) {
+            s_daily_stats.run_count_today++;
+            if (slot->delivery_target_ml > 0) {
+                s_daily_stats.delivered_liters_today +=
+                    (uint32_t)(slot->delivery_target_ml / 1000);
+            }
+        }
+        safe_copy(s_last_terminal.run_id, sizeof(s_last_terminal.run_id),
+                  slot->batch_id[0] ? slot->batch_id : slot->occurrence_id);
+        s_last_terminal.state = success ? FERT_STATE_COMPLETE : FERT_STATE_FAULTED;
+        safe_copy(s_last_terminal.fault, sizeof(s_last_terminal.fault), slot->fault);
+        safe_copy(s_last_terminal.component_id, sizeof(s_last_terminal.component_id),
+                  slot->delivery_pump_id);
+        s_last_terminal.completed_at_ms = now_ms;
+        save_ready_slots_locked();
+    }
+    if (!transfer_mgr_is_fertigation_running() && !scheduler_is_mixing_running()) {
+        s_state = FERT_STATE_IDLE;
+    }
+    if (s_mutex) xSemaphoreGive(s_mutex);
+}
+
 bool fertigation_mgr_is_batch_ready(const char *gh_id, const char *occurrence_id) {
-    (void)occurrence_id;
-    return scheduler_is_batch_ready(gh_id);
+    const char *gh = (gh_id && gh_id[0]) ? gh_id : "gh1";
+    if (s_mutex) xSemaphoreTake(s_mutex, portMAX_DELAY);
+    for (size_t i = 0; i < FERT_MAX_DELIVERY_SLOTS; i++) {
+        if (s_delivery_slots[i].occupied &&
+            strcasecmp(s_delivery_slots[i].gh_id, gh) == 0 &&
+            s_delivery_slots[i].state == DELIVERY_SLOT_READY_TO_SEND) {
+            if (!occurrence_id || !occurrence_id[0] ||
+                s_delivery_slots[i].occurrence_id[0] == '\0' ||
+                strcmp(s_delivery_slots[i].occurrence_id, occurrence_id) == 0) {
+                if (s_mutex) xSemaphoreGive(s_mutex);
+                return true;
+            }
+        }
+    }
+    if (s_mutex) xSemaphoreGive(s_mutex);
+    return scheduler_is_batch_ready(gh);
 }
 
 esp_err_t fertigation_mgr_trigger_distribution(const char *gh_id, const char *occurrence_id) {
@@ -430,7 +724,7 @@ esp_err_t fertigation_mgr_trigger_distribution(const char *gh_id, const char *oc
 }
 
 esp_err_t fertigation_mgr_trigger_distribution_bypass(const char *gh_id, uint32_t duration_sec) {
-    return scheduler_start_fertigation_worker_bypass(gh_id, duration_sec);
+    return transfer_mgr_start_fertigation_bypass(gh_id, duration_sec);
 }
 
 esp_err_t fertigation_mgr_get_last_rejection(char *out_code, size_t code_len, char *out_comp, size_t comp_len) {
@@ -441,15 +735,43 @@ esp_err_t fertigation_mgr_get_last_rejection(char *out_code, size_t code_len, ch
 
 esp_err_t fertigation_mgr_get_daily_stats(fertigation_daily_stats_t *out_stats) {
     if (!out_stats) return ESP_ERR_INVALID_ARG;
-    memset(out_stats, 0, sizeof(*out_stats));
+    if (s_mutex) xSemaphoreTake(s_mutex, portMAX_DELAY);
+    *out_stats = s_daily_stats;
+    if (s_mutex) xSemaphoreGive(s_mutex);
     return ESP_OK;
 }
 
 esp_err_t fertigation_mgr_get_queue_summary(fertigation_queue_summary_t *out_summary) {
     if (!out_summary) return ESP_ERR_INVALID_ARG;
     memset(out_summary, 0, sizeof(*out_summary));
-    out_summary->is_active = false;
+    out_summary->is_active = scheduler_is_mixing_running();
     return ESP_OK;
+}
+
+void fertigation_mgr_set_mixing_tank_state(const char *gh_id, const char *state, float current_liters) {
+    const char *gh = (gh_id && gh_id[0]) ? gh_id : "gh1";
+    if (s_mutex) xSemaphoreTake(s_mutex, portMAX_DELAY);
+    int free_idx = -1;
+    for (size_t i = 0; i < FERT_MAX_DELIVERY_SLOTS; i++) {
+        if (s_tank_cache[i].gh_id[0] != '\0' &&
+            strcasecmp(s_tank_cache[i].gh_id, gh) == 0) {
+            safe_copy(s_tank_cache[i].state_str, sizeof(s_tank_cache[i].state_str),
+                      state ? state : "kosong");
+            s_tank_cache[i].liters = current_liters;
+            if (s_mutex) xSemaphoreGive(s_mutex);
+            return;
+        }
+        if (s_tank_cache[i].gh_id[0] == '\0' && free_idx < 0) {
+            free_idx = (int)i;
+        }
+    }
+    if (free_idx >= 0) {
+        safe_copy(s_tank_cache[free_idx].gh_id, sizeof(s_tank_cache[free_idx].gh_id), gh);
+        safe_copy(s_tank_cache[free_idx].state_str, sizeof(s_tank_cache[free_idx].state_str),
+                  state ? state : "kosong");
+        s_tank_cache[free_idx].liters = current_liters;
+    }
+    if (s_mutex) xSemaphoreGive(s_mutex);
 }
 
 mixing_tank_state_t fertigation_mgr_get_mixing_tank_state(const char *gh_id) {
@@ -458,9 +780,16 @@ mixing_tank_state_t fertigation_mgr_get_mixing_tank_state(const char *gh_id) {
         return MIXING_TANK_EMPTY;
     }
     if (scheduler_is_mixing_running()) {
-        return MIXING_TANK_FILLING;
+        mixing_protocol_config_t mix_cfg = {0};
+        if (scheduler_get_active_mixing_config(&mix_cfg) == ESP_OK) {
+            if (!gh_id || !gh_id[0] || strcasecmp(mix_cfg.gh_id, gh_id) == 0) {
+                return MIXING_TANK_FILLING;
+            }
+        } else {
+            return MIXING_TANK_FILLING;
+        }
     }
-    if (scheduler_is_batch_ready(gh_id)) {
+    if (fertigation_mgr_is_batch_ready(gh_id, NULL)) {
         return MIXING_TANK_READY_TO_FERTIGATE;
     }
     return MIXING_TANK_EMPTY;
@@ -480,50 +809,150 @@ const char *fertigation_mgr_mixing_tank_state_to_str(mixing_tank_state_t st) {
 }
 
 bool fertigation_mgr_is_gh_busy(const char *gh_id) {
-    (void)gh_id;
-    return false;
+    const char *gh = (gh_id && gh_id[0]) ? gh_id : "gh1";
+    if (transfer_mgr_is_gh_running(gh)) {
+        return true;
+    }
+    if (scheduler_is_mixing_running()) {
+        mixing_protocol_config_t mix_cfg = {0};
+        if (scheduler_get_active_mixing_config(&mix_cfg) == ESP_OK &&
+            strcasecmp(mix_cfg.gh_id, gh) == 0) {
+            return true;
+        }
+    }
+    if (s_mutex) xSemaphoreTake(s_mutex, portMAX_DELAY);
+    bool busy = false;
+    for (size_t i = 0; i < FERT_MAX_DELIVERY_SLOTS; i++) {
+        if (s_delivery_slots[i].occupied &&
+            strcasecmp(s_delivery_slots[i].gh_id, gh) == 0 &&
+            s_delivery_slots[i].state == DELIVERY_SLOT_DISTRIBUTING) {
+            busy = true;
+            break;
+        }
+    }
+    if (s_mutex) xSemaphoreGive(s_mutex);
+    return busy;
 }
 
 esp_err_t fertigation_mgr_get_delivery_slot_status(const char *gh_id, const char *occurrence_id, delivery_slot_state_t *out_state) {
-    (void)gh_id;
-    (void)occurrence_id;
     if (!out_state) return ESP_ERR_INVALID_ARG;
     *out_state = DELIVERY_SLOT_FREE;
-    return ESP_ERR_NOT_FOUND;
+    if (!gh_id || !gh_id[0]) return ESP_ERR_INVALID_ARG;
+    esp_err_t err = ESP_ERR_NOT_FOUND;
+    if (s_mutex) xSemaphoreTake(s_mutex, portMAX_DELAY);
+    for (size_t i = 0; i < FERT_MAX_DELIVERY_SLOTS; i++) {
+        if (s_delivery_slots[i].occupied &&
+            strcasecmp(s_delivery_slots[i].gh_id, gh_id) == 0) {
+            if (!occurrence_id || !occurrence_id[0] ||
+                s_delivery_slots[i].occurrence_id[0] == '\0' ||
+                strcmp(s_delivery_slots[i].occurrence_id, occurrence_id) == 0) {
+                *out_state = s_delivery_slots[i].state;
+                err = ESP_OK;
+                break;
+            }
+        }
+    }
+    if (s_mutex) xSemaphoreGive(s_mutex);
+    return err;
 }
 
 esp_err_t fertigation_mgr_get_delivery_slot_fault(const char *gh_id, const char *occurrence_id,
                                                   char *out_fault, size_t fault_len,
                                                   char *out_pump, size_t pump_len) {
-    (void)gh_id;
-    (void)occurrence_id;
     if (out_fault && fault_len > 0) out_fault[0] = '\0';
     if (out_pump && pump_len > 0) out_pump[0] = '\0';
-    return ESP_ERR_NOT_FOUND;
+    if (!gh_id || !gh_id[0]) return ESP_ERR_INVALID_ARG;
+    esp_err_t err = ESP_ERR_NOT_FOUND;
+    if (s_mutex) xSemaphoreTake(s_mutex, portMAX_DELAY);
+    for (size_t i = 0; i < FERT_MAX_DELIVERY_SLOTS; i++) {
+        if (s_delivery_slots[i].occupied &&
+            strcasecmp(s_delivery_slots[i].gh_id, gh_id) == 0) {
+            if (!occurrence_id || !occurrence_id[0] ||
+                s_delivery_slots[i].occurrence_id[0] == '\0' ||
+                strcmp(s_delivery_slots[i].occurrence_id, occurrence_id) == 0) {
+                if (out_fault && fault_len > 0) {
+                    safe_copy(out_fault, fault_len, s_delivery_slots[i].fault);
+                }
+                if (out_pump && pump_len > 0) {
+                    safe_copy(out_pump, pump_len, s_delivery_slots[i].delivery_pump_id);
+                }
+                err = ESP_OK;
+                break;
+            }
+        }
+    }
+    if (s_mutex) xSemaphoreGive(s_mutex);
+    return err;
 }
 
 esp_err_t fertigation_mgr_acknowledge_delivery(const char *gh_id, const char *occurrence_id) {
-    (void)gh_id;
-    (void)occurrence_id;
+    if (!gh_id || !gh_id[0]) return ESP_ERR_INVALID_ARG;
+    if (s_mutex) xSemaphoreTake(s_mutex, portMAX_DELAY);
+    for (size_t i = 0; i < FERT_MAX_DELIVERY_SLOTS; i++) {
+        if (s_delivery_slots[i].occupied &&
+            strcasecmp(s_delivery_slots[i].gh_id, gh_id) == 0) {
+            if (!occurrence_id || !occurrence_id[0] ||
+                s_delivery_slots[i].occurrence_id[0] == '\0' ||
+                strcmp(s_delivery_slots[i].occurrence_id, occurrence_id) == 0) {
+                memset(&s_delivery_slots[i], 0, sizeof(delivery_slot_t));
+                save_ready_slots_locked();
+                break;
+            }
+        }
+    }
+    if (s_mutex) xSemaphoreGive(s_mutex);
     return ESP_OK;
 }
 
 esp_err_t fertigation_mgr_link_delivery_slot(const char *gh_id, const char *occurrence_id, const char *schedule_id) {
-    (void)gh_id;
-    (void)occurrence_id;
-    (void)schedule_id;
-    return ESP_OK;
+    if (!gh_id || !gh_id[0]) return ESP_ERR_INVALID_ARG;
+    esp_err_t err = ESP_ERR_NOT_FOUND;
+    if (s_mutex) xSemaphoreTake(s_mutex, portMAX_DELAY);
+    for (size_t i = 0; i < FERT_MAX_DELIVERY_SLOTS; i++) {
+        if (s_delivery_slots[i].occupied &&
+            strcasecmp(s_delivery_slots[i].gh_id, gh_id) == 0 &&
+            s_delivery_slots[i].state == DELIVERY_SLOT_READY_TO_SEND) {
+            if (occurrence_id && occurrence_id[0]) {
+                safe_copy(s_delivery_slots[i].occurrence_id,
+                          sizeof(s_delivery_slots[i].occurrence_id), occurrence_id);
+            }
+            if (schedule_id && schedule_id[0]) {
+                safe_copy(s_delivery_slots[i].schedule_id,
+                          sizeof(s_delivery_slots[i].schedule_id), schedule_id);
+            }
+            save_ready_slots_locked();
+            err = ESP_OK;
+            break;
+        }
+    }
+    if (s_mutex) xSemaphoreGive(s_mutex);
+    return err;
 }
 
 size_t fertigation_mgr_get_active_delivery_count(void) {
-    return 0;
+    size_t count = 0;
+    if (s_mutex) xSemaphoreTake(s_mutex, portMAX_DELAY);
+    for (size_t i = 0; i < FERT_MAX_DELIVERY_SLOTS; i++) {
+        if (s_delivery_slots[i].occupied &&
+            s_delivery_slots[i].state == DELIVERY_SLOT_DISTRIBUTING) {
+            count++;
+        }
+    }
+    if (s_mutex) xSemaphoreGive(s_mutex);
+    return count;
 }
 
 esp_err_t fertigation_mgr_get_delivery_slots(delivery_slot_t *out_slots, size_t max_count, size_t *out_count) {
-    (void)out_slots;
-    (void)max_count;
     if (!out_count) return ESP_ERR_INVALID_ARG;
     *out_count = 0;
+    if (!out_slots || max_count == 0) return ESP_OK;
+    if (s_mutex) xSemaphoreTake(s_mutex, portMAX_DELAY);
+    for (size_t i = 0; i < FERT_MAX_DELIVERY_SLOTS && *out_count < max_count; i++) {
+        if (s_delivery_slots[i].occupied) {
+            out_slots[(*out_count)++] = s_delivery_slots[i];
+        }
+    }
+    if (s_mutex) xSemaphoreGive(s_mutex);
     return ESP_OK;
 }
 
@@ -534,9 +963,8 @@ esp_err_t fertigation_mgr_start_agitation(const char *gh_id, const char *occurre
 }
 
 bool fertigation_mgr_is_agitation_active(const char *gh_id, const char *occurrence_id) {
-    (void)gh_id;
     (void)occurrence_id;
-    return false;
+    return transfer_mgr_is_gh_running(gh_id);
 }
 
 esp_err_t fertigation_mgr_stop_agitation(const char *gh_id, const char *occurrence_id) {

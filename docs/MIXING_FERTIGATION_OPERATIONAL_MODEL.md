@@ -3742,3 +3742,60 @@ Investigasi forensik kode firmware dan web client mengungkap rantai penyebab mul
 
 
 
+
+---
+
+# 84. Perbaikan Integrasi Mixing → Fertigasi, Pemulihan Jadwal Terakhir (Latest-Only Recovery), Pemisahan Water Transfer Protocol, dan Dukungan Eksplisit Single-GH vs Multi-GH (SP-FERTIGATION-EXECUTION-RECOVERY-WATER-TRANSFER-122)
+
+## 84.1 Enam Akar Masalah (Root Causes) Desinkronisasi Mixing → Fertigasi yang Ditemukan & Diperbaiki
+1. **Ghost-Slot Wipeout pada `try_enqueue_pending_preparations()` (`scheduler.c` & `fertigation_mgr.c`):**
+   - Sebelumnya, `fertigation_mgr_get_delivery_slots()` hanya berupa fungsi stub yang selalu mengembalikan `0` slot.
+   - Akibatnya, setiap detik saat `try_enqueue_pending_preparations()` berjalan, occurrence yang baru saja diset `OCC_STATE_READY_TO_SEND` setelah mixing selesai dianggap sebagai "ghost READY_TO_SEND tanpa delivery slot" dan langsung di-reset kembali ke `OCC_STATE_PENDING` (atau `OCC_STATE_FAILED` jika sudah melewati jam mulai).
+   - **Solusi:** Mengimplementasikan penyimpanan slot siap kirim per-GH yang nyata (`s_delivery_slots[FERT_MAX_DELIVERY_SLOTS]`) di `fertigation_mgr.c` lengkap dengan persistensi SPIFFS (`/spiffs/ready_slots.json`), fungsi `fertigation_mgr_register_ready_batch()`, `fertigation_mgr_has_ready_batch()`, `fertigation_mgr_mark_delivering()`, dan `fertigation_mgr_complete_delivery()`.
+2. **Zero-Window Execution Cutoff pada Jadwal Berpasangan (`scheduler_get_fertigation_execution_cutoff`):**
+   - Ketika satu siklus fertigasi direpresentasikan oleh pasangan jadwal `MIXING` (misal 07:45) dan `FERTIGATION` (08:00), fungsi `scheduler_get_fertigation_execution_cutoff()` sebelumnya menganggap jadwal `FERTIGATION` 08:00 sebagai "siklus berikutnya yang berkompetisi" terhadap `MIXING` 07:45.
+   - Karena rumus `next_occ_time - 1800` menghasilkan `07:30 < 07:45`, nilai cutoff terpotong menjadi `07:45` (jendela toleransi **0 detik**!).
+   - **Solusi:** `scheduler_get_fertigation_execution_cutoff()` kini mengenali pasangan `MIXING` dan `FERTIGATION` dalam siklus yang sama (`linked_schedule_id` / `target_fertigation_time` / jarak lead time) sehingga cutoff dihitung dari akhir siklus terhadap siklus berikutnya yang berbeda.
+3. **Salah Sasaran Handoff State pada `scheduled_mixing_worker_task()` (`scheduler.c`):**
+   - Setelah `protocol_mixing_execute()` selesai, worker sebelumnya menandai occurrence `MIXING` sebagai `OCC_STATE_READY_TO_SEND`, sedangkan occurrence `FERTIGATION` pasangannya tetap `OCC_STATE_PENDING`.
+   - **Solusi:** Ketika mixing selesai, occurrence `MIXING` ditandai `OCC_STATE_COMPLETED`, slot batch siap kirim didaftarkan ke `fertigation_mgr_register_ready_batch()`, dan occurrence `FERTIGATION` pasangannya menerima status `OCC_STATE_READY_TO_SEND`. Jika waktu sekarang sudah mencapai `fert_target->scheduled_timestamp` dan masih di dalam `cutoff`, water transfer langsung dipicu (*catch-up*); jika belum tiba waktunya, sistem menunggu hingga tepat jadwal fertigasi tiba.
+4. **Lompatan `continue` & Penguncian Dini `last_fertigation_timestamp` pada `scheduler_reconcile_mixing_schedule()` (`scheduler.c`):**
+   - Pada Section 1 (`MIXING TRIGGER`), kode sebelumnya mengeksekusi `continue;` pada loop utama jadwal serta mengisi `rs->last_fertigation_timestamp = occ_time` saat mixing baru dimulai, sehingga Section 2 (`FERTIGATION TRIGGER`) tidak pernah tercapai untuk jadwal tersebut.
+   - Selain itu, jadwal `FERTIGATION` yang sudah memiliki pasangan jadwal `MIXING` ikut dievaluasi di Section 1 dan memicu mixing ganda.
+   - **Solusi:** Menghapus seluruh `continue;` yang melompati Section 2, menghapus pengisian `last_fertigation_timestamp` di Section 1, serta melewati Section 1 untuk jadwal `FERTIGATION` yang memiliki pasangan `MIXING` (`has_paired_mixing_schedule_for_cycle()`).
+5. **Race Condition Antara `process_dosing_queue()` dan `scheduler_reconcile_mixing_schedule()`:**
+   - Kedua jalur pemanggil dapat berjalan pada detik yang sama; ketika `scheduler_reconcile_mixing_schedule()` sudah menyalakan `s_mixing_running`, `process_dosing_queue()` menganggap kegagalan start kedua sebagai kegagalan permanen (`OCC_STATE_FAILED`).
+   - **Solusi:** Jika `s_mixing_running` atau `protocol_mixing_is_running()` sedang aktif, `process_dosing_queue()` menahan antrean tanpa menggagalkan occurrence.
+6. **Sinkronisasi Status vs Aktivasi Aktuator Fisik (`transfer_mgr.c` & `scheduler.c`):**
+   - Status `OCC_STATE_DISTRIBUTING`, `DELIVERY_SLOT_DISTRIBUTING`, dan `slot->status.active = true` kini **hanya** diset setelah `protocol_water_transfer_start()` berhasil memvalidasi seluruh prasyarat (interlock keselamatan, keberadaan & kesiapan pompa distribusi GH tujuan, serta sensor `float_lower == 0 / WET`) **dan** panggilan `actuator_hal_request_component(delivery_pump_id, true, ...)` mengembalikan `ESP_OK`.
+
+## 84.2 Kebijakan Pemulihan Jadwal Terlewat: Eksekusi Hanya Jadwal Terakhir (`enforce_latest_missed_schedule_policy`)
+1. **Pengelompokan Siklus Utuh per-GH:**
+   - Fungsi `enforce_latest_missed_schedule_policy(time_t now)` mengelompokkan pasangan occurrence `MIXING` + `FERTIGATION` berdasarkan siklus dan mengurutkannya secara kronologis berdasarkan waktu eksekusi yang sah (`cycle_start_ts`, lalu `cycle_fert_ts`).
+2. **Aturan Skenario A (Beberapa Jadwal Terlewat Sebelum Jadwal Berikutnya):**
+   - Jika terdapat beberapa siklus yang terlewat (misal Jadwal A 06:00 dan Jadwal B 08:00 saat ESP32 aktif pukul 09:00 sebelum Jadwal C 10:00), seluruh siklus lama sebelum siklus terakhir yang jatuh tempo ($c < L$, yaitu Jadwal A) dibatalkan dari antrean dosing dan ditandai `OCC_STATE_FAILED` (`SCHEDULE_MISSED_SUPERSEDED`) beserta marker `MARKER_SKIPPED`. Hanya satu siklus terakhir yang terlewat (Jadwal B) yang dieksekusi.
+3. **Aturan Skenario B (Jadwal Berikutnya Sudah Memasuki Waktu Eksekusi):**
+   - Ketika perangkat kembali aktif pukul 10:00 (saat Jadwal C sudah memasuki waktu eksekusinya), indeks siklus jatuh tempo terakhir adalah $L = C$. Siklus A dan B otomatis disupersede (`SCHEDULE_MISSED_SUPERSEDED`), dan hanya Siklus C yang dievaluasi.
+   - Selain itu, jika sebuah siklus tunggal sudah melewati batas cutoff siklus berikutnya, siklus tersebut ditandai `OCC_STATE_FAILED` (`SCHEDULE_EXPIRED_BY_NEXT_CYCLE`).
+4. **Aturan Skenario C (Mixing Sudah Selesai Sebelum Reboot/Gangguan, Fertigasi Belum Berjalan):**
+   - Apabila fase mixing untuk siklus terakhir $L$ sudah selesai (tercatat lewat `OCC_STATE_COMPLETED`, `MARKER_COMPLETE`, atau slot siap kirim persisten di `/spiffs/ready_slots.json`), sistem **tidak mengulang mixing**, melainkan memulihkan status occurrence fertigasi ke `OCC_STATE_READY_TO_SEND` dan langsung menjalankan protokol water transfer saat waktu fertigasi tiba.
+
+## 84.3 Arsitektur Modul Water Transfer Protocol (`transfer_mgr.h` / `transfer_mgr.c`)
+- Implementasi protokol eksekusi fertigasi/water transfer telah dipindahkan sepenuhnya dari `scheduler.c` (`scheduled_fertigation_worker_task` dihapus) ke modul `esp32/main/services/transfer_mgr.h` dan `esp32/main/services/transfer_mgr.c`:
+  - `protocol_water_transfer_start(const transfer_protocol_request_t *req, char *out_err, size_t max_err_len)`
+  - `transfer_mgr_resolve_gh_components(const char *gh_id, const char *payload_json, transfer_protocol_request_t *inout_req)`
+  - `water_transfer_worker_task(void *arg)`
+  - `transfer_mgr_register_completion_cb(transfer_completion_cb_t cb)`
+  - `transfer_mgr_stop_gh(const char *gh_id, const char *reason)` & `transfer_mgr_stop_all(const char *reason)`
+  - `transfer_mgr_is_gh_running(const char *gh_id)` & `transfer_mgr_get_gh_status(const char *gh_id, transfer_slot_status_t *out_status)`
+- `scheduler.c` kini hanya bertugas mengevaluasi waktu jadwal, menjalankan kebijakan missed schedule recovery, dan memanggil `protocol_water_transfer_start(&req, err_buf, sizeof(err_buf))`, serta menerima notifikasi penyelesaian melalui callback `on_water_transfer_complete()`.
+
+## 84.4 Dukungan Eksplisit Konfigurasi Satu GH vs Multiple GH
+1. **Resolusi Komponen & Kepemilikan Tangki per-GH:**
+   - Baik `protocol_mixing` (`mixing_protocol_config_t`) maupun `transfer_mgr` (`transfer_protocol_request_t`) kini membawa identitas eksplisit: `gh_id`, `complex_id`, `cycle_id`, `mixing_tank_id`, `routing_valve_id`, `delivery_pump_id`, `mixing_pump_id`, `level_sensor_id`, dan `flow_sensor_id`.
+2. **Isolasi Komponen Multi-GH:**
+   - Pada konfigurasi satu GH (`distinct_ghs <= 1`), sistem dapat menggunakan komponen default (`tank_mixing`, `pump_dist`, `pump_mixing`, `float_lower`) apabila komponen tidak dimiliki GH lain.
+   - Pada konfigurasi beberapa GH (`distinct_ghs > 1`), `protocol_mixing.c` dan `transfer_mgr.c` secara ketat memverifikasi `info.assignment.gh_id` di `hardware_registry`. Komponen yang terikat ke GH lain ditolak (`MULTI_GH_COMPONENT_CONFLICT`), mencegah jadwal GH-1 menggerakkan pompa/katup milik GH-2.
+3. **Serialisasi Dosing Sentral vs Konkurensi Water Transfer per-GH:**
+   - Unit dosing & pompa air baku sentral diserialisasi secara aman melalui mutex dan `s_dosing_queue` FIFO, sembari membuka `routing_valve_id` khusus milik GH tujuan selama pengisian & dosing lalu menutupnya saat selesai.
+   - Eksekusi water transfer menggunakan slot per-GH (`s_slots[MAX_TRANSFER_GH_SLOTS]`), sehingga beberapa GH yang memiliki pompa distribusi independen dapat menyiram secara paralel tanpa saling menimpa state, namun jika dua GH berbagi pompa fisik atau katup yang sama, sistem mendeteksinya (`SHARED_ACTUATOR_BUSY`) dan melakukan serialisasi.
