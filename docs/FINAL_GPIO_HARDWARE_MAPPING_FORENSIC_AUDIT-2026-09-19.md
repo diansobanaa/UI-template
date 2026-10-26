@@ -382,3 +382,12 @@ HARDWARE INSTALLATION STATUS: BLOCKED
 ```
 
 Do not energize or wire the physical greenhouse controller until the CRITICAL blockers—especially the physical E-stop definition and the W-15 identity contradiction—are resolved and the commissioning evidence is actually recorded.
+
+---
+
+## 18. Historical Addendum: 2026-10-26 Lower Float Switch Migration to GPIO 10
+- **Physical Modification:** The Lower Float Switch (W-20 / `PIN_IN_FLOAT_LOWER`) was physically moved from the abandoned/burdened pin directly to **ESP32 GPIO 10 (Header Kiri Pin 16, ex-Relay Ch 3)** with native internal pull-up enabled.
+- **Relay Offload:** All 4-channel AC relays were offloaded to the PCF8574 I2C Expander (`P0..P3`), freeing GPIO 10 as an unburdened clean input pin.
+- **FS400A Purged:** FS400A delivery flow meter was purged from firmware and GPIO 16 (Left-9) liberated as clean spare. Raw water flow meter ZJ-B1 remains active on GPIO 15.
+- **Canonical Authority:** Current pinout is governed authoritatively by `docs/HARDWARE_WIRING_MAP.md` and `docs/ESP32_GPIO_PIN_MAP.md`.
+

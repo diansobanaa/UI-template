@@ -1332,7 +1332,7 @@ A mixing tank is physically composed of two distinct operational elements:
 
 ## 32.2 Scope & Allocation (Complex Shared vs Dedicated)
 In standard greenhouse complexes (both single-GH and multi-GH topologies):
-- The Mixing Tank container and associated actuators (`pump_mixing` on GPIO 40, `pump_dosing_a` on GPIO 5, `pump_dosing_b` on GPIO 6, `pump_well` on GPIO 1, `float_lower` on GPIO 38) operate as **Shared Complex Infrastructure** (`scope: "SHARED"`, `complexId: "complex-01"`).
+- The Mixing Tank container and associated actuators (`pump_mixing` on GPIO 40, `pump_dosing_a` on GPIO 5, `pump_dosing_b` on GPIO 6, `pump_well` on GPIO 1, `float_lower` on GPIO 10) operate as **Shared Complex Infrastructure** (`scope: "SHARED"`, `complexId: "complex-01"`).
 - These shared components automatically serve greenhouses within the complex during scheduled fertigation runs.
 - In `CANONICAL_GPIO_PIN_MAP`, GPIO 40 is defined as `scope: "CONFIGURABLE"` with `defaultActive: true`, allowing it to operate as a Shared Facility by default, or be explicitly dedicated to a specific greenhouse if required by physical piping.
 
@@ -1342,7 +1342,7 @@ To eliminate user confusion where equipment appears missing when filtering by gr
   - A prominent **Tangki Mixing & Fasilitas Bersama (Shared Infrastructure)** banner is displayed.
   - Shows container status (`1,000 L`), Pompa Sirkulasi (`GPIO 40`), Dosing Pupuk (`GPIO 5 & 6`), and Pompa Air Baku (`GPIO 1`).
   - Provides instant draft activation (`+ Aktifkan`) for GPIO 40 and a one-click button to jump to the Shared Facility tab.
-- Schedule validation (`enrichScheduleWithActivationState`) inspects both complex-level shared equipment and greenhouse equipment (`gh.equipment` + `complex.equipment` + `gh.telemetry.tankCapacityL`), preventing spurious `MISSING_MIXING_TANK` blocked states.
+  - Schedule validation (`enrichScheduleWithActivationState`) inspects both complex-level shared equipment and greenhouse equipment (`gh.equipment` + `complex.equipment` + `gh.telemetry.tankCapacityL`), preventing spurious `MISSING_MIXING_TANK` blocked states.
 
 ---
 
@@ -1385,7 +1385,7 @@ Under previous iterations, an uncalibrated pump or invalid batch left the entry 
 
 # 34. Sensor & Actuator Calibration Model
 
-## 34.1 Lower Float Switch (`float_lower` / GPIO 38) — Calibration Exemption
+## 34.1 Lower Float Switch (`float_lower` / GPIO 10) — Calibration Exemption
 - **Physical Characteristic:** The lower float switch is a discrete binary safety sensor (dry contact / NO/NC switch pulled up to 3.3V).
 - **Operational Rule:**
   - The lower float switch operates strictly as a dry-run safety interlock and minimum liquid boundary (`FLOAT_LEVEL_DRY` vs `FLOAT_LEVEL_OK`).
@@ -1562,7 +1562,7 @@ To prevent mixing operations from starving active distribution safety checks (AU
 - Task-creation failures or mixing worker aborts transition the central state machine safely to `FERT_STATE_FAULTED` with immediate fail-safe deactivation of all job-owned actuators.
 
 ## 36.5 Level Sensor Hardware Resolution & Serialization Interlock
-Physical greenhouses in a shared complex drawing from a common mixing tank share the binary lower level float switch (`float_lower` / GPIO 38) (AUDIT-INT-005):
+Physical greenhouses in a shared complex drawing from a common mixing tank share the binary lower level float switch (`float_lower` / GPIO 10) (AUDIT-INT-005):
 - Firmware dynamically resolves the delivery slot's level sensor via the authoritative greenhouse and hardware registry (`level_sensor_id`).
 - When two delivery slots share the same physical level sensor, the distribution engine enforces a fail-safe serialization interlock: active delivery must complete or terminate before another slot sharing that sensor can energize its pump.
 - Distinct tanks with independent level sensors operate concurrently without inter-tank cross-talk.
@@ -1731,7 +1731,7 @@ LOWER FLOAT DRY / TERMINAL FAULT: ALL ACTUATORS STOP SAFELY (Both pumps stopped 
    - If water is present (`FLOAT_LEVEL_OK`), the distribution pump (`pump_dist` on PCF8574 P1) AND the mixing pump (`pump_mixing` on PCF8574 P3) are both acquired under `ACTUATOR_OWNER_FERTIGATION` and energized simultaneously.
    - Continuous agitation via `pump_mixing` is actively maintained without interruption throughout the entire distribution delivery to keep fertilizer nutrients homogeneous and prevent chemical stratification.
 5. **Terminal Shutdown & Hardware Verification (MVP-1):**
-   - Normal completion is strictly governed by the lower-level float switch (GPIO 16, `FLOAT_LEVEL_DRY`).
+   - Normal completion is strictly governed by the lower-level float switch (GPIO 10, `FLOAT_LEVEL_DRY`).
    - If water is depleted during delivery (`FLOAT_LEVEL_DRY` sustained for 2 consecutive seconds to filter water sloshing), both pumps (`pump_dist` and `pump_mixing`) are immediately de-energized.
    - If the pump ran for $\ge 5$ seconds before the float switch opened, the occurrence is marked `OCC_STATE_COMPLETED` (normal complete tank discharge). If it tripped in $< 5$ seconds, it is marked `OCC_STATE_FAILED` (`TANK_EMPTY_DRY_RUN`).
    - Hard safety timeout is bounded at `cfg->duration_sec` (default 600s / 10 minutes).
@@ -3289,7 +3289,7 @@ Operator mengidentifikasi anomali pada log terminal:
 
 ### 75.1 Latar Belakang & Prinsip Kesederhanaan (Ponytail)
 Untuk memantau volume dan status tangki pencampur (*mixing tank*) secara andal tanpa memerlukan sensor ketinggian cairan kontinu yang mahal dan rentan korosi garam nutrisi (seperti transduser ultrasonik atau probe tekanan hidrostatik), sistem memanfaatkan fusi dua sensor fisik yang telah terpasang:
-1. **Lower Float Switch (Reed Switch Batas Bawah / Kering, GPIO 16/38):**
+1. **Lower Float Switch (Reed Switch Batas Bawah / Kering, GPIO 10):**
    - Berfungsi sebagai **Titik Nol Fisik (*Zero Datum Reference*)** dan **Interlock Proteksi Putaran Kering (*Dry-Run Safety Lockout*)**.
    - Saat pelampung jatuh (`DRY`, kontak tertutup ke GND), firmware dan UI secara mutlak menetapkan volume tangki sebagai `0.0 L` dan persentase level `0%`, melakukan *auto-zero recalibration* terhadap potensi akumulasi *drift* pulsa.
    - Mengunci pompa pengaduk (GPIO 40) dan pompa distribusi (GPIO 2) agar tidak berputar kering.
@@ -3450,7 +3450,7 @@ Untuk menjamin keandalan agronomi dan integritas metrik di seluruh kondisi opera
 Operator memerlukan mekanisme untuk menyalakan pompa distribusi fertigasi (`pump_dist` / PCF8574 Pin P1 / Relay Channel 2 / IN2) secara manual dari Web UI (Water Transfer Protocol), baik untuk mengalirkan larutan nutrisi hasil racikan ke tanaman maupun untuk pengurasan / penyaluran air secara terkendali tanpa harus menunggu jadwal terjadwal.
 
 Syarat keselamatan fisik mutlak:
-1. **Auto-Stop oleh Sensor Pelampung Bawah (`PIN_IN_FLOAT_LOWER` / GPIO 16):**
+1. **Auto-Stop oleh Sensor Pelampung Bawah (`PIN_IN_FLOAT_LOWER` / GPIO 10):**
    - Segera setelah volume air di dalam tangki mixing habis (pelampung bawah turun dan mendeteksi kondisi kering `FLOAT_LEVEL_DRY == 0` selama 2 detik berturut-turut untuk menyaring riak/sloshing air), pompa distribusi `pump_dist` dan pompa sirkulasi/mixing `pump_mixing` harus dimatikan seketika.
    - Melindungi impeller dan motor pompa submersible distribusi dari kerusakan fatal akibat *dry running*.
 2. **Homogenisasi Larutan Selama Penyaluran:**

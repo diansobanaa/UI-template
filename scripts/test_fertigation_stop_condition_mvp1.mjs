@@ -13,9 +13,9 @@ const modelDoc = fs.readFileSync("docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md",
 // ---------------------------------------------------------------------------
 console.log("\n[Test 5: MVP-1 Hardware Mapping Regression]");
 
-// Check GPIO 38 for lower float
-assert.match(pinH, /#define\s+PIN_IN_FLOAT_LOWER\s+38/, "PIN_IN_FLOAT_LOWER must be GPIO 38");
-console.log("  PASS: Mixing tank lower float switch is strictly mapped to GPIO 38");
+// Check GPIO 10 for lower float
+assert.match(pinH, /#define\s+PIN_IN_FLOAT_LOWER\s+10/, "PIN_IN_FLOAT_LOWER must be GPIO 10");
+console.log("  PASS: Mixing tank lower float switch is strictly mapped to GPIO 10");
 
 // Check GPIO 2 for distribution pump
 assert.match(pinH, /#define\s+PIN_RELAY_CH2\s+2/, "PIN_RELAY_CH2 must be GPIO 2");

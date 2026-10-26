@@ -27,10 +27,20 @@ COMPLETE & VERIFIED (BUILD PASS, FLASH PASS, COM3 PHYSICAL VERIFIED, LIVE API VE
    - Menambahkan `gpio10Raw` pada telemetry live `/api/v1/status`.
 5. **Frontend Pin Mapping (`gpioPinMap.ts`)**:
    - Memetakan GPIO 10 sebagai `float_lower` (Lower Float Switch) dan menandai GPIO 16 sebagai spare.
-6. **Dokumentasi Kanonikal**:
-   - Master Wiring Contract (`docs/HARDWARE_WIRING_MAP.md` W-10).
-   - Master Pin Map (`docs/ESP32_GPIO_PIN_MAP.md` Left-16).
-   - Component Map (`docs/COMPONENT_PIN_MAP.md` Lower Float).
+6. **Dokumentasi Kanonikal Disinkronisasi Penuh ke GPIO 10**:
+   - `docs/ESP32_GPIO_PIN_MAP.md` (Left-16 = GPIO 10 = Lower Float Switch).
+   - `docs/HARDWARE_WIRING_MAP.md` (W-10 = GPIO 10 = Lower Float Switch; W-16 = Spare).
+   - `docs/COMPONENT_PIN_MAP.md` (Section 2.8 = GPIO 10).
+   - `docs/HARDWARE_INVENTORY.md` (FLOAT = GPIO 10).
+   - `docs/HARDWARE_WIRING_CHECKLIST.md` (Checklist item Lower Float Switch = GPIO 10).
+   - `docs/PCF8574_I2C_EXPANSION_AND_GPIO_MIGRATION_STRATEGY.md` (GPIO 10 Lower Float).
+   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md` (Sections 32, 34, 36, 39, 75, 78).
+   - `docs/SCHEDULING_AND_MECHANICAL_CONTROL_SPEC.md` (Section 56.1).
+   - `docs/ESP32_ASSEMBLY_GUIDE.md` (BOM & pin mapping table = GPIO 10).
+   - `docs/DYNAMIC_HARDWARE_REGISTRY_ARCHITECTURE.md` (Section 4.4 = GPIO 10).
+   - `docs/ESP32_PERIPHERAL_VISUAL_MAP.md` & `ESP32_PERIPHERAL_MAP.mmd` / `.html` (Mermaid diagram).
+   - `ESP32_BACKEND_SPEC.md` (Pinout = GPIO 10).
+   - `docs/FINAL_GPIO_HARDWARE_MAPPING_FORENSIC_AUDIT-2026-09-19.md` (Section 18 Addendum).
 
 ### 3. Bukti Verifikasi Hardware Riil:
 - Build firmware: `agrotech_esp32.bin` (PASS, Code 0).

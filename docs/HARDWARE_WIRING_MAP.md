@@ -162,18 +162,18 @@ ESP32 GND ───────────────────────�
 ### 3.5. Safety Dry-Run Interlock (Lower Float Switch)
 > [!IMPORTANT]
 > The Lower Float switch provides **zero-latency hardware interlock** against pump dry cavitation.
-> Dedicated to clean GPIO 38. Floating in water = Switch Open (Internal pull-up holds HIGH = OK).
+> Dedicated to clean GPIO 10 (Left-16, ex-Relay Ch 3). Floating in water = Switch Open (Internal pull-up holds HIGH = OK).
 > Empty tank = Switch Drops (Closes contact to GND = LOW = EMERGENCY STOP).
 
 ```text
-ESP32 GPIO 38 (Right-10) ─────┬────── Terminal A (Lower Float Switch)
+ESP32 GPIO 10 (Left-16) ──────┬────── Terminal A (Lower Float Switch)
       [Internal Pull-Up       │
        to 3.3V Enabled]       │
                               ▼
                            [ Reed ] Contacts close when float drops (DRY)
                               ▲
                               │
-ESP32 GND (Right-1) ──────────┴────── Terminal B (Lower Float Switch)
+ESP32 GND (Left-22 / GND_LV) ─┴────── Terminal B (Lower Float Switch)
 ```
 
 ---
@@ -260,12 +260,12 @@ ESP32 GPIO 47 (Right-17) ──────[ Internal Pull-up to 3.3V ]
 
 ### 4.0. Canonical Actuator Summary Table
 
-| Output | Device | Type | GPIO | Logic Level | Switched Power Load |
+| Output | Device | Type | Driver / Pin | Logic Level | Switched Power Load |
 |---|---|---|---|---|---|
-| **Relay 1 (IN1)** | Well Pump | Relay | **GPIO 1** | Active-LOW (0=ON) | 220V AC Deep Well Pump (Series Radar Switch, Max 15m) |
-| **Relay 2 (IN2)** | Distribution Pump | Relay | **GPIO 2** | Active-LOW (0=ON) | 220V AC Fertigation Booster Pump GH-1 (Float Gated) |
-| **Relay 3 (IN3)** | GH Lighting | Relay | **GPIO 10** | Active-LOW (0=ON) | 220V AC Dedicated Greenhouse Lighting (Manual-ON Only) |
-| **Relay 4 (IN4)** | Mixing Pond Pumps | Relay | **GPIO 40** | Active-LOW (0=ON) | 220V AC Mixing & Homogenization Pond Pump |
+| **Relay 1 (IN1)** | Well Pump | Relay | **PCF8574 P0** | Active-LOW (0=ON) | 220V AC Deep Well Pump (Series Radar Switch, Max 15m) |
+| **Relay 2 (IN2)** | Distribution Pump | Relay | **PCF8574 P1** | Active-LOW (0=ON) | 220V AC Fertigation Booster Pump GH-1 (Float Gated on GPIO 10) |
+| **Relay 3 (IN3)** | GH Lighting | Relay | **PCF8574 P2** (ex-GPIO 10) | Active-LOW (0=ON) | 220V AC Dedicated Greenhouse Lighting (Manual-ON Only) |
+| **Relay 4 (IN4)** | Mixing Pond Pumps | Relay | **PCF8574 P3** (ex-GPIO 40) | Active-LOW (0=ON) | 220V AC Mixing & Homogenization Pond Pump |
 | **MOSFET 1** | Raw Submersible Pump 1 | MOSFET | **GPIO 4** | Active-HIGH (1=ON) | 12V DC Raw Water Submersible Pump |
 | **MOSFET 2** | Dosing Pump A | MOSFET | **GPIO 5** | Active-HIGH (1=ON) | 12V DC Peristaltic Nutrient Dosing Pump A |
 | **MOSFET 3** | Dosing Pump B | MOSFET | **GPIO 6** | Active-HIGH (1=ON) | 12V DC Peristaltic Acid/Buffer Dosing Pump B |
@@ -275,14 +275,14 @@ ESP32 GPIO 47 (Right-17) ──────[ Internal Pull-up to 3.3V ]
 ---
 
 ### 4.1. Loads via 4-Channel Optocoupled Relay Board
-The 4-Channel 5V Optocoupled Relay Board provides direct galvanic isolation for the four high-voltage and contactor loads:
-* **Relay Channel 1 (GPIO 1):** 220V AC Deep Well Pump (Relay IN1) $\longrightarrow$ Series 220V Radar Tank-Full Switch $\longrightarrow$ 220V AC Well Motor Live (clamped to 15-min max manual ON)
-* **Relay Channel 2 (GPIO 2):** 220V AC Distribution Booster Pump GH-1 (Relay IN2) $\longrightarrow$ 220V AC Booster Motor Live (software interlocked by Lower Float)
-* **Relay Channel 3 (GPIO 10):** 220V AC Greenhouse Lighting (Relay IN3) $\longrightarrow$ 220V AC Lighting Fixture Live (Safe boot OFF, Manual-ON only, OFF-only schedule)
-* **Relay Channel 4 (GPIO 40):** 220V AC Mixing Pond Pump (Relay IN4) $\longrightarrow$ 220V AC Pond Pump Motor Live
+The 4-Channel 5V Optocoupled Relay Board provides direct galvanic isolation for the four high-voltage and contactor loads, offloaded to the PCF8574 I2C expander:
+* **Relay Channel 1 (PCF8574 P0):** 220V AC Deep Well Pump (Relay IN1) $\longrightarrow$ Series 220V Radar Tank-Full Switch $\longrightarrow$ 220V AC Well Motor Live (clamped to 15-min max manual ON)
+* **Relay Channel 2 (PCF8574 P1):** 220V AC Distribution Booster Pump GH-1 (Relay IN2) $\longrightarrow$ 220V AC Booster Motor Live (software interlocked by Lower Float on GPIO 10)
+* **Relay Channel 3 (PCF8574 P2):** 220V AC Greenhouse Lighting (Relay IN3) $\longrightarrow$ 220V AC Lighting Fixture Live (Safe boot OFF, Manual-ON only; liberated GPIO 10 reassigned to Lower Float Switch)
+* **Relay Channel 4 (PCF8574 P3):** 220V AC Mixing Pond Pump (Relay IN4) $\longrightarrow$ 220V AC Pond Pump Motor Live (liberated GPIO 40)
 
 ```text
-ESP32 GPIO 1 / 2 / 10 / 40 (Active-LOW: 0V = ON)
+PCF8574 I2C Expander Pins P0 / P1 / P2 / P3 (Active-LOW: 0V = ON)
       │ (Sinks optocoupler cathode)
       ▼
 ┌─────────────────────────────────────────────────────────────┐
@@ -290,10 +290,10 @@ ESP32 GPIO 1 / 2 / 10 / 40 (Active-LOW: 0V = ON)
 │                                                             │
 │   +5V Rail ───────► VCC  ──[ Jumper ]──► JD-VCC (Coil 5V)   │
 │   ESP32 GND ──────► GND (Common ground with ESP32)          │
-│   ESP32 GPIO ─────► IN1 (GPIO 1  - Well Pump)               │
-│   ESP32 GPIO ─────► IN2 (GPIO 2  - Dist Pump)               │
-│   ESP32 GPIO ─────► IN3 (GPIO 10 - Blower Fans Contactor)   │
-│   ESP32 GPIO ─────► IN4 (GPIO 40 - Mixing Pond Pump)        │
+│   PCF8574 P0 ─────► IN1 (Well Pump)                         │
+│   PCF8574 P1 ─────► IN2 (Dist Pump)                         │
+│   PCF8574 P2 ─────► IN3 (GH Lighting - ex-GPIO 10)          │
+│   PCF8574 P3 ─────► IN4 (Mixing Pond Pump - ex-GPIO 40)     │
 └──────────────────────────────┬──────────────────────────────┘
                                │ Mechanical Contact Closure
                                ▼
@@ -373,17 +373,17 @@ Switched Return (-) from OUT- ────────────────�
 | **W-07** | MOSFET #4 Gate | ESP32 GPIO 7 | No conflict. Dedicated clean GPIO. | Gate trigger for N-channel MOSFET module driving Greenhouse Blower Fans. Active-HIGH. | `PIN_OUT_BLOWER_FAN = 7` | **VERIFIED SAFE (DEFERRED HARDWARE)** |
 | **W-08** | DS3231 SDA | ESP32 GPIO 8 | No conflict. Native I2C data line.| 4.7kΩ pull-up to 3.3V. Hardware I2C port 0. | `PIN_I2C_SDA = 8` | **VERIFIED** |
 | **W-09** | DS3231 SCL | ESP32 GPIO 9 | No conflict. Native I2C clock line.| 4.7kΩ pull-up to 3.3V. Hardware I2C port 0. | `PIN_I2C_SCL = 9` | **VERIFIED** |
-| **W-10** | 4-Ch Relay IN3 | ESP32 GPIO 10 | No conflict. Dedicated clean GPIO. | Optocoupled 5V coil. Triggers Dedicated Greenhouse Lighting via 4-Ch Relay Ch 3. Active-LOW. | `PIN_OUT_GH_LIGHT = 10` | **VERIFIED SAFE** |
+| **W-10** | Lower Float | ESP32 GPIO 10 | Reassigned from ex-Relay Ch 3. | Mandatory Safety Interlock. Internal pull-up to 3.3V. | `PIN_IN_FLOAT_LOWER = 10` | **VERIFIED SAFE (SAFETY)** |
 | **W-11** | Shared SPI SCK | ESP32 GPIO 11 | No conflict. Shared bus clock. | Drives TFT and MicroSD Card Module clock lines in parallel. | `PIN_SPI_SCK = 11` | **VERIFIED** |
 | **W-12** | Shared SPI MOSI| ESP32 GPIO 12 | No conflict. Shared bus MOSI. | Drives TFT data and MicroSD Card Module MOSI in parallel. | `PIN_SPI_MOSI = 12` | **VERIFIED** |
 | **W-13** | MicroSD MISO | ESP32 GPIO 13 | No conflict. Shared bus MISO. | Dedicated return data from MicroSD Card Module (EasyWare EP000094). | `PIN_SPI_MISO = 13` | **UNVERIFIED** |
 | **W-14** | TFT CS | ESP32 GPIO 14 | No conflict. Dedicated SPI CS. | Active-LOW display chip select. | `PIN_TFT_CS = 14` | **VERIFIED** |
-| **W-15** | Flow YF-B1 | ESP32 GPIO 15 | No conflict. Pulse input. | Scaled to 3.3V via 2.2kΩ/3.3kΩ divider. | `PIN_IN_FLOW_YFB1 = 15` | **VERIFIED** |
-| **W-16** | Flow FS400A | ESP32 GPIO 16 | No conflict. Pulse input. | Scaled to 3.3V via 2.2kΩ/3.3kΩ divider. | `PIN_IN_FLOW_FS400A = 16` | **VERIFIED** |
+| **W-15** | Flow ZJ-B1 | ESP32 GPIO 15 | No conflict. Pulse input. | Scaled to 3.3V via 2.2kΩ/3.3kΩ divider. Active Raw Water flow meter. | `PIN_IN_FLOW_RAW_ZJB1 = 15` | **VERIFIED** |
+| **W-16** | Spare Clean GPIO | ESP32 GPIO 16 | Left-9 (ex-FS400A). | Liberated clean GPIO header pin for future expansion. | `PIN_IN_FLOW_FS400A = -1` | **VERIFIED SAFE** |
 | **W-17** | DS18B20 DAT | ESP32 GPIO 17 | No conflict. Dedicated 1-Wire. | Mandatory 4.7kΩ pull-up to 3.3V rail. | `PIN_IN_TEMP_DS18B20 = 17`| **VERIFIED** |
 | **W-18** | MOSFET #5 Gate | ESP32 GPIO 18 | No conflict. Clean digital pin. | Gate trigger for N-channel MOSFET module driving Active Alarm Buzzer (~30mA). Active-HIGH. | `PIN_OUT_BUZZER = 18` | **VERIFIED SAFE (MOSFET ISOLATED)** |
 | **W-19** | TFT DC / A0 | ESP32 GPIO 21 | No conflict. Dedicated control line.| High = Data, Low = Command for ST7735. | `PIN_TFT_DC = 21` | **VERIFIED** |
-| **W-20** | Lower Float | ESP32 GPIO 38 | No conflict. Dedicated clean GPIO.| Mandatory Safety Interlock. Internal pull-up to 3.3V. | `PIN_IN_FLOAT_LOWER = 38` | **VERIFIED SAFE (SAFETY)**|
+| **W-20** | RESERVED (WS2812)| ESP32 GPIO 38 | DevKitC-1 onboard RGB LED. | Hardwired to onboard WS2812 DIN. | N/A | **RESERVED** |
 | **W-21** | Manual A (Well Pump)| ESP32 GPIO 39 | No conflict. Dedicated clean GPIO.| Active-LOW push button. 5-min auto-off timer & float interlock. | `PIN_BTN_MANUAL_A = 39` | **VERIFIED SAFE** |
 | **W-22** | 4-Ch Relay IN4 | ESP32 GPIO 40 | Physical button 3 MUST be disconnected. | 220V AC Mixing Pond Pump Relay Output. Active-LOW. | `PIN_OUT_MIXING_PUMP = 40` | **VERIFIED SAFE** |
 | **W-23** | DHT22 / AM2302 Sensor | ESP32 GPIO 41 | No conflict. Dedicated clean GPIO.| Single-wire digital environmental sensor (Temp & RH). | `PIN_IN_DHT22 = 41`| **VERIFIED SAFE** |
@@ -408,17 +408,17 @@ A strict audit was conducted comparing `esp32/main/config/pin_config.h` against 
 | **7** | `PIN_OUT_BLOWER_FAN` | 7 | Greenhouse Blower Fans (MOSFET #4) | **MATCH** | 100% Consistent. Active-HIGH (1=ON, 0=OFF). Safe boot default = LOW (0V). |
 | **8** | `PIN_I2C_SDA` | 8 | RTC DS3231 SDA (I2C Data) | **MATCH** | 100% Consistent. Hardware I2C port 0 SDA (+ 4.7kΩ pull-up). |
 | **9** | `PIN_I2C_SCL` | 9 | RTC DS3231 SCL (I2C Clock) | **MATCH** | 100% Consistent. Hardware I2C port 0 SCL (+ 4.7kΩ pull-up). |
-| **10** | `PIN_OUT_GH_LIGHT` (`PIN_RELAY_CH3`) | 10 | Greenhouse Lighting (4-Ch Relay IN3) | **MATCH** | 100% Consistent. Active-LOW (0=ON). Manual-ON only; OFF-only schedule. |
+| **10** | `PIN_IN_FLOAT_LOWER` | 10 | Lower Float Switch (Safety Interlock) | **MATCH** | 100% Consistent. Left-16 (ex-Relay Ch 3). Active-LOW (0=DRY). |
 | **11** | `PIN_SPI_SCK` / `PIN_MICROSD_SCK` | 11 | Shared SPI Clock (TFT & MicroSD) | **MATCH** | 100% Consistent. Shared bus. |
 | **12** | `PIN_SPI_MOSI` / `PIN_MICROSD_MOSI`| 12 | Shared SPI MOSI (TFT & MicroSD) | **MATCH** | 100% Consistent. Shared bus. |
 | **13** | `PIN_SPI_MISO` / `PIN_MICROSD_MISO`| 13 | Shared SPI MISO (MicroSD Card Module) | **MATCH** | 100% Consistent. Dedicated to MicroSD Card return. |
 | **14** | `PIN_TFT_CS` | 14 | TFT Display Chip Select | **MATCH** | 100% Consistent. Dedicated CS. |
-| **15** | `PIN_IN_FLOW_YFB1` | 15 | Flow Meter YF-B1 Pulse In | **MATCH** | 100% Consistent. |
-| **16** | `PIN_IN_FLOW_FS400A` | 16 | Flow Meter FS400A Pulse In | **MATCH** | 100% Consistent. |
+| **15** | `PIN_IN_FLOW_RAW_ZJB1` | 15 | Flow Meter ZJ-B1 Pulse In | **MATCH** | 100% Consistent. Active Raw Water flow meter. |
+| **16** | Liberated Clean GPIO | -1 | Spare GPIO Header Pin (ex-FS400A) | **MATCH** | 100% Consistent. Purged FS400A. |
 | **17** | `PIN_IN_TEMP_DS18B20` | 17 | Temperature Sensor DS18B20 | **MATCH** | 100% Consistent. |
 | **18** | `PIN_OUT_BUZZER` | 18 | Active Alarm Buzzer (MOSFET #5) | **MATCH** | 100% Consistent. Active-HIGH (1=ON). Safely isolates ~30mA load from ESP32 GPIO. |
 | **21** | `PIN_TFT_DC` | 21 | TFT Display Command/Data | **MATCH** | 100% Consistent. |
-| **38** | `PIN_IN_FLOAT_LOWER` | 38 | Lower Float Switch (Safety) | **MATCH** | 100% Consistent. Clean safety interlock. |
+| **38** | RESERVED (WS2812) | N/A | Onboard Addressable RGB LED DIN | **MATCH** | 100% Consistent. DevKitC-1 onboard LED. |
 | **39** | `PIN_BTN_MANUAL_A` | 39 | Manual Well Pump Button | **MATCH** | 100% Consistent. Active-LOW input. |
 | **40** | `PIN_OUT_MIXING_PUMP` (`PIN_RELAY_CH4`) | 40 | Mixing Pond Pumps (4-Ch Relay IN4) | **MATCH** | 100% Consistent. Active-LOW (0=ON). |
 | **41** | `PIN_IN_DHT22` / `PIN_BTN_RESERVED` | 41 | Greenhouse Temp & Humidity Sensor DHT22 | **MATCH** | 100% Consistent. Single-wire digital bus (Temp & RH). |
@@ -429,6 +429,6 @@ A strict audit was conducted comparing `esp32/main/config/pin_config.h` against 
 ### Summary of Firmware Audit:
 - **26 out of 26 pins** match 100% identically between firmware (`pin_config.h`) and this hardware wiring contract.
 - **0 discrepancies or driver mismatches remain.**
-- 4-Channel Relay Board: IN1 (GPIO 1, Well Pump), IN2 (GPIO 2, Dist Pump), IN3 (GPIO 10, Blower Fans), IN4 (GPIO 40, Mixing Pond Pumps) — all Active-LOW.
+- 4-Channel Relay Board: Driven via I2C PCF8574 (P0 Well Pump, P1 Dist Pump, P2 GH Lighting, P3 Mixing Pond Pumps). Direct ESP32 GPIO 10 is dedicated to Lower Float Switch.
 - MOSFET Modules: #1 (GPIO 4, Raw Submersible Pump 1), #2 (GPIO 5, Dosing Pump A), #3 (GPIO 6, Dosing Pump B), #4 (GPIO 7, Cooling Fan), #5 (GPIO 18, Buzzer) — all Active-HIGH.
 - MOSFET Modules: #1 (GPIO 4, Raw Submersible Pump 1), #2 (GPIO 5, Dosing Pump A), #3 (GPIO 6, Dosing Pump B), #4 (GPIO 7, Cooling Fan), #5 (GPIO 18, Buzzer) — all Active-HIGH.

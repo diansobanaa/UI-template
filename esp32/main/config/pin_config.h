@@ -91,7 +91,8 @@ extern "C" {
 /* Liberated Clean Native ESP32 GPIOs:                                        */
 /*   GPIO 1: Reassigned to DHT22 single-wire data bus                         */
 /*   GPIO 2: Liberated / Spare GPIO                                           */
-/*   GPIO 10: Liberated / Spare GPIO                                          */
+/*   GPIO 10: Reassigned to Lower Float Switch (Digital Input, Safety Interlock) */
+/*   GPIO 16: Liberated / Spare GPIO (ex-FS400A)                              */
 /*   GPIO 40: Liberated / Spare GPIO                                          */
 /*   GPIO 41: Abandoned (physically burned/fried silicon breakdown)          */
 /* ========================================================================== */
@@ -152,7 +153,7 @@ extern "C" {
 #define BLOWER_ACTIVE_LEVEL                                                    \
   MOSFET_ACTIVE_LEVEL /* 1 = Active-HIGH for Blower Fan trigger (GPIO 7) */
 #define LIGHTING_ACTIVE_LEVEL                                                  \
-  RELAY_ACTIVE_LEVEL /* 0 = Active-LOW for Relay CH3 trigger (GPIO 10) */
+  RELAY_ACTIVE_LEVEL /* 0 = Active-LOW for PCF8574 P2 Relay trigger */
 #define COOLING_FAN_ACTIVE_LEVEL                                               \
   MOSFET_ACTIVE_LEVEL /* 1 = Active-HIGH for MOSFET Gate trigger (GPIO 7) */
 #define BUZZER_ACTIVE_LEVEL                                                    \
@@ -160,11 +161,11 @@ extern "C" {
 
 /* ========================================================================== */
 /* INPUT SENSORS & FLOATS                                                     */
-/* Lower Float Switch (Safety Stop Point / Dry-Run Protection): GPIO 38      */
-/* Pulled up internally to 3.3V.                                             */
+/* Lower Float Switch (Safety Stop Point / Dry-Run Protection): GPIO 10       */
+/* Pulled up internally to 3.3V (Header Kiri Pin 16, ex-Relay Ch 3).          */
 /* When tank has water: float is up (switch open) -> pin reads 1 (OK/NORMAL)  */
-/* When tank reaches min: float drops (switch closes to GND) -> pin reads 0
- * (DRY) */
+/* When tank reaches min: float drops (switch closes to GND) -> pin reads 0   */
+/* (DRY)                                                                      */
 /* NOTE: Upper float / tank-full sensor is NOT USED. Tank volume is controlled*/
 /* by UI target volume input with capacity boundary validation.              */
 /* NOTE: VERIFY FLOAT CONTACT ORIENTATION (NO vs NC) UPON INSTALLATION.       */
@@ -172,7 +173,7 @@ extern "C" {
 #define PIN_IN_FLOW_RAW_ZJB1                                                   \
   15 /* Raw Water Flow Meter (ZJ-B1, 1-25 L/min, RAW WATER -> MIXING TANK) */
 #define PIN_IN_FLOW_FERT_FS400A                                                \
-  -1 /* Purged FS400A flow meter (ex-GPIO 16 freed for Lower Float Switch) */
+  -1 /* Purged FS400A flow meter (ex-GPIO 16 freed as spare GPIO) */
 /* Backward compatibility aliases (OBSOLETE: YF-B1 replaced by ZJ-B1) */
 #define PIN_IN_FLOW_YFB1 PIN_IN_FLOW_RAW_ZJB1
 #define PIN_IN_FLOW_FS400A PIN_IN_FLOW_FERT_FS400A
@@ -180,9 +181,7 @@ extern "C" {
 /* DHT22 / AM2302 Ambient Temp & Humidity Sensor migrated from fried GPIO 41 to
  * clean native GPIO 1 */
 #define PIN_IN_DHT22 1
-#define PIN_IN_FLOAT_LOWER                                                     \
-  10 /* Digital Lower Float Switch (Safety Interlock) migrated to clean        \
-        liberated GPIO 10 (Header Kiri Pin 16, ex-Relay Ch 3) */
+#define PIN_IN_FLOAT_LOWER 10 /* Lower Float Switch (Safety Interlock) on Left-16 (ex-Relay Ch 3) */
 #define PIN_IN_TAMPER_LOOP 47 /* Anti-Theft Pump Security Loop */
 
 #define FLOAT_LEVEL_DRY                                                        \

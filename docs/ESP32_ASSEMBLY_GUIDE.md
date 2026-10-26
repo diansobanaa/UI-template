@@ -27,7 +27,7 @@
 | **FLOW 1** | ZJ-B1 Hall-Effect Water Flow Sensor | 1 | 5V DC (3.3V pulse after divider) | Pulse output (GPIO 15) | **BLOCKED** for physical identity/calibration until reconciled; canonical master table names ZJ-B1 |
 | **FLOW 2** | FS400A Hall-Effect Water Flow Sensor (G1") | 1 | 5V DC (3.3V signal pullup) | Pulse output (GPIO 16) | **READY**: Raw water source / supply flow meter |
 | **TEMP** | DS18B20 Waterproof Temperature Probe | 1 | 3.3V / 5V DC | 1-Wire bus (GPIO 17) | **READY**: Water tank temperature monitoring (4.7kΩ pullup) |
-| **FLOAT-LOW** | Stainless Steel Vertical Float Switch (Lower) | 1 | 3.3V signal (Dry Contact) | Digital input (GPIO 38) | **READY**: Mandatory safety STOP POINT for distribution/fertigation pump and feed pumps |
+| **FLOAT-LOW** | Stainless Steel Vertical Float Switch (Lower) | 1 | 3.3V signal (Dry Contact) | Digital input (GPIO 10, Left-16) | **READY**: Mandatory safety STOP POINT for distribution/fertigation pump and feed pumps (migrated to clean GPIO 10) |
 | **BUTTONS** | Momentary Push Buttons + 10kΩ / 100nF Debounce | 4 physical positions | 3.3V (Internal pullup) | Digital input (GPIO 0, 39, 41); GPIO 40 is actuator output | **PARTIAL**: Button 1 and Button 2 operational, Button 3 is RETIRED/disconnected, Button 4 repurposed to DHT22 |
 | **PSU 1** | Switching Power Supply 12V 5A (60W) | 1 | 220V AC in, 12V DC out | DC Power | **READY**: Powers 12V DC pumps, fan, and buck converter |
 | **PSU 2** | LM2596 Step-down Buck Converter Module | 1 | 12V DC in, 5.05V DC out | DC Power (3A max) | **READY**: Powers ESP32 5V rail and logic modules |
@@ -55,20 +55,20 @@ This pin mapping is identical to `esp32/main/config/pin_config.h` and must not b
 | **GPIO 5** | Dosing Pump A MOSFET Trigger | OUTPUT | 3.3V Logic → MOSFET Gate | Active-HIGH (1 = Run, 0 = Safe OFF) |
 | **GPIO 6** | Dosing Pump B MOSFET Trigger | OUTPUT | 3.3V Logic → MOSFET Gate | Active-HIGH (1 = Run, 0 = Safe OFF) |
 | **GPIO 7** | Cabinet Cooling Fan MOSFET Trigger | OUTPUT | 3.3V Logic → MOSFET Gate | Active-HIGH (1 = Fan ON, 0 = Safe OFF) |
-| **GPIO 8** | I2C SDA (DS3231 RTC / Sensors) | BIDIR | 3.3V Logic | Pull-up 4.7kΩ to 3.3V |
-| **GPIO 9** | I2C SCL (DS3231 RTC / Sensors) | OUTPUT | 3.3V Logic | Pull-up 4.7kΩ to 3.3V |
-| **GPIO 10** | Greenhouse Blower Fans Contactor Trigger (4-Ch Relay IN3) | OUTPUT | 3.3V Logic → Relay Opto | Active-LOW (0 = Contactor ON, 1 = Safe OFF) |
+| **GPIO 8** | I2C SDA (DS3231 RTC / PCF8574) | BIDIR | 3.3V Logic | Pull-up 4.7kΩ to 3.3V |
+| **GPIO 9** | I2C SCL (DS3231 RTC / PCF8574) | OUTPUT | 3.3V Logic | Pull-up 4.7kΩ to 3.3V |
+| **GPIO 10** | Lower Float Switch (Dry-Run Protection) | INPUT | 3.3V Logic (Internal pullup) | Low = Dry (Trip), High = Normal (SAFETY AUTHORITY). Left-16 (ex-Relay Ch 3). |
 | **GPIO 11** | SPI SCK (Shared SPI Clock) | OUTPUT | 3.3V Logic | TFT, MicroSD (W5500 not in canonical active map) |
 | **GPIO 12** | SPI MOSI (Master Out Slave In) | OUTPUT | 3.3V Logic | TFT, MicroSD (W5500 not in canonical active map) |
 | **GPIO 13** | SPI MISO (Master In Slave Out) | INPUT | 3.3V Logic | W5500, MicroSD |
 | **GPIO 14** | TFT Display Chip Select (CS) | OUTPUT | 3.3V Logic | Active-Low |
-| **GPIO 15** | ZJ-B1 Flow Sensor Pulse Input | INPUT | 3.3V Logic (Level shifted) | Interrupt on Rising Edge |
-| **GPIO 16** | FS400A Flow Sensor Pulse Input | INPUT | 3.3V Logic (Level shifted) | Interrupt on Rising Edge |
+| **GPIO 15** | ZJ-B1 Flow Sensor Pulse Input | INPUT | 3.3V Logic (Level shifted) | Interrupt on Rising Edge (Active Raw Water Meter) |
+| **GPIO 16** | Liberated Spare GPIO Header Pin | I/O | 3.3V Logic | Clean spare GPIO (ex-FS400A) |
 | **GPIO 17** | DS18B20 1-Wire Temperature Data | BIDIR | 3.3V Logic | Pull-up 4.7kΩ to 3.3V |
 | **GPIO 18** | Active Alarm Buzzer (via MOSFET #5) | OUTPUT | 3.3V Logic → MOSFET Gate | Active-HIGH (1 = Buzzer ON, 0 = Safe OFF) |
 | **GPIO 0** | Button 1: TFT Display Switch | INPUT | 3.3V Logic (Internal pullup) | Active-Low (Pressed = 0). Cycles ST7735 screen. Boot strap caveat. |
 | **GPIO 21** | TFT Display Data / Command (DC) | OUTPUT | 3.3V Logic | High = Data, Low = Command |
-| **GPIO 38** | Lower Float Switch (Dry-Run Protection) | INPUT | 3.3V Logic (Internal pullup) | Low = Dry (Trip), High = Normal (SAFETY AUTHORITY) |
+| **GPIO 38** | DevKitC-1 Onboard RGB LED (WS2812 DIN)| OUTPUT | 3.3V Logic | Hardwired onboard addressable RGB LED |
 | **GPIO 39** | Button 2: Well Pump Manual Toggle | INPUT | 3.3V Logic (Internal pullup) | Active-Low (0 = Pressed). State 1: ON (5-min timer), State 2: OFF. Float interlocked. |
 | **GPIO 40** | Mixing Pond Pumps Relay IN4 | OUTPUT | 3.3V/5V control | Active-LOW (0=ON). Button 3 physical input RETIRED/disconnected. |
 | **GPIO 41** | Greenhouse Temp & Humidity (DHT22) | BIDIR | 3.3V Logic | Single-wire digital bus (Temp & RH). |
@@ -167,7 +167,7 @@ The controller enclosure contains three strictly segregated power domains:
   - Black wire (GND): Connect to GND_LV.
   - Yellow/White wire (Data): Connect to GPIO 17. Solder a 4.7kΩ pull-up resistor between Data and 3.3V.
 - **Lower Float Switch (Safety STOP POINT / Dry-Run Interlock):**
-  - Terminal A: Connect to GPIO 38.
+  - Terminal A: Connect to GPIO 10 (Header Kiri Pin 16, ex-Relay Ch 3).
   - Terminal B: Connect to GND_LV.
   - Switch is oriented such that when water level is sufficient, float is raised (open contact with internal pull-up = 3.3V HIGH). When water drops to minimum safety level, float drops (closes contact to GND_LV = 0V LOW).
   - Firmware / Safety layer behavior: Lower float acts as the mandatory hardware safety STOP POINT for distribution/fertigation and feed pumps. Both manual commands and scheduler execution are immediately blocked/stopped when float is LOW.

@@ -40,9 +40,23 @@
   - `esp32/main/hal/hardware_registry.c`
   - `esp32/main/http/api_device_handlers.c`
   - `src/lib/data/gpioPinMap.ts`
+  - `ESP32_BACKEND_SPEC.md`
   - `docs/ESP32_GPIO_PIN_MAP.md`
   - `docs/HARDWARE_WIRING_MAP.md`
   - `docs/COMPONENT_PIN_MAP.md`
+  - `docs/HARDWARE_INVENTORY.md`
+  - `docs/HARDWARE_WIRING_CHECKLIST.md`
+  - `docs/PCF8574_I2C_EXPANSION_AND_GPIO_MIGRATION_STRATEGY.md`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+  - `docs/SCHEDULING_AND_MECHANICAL_CONTROL_SPEC.md`
+  - `docs/ESP32_ASSEMBLY_GUIDE.md`
+  - `docs/DYNAMIC_HARDWARE_REGISTRY_ARCHITECTURE.md`
+  - `docs/ESP32_PERIPHERAL_VISUAL_MAP.md`
+  - `docs/ESP32_PERIPHERAL_MAP.mmd`
+  - `docs/ESP32_PERIPHERAL_MAP.html`
+  - `docs/FINAL_GPIO_HARDWARE_MAPPING_FORENSIC_AUDIT-2026-09-19.md`
+  - `scripts/test_fertigation_stop_condition_mvp1.mjs`
+  - `scripts/test_schedule_to_fertigation_lifecycle.mjs`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
 

@@ -145,7 +145,7 @@ flowchart TD
         FLOAT["Pelampung Stainless Lower Float<br/>Dasar Tangki"]:::safety
         TAMPER["Loop Proteksi Anti-Theft<br/>Kawat Loop Fisik ke Ground"]:::safety
 
-        FLOAT -->|GPIO 38 Right-10 Active-LOW Dry-Run| ESP
+        FLOAT -->|GPIO 10 Left-16 Active-LOW Dry-Run| ESP
         TAMPER -->|GPIO 47 Right-17 Active-HIGH Tamper Stop| ESP
     end
 
@@ -170,10 +170,10 @@ flowchart TD
 |:---|:---|:---:|:---:|:---|:---|
 | **Daya (Power)** | LM2596 Step-Down | **5V (Vin)** | Left-21 | Input Daya Utama | Dikunci 5.05V DC dari PSU 12V |
 | **Daya (Power)** | Rel 3.3V Sensor | **3V3 Rail** | Left-1 / Left-2 | Output Daya Sensor | Maksimum 500mA untuk modul 3.3V |
-| **Beban AC 220V** | Relay 4-Ch IN1 | **GPIO 1** | Right-4 | Digital Output | Active-LOW (Pompa Sumur Dalam 220V AC) |
-| **Beban AC 220V** | Relay 4-Ch IN2 | **GPIO 2** | Right-5 | Digital Output | Active-LOW (Pompa Booster Distribusi 220V AC) |
-| **Beban AC 220V** | Relay 4-Ch IN3 | **GPIO 10** | Left-16 | Digital Output | Active-LOW (Trigger Kontaktor Magnetik 2x Kipas Blower Greenhouse) |
-| **Beban AC 220V** | Relay 4-Ch IN4 | **GPIO 40** | Right-8 | Digital Output | Active-LOW (Pompa Sirkulasi / Aduk Tangki Nutrisi 220V AC) |
+| **Beban AC 220V** | Relay 4-Ch IN1 | **PCF8574 P0** | I2C Expander | Digital Output | Active-LOW (Pompa Sumur Dalam 220V AC) |
+| **Beban AC 220V** | Relay 4-Ch IN2 | **PCF8574 P1** | I2C Expander | Digital Output | Active-LOW (Pompa Booster Distribusi 220V AC) |
+| **Beban AC 220V** | Relay 4-Ch IN3 | **PCF8574 P2** | I2C Expander | Digital Output | Active-LOW (GH Lighting / Trigger Kontaktor; membebaskan GPIO 10) |
+| **Beban AC 220V** | Relay 4-Ch IN4 | **PCF8574 P3** | I2C Expander | Digital Output | Active-LOW (Pompa Sirkulasi / Aduk Tangki Nutrisi 220V AC) |
 | **Beban DC 12V** | MOSFET Modul 1 | **GPIO 4** | Left-4 | Digital Output | Active-HIGH Gate (Pompa Air Baku Celup Submersible 1 12V DC) |
 | **Beban DC 12V** | MOSFET Modul 2 | **GPIO 5** | Left-5 | PWM / Digital Out | Active-HIGH Gate (Dosing Pump A Nutrisi 12V DC) |
 | **Beban DC 12V** | MOSFET Modul 3 | **GPIO 6** | Left-6 | PWM / Digital Out | Active-HIGH Gate (Dosing Pump B pH 12V DC) |
@@ -190,8 +190,8 @@ flowchart TD
 | **Display & SD** | TFT Hardware RST | **GPIO 42** | Right-6 | Control Line | Dedicated Reset layar ST7735 |
 | **Display & SD** | SD Chip Select | **GPIO 48** | Right-16 | SPI Chip Select | Dedicated CS slot MicroSD |
 | **Sensor Aliran** | Flow ZJ-B1 (Air Baku) | **GPIO 15** | Left-8 | Pulse Interrupt | Melewati divider 2.2k/3.3k (Raw Water → Mixing Tank, Calibration Req) |
-| **Sensor Aliran** | Flow FS400A (Fertigasi)| **GPIO 16** | Left-9 | Pulse Interrupt | Melewati divider 2.2k/3.3k (Delivery loop, F=4.8*Q -> 288 pulses/L) |
-| **Safety Interlock**| Lower Float Switch| **GPIO 38** | Right-10 | Digital Input | Active-LOW (0 = Tanki Kering, Stop Pompa)|
+| **Spare GPIO** | Liberated Header Pin | **GPIO 16** | Left-9 | Digital I/O | Spare Pin Bebas (Eks-FS400A) |
+| **Safety Interlock**| Lower Float Switch| **GPIO 10** | Left-16 | Digital Input | Active-LOW (0 = Tanki Kering, Stop Pompa, Internal Pull-Up 3.3V, Eks-Relay 3)|
 | **Security Loop** | Anti-Theft Loop | **GPIO 47** | Right-17 | Digital Input | Active-HIGH (1 = Putus / Dicuri, E-Stop) |
 | **Tombol Panel** | Button 1 (TFT Switch) | **GPIO 0** | Right-14 | Digital Input | Active-LOW (Switch layar TFT, BOOT caveat) |
 | **Tombol Panel** | Button 2 (Well Pump)  | **GPIO 39** | Right-9 | Digital Input | Active-LOW (Toggle Pompa Sumur 5-menit timer & dry-run interlock) |

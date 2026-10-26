@@ -129,9 +129,9 @@ Error Pilot Lamp        = GPIO18
 
 ```text
 ZJ-B1 raw-water flow     = GPIO15
-FS400A flow             = GPIO16
+FS400A flow             = PURGED / LIBERATED (GPIO16 = Clean Spare)
 DS18B20                 = GPIO17
-Float Lower             = GPIO38
+Float Lower             = GPIO10 (Left-16, ex-Relay Ch 3)
 ```
 
 ### Buttons

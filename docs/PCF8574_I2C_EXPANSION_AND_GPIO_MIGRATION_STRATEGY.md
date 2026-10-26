@@ -19,10 +19,10 @@
 2. **Keterbatasan Pin Bebas pada ESP32-S3 N16R8:**
    - Karena modul menggunakan Octal Flash dan Octal PSRAM, pin **GPIO 26 s/d 37 terkunci total** untuk bus memori internal.
    - Bersama dengan periferal berkecepatan tinggi (Layar TFT ST7735 SPI, MicroSD SPI, Sensor Flow, DS18B20, dan Tombol), praktis **tidak ada pin cadangan (spare GPIO)** yang tersisa.
-3. **Status Proteksi Kritis Lower Float Switch (GPIO 16):**
-   - Tangki pencampur (*Mixing Tank*) **menggunakan pelampung fisik aktif (Lower Float Switch)** yang terpasang pada **GPIO 16**.
+3. **Status Proteksi Kritis Lower Float Switch (GPIO 10):**
+   - Tangki pencampur (*Mixing Tank*) **menggunakan pelampung fisik aktif (Lower Float Switch)** yang terpasang pada **GPIO 10 (Header Kiri Pin 16, bekas Relay 3)**.
    - Sensor ini merupakan otoritas keselamatan tertinggi (*Hardware Dry-Run Safety Interlock*) untuk mematikan pompa distribusi/fertigasi secara otomatis saat air pupuk habis.
-   - **MANDAT KESELAMATAN:** GPIO 16 **STRICTLY DILARANG** dialihkan untuk DHT22 dan harus tetap dipertahankan murni untuk Float Switch tangki.
+   - **MANDAT KESELAMATAN:** GPIO 10 dialokasikan murni untuk Float Switch tangki dengan pull-up internal murni tanpa beban/divider eksternal.
 4. **Solusi Strategis:**
    - Menambahkan chip **PCF8574 I2C I/O Expander** pada jalur I2C yang sudah ada (GPIO 8 & 9).
    - Memindahkan beban lambat (Modul Relay 4-Channel) ke PCF8574.
@@ -72,7 +72,7 @@ Sebelum eksekusi, re-audit keselamatan komprehensif dilakukan untuk memastikan m
 | **Greenhouse Light (Relay CH3)**| ESP32 GPIO 10 | **PCF8574 Pin P2** | Active-LOW, kontrol penerangan, aman di I2C. Membebaskan GPIO 10. |
 | **Mixing Pond Pump (Relay CH4)** | ESP32 GPIO 40 | **PCF8574 Pin P3** | Active-LOW, sirkulasi pupuk, aman di I2C. Membebaskan GPIO 40. |
 | **DHT22 / AM2302 (Data)** | GPIO 41 (RUSAK) | **ESP32 GPIO 1 (PIN BEBAS)**| **DIPINDAHKAN KE GPIO 1**. Butuh *native* single-wire microsecond timing. |
-| **Lower Float Switch Tangki** | ESP32 GPIO 16 | **TETAP DI GPIO 16** | **TIDAK BERUBAH.** Interlock batas kering pompa fertigasi, wajib direct GPIO. |
+| **Lower Float Switch Tangki** | ESP32 GPIO 10 | **DIPINDAHKAN KE GPIO 10** | **SUDAH DIGANTI KE GPIO 10.** Interlock batas kering pompa fertigasi, native direct GPIO 10 (Left-16, ex-Relay Ch 3). |
 | **DS18B20 Suhu Air Tangki** | ESP32 GPIO 17 | **TETAP DI GPIO 17** | **TIDAK BERUBAH.** Protokol 1-Wire butuh mikrodetik timing murni. |
 | **Flow Meter ZJ-B1 Air Baku** | ESP32 GPIO 15 | **TETAP DI GPIO 15** | **TIDAK BERUBAH.** Butuh Hardware ISR pulse counter direct pin. |
 | **MOSFET Pompa Celup 1** | ESP32 GPIO 4 | **TETAP DI GPIO 4** | **TIDAK BERUBAH.** Active-HIGH, cegah glitch pompa hidup sendiri saat boot. |
@@ -137,14 +137,14 @@ Sebelum eksekusi, re-audit keselamatan komprehensif dilakukan untuk memastikan m
 
    ESP32 GPIO 1  (Right-4, Eks-Relay 1) ----> DATA DHT22 / AM2302 (Greenhouse Temp & RH)
    ESP32 GPIO 2  (Right-5, Eks-Relay 2) ----> BEBAS (Cadangan Sensor Suhu/RH #2)
-   ESP32 GPIO 10 (Left-16, Eks-Relay 3) ----> BEBAS (Cadangan Sensor / Aktuator Masa Depan)
+   ESP32 GPIO 10 (Left-16, Eks-Relay 3) ----> PELAMPUNG BAWAH TANGKI MIXING (Lower Float Switch Interlock Kering)
    ESP32 GPIO 40 (Right-8, Eks-Relay 4) ----> BEBAS (Cadangan Sensor / Aktuator Masa Depan)
 
 ========================================================================================
                  PIN ASLI ESP32 YANG TETAP AMAN TIDAK BERUBAH
 ========================================================================================
 
-   ESP32 GPIO 16 (Left-9)  -------------> PELAMPUNG BAWAH TANGKI MIXING (Interlock Kering)
+   ESP32 GPIO 16 (Left-9)  -------------> BEBAS / SPARE (Eks-FS400A)
    ESP32 GPIO 17 (Left-10) -------------> DS18B20 SUHU AIR TANGKI (1-Wire Data)
    ESP32 GPIO 15 (Left-8)  -------------> FLOW METER ZJ-B1 AIR BAKU (Pulse Interrupt)
    ESP32 GPIO 4, 5, 6, 7, 18 -----------> DRIVER MOSFET POMPA CELUP, DOSING A/B, BLOWER, BUZZER

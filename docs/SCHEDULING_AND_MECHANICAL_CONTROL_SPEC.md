@@ -3772,7 +3772,7 @@ PYTHON SAVE + ANALYSIS
 1. **Fail-Safe Volumetric Tank Architecture**
    - The physical greenhouse mixing tank does not incorporate a continuous analog (0–100%) depth sensor.
    - Water volume admitted into the batch tank is metered dynamically by the **ZJ-B1 Flow Meter (GPIO 15)** pulse counter during the filling phase.
-   - Pump dry-run cavitation protection is enforced mechanically by the **Lower Float Switch (GPIO 38)**.
+   - Pump dry-run cavitation protection is enforced mechanically by the **Lower Float Switch (GPIO 10)**.
    - The user-facing label `(Sensor tidak terpasang)` is replaced by `(Volumetrik Fail-Safe)`. This reflects the intentional engineering design (metered volumetric batch tank with float interlocks) rather than a hardware defect.
 
 2. **Automated Schedule Wait & Manual Button Suppression**

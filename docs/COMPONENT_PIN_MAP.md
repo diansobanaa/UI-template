@@ -181,7 +181,7 @@ This document specifies the exact mapping from the physical pins of each discret
 | **ZJ-B1 (DN15)** | **Yellow** | Hall Pulse Output | **ESP32 GPIO 15** (Left-8) | Pulse Counter | Output (to MCU) | 3.3V Divided Pulse | **UNVERIFIED (CALIBRATION REQUIRED)** |
 | **FS400A (G1")** | **Red** | Power Input (5V) | **+5V DC Rail** | DC Power | Power Input | 5V DC Nominal | **VERIFIED SAFE** |
 | **FS400A (G1")** | **Black** | Sensor Ground | **ESP32 GND** | Ground Return | Ground | 0V Reference | **VERIFIED SAFE** |
-| **FS400A (G1")** | **Yellow** | Hall Pulse Output | **ESP32 GPIO 16** (Left-9) | Pulse Counter | Output (to MCU) | 3.3V Divided Pulse | **VERIFIED READY** |
+| **FS400A (G1")** | **Yellow** | Purged / Liberated Pin | **ESP32 GPIO 16** (Left-9) | Spare GPIO | Input/Output | 3.3V Logic | **PURGED (SPARE GPIO)** |
 
 *Sensor Roles & Specifications:*
 - **ZJ-B1:** Inline raw water flow meter installed on the transfer line from Raw Water source to Mixing Tank. Range: 1–25 L/min, pressure $\le$ 1.75 MPa. Pulse calibration is currently **UNVERIFIED / CALIBRATION REQUIRED**; actual transferred volume is accumulated to evaluate `actualVolumeMl >= targetVolumeMl` once calibrated.

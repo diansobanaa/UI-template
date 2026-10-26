@@ -146,11 +146,11 @@ runTest("E", "Late Batch Completion / Immediate Schedule Handling", () => {
 
 // ---------------------------------------------------------------------------
 // TEST F: Lower Float Dry Normal Stop Condition (MVP-1 Hardware Verification)
-// Delivery pump & agitation pump both stop safely when lower float switch (GPIO 38) triggers dry.
+// Delivery pump & agitation pump both stop safely when lower float switch (GPIO 10) triggers dry.
 // ---------------------------------------------------------------------------
-runTest("F", "Normal Termination: Lower Float Dry (GPIO 38) Stops Both Distribution and Agitation Pumps", () => {
-  // 1. Pin definition: Lower float is GPIO 38, distribution pump is GPIO 2 (Relay CH2)
-  assert.match(pinH, /#define\s+PIN_IN_FLOAT_LOWER\s+38/, "PIN_IN_FLOAT_LOWER must be GPIO 38");
+runTest("F", "Normal Termination: Lower Float Dry (GPIO 10) Stops Both Distribution and Agitation Pumps", () => {
+  // 1. Pin definition: Lower float is GPIO 10, distribution pump is PCF8574 P1 / Relay CH2
+  assert.match(pinH, /#define\s+PIN_IN_FLOAT_LOWER\s+10/, "PIN_IN_FLOAT_LOWER must be GPIO 10");
   assert.match(pinH, /#define\s+PIN_OUT_DIST_PUMP\s+PIN_RELAY_CH2/, "PIN_OUT_DIST_PUMP must map to Relay CH2");
   assert.match(pinH, /#define\s+PIN_RELAY_CH2\s+2/, "PIN_RELAY_CH2 must be GPIO 2");
 
