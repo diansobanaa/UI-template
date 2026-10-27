@@ -4055,3 +4055,43 @@ Secara fisik dan agronomi, kondisi ini mustahil karena sistem AgroTech hanya mem
   - `npx tsx scripts/test_user_two_running_now_reproduction.mjs`: PASS (100%).
   - `npx tsx scripts/test_fertigation_next_run_triggers.mjs`: PASS (19/19 tests passed).
   - `npm run build` (`tsc -b && vite build`): PASS (0 type errors, singlefile bundle generated).
+
+---
+
+## 89. Audit Menyeluruh Penjadwalan Fertigasi & Mixing End-to-End (Forensic Scheduling Fixes)
+
+### 89.1 Latar Belakang & Ruang Lingkup
+Audit mendalam terhadap seluruh jalur penjadwalan fertigasi dan mixing AgroTech dari antarmuka Web UI, model JSON, scheduler FreeRTOS di ESP32 (`scheduler.c`), Fertigation Manager (`fertigation_mgr.c`), Protokol Mixing (`protocol_mixing.c`), dan Protokol Water Transfer (`transfer_mgr.c`).
+
+### 89.2 Cacat Terkonfirmasi & Akar Masalah (Root Causes)
+1. **BUG-1 (Status UI Fase 3 & Jendela Pre-mixing Pipelined Multi-GH):**
+   - *Lokasi:* `src/lib/fertigationPairedRows.ts` (baris 413 & 536).
+   - *Akar Masalah:*
+     - Pada Fase 3 (`hasReadyBatchWaiting`), saat mixing selesai dan larutan siap di tangki menunggu jadwal fertigasi, status jadwal secara tidak sengaja di-override menjadi `scheduled` alih-alih `waiting`, merusak semantik 4-fase siklus fertigasi.
+     - `isWithinMixingWindow` membatasi verifikasi waktu dengan rigid `-2 menit` dari `mixTime`. Pada operasi multi-GH pipelined (misal GH-01 selesai mixing jam 07:55 dan tangki mixing bebas, GH-02 langsung memulai persiapan mixing jam 07:55 untuk jadwal fertigasi 08:30 / mix 08:15), UI menolak status aktif GH-02 karena jam 07:55 berada di luar window `mixMins - 2`.
+   - *Perbaikan:*
+     - Status Fase 3 ditetapkan secara presisi: `status: (hasPairedMix && mixingCompleted) ? "waiting" : "scheduled"`.
+     - Window mixing diperluas menjadi `curMins >= mixMins - Math.max(30, leadMinutes)`, mengizinkan pipelining persiapan multi-GH hingga 30 menit sebelum jadwal tanpa false trigger pada jadwal sore/malam.
+
+2. **BUG-2 (Unconditional Queue Index 0 Access pada Worker Mixing):**
+   - *Lokasi:* `esp32/main/services/scheduler.c` (baris 6826 & 6881).
+   - *Akar Masalah:* `scheduled_mixing_worker_task` secara buta mengakses `s_dosing_queue[0].state = QUEUE_STATE_ACTIVE` saat mulai dan mem-pop `s_dosing_queue[0]` saat selesai tanpa memeriksa apakah entri antrean tersebut benar-benar milik siklus/greenhouse yang sedang dijalankan. Jika mixing dipicu langsung atau terjadi konkurensi antar-GH, antrean milik GH lain di indeks 0 terhapus secara prematur tanpa pernah dieksekusi.
+   - *Perbaikan:* Aktivasi dan penghapusan antrean mewajibkan pencocokan deterministik berbasis `batch_id`, `occurrence_id` (cycle_id), atau `gh_id`. Entri antrean lain digeser secara tertib hanya jika ID cocok.
+
+3. **BUG-3 & BUG-4 (JIT Lead-Time Preparation pada Standalone Fertigation):**
+   - *Lokasi:* `esp32/main/services/scheduler.c` (baris 4635-4682 pada `try_enqueue_pending_preparations`).
+   - *Akar Masalah:* Evaluasi antrean persiapan memeriksa `if ((int64_t)now < occ->scheduled_timestamp) continue;`. Untuk jadwal fertigasi tanpa pasangan mixing terpisah, `scheduled_timestamp` adalah waktu distribusi (misal 06:00). Pemeriksaan ini mencegah JIT pre-mixing berjalan pada 05:45 (T - 15 menit), sehingga persiapan tertunda hingga waktu distribusi tiba. Selain itu, jika batch selesai lebih awal, distribusi langsung dipicu sebelum waktu fisik tiba.
+   - *Perbaikan:*
+     - Menghitung waktu persiapan: `prep_time = (strcmp(rs->action, "FERTIGATION") == 0 && !paired_mix_check) ? (occ->scheduled_timestamp - lead_sec) : occ->scheduled_timestamp;`.
+     - Jika batch selesai sebelum waktu distribusi, status occurrence ditahan di `OCC_STATE_READY_TO_SEND` dan distribusi fisik hanya dipicu saat `now >= occ->scheduled_timestamp`.
+
+### 89.3 Verifikasi Suite Pengujian
+- `scripts/test_mixing_ux_phases_logs_schedule_integrity.mjs`: 14/14 PASSED (100%).
+- `scripts/test_fertigation_next_run_triggers.mjs`: 19/19 PASSED (100%).
+- `scripts/test_user_two_running_now_reproduction.mjs`: 4/4 Skenario PASSED (100%).
+- `scripts/test_fertigation_recovery_and_protocol_architecture.mjs`: 16/16 PASSED (100%).
+- `scripts/test_discard_batch_authoritative.mjs`: 9/9 PASSED (100%).
+- `scripts/test_paired_mixing_fertigation_scheduling.mjs`: 7/7 PASSED (100%).
+- Frontend TypeScript Build (`npm run build`): PASS (0 error, singlefile artifact).
+- Firmware ESP32 Build (`powershell scripts/build_esp32.ps1`): PASS (`agrotech_esp32.bin` 1.7 MB, 44% partition headroom).
+

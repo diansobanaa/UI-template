@@ -1,3 +1,41 @@
+## SP-049-FULL-END-TO-END-FERTIGATION-SCHEDULING-AUDIT-AND-FIXES — Full End-to-End Fertigation & Mixing Scheduling Lifecycle Audit, Queue Integrity Hardening & Multi-GH State Sync
+- **Date**: 2026-10-27
+- **Status**: COMPLETE & VERIFIED (FIRMWARE BUILD PASS 0 ERRORS, FRONTEND BUILD PASS 0 ERRORS, 14/14 UX PHASES PASS, 19/19 TRIGGERS PASS, 16/16 ARCHITECTURE PASS, 4/4 TWO RUNNING NOW PASS, 9/9 DISCARD PASS, CANONICAL DOCS UPDATED)
+- **Objective**:
+  1. Audit forensik end-to-end menyeluruh sistem penjadwalan mixing & fertigasi AgroTech (Web UI -> Backend/API -> JSON Config -> ESP32 FreeRTOS Scheduler -> Mixing Protocol -> Fertigation Manager -> Water Transfer Protocol -> Actuator -> UI History).
+  2. Mengidentifikasi, membuktikan, dan memperbaiki seluruh cacat logika konfirmasi tanpa refactoring membabi buta.
+  3. Memperbaiki penentuan status Fase 3 (`hasReadyBatchWaiting`) dan jendela mixing multi-GH pipelined pada Web UI.
+  4. Menghilangkan akses indeks antrean tak bersyarat (`s_dosing_queue[0]`) pada FreeRTOS scheduler worker mixing.
+  5. Menyempurnakan JIT lead-time pre-mixing pada standalone fertigation schedules dan mencegah penyaluran fisik prematur sebelum waktu jadwal tiba.
+- **Root Cause & Fixes**:
+  1. **Status UI Fase 3 (`fertigationPairedRows.ts:536`):**
+     - Pada Fase 3 (`hasReadyBatchWaiting`), saat mixing selesai dan larutan siap di tangki menunggu jadwal fertigasi, status jadwal secara tidak sengaja di-override menjadi `"scheduled"` alih-alih `"waiting"`, mematahkan semantik 4-fase siklus fertigasi.
+     - *Fix:* Status diselaraskan secara presisi: `status: hasPairedMix && mixingCompleted ? "waiting" : "scheduled"`.
+  2. **Multi-GH Pipelined Pre-mixing Window (`fertigationPairedRows.ts:413`):**
+     - `isWithinMixingWindow` membatasi verifikasi waktu dengan rigid `-2 menit` dari `mixTime`. Pada operasi multi-GH pipelined (misal GH-01 selesai mixing jam 07:55 dan tangki mixing bebas, GH-02 langsung memulai persiapan mixing jam 07:55 untuk jadwal fertigasi 08:30 / mix 08:15), UI menolak status aktif GH-02 karena jam 07:55 berada di luar window `mixMins - 2`.
+     - *Fix:* Window mixing diperluas menjadi `curMins >= mixMins - Math.max(30, leadMinutes)`, mengizinkan pipelining persiapan multi-GH hingga 30 menit sebelum jadwal tanpa false trigger pada jadwal sore/malam.
+  3. **Unconditional Queue Index 0 Access (`scheduler.c:6826 & 6881`):**
+     - `scheduled_mixing_worker_task` secara buta mengakses `s_dosing_queue[0].state = QUEUE_STATE_ACTIVE` saat mulai dan mem-pop `s_dosing_queue[0]` saat selesai tanpa memeriksa apakah entri antrean tersebut benar-benar milik siklus/greenhouse yang sedang dijalankan. Jika mixing dipicu langsung atau terjadi konkurensi antar-GH, antrean milik GH lain di indeks 0 terhapus secara prematur tanpa pernah dieksekusi.
+     - *Fix:* Aktivasi dan penghapusan antrean mewajibkan pencocokan deterministik berbasis `batch_id`, `cycle_id` (`occurrence_id`), atau `gh_id`.
+  4. **JIT Lead-Time Preparation pada Standalone Fertigation (`scheduler.c:4635-4682`):**
+     - Evaluasi antrean persiapan memeriksa `if ((int64_t)now < occ->scheduled_timestamp) continue;`. Untuk jadwal fertigasi tanpa pasangan mixing terpisah, `scheduled_timestamp` adalah waktu distribusi (misal 06:00). Pemeriksaan ini mencegah JIT pre-mixing berjalan pada 05:45 (T - 15 menit), sehingga persiapan tertunda hingga waktu distribusi tiba. Selain itu, jika batch selesai lebih awal, distribusi langsung dipicu sebelum waktu fisik tiba.
+     - *Fix:* Menghitung waktu persiapan: `prep_time = (strcmp(rs->action, "FERTIGATION") == 0 && !paired_mix_check) ? (occ->scheduled_timestamp - lead_sec) : occ->scheduled_timestamp;`. Jika batch selesai sebelum waktu distribusi, status occurrence ditahan di `OCC_STATE_READY_TO_SEND` dan distribusi fisik hanya dipicu saat `now >= occ->scheduled_timestamp`.
+- **Verification Results**:
+  1. `test_mixing_ux_phases_logs_schedule_integrity.mjs`: 14/14 PASS (100%).
+  2. `test_fertigation_next_run_triggers.mjs`: 19/19 PASS (100%).
+  3. `test_user_two_running_now_reproduction.mjs`: 4/4 PASS (100%).
+  4. `test_fertigation_recovery_and_protocol_architecture.mjs`: 16/16 PASS (100%).
+  5. `test_discard_batch_authoritative.mjs`: 9/9 PASS (100%).
+  6. `test_paired_mixing_fertigation_scheduling.mjs`: 7/7 PASS (100%).
+  7. Frontend TypeScript Build (`npm run build`): PASS (0 error, singlefile artifact).
+  8. Firmware ESP32 Build (`powershell scripts/build_esp32.ps1`): PASS (`agrotech_esp32.bin` 0x1abcf0 bytes, 44% partition headroom).
+- **Changed Files**:
+  - `src/lib/fertigationPairedRows.ts`: Koreksi status waiting pada Fase 3 dan perluasan window multi-GH pipelining.
+  - `esp32/main/services/scheduler.c`: Matching queue deterministik berbasis ID & JIT preparation lead time calculation.
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`: Bab 89 dokumentasi kanonik audit end-to-end.
+  - `AI_PROGRESS.md`: Pencatatan safe point SP-049.
+  - `AI_HANDOVER.md`: Dokumen serah terima SP-049.
+
 ## SP-048-TASK-MAIN-STACK-OVERFLOW-ELIMINATION — Task Main Stack Headroom Restoration, Safe-Boot Physical Guard & 4.8KB Stack Frame Elimination in Fertigation Worker
 - **Date**: 2026-10-27
 - **Status**: COMPLETE & VERIFIED (ESP32 FIRMWARE BUILD PASS, COM3 PHYSICAL FLASH PASS, BOOT TO HTTP SERVER + WIFI ONLINE PASS 0 CRASH, 17/17 SENSOR RETRY TESTS PASS, FRONTEND BUILD PASS, CANONICAL DOCS UPDATED)

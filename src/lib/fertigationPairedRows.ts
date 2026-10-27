@@ -411,7 +411,8 @@ export function calculateScheduleNextRun(
   const isWithinDistributionWindow =
     curMins >= schedMins - 2 && curMins <= schedMins + Math.max(60, (schedule.recoveryWindowH || 2) * 60);
   const isWithinMixingWindow =
-    curMins >= mixMins - 2 && curMins <= schedMins + Math.max(60, (schedule.recoveryWindowH || 2) * 60);
+    curMins >= mixMins - Math.max(30, leadMinutes) &&
+    curMins <= schedMins + Math.max(60, (schedule.recoveryWindowH || 2) * 60);
 
   // 1. Live Running Status — never mark an actively running mixing or catch-up transfer as MISSED!
   const isDistributingActive = Boolean(
@@ -529,11 +530,12 @@ export function calculateScheduleNextRun(
   if (hasReadyBatchWaiting && !(scheduleIsMixing && !fertSched)) {
     const isReadyEarly = fertOccState === "DISTRIBUTING" || fertOccState === "READY_TO_SEND" || deliveryState === "READY_TO_SEND";
     const suffix = isReadyEarly || curMins >= schedMins ? " (Siap Kirim)" : "";
+    const hasPairedMix = Boolean(partnerSchedule || mixSched || schedule.linkedScheduleId);
     return {
       nextRun: `Today ${timeStr}${suffix}`,
       nextMixRun: `Selesai (${mixTime})`,
       isPast: false,
-      status: "scheduled",
+      status: hasPairedMix && mixingCompleted ? "waiting" : "scheduled",
       statusReason:
         curMins >= schedMins
           ? `Batch siap di tangki • Menunggu giliran kirim (${timeStr})`

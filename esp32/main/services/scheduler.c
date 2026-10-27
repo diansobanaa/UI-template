@@ -4632,12 +4632,24 @@ static void try_enqueue_pending_preparations(time_t now) {
     today_occurrence_t *occ = &s_today_occurrences[i];
     if (occ->state == OCC_STATE_PENDING ||
         occ->state == OCC_STATE_WAITING_BATCH) {
-      if ((int64_t)now < occ->scheduled_timestamp) {
-        continue;
-      }
       runtime_schedule_t *rs = find_schedule_by_id(occ->schedule_id);
       if (!rs)
         continue;
+
+      today_occurrence_t *paired_mix_check =
+          (strcmp(rs->action, "FERTIGATION") == 0)
+              ? find_paired_mixing_occurrence(occ)
+              : NULL;
+      int64_t lead_sec =
+          (rs->mixing_lead_time_min > 0 ? rs->mixing_lead_time_min : 15) * 60;
+      int64_t prep_time =
+          (strcmp(rs->action, "FERTIGATION") == 0 && !paired_mix_check)
+              ? (occ->scheduled_timestamp - lead_sec)
+              : occ->scheduled_timestamp;
+
+      if ((int64_t)now < prep_time) {
+        continue;
+      }
 
       int64_t cutoff = scheduler_get_fertigation_execution_cutoff(occ->gh_id, occ->scheduled_timestamp);
       if (cutoff > 0 && (int64_t)now > cutoff) {
@@ -4668,14 +4680,18 @@ static void try_enqueue_pending_preparations(time_t now) {
 
       if (batch_ready) {
         if (strcmp(rs->action, "FERTIGATION") == 0) {
-          esp_err_t err = fertigation_mgr_trigger_distribution(
-              occ->gh_id, occ->occurrence_id);
-          if (err == ESP_OK) {
-            occ->state = OCC_STATE_DISTRIBUTING;
-            ESP_LOGI(TAG,
-                     "JIT: Batch already ready for GH %s -> distributing "
-                     "immediately",
-                     occ->gh_id);
+          if ((int64_t)now >= occ->scheduled_timestamp) {
+            esp_err_t err = fertigation_mgr_trigger_distribution(
+                occ->gh_id, occ->occurrence_id);
+            if (err == ESP_OK) {
+              occ->state = OCC_STATE_DISTRIBUTING;
+              ESP_LOGI(TAG,
+                       "JIT: Batch already ready for GH %s -> distributing "
+                       "immediately",
+                       occ->gh_id);
+            }
+          } else {
+            occ->state = OCC_STATE_READY_TO_SEND;
           }
         }
         continue;
@@ -6823,8 +6839,13 @@ static void scheduled_mixing_worker_task(void *pvParameters) {
   fertigation_mgr_set_mixing_tank_state(cfg->gh_id, "mixing", 0.0f);
 
   if (s_mutex && xSemaphoreTake(s_mutex, pdMS_TO_TICKS(5000)) == pdTRUE) {
-    if (s_dosing_queue_count > 0) {
-      s_dosing_queue[0].state = QUEUE_STATE_ACTIVE;
+    for (size_t q = 0; q < s_dosing_queue_count; q++) {
+      if ((cfg->batch_id[0] && strcmp(s_dosing_queue[q].batch_id, cfg->batch_id) == 0) ||
+          (cfg->cycle_id[0] && strcmp(s_dosing_queue[q].occurrence_id, cfg->cycle_id) == 0) ||
+          (cfg->gh_id[0] && strcasecmp(s_dosing_queue[q].gh_id, cfg->gh_id) == 0)) {
+        s_dosing_queue[q].state = QUEUE_STATE_ACTIVE;
+        break;
+      }
     }
     today_occurrence_t *start_occ = NULL;
     for (size_t i = 0; i < s_today_occurrence_count; i++) {
@@ -6878,12 +6899,17 @@ static void scheduled_mixing_worker_task(void *pvParameters) {
      * process_dosing_queue never sees FERT_STATE_IDLE before queue pop and
      * slot registration complete. */
     if (s_mutex && xSemaphoreTake(s_mutex, pdMS_TO_TICKS(5000)) == pdTRUE) {
-      if (s_dosing_queue_count > 0) {
-        s_dosing_queue[0].state = QUEUE_STATE_COMPLETED;
-        for (size_t i = 1; i < s_dosing_queue_count; i++) {
-          s_dosing_queue[i - 1] = s_dosing_queue[i];
+      for (size_t q = 0; q < s_dosing_queue_count; q++) {
+        if ((cfg->batch_id[0] && strcmp(s_dosing_queue[q].batch_id, cfg->batch_id) == 0) ||
+            (cfg->cycle_id[0] && strcmp(s_dosing_queue[q].occurrence_id, cfg->cycle_id) == 0) ||
+            (cfg->gh_id[0] && strcasecmp(s_dosing_queue[q].gh_id, cfg->gh_id) == 0)) {
+          s_dosing_queue[q].state = QUEUE_STATE_COMPLETED;
+          for (size_t m = q + 1; m < s_dosing_queue_count; m++) {
+            s_dosing_queue[m - 1] = s_dosing_queue[m];
+          }
+          s_dosing_queue_count--;
+          break;
         }
-        s_dosing_queue_count--;
       }
 
       today_occurrence_t *active_occ = NULL;
