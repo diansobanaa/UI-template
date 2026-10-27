@@ -162,7 +162,7 @@ export const hardwareCatalog: SupportedComponentDefinition[] = [
     parameterDefinitions: [],
     installationGuide: {
       purpose: "Monitors greenhouse ambient air temperature and relative humidity.",
-      wiringInstructions: "Connect VCC to 3.3V/5V, DATA to GPIO 41, GND to GND. Built-in module pull-up.",
+      wiringInstructions: "Connect VCC to 3.3V/5V, DATA to GPIO 1 (migrated from fried GPIO 41), GND to GND. Built-in module pull-up.",
       safetyWarnings: ["Non-blocking driver with minimum 3-second sample cadence. Do not poll aggressively."],
       verificationTest: "Check telemetry readings for temperature and relative humidity."
     }

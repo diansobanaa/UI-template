@@ -235,7 +235,7 @@ ESP32-S3 Board                  PCA9685 16-Ch Module           MOSFET Drivers & 
   "assignment": { "complexId": "complex-01", "ghId": "gh-01" },
   "wiring": {
     "interface": "GPIO",
-    "gpio": 41,
+    "gpio": 1,
     "polarity": "ACTIVE_HIGH"
   }
 }
@@ -253,8 +253,8 @@ ESP32-S3 Board                  PCA9685 16-Ch Module           MOSFET Drivers & 
   "assignment": { "complexId": "complex-01", "ghId": null },
   "wiring": {
     "interface": "GPIO",
-    "gpio": 10,
-    "polarity": "ACTIVE_LOW"
+    "gpio": 18,
+    "polarity": "ACTIVE_HIGH"
   }
 }
 ```

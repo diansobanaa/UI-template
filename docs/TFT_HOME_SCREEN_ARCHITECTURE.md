@@ -132,7 +132,7 @@ Physical **Button 1** (GPIO 0 / `PIN_BTN_MODE`) cycles sequentially through all 
   - Independent of Global Dosing Queue head.
 
 ### 5.2 Environmental Humidity (Screen 0, 1/4)
-- **Authoritative Physical Source:** Physical DHT22 environment sensor connected to GPIO 41 (`PIN_IN_DHT22`).
+- **Authoritative Physical Source:** Physical DHT22 environment sensor connected to clean native GPIO 1 (`PIN_IN_DHT22`, migrated from physically fried GPIO 41).
 - **Pipeline:** Physical DHT22 $\to$ `sensor_hal` driver $\to$ runtime snapshot $\to$ `tft_hal.c`.
 - **Presentation:** Displayed in Col 2 of 4 Sensor Cards with unit `%`.
 - **Fault Handling:** When disconnected, unread, or invalid, displays `--.- %` gracefully without stack overflow, watchdog tripping, or system freezing. No mock data is ever generated.

@@ -14,8 +14,8 @@ extern "C" {
  * Configures:
  * - Button 1 (GPIO 0): Cycles TFT Display screens.
  * - Button 2 (GPIO 39): Well Pump manual toggle with 5-minute auto-timeout.
- * - Button 3 (GPIO 40): RETIRED; GPIO 40 is Mixing Pump Relay IN4.
- * - Button 4 (GPIO 41): Enters non-destructive Network Change Mode on 3 quick presses.
+ * - Button 3 (GPIO 40): RETIRED / Liberated clean GPIO spare (Mixing Pump on PCF8574 P3).
+ * - Button 4 (GPIO 41): DISABLED / Abandoned (Damaged silicon; DHT22 on clean GPIO 1). SoftAP via Button 1 long-press.
  *
  * @return esp_err_t ESP_OK on success.
  */

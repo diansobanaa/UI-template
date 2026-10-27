@@ -1,4 +1,45 @@
-# AI HANDOVER - SP-044-ELIMINATE-STACK-OVERFLOW-SCHED-MIX-WORKER-OPTIMIZATION (latest)
+# AI HANDOVER - SP-045-CANONICAL-DOCS-DHT22-PIN1-MIGRATION-SYNC (latest)
+
+## Status
+COMPLETE & VERIFIED (CANONICAL DOCS 100% SYNCHRONIZED, ESP32 FIRMWARE BUILD PASS, FRONTEND PRODUCTION BUILD PASS, AUTOMATED REGRESSION SUITES 100% PASS).
+
+### 1. Ringkasan Masalah yang Diselesaikan:
+Pengguna melaporkan bahwa sensor DHT22 telah dipindahkan ke GPIO lain (seperti yang tercatat pada Safe Point SP-PCF8574-HARDWARE-MIGRATION-AND-VERIFIED-SCHEDULE-101 di mana DHT22 dipindahkan ke clean native GPIO 1 karena GPIO 41 mengalami kerusakan silikon/reverse polarity). Namun, dokumen kanonikal lain selain AI handover belum sepenuhnya disinkronkan, sehingga masih banyak dokumen yang menyatakan DHT22 terhubung ke GPIO 41 atau Button 4 berada di GPIO 41.
+
+### 2. Modifikasi dan Harmonisasi yang Dilakukan:
+1. **Dokumentasi Pengkabelan & Pinout Kanonikal:**
+   - `docs/HARDWARE_WIRING_MAP.md`:
+     - Section 3.6 & 3.7: Diagram kabel dan deskripsi DHT22 resmi diarahkan ke clean native GPIO 1 (Right-4).
+     - Section 3.9: Button 3 diperbarui menjadi liberated clean GPIO spare (Mixing Pump di PCF8574 P3) dan Button 4 resmi menjadi FATAL FORBIDDEN / ABANDONED (rusak fisik akibat reverse polarity).
+     - Section 6 (Tabel Master W-02, W-03, W-22, W-23): W-02 dipetakan ke DHT22 di GPIO 1 (`PIN_IN_DHT22 = 1`); W-03 dan W-22 ke spare clean GPIO; W-23 ke FATAL FORBIDDEN (`PIN_BTN_RESERVED = -1`).
+     - Section 7 (Tabel Audit Konsistensi Firmware): GPIO 1 diverifikasi untuk `PIN_IN_DHT22` (100% match), GPIO 2 & 40 untuk liberated spares, GPIO 41 untuk `PIN_BTN_RESERVED = -1` / defective silicon.
+   - `docs/HARDWARE_INVENTORY.md`: Entri DHT22 diperbarui ke Single-Wire Bus (GPIO 1).
+   - `docs/ESP32_ASSEMBLY_GUIDE.md`:
+     - Tabel komponen dan tabel master pinout ESP32 Section 2 disinkronkan ke GPIO 1 (DHT22), GPIO 2 (spare), GPIO 40 (spare), GPIO 41 (broken hardware/fatal forbidden), GPIO 46 (Button Lighting).
+     - Panduan Section 4.4, Prosedur Verifikasi Section 11 & 12, serta Checklist Commissioning C-12 diperbarui agar tidak ada lagi referensi operasional pada GPIO 41.
+   - `docs/ESP32_UI_TELEMETRY_CRUD_ARCHITECTURE.md`: Bab 36.2 dan 37.1–37.2 disinkronkan ke GPIO 1.
+   - `docs/TFT_HOME_SCREEN_ARCHITECTURE.md`: Bab 5.2 disinkronkan ke GPIO 1.
+   - `docs/ESP32_PERIPHERAL_VISUAL_MAP.md`, `docs/ESP32_PERIPHERAL_MAP.mmd`, `docs/ESP32_PERIPHERAL_MAP.html`: Diagram periferal Mermaid dan tabel ringkasan pinout diperbarui untuk menyertakan DHT22 pada GPIO 1, Button Lighting pada GPIO 46, dan menandai GPIO 41 sebagai pin rusak.
+   - `docs/DYNAMIC_HARDWARE_REGISTRY_ARCHITECTURE.md`: Contoh entri JSON disinkronkan (DHT22 pada `"gpio": 1`, Active Buzzer pada `"gpio": 18` Active-HIGH).
+   - `docs/INTERNAL_RAM_OPTIMIZATION_BATCH1.md`: Catatan sensor DHT22 disinkronkan ke GPIO 1.
+2. **Katalog Hardware Frontend & Kode Pendukung:**
+   - `src/lib/data/hardwareCatalog.ts`: Petunjuk instalasi (`wiringInstructions`) pada kartu DHT22 diperbarui dari GPIO 41 menjadi clean native GPIO 1 (Right-4).
+   - `esp32/main/hal/sensor_hal.h`: Komentar deklarasi struct sensor readings disinkronkan ke GPIO 1.
+   - `esp32/main/services/panel_button_mgr.c` & `panel_button_mgr.h`: Log boot dan docstring Button 4 disinkronkan untuk menyatakan GPIO 41 ditinggalkan dan DHT22 aktif di GPIO 1.
+   - `scripts/test_dht22_buzzer_integration.mjs`: Test auto-discovery disinkronkan untuk memverifikasi GPIO 1.
+
+### 3. Hasil Pengujian dan Verifikasi:
+- **Build Firmware ESP32 (`scripts/build_esp32.ps1`):** PASS (`agrotech_esp32.bin` size 0x1abae0 bytes, 44% partition free).
+- **Build Frontend Production (`npm run build`):** PASS (TypeScript compile OK, Vite inlined singlefile build 1,723 kB, 0 errors).
+- **Automated Regression Test Suites:**
+  - `test_sensor_retry_max10.mjs`: 17/17 PASSED.
+  - `test_discard_batch_authoritative.mjs`: 9/9 PASSED.
+  - `test_mixing_ux_phases_logs_schedule_integrity.mjs`: 14/14 PASSED.
+- **Konsistensi Repositori:** Seluruh file Markdown dan kode terverifikasi bebas kontradiksi; tidak ada lagi dokumen yang menyatakan DHT22 berada di GPIO 41.
+
+---
+
+# AI HANDOVER - SP-044-ELIMINATE-STACK-OVERFLOW-SCHED-MIX-WORKER-OPTIMIZATION (previous)
 
 ## Status
 COMPLETE & VERIFIED (BUILD PASS, 4 AUTOMATED TEST SUITES 100% PASS, FLASHED KE ESP32-S3 DI COM3, SERIAL BOOT LOG VERIFIED, LIVE HTTP 200, CANONICAL DOCS UPDATED).

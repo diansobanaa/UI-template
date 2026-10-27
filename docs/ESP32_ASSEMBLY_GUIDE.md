@@ -28,12 +28,12 @@
 | **FLOW 2** | FS400A Hall-Effect Water Flow Sensor (G1") | 1 | 5V DC (3.3V signal pullup) | Pulse output (GPIO 16) | **READY**: Raw water source / supply flow meter |
 | **TEMP** | DS18B20 Waterproof Temperature Probe | 1 | 3.3V / 5V DC | 1-Wire bus (GPIO 17) | **READY**: Water tank temperature monitoring (4.7kΩ pullup) |
 | **FLOAT-LOW** | Stainless Steel Vertical Float Switch (Lower) | 1 | 3.3V signal (Dry Contact) | Digital input (GPIO 10, Left-16) | **READY**: Mandatory safety STOP POINT for distribution/fertigation pump and feed pumps (migrated to clean GPIO 10) |
-| **BUTTONS** | Momentary Push Buttons + 10kΩ / 100nF Debounce | 4 physical positions | 3.3V (Internal pullup) | Digital input (GPIO 0, 39, 41); GPIO 40 is actuator output | **PARTIAL**: Button 1 and Button 2 operational, Button 3 is RETIRED/disconnected, Button 4 repurposed to DHT22 |
+| **BUTTONS** | Momentary Push Buttons + 10kΩ / 100nF Debounce | 3 physical positions | 3.3V (Internal pullup) | Digital input (GPIO 0, 39, 46) | **OPERATIONAL**: Button 1 (GPIO 0: TFT switch), Button 2 (GPIO 39: Well Pump toggle), Button Lighting (GPIO 46: GH Lighting toggle); Button 3 (GPIO 40) liberated, Button 4 (GPIO 41) abandoned due to damaged silicon. |
 | **PSU 1** | Switching Power Supply 12V 5A (60W) | 1 | 220V AC in, 12V DC out | DC Power | **READY**: Powers 12V DC pumps, fan, and buck converter |
 | **PSU 2** | LM2596 Step-down Buck Converter Module | 1 | 12V DC in, 5.05V DC out | DC Power (3A max) | **READY**: Powers ESP32 5V rail and logic modules |
 | **AC-IN** | 3-in-1 AC Power Inlet Socket with Fuse & Switch | 1 | 250V AC 10A | Mains Power Entry | **READY**: Master power disconnect and fuse protection |
-| **ACT-PUMP1** | Pompa Besar Sumur (Deep Well Submersible) | 1 | 220V AC Mains | Switched by 4-Ch Relay IN1 (GPIO 1) | **READY**: Raw water replenishment into storage tank |
-| **ACT-PUMP2** | Pompa Besar Distribusi / Fertigasi GH-1 | 1 | 220V AC Mains | Switched by 4-Ch Relay IN2 (GPIO 2) | **READY**: Greenhouse 1 nutrition irrigation loop |
+| **ACT-PUMP1** | Pompa Besar Sumur (Deep Well Submersible) | 1 | 220V AC Mains | Switched by PCF8574 I2C Expander (0x20) P0 (Relay IN1) | **READY**: Raw water replenishment into storage tank |
+| **ACT-PUMP2** | Pompa Besar Distribusi / Fertigasi GH-1 | 1 | 220V AC Mains | Switched by PCF8574 I2C Expander (0x20) P1 (Relay IN2) | **READY**: Greenhouse 1 nutrition irrigation loop |
 | **ACT-SUB12** | Raw Submersible Pump 1 (12V DC) | 1 | 12V DC | Switched by MOSFET Module #1 (GPIO 4) | **READY**: Tank replenishment into central mixing tank |
 | **ACT-DOSE-A**| Dosing Pump A (Peristaltic 12V DC) | 1 | 12V DC | Switched by MOSFET Module #2 (GPIO 5) | **READY**: Concentrated nutrient solution A dosing |
 | **ACT-DOSE-B**| Dosing Pump B (Peristaltic 12V DC) | 1 | 12V DC | Switched by MOSFET Module #3 (GPIO 6) | **READY**: Concentrated nutrient B / pH buffer dosing |
@@ -49,8 +49,8 @@ This pin mapping is identical to `esp32/main/config/pin_config.h` and must not b
 
 | GPIO Pin | Function / Target Module | Direction | Electrical Domain | Active State / Note |
 |---|---|---|---|---|
-| **GPIO 1** | Well Pump Relay Trigger (4-Ch Relay IN1) | OUTPUT | 3.3V Logic → Relay Opto | Active-LOW (0 = Run, 1 = Safe OFF) |
-| **GPIO 2** | Distribution Pump Relay Trigger (4-Ch Relay IN2) | OUTPUT | 3.3V Logic → Relay Opto | Active-LOW (0 = Run, 1 = Safe OFF) |
+| **GPIO 1** | Greenhouse Temp & Humidity (DHT22 / AM2302) | BIDIR | 3.3V Logic | Single-wire digital bus (Temp & RH). Migrated from physically fried GPIO 41. |
+| **GPIO 2** | Liberated Clean Native Pin / Spare | I/O | 3.3V Logic | Formerly Relay Ch 2 (Distribution Pump, offloaded to PCF8574 P1). Available for future expansion. |
 | **GPIO 4** | Raw Submersible Pump 1 MOSFET Trigger | OUTPUT | 3.3V Logic → MOSFET Gate | Active-HIGH (1 = Run, 0 = Safe OFF) |
 | **GPIO 5** | Dosing Pump A MOSFET Trigger | OUTPUT | 3.3V Logic → MOSFET Gate | Active-HIGH (1 = Run, 0 = Safe OFF) |
 | **GPIO 6** | Dosing Pump B MOSFET Trigger | OUTPUT | 3.3V Logic → MOSFET Gate | Active-HIGH (1 = Run, 0 = Safe OFF) |
@@ -70,9 +70,10 @@ This pin mapping is identical to `esp32/main/config/pin_config.h` and must not b
 | **GPIO 21** | TFT Display Data / Command (DC) | OUTPUT | 3.3V Logic | High = Data, Low = Command |
 | **GPIO 38** | DevKitC-1 Onboard RGB LED (WS2812 DIN)| OUTPUT | 3.3V Logic | Hardwired onboard addressable RGB LED |
 | **GPIO 39** | Button 2: Well Pump Manual Toggle | INPUT | 3.3V Logic (Internal pullup) | Active-Low (0 = Pressed). State 1: ON (5-min timer), State 2: OFF. Float interlocked. |
-| **GPIO 40** | Mixing Pond Pumps Relay IN4 | OUTPUT | 3.3V/5V control | Active-LOW (0=ON). Button 3 physical input RETIRED/disconnected. |
-| **GPIO 41** | Greenhouse Temp & Humidity (DHT22) | BIDIR | 3.3V Logic | Single-wire digital bus (Temp & RH). |
+| **GPIO 40** | Liberated Clean Native Pin / Spare | I/O | 3.3V Logic | Formerly Relay Ch 4 (Mixing Pond Pumps, offloaded to PCF8574 P3). Available for future expansion. |
+| **GPIO 41** | FATAL FORBIDDEN (PHYSICALLY DAMAGED) | N/A | High-Z | Physically damaged silicon due to reverse polarity. Do NOT connect external wire. |
 | **GPIO 42** | TFT Display Reset (RST) | OUTPUT | 3.3V Logic | Active-Low |
+| **GPIO 46** | Greenhouse Lighting Manual Toggle (Button) | INPUT | 3.3V Logic (Internal pullup) | Active-LOW (0 = Pressed). Momentary toggle for Greenhouse Lighting. Safe at boot (HIGH). |
 | **GPIO 47** | Anti-Theft Tamper Loop (Pump Security) | INPUT | 3.3V Logic (Internal pullup) | Closed loop to GND = OK (0), Cut/Open = TAMPER TRIP (1) |
 | **GPIO 48** | MicroSD Card Slot Chip Select (CS) | OUTPUT | 3.3V Logic | Active-Low (Onboard RGB LED line caveat) |
 
@@ -177,10 +178,11 @@ The controller enclosure contains three strictly segregated power domains:
 
 ### 4.4. Physical Operator Buttons
 All buttons are momentary switches wired between the GPIO pin and clean `GND_LV`. The internal pull-up resistor on the ESP32 holds the line at 3.3V when open; depressing the button pulls the line to 0V:
-- **MODE:** GPIO 0 to Button Pin 1; Button Pin 2 to GND_LV (Onboard BOOT switch or external NO button; must be released during boot).
-- **MANUAL RUN A:** GPIO 39 to Button Pin 1; Button Pin 2 to GND_LV.
-- **MANUAL RUN B:** GPIO 40 to Button Pin 1; Button Pin 2 to GND_LV.
-- **DISTRIBUTION:** GPIO 41 to Button Pin 1; Button Pin 2 to GND_LV.
+- **Button 1 (TFT Screen Switch):** GPIO 0 to Button Pin 1; Button Pin 2 to GND_LV (Onboard BOOT switch or external NO button; must be released during boot).
+- **Button 2 (Well Pump Manual Toggle):** GPIO 39 to Button Pin 1; Button Pin 2 to GND_LV (5-minute auto-off timer).
+- **Button Lighting (Greenhouse Lighting Toggle):** GPIO 46 to Button Pin 1; Button Pin 2 to GND_LV.
+- **Button 3 (ex-GPIO 40):** RETIRED / Liberated clean GPIO spare (Mixing Pump offloaded to PCF8574 P3).
+- **Button 4 (ex-GPIO 41):** ABANDONED / Damaged silicon due to reverse polarity (DHT22 migrated to clean native GPIO 1). Do NOT wire.
 
 ### 4.5. SPI Peripheral Bus Wiring
 The SPI bus (SCK: 11, MOSI: 12, MISO: 13) is shared by the TFT Display and MicroSD Card Module (EasyWare EP000094). W5500 is not assigned in the canonical pin map and must not be wired. Keep wire lengths under 15 cm:
@@ -248,7 +250,7 @@ To prevent miswiring during field servicing, apply heat-shrink or printed wire m
 5. **Sensor & Button Wiring:**
    - Route sensor cables through lower-left cable glands.
    - Install pull-up resistors for DS18B20 and level dividers for flow meters.
-   - Wire buttons on the enclosure front lid to GPIO 38–41.
+   - Wire buttons on the enclosure front lid: Button 1 (GPIO 0), Button 2 (GPIO 39), Button Lighting (GPIO 46). Button 3 (GPIO 40) is liberated spare and Button 4 (GPIO 41) is abandoned.
 6. **Final Mechanical Inspection:**
    - Tighten all screw terminal blocks.
    - Secure wire bundles with nylon zip ties and slotted trunking.
@@ -318,8 +320,9 @@ With firmware installed, verify hardware pin states using console logs or test c
 2. **Button Read Test:**
    - Press MODE button (GPIO 0): Console should report TFT display screen switch.
    - Press MANUAL A button (GPIO 39): Console should report Well Pump manual toggle.
-   - Button 3 (GPIO 40): RETIRED from button input; physical button must remain disconnected because GPIO40 is Mixing Pump Relay IN4.
-   - Press Reserved Button 4 (GPIO 41): Console should report `Button 4 (GPIO 41) pressed: RESERVED / UNASSIGNED (No operational action assigned).`.
+   - Press LIGHTING button (GPIO 46): Console should report Greenhouse Lighting toggle.
+   - Button 3 (GPIO 40): RETIRED / Liberated clean spare GPIO; Mixing Pump offloaded to PCF8574 P3.
+   - Button 4 (GPIO 41): ABANDONED / Damaged silicon; physical terminal must remain disconnected. DHT22 active on clean native GPIO 1.
 
 ---
 
@@ -425,7 +428,7 @@ Every item on this checklist must be inspected, verified, and signed off before 
 | **C-09** | DS18B20 temperature sensor returns valid ambient reading | [ ] PASS  [ ] FAIL | |
 | **C-10** | Lower float switch triggers dry-run alarm when dropped | [ ] PASS  [ ] FAIL | |
 | **C-11** | Emergency stop command immediately shuts off all actuators | [ ] PASS  [ ] FAIL | |
-| **C-12** | Active panel inputs operate: Button 1 GPIO0 and Button 2 GPIO39; Button 3 at GPIO40 is RETIRED/disconnected; Button 4 GPIO41 remains reserved | [ ] PASS  [ ] FAIL | |
+| **C-12** | Active panel inputs operate: Button 1 GPIO 0, Button 2 GPIO 39, Button Lighting GPIO 46; Button 3 at GPIO 40 is liberated spare; Button 4 GPIO 41 is abandoned due to damaged silicon | [ ] PASS  [ ] FAIL | |
 | **C-13** | MicroSD card mounts and logs telemetry events | [ ] PASS  [ ] FAIL | |
 | **C-14** | REST API responds to all 25 canonical routes in `UI_ESP32_OPENAPI.yaml` | [ ] PASS  [ ] FAIL | |
 | **C-15** | UI connects directly over LAN and syncs crop-cycle state | [ ] PASS  [ ] FAIL | |

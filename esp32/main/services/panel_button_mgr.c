@@ -131,7 +131,7 @@ static void process_panel_button_event(const panel_btn_event_t *evt)
      * Kept for backward compat; the code is unreachable when PIN=-1 because
      * button_hal skips GPIO config for negative pins and never generates events. */
     if (btn == BUTTON_RESERVED) {
-        if (PIN_BTN_RESERVED < 0) return;  /* Button 4 disabled — DHT22 owns GPIO 41 */
+        if (PIN_BTN_RESERVED < 0) return;  /* Button 4 disabled — GPIO 41 damaged silicon; DHT22 on clean native GPIO 1 */
         if (!pressed) {
             int64_t now_us = esp_timer_get_time();
             if (duration_ms > BUTTON4_QUICK_PRESS_MAX_MS) {
@@ -321,7 +321,7 @@ esp_err_t panel_button_mgr_init(void)
     if (PIN_BTN_RESERVED >= 0) {
         ESP_LOGI(TAG, "  Button 4 (GPIO %d): 2x force router connect, 3x toggle Direct Local Mode", PIN_BTN_RESERVED);
     } else {
-        ESP_LOGI(TAG, "  Button 4: Disabled (GPIO 41 owned by DHT22). SoftAP via Button 1 long-press or /setup web UI.");
+        ESP_LOGI(TAG, "  Button 4: Disabled (GPIO 41 abandoned; DHT22 on clean GPIO 1). SoftAP via Button 1 long-press or /setup web UI.");
     }
 
     return ESP_OK;

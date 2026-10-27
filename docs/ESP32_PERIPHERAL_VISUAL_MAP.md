@@ -152,13 +152,17 @@ flowchart TD
     subgraph BUTTONS ["Tombol Panel Fisik"]
         BTN_MODE["Button 1: Switch Layar TFT<br/>Paralel BOOT Button"]:::btn
         BTN_WELL["Button 2: Manual Well Pump<br/>Toggle 5-Min Auto-Off"]:::btn
-        BTN_RES3["Button 3: RESERVED / TBD<br/>Software Debounce 40ms"]:::btn
-        BTN_RES4["Button 4: RESERVED / TBD<br/>Software Debounce 40ms"]:::btn
+        BTN_LIGHT["Button Lighting: Manual Lampu GH<br/>Internal Pull-up"]:::btn
 
         BTN_MODE -->|GPIO 0 Right-14 Active-LOW Switch Screen| ESP
         BTN_WELL -->|GPIO 39 Right-9 Active-LOW 5-Min Timer| ESP
-        BTN_RES3 -->|GPIO 40 Right-8 Active-LOW Reserved| ESP
-        BTN_RES4 -->|GPIO 41 Right-7 Active-LOW Reserved| ESP
+        BTN_LIGHT -->|GPIO 46 Left-14 Active-LOW Toggle| ESP
+    end
+
+    subgraph SENSORS_ENV ["Sensor Lingkungan Greenhouse"]
+        DHT["Sensor DHT22 / AM2302<br/>Suhu & Kelembaban Udara"]:::sensor
+        DHT -->|GPIO 1 Right-4 Single-Wire Digital| ESP
+        VCC33 -.->|3.3V Power| DHT
     end
 ```
 
@@ -195,5 +199,8 @@ flowchart TD
 | **Security Loop** | Anti-Theft Loop | **GPIO 47** | Right-17 | Digital Input | Active-HIGH (1 = Putus / Dicuri, E-Stop) |
 | **Tombol Panel** | Button 1 (TFT Switch) | **GPIO 0** | Right-14 | Digital Input | Active-LOW (Switch layar TFT, BOOT caveat) |
 | **Tombol Panel** | Button 2 (Well Pump)  | **GPIO 39** | Right-9 | Digital Input | Active-LOW (Toggle Pompa Sumur 5-menit timer & dry-run interlock) |
-| **Actuator** | Mixing Pump Relay IN4 | **GPIO 40** | Right-8 | Digital Output | Active-LOW (0=ON); Button 3 physical input RETIRED/disconnected |
-| **Sensor Lingkungan**| DHT22 / AM2302 Sensor | **GPIO 41** | Right-7 | Single-Wire Bus | Digital Sensor Suhu & Kelembaban Udara Greenhouse |
+| **Tombol Panel** | Button Lighting (Lampu)| **GPIO 46** | Left-14 | Digital Input | Active-LOW (Toggle Lampu Greenhouse, internal pull-up) |
+| **Sensor Lingkungan**| DHT22 / AM2302 Sensor | **GPIO 1** | Right-4 | Single-Wire Bus | Digital Sensor Suhu & Kelembaban Udara Greenhouse (Migrated from fried GPIO 41) |
+| **Spare GPIO** | Liberated Native Pin | **GPIO 2** | Right-5 | Digital I/O | Spare Pin Bebas (Eks-Relay Ch 2, Booster Pump on PCF8574 P1) |
+| **Spare GPIO** | Liberated Native Pin | **GPIO 40** | Right-8 | Digital I/O | Spare Pin Bebas (Eks-Relay Ch 4, Mixing Pump on PCF8574 P3) |
+| **Fatal Broken** | Damaged Silicon | **GPIO 41** | Right-7 | N/A | Pin Rusak Fisik Akibat Reverse Polarity (FATAL FORBIDDEN - Do NOT connect) |

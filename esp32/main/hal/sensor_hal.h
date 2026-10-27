@@ -86,7 +86,7 @@ typedef struct {
     float temperature_c;
     sensor_state_t temp_state;
 
-    /* DHT22 / AM2302 ENVIRONMENTAL SENSOR (Single-Wire, GPIO 41) */
+    /* DHT22 / AM2302 ENVIRONMENTAL SENSOR (Single-Wire, clean native GPIO 1) */
     float dht22_temperature_c;
     float dht22_humidity_rh;
     sensor_state_t dht22_state;

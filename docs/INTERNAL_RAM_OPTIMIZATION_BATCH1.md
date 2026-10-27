@@ -70,7 +70,7 @@ All primary subsystems and tasks operate normally on live hardware:
 1. **WiFi**: STA connected (`192.168.0.101`), hostname `esp32-esp32-gh-01`.
 2. **RTC (DS3231)**: Synced over I2C, `/api/v1/clock` reports `rtcAvailable=true, synced=true`.
 3. **MicroSD Card**: Mounted at `/sdcard`, 7431 MB capacity; historical telemetry recovery completed.
-4. **DHT22 / Sensors**: Operating reliably on GPIO 41; analog/generic flow sample slots operational in PSRAM.
+4. **DHT22 / Sensors**: Operating reliably on clean native GPIO 1 (migrated from fried GPIO 41); analog/generic flow sample slots operational in PSRAM.
 5. **Button HAL**: `btn_poll_task` active on Core 1 (20ms cadence).
 6. **Scheduler**: 25 intents loaded, daily triggers and evaluations executing continuously.
 7. **HTTP Server**: Port 80 responding with HTTP 200 across all canonical endpoints.

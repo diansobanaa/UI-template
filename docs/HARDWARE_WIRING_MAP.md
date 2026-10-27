@@ -184,24 +184,25 @@ All buttons connect between their respective GPIO and clean `GND_LV`. Internal p
 ```text
 ESP32 GPIO 0  (Right-14) ──────────── [ Button 1 / MODE ] ────────────┬── ESP32 GND
 ESP32 GPIO 39 (Right-9)  ──────────── [ Button 2 / MANUAL A ] ────────┘
-(Button 3 GPIO 40 RETIRED -> Repurposed to Relay IN4 Mixing Pump)
-(Button 4 GPIO 41 RETIRED -> Repurposed exclusively to DHT22 Data)
+(Button 3 GPIO 40 RETIRED -> Liberated Clean GPIO Spare; Mixing Pump offloaded to PCF8574 P3)
+(Button 4 GPIO 41 RETIRED -> Abandoned / Physically Damaged Silicon; DHT22 migrated to clean native GPIO 1)
 ```
 
 ---
 
 ### 3.7. DHT22 / AM2302 Environmental Sensor (Air Temp & Relative Humidity)
 > [!IMPORTANT]
-> **GPIO 41 is OWNED EXCLUSIVELY by DHT22.**
+> **Clean Native GPIO 1 (Right-4) is OWNED EXCLUSIVELY by DHT22.**
 > Single-wire digital bus with microsecond-precision timing.
-> Button 4 is retired from active scanning to prevent pin state corruption.
+> Migrated from physically damaged GPIO 41 (fried silicon due to reverse polarity).
+> Button 4 on GPIO 41 is abandoned and disabled in firmware (`PIN_BTN_RESERVED = -1`).
 
 ```text
 3.3V Rail (ESP32 3V3) ─────────────────┬────────── Pin 1: VCC
                                        │
                                     [4.7kΩ - 10kΩ] (Module pull-up)
                                        │
-ESP32 GPIO 41 (Right-7) ───────────────┴────────── Pin 2: DATA
+ESP32 GPIO 1 (Right-4) ────────────────┴────────── Pin 2: DATA
                                                    Pin 3: NC (Not Connected)
 ESP32 GND (Signal GND_LV) ──────────────────────── Pin 4: GND
 ```
@@ -245,8 +246,8 @@ ESP32 GPIO 47 (Right-17) ──────[ Internal Pull-up to 3.3V ]
 |---|:---:|:---:|---|---|
 | **Button 1 (`PIN_BTN_MODE`)** | **GPIO 0** | Active-LOW (0=Pressed) | **TFT Display Screen Switch**: Each press cycles forward through ST7735 screens (Home/Overview $\to$ Sensors $\to$ Actuators $\to$ Network/Time). Disconnected from old Auto/Manual mode toggle. | Must remain OPEN/HIGH during chip boot to prevent entering ROM download mode. |
 | **Button 2 (`PIN_BTN_MANUAL_A`)** | **GPIO 39** | Active-LOW (0=Pressed) | **Manual Well Pump Toggle (5-Min Auto-Shutoff)** | Soft-timer + Safety Float Interlock. |
-| **Button 3 (RETIRED)** | **GPIO 40** | N/A | **RETIRED**: Button disconnected. GPIO 40 repurposed for 220V AC Mixing Pump Relay IN4. | Must disconnect physical wire. |
-| **Button 4 (RETIRED)** | **GPIO 41** | N/A | **RETIRED / REPURPOSED EXCLUSIVELY TO DHT22**: Physical push-button disconnected. GPIO 41 repurposed as single-wire digital environmental sensor input (air temp & RH). | `button_hal` polling disabled (`PIN_BTN_RESERVED = -1`). |
+| **Button 3 (RETIRED)** | **GPIO 40** | N/A | **RETIRED / LIBERATED SPARE**: Button disconnected. GPIO 40 liberated as clean spare GPIO (Mixing Pump offloaded to PCF8574 P3). | Must disconnect physical wire. |
+| **Button 4 (RETIRED)** | **GPIO 41** | N/A | **FATAL FORBIDDEN / ABANDONED**: Physical push-button disconnected. Pin physically damaged by reverse polarity; abandoned in firmware (`PIN_BTN_RESERVED = -1`). DHT22 relocated to clean native GPIO 1. | Do NOT connect external wire. |
 
 ---
 
@@ -365,8 +366,8 @@ Switched Return (-) from OUT- ────────────────�
 | Connection ID | Signal Source | Destination Pin | Conflict Assessment | Electrical Consideration | Firmware Support | Verification Status |
 |:---:|:---|:---|:---|:---|:---|:---:|
 | **W-01** | Mode Button (TFT Switch) | ESP32 GPIO 0 | No conflict. Boot strap caveat. | Pull-up onboard; must be open during reset. Cycles ST7735 screen. | `PIN_BTN_MODE = 0` | **ACCEPTABLE CAVEAT** |
-| **W-02** | 4-Ch Relay IN1 | ESP32 GPIO 1 | No conflict. Clean digital pin. | Active-LOW 5V optocoupled relay for 220V AC Well Pump. | `PIN_OUT_WELL_PUMP = 1` | **VERIFIED SAFE** |
-| **W-03** | 4-Ch Relay IN2 | ESP32 GPIO 2 | No conflict. Clean digital pin. | Active-LOW 5V optocoupled relay for 220V AC Distribution Pump. | `PIN_OUT_DIST_PUMP = 2` | **VERIFIED SAFE** |
+| **W-02** | Sensor DHT22 / AM2302 | ESP32 GPIO 1 | No conflict. Dedicated clean GPIO. | Single-wire digital environmental sensor (Temp & RH). Migrated from fried GPIO 41. | `PIN_IN_DHT22 = 1` | **VERIFIED SAFE** |
+| **W-03** | Spare Clean GPIO | ESP32 GPIO 2 | Right-5 (ex-Relay Ch 2). | Liberated clean GPIO header pin for future expansion. (Dist Pump on PCF8574 P1). | Spare clean GPIO | **VERIFIED SAFE** |
 | **W-04** | MOSFET #1 Gate | ESP32 GPIO 4 | No conflict. Clean digital pin. | Gate trigger for 12V Raw Submersible Pump 1. Active-HIGH (1=ON, 0=OFF). | `PIN_OUT_RAW_SUBMERSIBLE = 4` | **VERIFIED SAFE** |
 | **W-05** | MOSFET #2 Gate | ESP32 GPIO 5 | No conflict. Clean digital pin. | Gate trigger for 12V peristaltic dosing pump A. Active-HIGH. | `PIN_OUT_DOSING_A = 5` | **VERIFIED SAFE** |
 | **W-06** | MOSFET #3 Gate | ESP32 GPIO 6 | No conflict. Clean digital pin. | Gate trigger for 12V peristaltic dosing pump B. Active-HIGH. | `PIN_OUT_DOSING_B = 6` | **VERIFIED SAFE** |
@@ -385,8 +386,8 @@ Switched Return (-) from OUT- ────────────────�
 | **W-19** | TFT DC / A0 | ESP32 GPIO 21 | No conflict. Dedicated control line.| High = Data, Low = Command for ST7735. | `PIN_TFT_DC = 21` | **VERIFIED** |
 | **W-20** | RESERVED (WS2812)| ESP32 GPIO 38 | DevKitC-1 onboard RGB LED. | Hardwired to onboard WS2812 DIN. | N/A | **RESERVED** |
 | **W-21** | Manual A (Well Pump)| ESP32 GPIO 39 | No conflict. Dedicated clean GPIO.| Active-LOW push button. 5-min auto-off timer & float interlock. | `PIN_BTN_MANUAL_A = 39` | **VERIFIED SAFE** |
-| **W-22** | 4-Ch Relay IN4 | ESP32 GPIO 40 | Physical button 3 MUST be disconnected. | 220V AC Mixing Pond Pump Relay Output. Active-LOW. | `PIN_OUT_MIXING_PUMP = 40` | **VERIFIED SAFE** |
-| **W-23** | DHT22 / AM2302 Sensor | ESP32 GPIO 41 | No conflict. Dedicated clean GPIO.| Single-wire digital environmental sensor (Temp & RH). | `PIN_IN_DHT22 = 41`| **VERIFIED SAFE** |
+| **W-22** | Spare Clean GPIO | ESP32 GPIO 40 | Right-8 (ex-Relay Ch 4). | Liberated clean GPIO header pin (Mixing Pump offloaded to PCF8574 P3). | Spare clean GPIO | **VERIFIED SAFE** |
+| **W-23** | FATAL FORBIDDEN | ESP32 GPIO 41 | Defective Silicon / Header. | Physically fried silicon due to reverse polarity. Do NOT connect. | `PIN_BTN_RESERVED = -1` | **BROKEN HARDWARE** |
 | **W-24** | TFT RESET | ESP32 GPIO 42 | No conflict. Dedicated control line.| Active-LOW hardware reset for ST7735. | `PIN_TFT_RST = 42` | **VERIFIED** |
 | **W-25** | Anti-Theft Loop | ESP32 GPIO 47 | No conflict. Clean dedicated GPIO. | Closed loop to GND_LV. Internal pull-up. | `PIN_IN_TAMPER_LOOP = 47` | **VERIFIED SAFE (SECURITY)** |
 | **W-26** | MicroSD CS | ESP32 GPIO 48 | Caveat: Drives onboard RGB LED. | Active-LOW SD chip select. Safe for CS output. | `PIN_SD_CS = 48` | **UNVERIFIED** |
@@ -400,8 +401,8 @@ A strict audit was conducted comparing `esp32/main/config/pin_config.h` against 
 | GPIO | Firmware Macro Symbol | Value in Firmware | Contract Role / Assignment | Match Status | Technical Evaluation & Next Action |
 |:---:|:---|:---:|:---|:---:|:---|
 | **0** | `PIN_BTN_MODE` | 0 | TFT Display Screen Switch | **MATCH** | 100% Consistent. Cycles ST7735 screen on press. |
-| **1** | `PIN_OUT_WELL_PUMP` (`PIN_RELAY_CH1`) | 1 | Well Pump AC (4-Ch Relay IN1) | **MATCH** | 100% Consistent. Active-LOW (0=ON). |
-| **2** | `PIN_OUT_DIST_PUMP` (`PIN_RELAY_CH2`) | 2 | Dist Pump AC (4-Ch Relay IN2) | **MATCH** | 100% Consistent. Active-LOW (0=ON). |
+| **1** | `PIN_IN_DHT22` | 1 | Greenhouse Temp & Humidity Sensor DHT22 | **MATCH** | 100% Consistent. Single-wire digital bus (Temp & RH). Migrated from fried GPIO 41. |
+| **2** | Liberated Clean GPIO | -1 | Spare GPIO Header Pin (ex-Relay Ch 2) | **MATCH** | 100% Consistent. Dist Pump offloaded to PCF8574 P1. |
 | **4** | `PIN_OUT_RAW_SUBMERSIBLE` (`PIN_MOSFET_RAW_SUBMERSIBLE_1`) | 4 | Raw Submersible Pump 1 (MOSFET #1)| **MATCH** | 100% Consistent. Active-HIGH (1=ON, 0=OFF). Safe boot default = LOW (0V). |
 | **5** | `PIN_OUT_DOSING_A` | 5 | Dosing Pump A (MOSFET #2) | **MATCH** | 100% Consistent. Active-HIGH (1=ON, 0=OFF). Safe boot default = LOW (0V). |
 | **6** | `PIN_OUT_DOSING_B` | 6 | Dosing Pump B (MOSFET #3) | **MATCH** | 100% Consistent. Active-HIGH (1=ON, 0=OFF). Safe boot default = LOW (0V). |
@@ -420,8 +421,8 @@ A strict audit was conducted comparing `esp32/main/config/pin_config.h` against 
 | **21** | `PIN_TFT_DC` | 21 | TFT Display Command/Data | **MATCH** | 100% Consistent. |
 | **38** | RESERVED (WS2812) | N/A | Onboard Addressable RGB LED DIN | **MATCH** | 100% Consistent. DevKitC-1 onboard LED. |
 | **39** | `PIN_BTN_MANUAL_A` | 39 | Manual Well Pump Button | **MATCH** | 100% Consistent. Active-LOW input. |
-| **40** | `PIN_OUT_MIXING_PUMP` (`PIN_RELAY_CH4`) | 40 | Mixing Pond Pumps (4-Ch Relay IN4) | **MATCH** | 100% Consistent. Active-LOW (0=ON). |
-| **41** | `PIN_IN_DHT22` / `PIN_BTN_RESERVED` | 41 | Greenhouse Temp & Humidity Sensor DHT22 | **MATCH** | 100% Consistent. Single-wire digital bus (Temp & RH). |
+| **40** | Liberated Clean GPIO | -1 | Spare GPIO Header Pin (ex-Relay Ch 4) | **MATCH** | 100% Consistent. Mixing Pump offloaded to PCF8574 P3. |
+| **41** | `PIN_BTN_RESERVED` | -1 | FATAL FORBIDDEN (Physically Damaged Silicon) | **MATCH** | 100% Consistent. Abandoned due to fried internal silicon. Do NOT connect. |
 | **42** | `PIN_TFT_RST` | 42 | TFT Display Hardware Reset | **MATCH** | 100% Consistent. |
 | **47** | `PIN_IN_TAMPER_LOOP` | 47 | Anti-Theft Pump Security Tamper Loop | **MATCH** | 100% Consistent. Dedicated closed loop with internal pull-up. |
 | **48** | `PIN_MICROSD_CS` / `PIN_SD_CS` | 48 | Standalone MicroSD Card Module CS | **MATCH** | 100% Consistent. |

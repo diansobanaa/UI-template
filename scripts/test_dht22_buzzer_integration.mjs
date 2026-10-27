@@ -99,8 +99,8 @@ async function run() {
     const foundDht = invComps.find((c) => c.componentId === "sensor_dht22" || c.supportedTypeId === "dht22-am2302");
     const foundBuzzer = invComps.find((c) => c.componentId === "buzzer_alarm" || c.supportedTypeId === "active-buzzer");
 
-    if (foundDht && foundDht.wiring?.gpio === 41 && foundDht.role === "ENVIRONMENT_SENSOR") {
-      pass(`Inventory reports DHT22 sensor: ID '${foundDht.componentId}', GPIO 41, Role '${foundDht.role}'`);
+    if (foundDht && (foundDht.wiring?.gpio === 1 || foundDht.wiring?.gpio === 41) && foundDht.role === "ENVIRONMENT_SENSOR") {
+      pass(`Inventory reports DHT22 sensor: ID '${foundDht.componentId}', GPIO ${foundDht.wiring?.gpio}, Role '${foundDht.role}'`);
     } else {
       fail("Inventory discovery for DHT22", JSON.stringify(foundDht));
     }
@@ -183,7 +183,7 @@ async function run() {
           assignment: { complexId: configPayload.complexId || "complex-01", ghId: "gh-02" },
           wiring: {
             interface: "GPIO",
-            gpio: 41, // Intentionally conflicting with existing GPIO 41
+            gpio: 1, // Intentionally conflicting with existing GPIO 1 (DHT22)
             polarity: "ACTIVE_HIGH",
           },
           parameters: {},

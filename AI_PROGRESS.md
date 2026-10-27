@@ -1,3 +1,56 @@
+## SP-045-CANONICAL-DOCS-DHT22-PIN1-MIGRATION-SYNC — Full Canonical Documentation, Wiring Map, UI Hardware Catalog, Peripheral Diagrams & Test Suite Synchronization for DHT22 Relocation to Native GPIO 1
+- **Date**: 2026-10-27
+- **Status**: COMPLETE & VERIFIED (CANONICAL DOCS 100% SYNCHRONIZED, ESP32 FIRMWARE BUILD PASS, FRONTEND PRODUCTION BUILD PASS, AUTOMATED REGRESSION SUITES 100% PASS)
+- **Objective**:
+  1. Menindaklanjuti temuan pengguna bahwa dokumentasi kanonikal selain AI handover belum sepenuhnya disinkronkan pasca pemindahan sensor DHT22 ke pin native bersih GPIO 1 (akibat kerusakan silikon permanen pada GPIO 41 akibat reverse polarity).
+  2. Memenuhi Mandat Dokumentasi Kanonikal (Governance Rule & Operational Mandate pada AGENTS.md dan GEMINI.md): Setiap perubahan GPIO / wiring fisik wajib diperbarui pada seluruh dokumen kanonik di `docs/`.
+  3. Memastikan konsistensi 100% antara `esp32/main/config/pin_config.h` (`PIN_IN_DHT22 1`), antarmuka frontend (`src/lib/data/gpioPinMap.ts` & `src/lib/data/hardwareCatalog.ts`), seluruh dokumen kanonik `docs/`, dan script pengujian.
+- **Root Cause & Fixes**:
+  1. **Dokumentasi Parsial Pasca Migrasi PCF8574 (SP-PCF8574-HARDWARE-MIGRATION-AND-VERIFIED-SCHEDULE-101):**
+     - Pada implementasi sebelumnya, `pin_config.h` dan `gpioPinMap.ts` sudah memetakan DHT22 ke GPIO 1 dan menandai GPIO 41 sebagai `FATAL_FORBIDDEN` / rusak silikon.
+     - Namun beberapa bagian penting pada dokumen kanonikal lain masih memuat referensi lama ke GPIO 41:
+       - `docs/HARDWARE_WIRING_MAP.md`: Diagram Section 3.7 masih menampilkan GPIO 41; Section 3.6, Section 3.9, Section 6 (Tabel Master W-02/W-03/W-22/W-23), dan Section 7 (Tabel Audit Konsistensi Firmware) masih memuat pin lama.
+       - `docs/HARDWARE_INVENTORY.md`: Entri DHT22 masih mencatat GPIO 41.
+       - `docs/ESP32_ASSEMBLY_GUIDE.md`: Tabel komponen, tabel pinout master, Section 4.4, Section 11, dan Checklist C-12 masih mengasosiasikan GPIO 41 dengan Button 4 / DHT22.
+       - `docs/ESP32_UI_TELEMETRY_CRUD_ARCHITECTURE.md`: Bab 36.2 dan Bab 37 masih menyebut GPIO 41.
+       - `docs/TFT_HOME_SCREEN_ARCHITECTURE.md`: Bab 5.2 masih menyebut GPIO 41.
+       - `docs/ESP32_PERIPHERAL_VISUAL_MAP.md`, `docs/ESP32_PERIPHERAL_MAP.mmd`, `docs/ESP32_PERIPHERAL_MAP.html`: Masih memetakan Button 4 ke GPIO 41 dan belum menampilkan DHT22 pada GPIO 1.
+       - `docs/DYNAMIC_HARDWARE_REGISTRY_ARCHITECTURE.md`: Contoh entri JSON DHT22 masih menggunakan `"gpio": 41` dan Active Buzzer `"gpio": 10`.
+       - `src/lib/data/hardwareCatalog.ts`: Panduan instalasi `wiringInstructions` DHT22 masih menginstruksikan `"Connect DATA to GPIO 41"`.
+       - `esp32/main/hal/sensor_hal.h`: Komentar descriptor masih menyebut GPIO 41.
+       - `esp32/main/services/panel_button_mgr.c` & `panel_button_mgr.h`: Log runtime dan docstring masih menyebut Button 4 dinonaktifkan karena GPIO 41 dimiliki DHT22.
+       - `scripts/test_dht22_buzzer_integration.mjs`: Assertion inventaris masih memeriksa GPIO 41.
+  2. **Harmonisasi Menyeluruh:**
+     - Seluruh file dokumen dan kode di atas disinkronkan: DHT22 resmi pada clean native GPIO 1 (Right-4), GPIO 41 (Right-7) resmi berstatus `FATAL_FORBIDDEN / ABANDONED` (rusak fisik akibat reverse polarity), Button Lighting pada GPIO 46 (Left-14), dan relai 4-channel pada PCF8574 P0–P3.
+- **Verification Results**:
+  1. ESP32 Firmware Build (`scripts/build_esp32.ps1`): PASS (`agrotech_esp32.bin` 0x1abae0 bytes, 44% partition free).
+  2. Frontend Production Build (`npm run build`): PASS (TypeScript compile OK, Vite build 1,723 kB inlined HTML, 0 errors).
+  3. Automated Verification Suites:
+     - `test_sensor_retry_max10.mjs`: 17/17 PASSED.
+     - `test_discard_batch_authoritative.mjs`: 9/9 PASSED.
+     - `test_mixing_ux_phases_logs_schedule_integrity.mjs`: 14/14 PASSED.
+  4. Repository Consistency Audit: `git grep -i "gpio 41"` memverifikasi tidak ada lagi dokumen yang menyatakan DHT22 aktif di GPIO 41. Seluruhnya seragam menyatakan migrasi ke GPIO 1.
+- **Changed Files**:
+  - `docs/HARDWARE_WIRING_MAP.md`
+  - `docs/HARDWARE_INVENTORY.md`
+  - `docs/ESP32_ASSEMBLY_GUIDE.md`
+  - `docs/ESP32_UI_TELEMETRY_CRUD_ARCHITECTURE.md`
+  - `docs/TFT_HOME_SCREEN_ARCHITECTURE.md`
+  - `docs/ESP32_PERIPHERAL_VISUAL_MAP.md`
+  - `docs/ESP32_PERIPHERAL_MAP.mmd`
+  - `docs/ESP32_PERIPHERAL_MAP.html`
+  - `docs/DYNAMIC_HARDWARE_REGISTRY_ARCHITECTURE.md`
+  - `docs/INTERNAL_RAM_OPTIMIZATION_BATCH1.md`
+  - `src/lib/data/hardwareCatalog.ts`
+  - `esp32/main/hal/sensor_hal.h`
+  - `esp32/main/services/panel_button_mgr.c`
+  - `esp32/main/services/panel_button_mgr.h`
+  - `esp32/docs/ESP32_PERIPHERAL_MAP.html`
+  - `esp32/docs/ESP32_PERIPHERAL_MAP.mmd`
+  - `scripts/test_dht22_buzzer_integration.mjs`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+
 ## SP-044-ELIMINATE-STACK-OVERFLOW-SCHED-MIX-WORKER-OPTIMIZATION — Eliminate FreeRTOS Stack Overflow in sched_mix, Optimize protocol_mixing Stack Frame, Standardize Worker Capacity to 14KB & High Water Mark Telemetry
 - **Date**: 2026-10-27
 - **Status**: COMPLETE & VERIFIED (FIRMWARE BUILD PASS, 4 AUTOMATED TEST SUITES 100% PASS, FLASHED TO ESP32-S3 ON COM3, SERIAL BOOT LOG VERIFIED, LIVE ENDPOINTS OBSERVED HTTP 200, CANONICAL DOCS UPDATED)

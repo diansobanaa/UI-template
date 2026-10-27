@@ -1874,7 +1874,7 @@ OPERATOR ACTIONS:
 
 ## 36.2 End-to-End Humidity Pipeline
 1. **Physical Sensor Authority**:
-   - The DHT22 sensor connected to GPIO 41 (`PIN_IN_DHT22`) is the authoritative source for air temperature and relative humidity.
+   - The DHT22 sensor connected to clean native GPIO 1 (`PIN_IN_DHT22`, migrated from physically fried GPIO 41) is the authoritative source for air temperature and relative humidity.
 2. **Firmware Descriptor & Registry Resolution**:
    - `hardware_registry.c` resolves `sensor_dht22_hum` to the parent component `sensor_dht22`.
    - `sensor_hal.c` exposes both `sensor_dht22` (Temperature, °C) and `sensor_dht22_hum` (Humidity, %) in `sensor_hal_list_configured()`.
@@ -1883,7 +1883,7 @@ OPERATOR ACTIONS:
 4. **Graceful Degradation Without Mock Data**:
    - When the physical DHT22 sensor is disconnected or unreadable, `quality: BAD` and `measurementType: UNAVAILABLE` with `value: null` are emitted.
    - Both Web UI and TFT render the unavailable state (`--.-` / `--%`) without mock numbers, NaN, or system faults.
-   - Firmware checks the `dht22_init()` result for GPIO 41 and logs the
+   - Firmware checks the `dht22_init()` result for GPIO 1 and logs the
      ESP-IDF error name/code when GPIO initialization fails. This diagnostic
      failure does not disable unrelated actuator or safety services.
 
@@ -1892,17 +1892,17 @@ OPERATOR ACTIONS:
 # 37. Unified Sensor Retry & Recovery Protocol (`sensor_retry_max10`)
 
 ## 37.1 Problem Statement & Root-Cause Analysis
-Prior to this protocol, sensor acquisition failures (e.g. DHT22 on GPIO 41 or DS18B20 on GPIO 17) retried indefinitely. In `sensor_hal.c`, read errors rewound polling timestamps by `(INTERVAL - 3000ms)` or `(INTERVAL - 2000ms)` on every failure without any streak limit or budget counter. This caused continuous CPU cycling, indefinite peripheral re-triggering, and repeated log spamming every 2–3 seconds:
+Prior to this protocol, sensor acquisition failures (e.g. DHT22 on GPIO 1 or DS18B20 on GPIO 17) retried indefinitely. In `sensor_hal.c`, read errors rewound polling timestamps by `(INTERVAL - 3000ms)` or `(INTERVAL - 2000ms)` on every failure without any streak limit or budget counter. This caused continuous CPU cycling, indefinite peripheral re-triggering, and repeated log spamming every 2–3 seconds:
 ```text
 W DHT22: DHT22 timeout Phase C (wait high). cur_lvl=0
-W SENSOR_HAL: DHT22 read attempt on GPIO 41: err=263 (ESP_ERR_TIMEOUT) -> retrying in 3000 ms
+W SENSOR_HAL: DHT22 read attempt on GPIO 1: err=263 (ESP_ERR_TIMEOUT) -> retrying in 3000 ms
 ```
 
 ## 37.2 Mandatory Scope & Sensor Category Isolation
 The `sensor_retry_max10` protocol applies **exclusively** to environmental and physical sensing probes:
-1. **Air Temperature Sensors** (e.g., DHT22 on GPIO 41).
+1. **Air Temperature Sensors** (e.g., DHT22 on GPIO 1).
 2. **Water Temperature Sensors** (e.g., DS18B20 on GPIO 17).
-3. **Relative Humidity Sensors** (e.g., DHT22 on GPIO 41).
+3. **Relative Humidity Sensors** (e.g., DHT22 on GPIO 1).
 4. **Light Intensity Sensors** (e.g., analog/I2C lux sensors).
 5. **Rain Sensors** (when present).
 
