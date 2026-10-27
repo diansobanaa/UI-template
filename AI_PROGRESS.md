@@ -1,3 +1,33 @@
+## SP-052-FIRMWARE-RUNTIME-DATA-AND-TIMESTAMP-INTEGRITY — Comprehensive Firmware & Frontend Audit for Hardware Cycle Context, Accurate Event Timestamps & Stale Log Noise Elimination
+- **Date**: 2026-10-27
+- **Git Commit**: `13b2d7c`
+- **Status**: COMPLETE & VERIFIED (ESP32 FIRMWARE COMPILED & FLASHED TO COM3 PASS 0 ERRORS, LIVE REST STATUS & EVENT VERIFICATION PASS, FRONTEND TS CHECK PASS 0 ERRORS, FRONTEND PRODUCTION SINGLEFILE BUILD PASS, CANONICAL DOCS UPDATED)
+- **Objective**:
+  1. Menyelesaikan akar masalah ketidaksesuaian data pada modal **Analisis Potensi & Estimasi Waktu Siklus (Hardware)** dengan menambahkan `batchId`, `scheduleId`, dan `occurrenceId` pada root JSON `/api/v1/fertigation/status` di firmware (`fertigation_mgr.c`), serta memperbaiki frontend (`mixingLifecyclePhases.ts`, `FertigationQueueDashboard.tsx`) agar mengenali fase live delivery firmware `"FERTIGATING"`, `live?.state === "DELIVERING"`, dan `"WAITING_FOR_FERTIGATE"`.
+  2. Menyelesaikan akar masalah bug false timestamp pada **Ringkasan Log Mixing & Fertigasi** di mana log kegagalan historis (misal kegagalan dry-run pelampung bawah jam 09:35 pagi) selalu diberi cap waktu detik browser saat ini (misal 17:17:xx) pada setiap polling/refresh karena parser membaca `evt.timestamp` yang `undefined` (skema ESP32 menggunakan `deviceTimestamp` dan `at`).
+  3. Memastikan identitas greenhouse (`gh_id`) dan konteks siklus dipasok secara presisi pada event interlock dan keselamatan di firmware (`transfer_mgr.c`, `scheduler.c`, `event_mgr.c`).
+  4. Meningkatkan cache key log ke `agrotech_fertigation_mixing_logs_v4` dan memprogram pembersihan otomatis untuk record korup dari cache `v1`, `v2`, dan `v3` di `localStorage`.
+  5. Mempertahankan 100% catatan historis audit tanpa manipulasi status, dan menjaga batasan ketat: tidak mengubah algoritma mixing, protokol water transfer, FreeRTOS scheduler, recovery rules, atau aktuator kontrol.
+- **Verification Results**:
+  1. ESP32 Firmware Compilation (`scripts/build_esp32.ps1`): PASS (`agrotech_esp32.bin` 0x1ac1a0 bytes, 44% app partition free).
+  2. Hardware Flash on COM3 (`scripts/flash_esp32.ps1`): PASS (1,753,504 bytes written to COM3 at 460800 baud, hard reset via RTS pin successful).
+  3. Live REST Controller Verification (`http://192.168.0.141/api/v1/fertigation/status` & `/api/v1/events`): Confirmed root `batchId`, `scheduleId`, `occurrenceId` fields are present, and events return clean ISO 8601 timestamps without regression.
+  4. Frontend TypeScript Check (`npx tsc --noEmit`): PASS (0 type errors).
+  5. Canonical REST Contract Tests (`npm test`): PASS (28/28 OpenAPI endpoints, 26/26 C handlers registered, mock E2E contract test passed).
+  6. Frontend Production Build (`npm run build`): PASS (`tsc -b && vite build` singlefile bundle `dist/index.html` 1,732.82 kB).
+  7. Canonical Documentation Update: `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md` (§91).
+- **Changed Files**:
+  - `esp32/main/services/fertigation_mgr.c`: Serialisasi root `batchId`, `scheduleId`, `occurrenceId` pada status aktif snapshot.
+  - `esp32/main/services/transfer_mgr.c`: Penggunaan `event_mgr_log_context` dengan passing `gh_id` pada event dry-run dan transfer failure.
+  - `esp32/main/services/scheduler.c`: Pemetaan tepat `cfg->gh_id` pada `event_mgr_log_context`.
+  - `esp32/main/services/event_mgr.c`: Ekstraksi fallback token `gh_id` dari string pesan event.
+  - `src/lib/mixingLifecyclePhases.ts`: Parsing timestamp perangkat `deviceTimestamp` & `at`, pengenalan fase `"FERTIGATING"` & delivery state, matching `activeBatchId` terhadap `todaySchedule` & `activeDeliveries`.
+  - `src/components/fertigation/FertigationQueueDashboard.tsx`: Passing `ghActiveJob` pada single Greenhouse card modal trigger, penambahan matching ID pada `activeJob` memoization.
+  - `src/components/fertigation/FertigationMixingLogContainer.tsx`: Storage key `v4` dan auto-purging legacy corrupt cache.
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`: Bab 91 dokumentasi kanonik SP-052.
+  - `AI_PROGRESS.md`: Pencatatan safe point SP-052.
+  - `AI_HANDOVER.md`: Dokumen serah terima SP-052.
+
 ## SP-051-WEB-UI-ACCURACY-CYCLE-ANALYSIS-AND-LOG-NOISE — Hardware Cycle Analysis Modal Context Binding, Realtime Monotonic Progress & 3-Tier Operational Log Separation
 - **Date**: 2026-10-27
 - **Git Commit**: `d172df0`

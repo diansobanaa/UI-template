@@ -125,6 +125,7 @@ export function isOperatorCancelledOrSupersededCode(code?: string | null): boole
   const c = String(code || "").toUpperCase();
   return (
     c === "SCHEDULE_MISSED_SUPERSEDED" ||
+    c === "SCHEDULE_MISSED_STALE" ||
     c === "SKIPPED_BY_OPERATOR" ||
     c === "CANCELLED_BY_OPERATOR" ||
     c === "DISCARDED_BY_OPERATOR" ||
@@ -247,7 +248,7 @@ export function resolveAuthoritativeCycleConfig(params: {
   }
 
   const live = params.liveStatus;
-  const fwRuntime = String(live?.runtimeState || live?.currentPhase || live?.state || "IDLE").toUpperCase();
+  const fwRuntime = String(live?.runtimeState || live?.currentPhase || live?.state || live?.phase || "IDLE").toUpperCase();
   const isLiveMixingActive =
     fwRuntime === "FILLING" ||
     fwRuntime === "PRECHECK" ||
@@ -265,11 +266,16 @@ export function resolveAuthoritativeCycleConfig(params: {
     fwRuntime === "DELIVERING" ||
     fwRuntime === "DISTRIBUTING" ||
     fwRuntime === "WATER_TRANSFER" ||
-    fwRuntime === "TRANSFERRING";
+    fwRuntime === "TRANSFERRING" ||
+    fwRuntime === "FERTIGATING" ||
+    String(live?.state || "").toUpperCase() === "DELIVERING" ||
+    String(live?.phase || "").toUpperCase() === "DELIVERING";
 
   const isLiveReady =
     fwRuntime === "MIX_READY" ||
-    fwRuntime === "READY_TO_SEND";
+    fwRuntime === "READY_TO_SEND" ||
+    fwRuntime === "WAITING_FOR_FERTIGATE" ||
+    fwRuntime === "READY";
 
   const isLiveBatchActive = isLiveMixingActive || isLiveDeliveryActive || isLiveReady;
 
@@ -300,10 +306,20 @@ export function resolveAuthoritativeCycleConfig(params: {
       ghSchedules.find((s) => normId(s.id) === reqSchedNorm) ||
       ghSchedules.find((s) => normId(s.linkedScheduleId) === reqSchedNorm);
   }
-  if (!primarySched && liveMatchesGh && live?.scheduleId) {
-    const lsNorm = normId(live.scheduleId);
-    primarySched =
-      ghSchedules.find((s) => normId(s.id) === lsNorm || normId(s.linkedScheduleId) === lsNorm);
+  if (!primarySched && liveMatchesGh && (live?.scheduleId || live?.runId || live?.batchId)) {
+    const activeBatchId = live?.batchId || live?.runId;
+    const occForActive = todaySchedule.find(
+      (o: any) =>
+        (activeBatchId && (o.batchId === activeBatchId || o.batch_id === activeBatchId)) ||
+        o.status === "DISTRIBUTING" ||
+        o.status === "MIXING"
+    );
+    const resolvedSchedId = live.scheduleId || occForActive?.scheduleId;
+    if (resolvedSchedId) {
+      const lsNorm = normId(resolvedSchedId);
+      primarySched =
+        ghSchedules.find((s) => normId(s.id) === lsNorm || normId(s.linkedScheduleId) === lsNorm);
+    }
   }
   if (!primarySched && activeOrReadySlot?.scheduleId) {
     const ssNorm = normId(activeOrReadySlot.scheduleId);
@@ -1619,14 +1635,17 @@ export function buildCleanOperationalLogs(params: {
     const code = String(evt?.code || "").toUpperCase();
     const msg = String(evt?.message || "");
     const kv = parseKvFromMessage(msg);
-    const tsMs = evt?.timestamp ? new Date(evt.timestamp).getTime() : nowMs - idx * 500;
+    const rawTs = evt?.deviceTimestamp || evt?.at || evt?.timestamp;
+    const tsMs = rawTs ? new Date(rawTs).getTime() : nowMs - idx * 500;
     if (tsMs <= cutoff || Number.isNaN(tsMs)) return;
 
-    const rawGh = evt?.ghId || evt?.greenhouseId || kv.gh || "";
+    const msgGhMatch = /\[(gh-[a-zA-Z0-9_-]+)\]/.exec(msg);
+    const rawGh = evt?.ghId || evt?.greenhouseId || kv.gh || msgGhMatch?.[1] || "";
     const { ghId, ghCode, ghName } = findGh(rawGh);
     const occId = evt?.occurrenceId || kv.occ || undefined;
     const cleanOccId = occId ? normId(occId).replace(/^(sched-)+/, "") : "";
-    const batchId = evt?.batchId || kv.batch || evt?.commandId || (cleanOccId ? occToBatch.get(cleanOccId) : undefined);
+    const msgBatchMatch = /batch=([^\s\]]+)/.exec(msg);
+    const batchId = evt?.batchId || kv.batch || msgBatchMatch?.[1] || evt?.commandId || (cleanOccId ? occToBatch.get(cleanOccId) : undefined);
     const cycleKey = kv.cycle || batchId || occId || `evt-${idx}`;
 
     // Developer diagnostic trace (actuator starts/stops, polling, scheduler internal markers)

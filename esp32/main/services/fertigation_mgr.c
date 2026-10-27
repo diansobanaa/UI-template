@@ -595,10 +595,20 @@ esp_err_t fertigation_mgr_get_active_snapshot(cJSON **out_json) {
         }
     }
 
+    const char *sched_id_out = has_active_slot && active_slot.schedule_id[0]
+                                   ? active_slot.schedule_id
+                                   : (s_batch.schedule_id[0] ? s_batch.schedule_id : "");
+    const char *occ_id_out = has_active_slot && active_slot.occurrence_id[0]
+                                 ? active_slot.occurrence_id
+                                 : (s_batch.occurrence_id[0] ? s_batch.occurrence_id : "");
+
     cJSON_AddNumberToObject(root, "runtimeSec", mix_elapsed);
     cJSON_AddNumberToObject(root, "elapsedSec", mix_elapsed);
     cJSON_AddStringToObject(root, "runId", mix_batch_id);
+    cJSON_AddStringToObject(root, "batchId", mix_batch_id);
     cJSON_AddStringToObject(root, "ghId", mix_gh_id);
+    cJSON_AddStringToObject(root, "scheduleId", sched_id_out);
+    cJSON_AddStringToObject(root, "occurrenceId", occ_id_out);
     cJSON_AddStringToObject(root, "recipeId", "");
     cJSON_AddNumberToObject(root, "configurationVersion", 0);
     cJSON_AddNumberToObject(root, "targetWaterMl", target_water_ml);

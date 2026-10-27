@@ -7047,7 +7047,7 @@ static void scheduled_mixing_worker_task(void *pvParameters) {
                (unsigned long)dosing_a_ml, (unsigned long)dosing_b_ml,
                (unsigned long)res.total_duration_sec,
                cfg->gh_id, cfg->cycle_id, cfg->batch_id) < 0);
-    (void)event_mgr_log(LOG_LEVEL_INFO, "MIXING", "MIXING_COMPLETED", fin_msg, cfg->gh_id);
+    (void)event_mgr_log_context(LOG_LEVEL_INFO, "MIXING", "MIXING_COMPLETED", fin_msg, NULL, cfg->gh_id, "pump_mixing", NULL, 0);
 
     if (do_catch_up) {
       ESP_LOGI(TAG, "Catch-up execution: Fertigation delivery time has arrived/passed (within execution window). Triggering Water Transfer for %s!", mix_name);
@@ -7156,7 +7156,7 @@ static void scheduled_mixing_worker_task(void *pvParameters) {
              mix_name, phase_str, err_str,
              res.message[0] ? res.message : err_str,
              cfg->gh_id, cfg->cycle_id, cfg->batch_id);
-    (void)event_mgr_log(LOG_LEVEL_ERROR, "MIXING", "MIXING_FAILED", fail_msg, cfg->gh_id);
+    (void)event_mgr_log_context(LOG_LEVEL_ERROR, "MIXING", "MIXING_FAILED", fail_msg, NULL, cfg->gh_id, "pump_mixing", NULL, 0);
   }
 
   UBaseType_t hwm = uxTaskGetStackHighWaterMark(NULL);

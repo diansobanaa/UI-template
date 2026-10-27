@@ -1,3 +1,42 @@
+# AI HANDOVER - SP-052-FIRMWARE-RUNTIME-DATA-AND-TIMESTAMP-INTEGRITY (latest)
+
+## Status
+COMPLETE & VERIFIED (ESP32 FIRMWARE COMPILED & FLASHED TO COM3 PASS; LIVE REST API AND STATUS VERIFIED; ACCURATE EVENT TIMESTAMPS RESTORED; FALSE TIMESTAMP BUG ELIMINATED; HARDWARE CYCLE CONTEXT DETERMINISTICALLY BOUND; 100% HISTORICAL AUDIT LOGS PRESERVED; ZERO CHANGES TO PHYSICAL MIXING/TRANSFER PROTOCOLS OR ACTUATOR CONTROL; FRONTEND TS BUILD PASS 0 ERRORS; FRONTEND PRODUCTION BUILD PASS; CANONICAL DOCS UPDATED).
+**Safe Point**: `SP-052`
+**Git Commit**: `13b2d7c`
+
+### 1. Ringkasan Investigasi & Solusi
+1. **Masalah A — Modal Analisis Potensi & Estimasi Waktu Siklus (Hardware):**
+   - *Akar Masalah:*
+     1. Firmware ESP32 (`fertigation_mgr.c`) pada endpoint `/api/v1/fertigation/status` tidak menyertakan `batchId`, `scheduleId`, dan `occurrenceId` pada root level snapshot saat pengiriman nutrisi berlangsung.
+     2. Frontend (`mixingLifecyclePhases.ts`) memeriksa string status pengiriman hanya terhadap `"DELIVERING"` dan `"DISTRIBUTING"`. Padahal firmware ESP32 mengirim `currentPhase: "FERTIGATING"`. Akibatnya, `isLiveBatchActive` bernilai `false`, target batch aktif (19L / 19000 mL) dibuang, dan UI jatuh ke estimasi fallback `ghSchedules[0]`.
+     3. Tombol modal pada single Greenhouse card di `FertigationQueueDashboard.tsx` memanggil `handleOpenActiveJobAnalysis(activeJob)` bukannya `handleOpenActiveJobAnalysis(ghActiveJob)`.
+   - *Solusi:*
+     1. Menserialisasikan `batchId`, `scheduleId`, dan `occurrenceId` pada root `/api/v1/fertigation/status` di `fertigation_mgr.c`.
+     2. Memperluas deteksi live delivery di `mixingLifecyclePhases.ts` untuk mencakup `"FERTIGATING"`, `live?.state === "DELIVERING"`, dan `"WAITING_FOR_FERTIGATE"`.
+     3. Meneruskan `ghActiveJob` secara tepat ke pemicu modal analisis di kartu Greenhouse.
+2. **Masalah B — Ringkasan Log Mixing & Fertigasi:**
+   - *Akar Masalah:*
+     1. Parser event firmware di `mixingLifecyclePhases.ts` mengevaluasi `evt?.timestamp ? new Date(evt.timestamp).getTime() : nowMs - idx * 500`. Di ESP32 C firmware (`event_mgr.c`), field timestamp dikirim sebagai `deviceTimestamp` dan `at`, bukan `timestamp`.
+     2. Karena `evt.timestamp` selalu `undefined`, kode jatuh ke `nowMs - idx * 500` (`Date.now()`). Akibatnya, setiap kali browser melakukan refresh atau polling (misal pukul 17:17), log kegagalan dry-run pelampung bawah dari pukul 09:35 pagi diberi cap waktu detik browser saat ini (17:17:xx)! Karena cap waktunya menjadi lebih baru daripada jadwal sore yang sukses, log lama tersebut terus-menerus didapuk sebagai `isLatestForGh = true` dan disimpan ke `localStorage`.
+     3. Pemanggilan logging keselamatan transfer pada `transfer_mgr.c` dan `scheduler.c` tidak menyertakan `gh_id` secara lengkap.
+   - *Solusi:*
+     1. Memperbaiki parsing timestamp di `mixingLifecyclePhases.ts`: membaca `rawTs = evt?.deviceTimestamp || evt?.at || evt?.timestamp`, sehingga event hardware mempertahankan epoch waktu asli perangkat (09:35 pagi tetap 09:35 pagi).
+     2. Menambahkan fallback ekstraksi regex cerdas pada `log_internal` (`event_mgr.c`) dan melengkapi parameter `gh_id` pada `transfer_mgr.c` dan `scheduler.c`.
+     3. Menambahkan status `SCHEDULE_MISSED_STALE` ke daftar pemfilteran log operasional.
+     4. Menaikkan cache key ke `agrotech_fertigation_mixing_logs_v4` dan memprogram pembersihan otomatis untuk cache lama (`v1`, `v2`, `v3`).
+
+### 2. Hasil Verifikasi
+- **ESP32 Firmware Build (`scripts/build_esp32.ps1`):** PASS (`agrotech_esp32.bin` 0x1ac1a0 bytes, 44% app partition free).
+- **ESP32 Hardware Flash (`scripts/flash_esp32.ps1`):** PASS (COM3 460800 baud, 1,753,504 bytes flashed, hard reset via RTS pin OK).
+- **Live Controller Telemetry & Event Query:** PASS (`/api/v1/fertigation/status` & `/api/v1/events` returned verified fields and ISO 8601 timestamps).
+- **Frontend TypeScript Check (`npx tsc --noEmit`):** PASS (0 error).
+- **Canonical REST Contract Tests (`npm test`):** PASS (28/28 endpoints, 26/26 C handlers registered, mock E2E contract test passed).
+- **Frontend Production Build (`npm run build`):** PASS (`tsc -b && vite build` singlefile artifact `dist/index.html` 1,732.82 kB).
+- **Canonical Documentation:** Diperbarui pada `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md` (§91).
+
+---
+
 # AI HANDOVER - SP-051-WEB-UI-ACCURACY-CYCLE-ANALYSIS-AND-LOG-NOISE (latest)
 
 ## Status

@@ -4150,4 +4150,63 @@ Sesuai batasan sistem:
 2. `npm test`: PASS (28/28 endpoints OpenAPI, 26/26 C handlers registered, direct REST tests passed).
 3. `npm run build`: PASS (`tsc -b && vite build` singlefile artifact `dist/index.html` 1,731.72 kB).
 
+## 91. Audit Komprehensif Firmware & Frontend: Preservasi Konteks Siklus & Integritas Timestamp Hardware (SP-052)
+
+### 91.1 Investigasi Akar Masalah (Root-Cause Forensic Analysis)
+Setelah pengujian mendalam terhadap klaim perbaikan sebelumnya, ditemukan dua akar masalah sistemik:
+
+1. **Akar Masalah Modal Analisis Siklus Hardware (Masalah A):**
+   - **Firmware Endpoint (`/api/v1/fertigation/status`):** Fungsi `fertigation_mgr_get_active_snapshot()` pada `esp32/main/services/fertigation_mgr.c` hanya menserialisasikan `runId` dan `ghId` pada root JSON status, tetapi mengabaikan `batchId`, `scheduleId`, dan `occurrenceId`. Akibatnya, saat water transfer berjalan, frontend tidak menerima kaitan identitas batch/schedule aktif pada level root status.
+   - **Frontend Lifecycle Matching (`mixingLifecyclePhases.ts`):** Fungsi `resolveAuthoritativeCycleConfig` mengecek `isLiveDeliveryActive` hanya terhadap string `"DELIVERING"` dan `"DISTRIBUTING"`. Padahal firmware ESP32 mengirim `currentPhase: "FERTIGATING"`. Akibat mismatch ini, `isLiveBatchActive` bernilai `false`, dan konfigurasi batch aktif (misal target 19L / 19000 mL) dibuang lalu fallback ke `ghSchedules[0]`.
+   - **Frontend UI Binding (`FertigationQueueDashboard.tsx`):**
+     - Memoization `activeJob` tidak mencocokkan `todaySchedule` dan `activeDeliveries` untuk mengekstrak `scheduleId` dan `occurrenceId`.
+     - Tombol pemicu modal pada single Greenhouse card memanggil `handleOpenActiveJobAnalysis(activeJob)` bukannya `handleOpenActiveJobAnalysis(ghActiveJob)`.
+
+2. **Akar Masalah Kegagalan Terlewat Terus Muncul & False Timestamp (Masalah B):**
+   - **False Timestamp Bug di Frontend (`mixingLifecyclePhases.ts`):**
+     - Parser event firmware sebelumnya membaca `const tsMs = evt?.timestamp ? new Date(evt.timestamp).getTime() : nowMs - idx * 500;`.
+     - Skema JSON event ESP32 (`event_mgr.c`) menggunakan field `deviceTimestamp` dan `at` (ISO 8601, contoh `"2026-10-27T02:35:06Z"`), bukan `timestamp`.
+     - Karena `evt.timestamp` selalu bernilai `undefined`, evaluasi timestamp SELALU jatuh ke fallback `nowMs - idx * 500` (`Date.now()`).
+     - Dampaknya sangat fatal: Setiap kali browser melakukan polling atau refresh (misal pukul 17:17), log historis dry-run pelampung bawah dari pukul 09:35 pagi diberi cap waktu detik browser saat ini (17:17:xx). Hal ini menyebabkan log historis tersebut dianggap lebih baru daripada jadwal sore yang telah sukses, otomatis ditandai `isLatestForGh = true`, dan tersimpan ke `localStorage`!
+   - **Kehilangan Konteks Greenhouse pada Event Firmware:**
+     - Pada `esp32/main/services/transfer_mgr.c`, pemanggilan logging pelampung dan kegagalan transfer menggunakan `event_mgr_log` biasa yang tidak menerima parameter `gh_id`, sehingga field `gh_id` pada event bernilai kosong `""`.
+     - Pada `esp32/main/services/scheduler.c`, pemanggilan logging `event_mgr_log_context` memasukkan `cfg->gh_id` ke dalam argumen `component_id` bukannya `gh_id`.
+
+### 91.2 Solusi & Implementasi Perbaikan
+1. **Perbaikan Firmware ESP32 (C Services):**
+   - `esp32/main/services/fertigation_mgr.c`:
+     - Menserialisasikan `batchId`, `scheduleId`, dan `occurrenceId` secara eksplisit pada root JSON response `/api/v1/fertigation/status`.
+   - `esp32/main/services/transfer_mgr.c`:
+     - Memperbarui pemanggilan logging keselamatan dan interlock dry-run (baris 494, 507, 706, 852) agar menggunakan `event_mgr_log_context` dengan passing `slot->status.gh_id` dan `resolved.gh_id` secara eksplisit.
+   - `esp32/main/services/event_mgr.c`:
+     - Menambahkan fallback ekstraksi regex cerdas pada `log_internal`: jika `gh_id` kosong pada payload pemanggilan, fungsi otomatis membedah string pesan untuk menemukan token `gh=...` atau `[gh-...]`.
+   - `esp32/main/services/scheduler.c`:
+     - Memperbaiki pemanggilan `event_mgr_log_context` agar `cfg->gh_id` dipetakan ke field `gh_id`.
+
+2. **Perbaikan Frontend Web UI:**
+   - `src/lib/mixingLifecyclePhases.ts`:
+     - Memperbaiki parser timestamp: membaca `rawTs = evt?.deviceTimestamp || evt?.at || evt?.timestamp`, sehingga event hardware mempertahankan epoch waktu asli perangkat (09:35 pagi tetap 09:35 pagi, tidak melompat ke 17:17).
+     - Menambahkan status `SCHEDULE_MISSED_STALE` ke daftar `isOperatorCancelledOrSupersededCode`.
+     - Mengakui fase `"FERTIGATING"`, `live?.state === "DELIVERING"`, dan `"WAITING_FOR_FERTIGATE"` dalam penentuan `isLiveBatchActive`.
+     - Resolusi `primarySched` mencocokkan `activeBatchId` terhadap `todaySchedule` dan `activeDeliveries`.
+   - `src/components/fertigation/FertigationQueueDashboard.tsx`:
+     - Mengizinkan `handleOpenActiveJobAnalysis(job?: DosingQueueJob | null)` menerima job target langsung.
+     - Menyematkan `ghActiveJob` pada pemicu modal single Greenhouse view.
+     - Melengkapi `activeJob` useMemo dengan resolusi `scheduleId`, `batchId`, dan `occurrenceId`.
+   - `src/components/fertigation/FertigationMixingLogContainer.tsx`:
+     - Meningkatkan versi storage key ke `agrotech_fertigation_mixing_logs_v4` dan memprogram pembersihan otomatis untuk cache lama (`v1`, `v2`, `v3`) guna menghapus record corrupt timestamp dari browser pengguna.
+
+### 91.3 Hasil Verifikasi & Uji Sistem
+1. **Kompilasi Firmware & Flash:**
+   - ESP-IDF build sukses (`agrotech_esp32.bin`, 0x1ac1a0 bytes, 44% headroom partisi).
+   - Flashing ke ESP32-S3 via COM3 pada baud 460800 selesai 100% tanpa error, chip hard-reset berhasil.
+2. **Uji Runtime Endpoint ESP32:**
+   - Status `/api/v1/fertigation/status` mengonfirmasi presence `batchId`, `scheduleId`, `occurrenceId` pada root JSON.
+   - Endpoint `/api/v1/events` mengonfirmasi ketersediaan `deviceTimestamp` dan `at` dengan format ISO 8601 murni.
+3. **Uji Frontend Web UI:**
+   - `npx tsc --noEmit`: PASS (0 type errors).
+   - `npm test`: PASS (28/28 endpoints OpenAPI contract, 26/26 C handlers registered, mock E2E contract test passed).
+   - `npm run build`: PASS (singlefile production bundle `dist/index.html` 1,732.82 kB).
+
+
 

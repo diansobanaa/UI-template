@@ -72,7 +72,7 @@ export interface FertigationMixingLogContainerProps {
   onOccurrenceDecision?: (occurrenceId: string, decision: "continue" | "skip") => Promise<void>;
 }
 
-const STORAGE_KEY = "agrotech_fertigation_mixing_logs_v3";
+const STORAGE_KEY = "agrotech_fertigation_mixing_logs_v4";
 const RESET_CUTOFF_KEY = "agrotech_fertigation_logs_reset_cutoff_ms";
 
 function formatCompactDuration(sec: number | null | undefined): string | null {
@@ -119,6 +119,7 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
       localStorage.setItem(RESET_CUTOFF_KEY, String(now));
       localStorage.removeItem("agrotech_fertigation_mixing_logs_v1");
       localStorage.removeItem("agrotech_fertigation_mixing_logs_v2");
+      localStorage.removeItem("agrotech_fertigation_mixing_logs_v3");
       return now;
     } catch {
       return 0;
@@ -341,6 +342,7 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
       localStorage.removeItem(STORAGE_KEY);
       localStorage.removeItem("agrotech_fertigation_mixing_logs_v1");
       localStorage.removeItem("agrotech_fertigation_mixing_logs_v2");
+      localStorage.removeItem("agrotech_fertigation_mixing_logs_v3");
       localStorage.removeItem("agrotech_dismissed_job_ids");
     } catch {}
     setResetCutoff(now);

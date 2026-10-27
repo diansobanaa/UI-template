@@ -194,7 +194,30 @@ static esp_err_t log_internal(event_level_t level, const char *category, const c
     strncpy(e->message, message ? message : "", sizeof(e->message) - 1);
     resolve_default_context(e, component_id);
     if (complex_id && complex_id[0]) strncpy(e->complex_id, complex_id, sizeof(e->complex_id) - 1);
-    if (gh_id && gh_id[0]) strncpy(e->gh_id, gh_id, sizeof(e->gh_id) - 1);
+    if (gh_id && gh_id[0]) {
+        strncpy(e->gh_id, gh_id, sizeof(e->gh_id) - 1);
+    } else if (message) {
+        /* Automatic fallback extraction of gh_id from message formatting (e.g. "gh=gh-01" or "[gh-01]") */
+        const char *p = strstr(message, "gh=");
+        if (p) {
+            p += 3;
+            size_t k = 0;
+            while (*p && *p != ' ' && *p != ']' && *p != ',' && k < sizeof(e->gh_id) - 1) {
+                e->gh_id[k++] = *p++;
+            }
+            e->gh_id[k] = '\0';
+        } else {
+            p = strstr(message, "[gh-");
+            if (p) {
+                p++;
+                size_t k = 0;
+                while (*p && *p != ']' && *p != ' ' && k < sizeof(e->gh_id) - 1) {
+                    e->gh_id[k++] = *p++;
+                }
+                e->gh_id[k] = '\0';
+            }
+        }
+    }
     if (command_id && command_id[0]) strncpy(e->command_id, command_id, sizeof(e->command_id) - 1);
     if (resource_id && resource_id[0]) strncpy(e->resource_id, resource_id, sizeof(e->resource_id) - 1);
     e->configuration_version = configuration_version;

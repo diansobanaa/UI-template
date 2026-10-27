@@ -149,22 +149,27 @@ function FertigationQueueDashboardComponent({
     snapshot?: any;
   } | null>(null);
 
-  const handleOpenActiveJobAnalysis = () => {
-    if (activeJob) {
+  const handleOpenActiveJobAnalysis = (job?: DosingQueueJob | null) => {
+    const targetJob = job || activeJob;
+    if (targetJob) {
+      const activeBatchId = (targetJob as any).batchId || targetJob.id;
+      const activeOccId = (targetJob as any).occurrenceId;
       setSelectedAnalysisRef({
-        ghId: activeJob.ghId,
-        scheduleId: activeJob.scheduleId,
-        batchId: activeJob.id,
-        cycleKey: activeJob.id,
+        ghId: targetJob.ghId,
+        scheduleId: targetJob.scheduleId,
+        batchId: activeBatchId,
+        occurrenceId: activeOccId,
+        cycleKey: activeBatchId || targetJob.id,
         source: "ACTIVE_JOB",
         snapshot: {
-          targetWaterMl: activeJob.targetWaterMl,
-          dosingAml: activeJob.dosingAml,
-          dosingBml: activeJob.dosingBml,
-          postMixDurationSec: activeJob.mixingDurationSec,
-          recipeName: activeJob.recipeName,
-          batchId: activeJob.id,
-          scheduleId: activeJob.scheduleId,
+          targetWaterMl: targetJob.targetWaterMl,
+          dosingAml: targetJob.dosingAml,
+          dosingBml: targetJob.dosingBml,
+          postMixDurationSec: targetJob.mixingDurationSec,
+          recipeName: targetJob.recipeName,
+          batchId: activeBatchId,
+          occurrenceId: activeOccId,
+          scheduleId: targetJob.scheduleId,
           isActive: true,
           currentPhase: liveStatus?.currentPhase || liveStatus?.mixingPhase || fwState,
           actualWaterMl: liveStatus?.actualWaterMl ?? liveStatus?.rawWaterActualMl ?? 0,
@@ -625,7 +630,23 @@ function FertigationQueueDashboardComponent({
       const ghName = formatGreenhouseName(gh, ghIndex >= 0 ? ghIndex : 0);
 
       const ghSchedules = allSchedules.filter((s) => s.ghId === targetGhId);
-      const schedId = liveStatus.scheduleId || "";
+      const activeBatchId = liveStatus.batchId || liveStatus.runId || "";
+      const activeOcc = (liveStatus.todaySchedule || []).find(
+        (o: any) =>
+          (activeBatchId && (o.batchId === activeBatchId || o.batch_id === activeBatchId)) ||
+          o.status === "DISTRIBUTING" ||
+          o.status === "MIXING"
+      );
+      const activeDelivery = (liveStatus.activeDeliveries || []).find(
+        (d: any) =>
+          (activeBatchId && (d.batchId === activeBatchId || d.batch_id === activeBatchId)) ||
+          d.status === "DISTRIBUTING"
+      );
+      const schedId =
+        liveStatus.scheduleId ||
+        activeDelivery?.scheduleId ||
+        activeOcc?.scheduleId ||
+        "";
       const sched = allSchedules.find((s) => s.id === schedId);
 
       const lifecycle = deriveFourMixingFertigationPhases({
@@ -664,7 +685,7 @@ function FertigationQueueDashboardComponent({
       }));
 
       return {
-        id: liveStatus.batchId || "active-batch",
+        id: activeBatchId || activeDelivery?.batchId || activeOcc?.batchId || "active-batch",
         scheduleId: schedId || lifecycle.config.scheduleId,
         ghId: targetGhId,
         ghCode,
@@ -682,6 +703,8 @@ function FertigationQueueDashboardComponent({
         phase: fwState === "MIX_READY" ? "READY" : (fwState === "DELIVERING" ? "DISTRIBUTING" : "MIXING"),
         statusLabel: fwState === "MIX_READY" ? "Siap Disalurkan" : "Sedang Berjalan",
         steps,
+        batchId: activeBatchId || activeDelivery?.batchId || activeOcc?.batchId,
+        occurrenceId: activeDelivery?.occurrenceId || activeOcc?.occurrenceId,
       };
     }
 
@@ -1964,8 +1987,8 @@ function FertigationQueueDashboardComponent({
             isPaused={isRecoveryRequired}
             onClearReady={() => fetchStatus(true)}
             onOpenCycleAnalysis={() => {
-              if (activeJob) {
-                handleOpenActiveJobAnalysis();
+              if (ghActiveJob) {
+                handleOpenActiveJobAnalysis(ghActiveJob);
               } else if (tank) {
                 handleOpenTankAnalysis(tank);
               }

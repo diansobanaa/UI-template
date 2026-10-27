@@ -491,8 +491,9 @@ static void water_transfer_worker_task(void *arg) {
              slot->status.volume_measured ? 1 : 0, stop_lbl,
              slot->status.gh_id, slot->status.occurrence_id,
              slot->status.batch_id, slot->status.cycle_id);
-    (void)event_mgr_log(LOG_LEVEL_INFO, "FERTIGATION", "FERTIGATION_COMPLETED",
-                        msg, slot->status.delivery_pump_id);
+    (void)event_mgr_log_context(LOG_LEVEL_INFO, "FERTIGATION", "FERTIGATION_COMPLETED",
+                                msg, NULL, slot->status.gh_id,
+                                slot->status.delivery_pump_id, NULL, 0);
   } else {
     const char *reason_lbl = err_code[0] ? err_code : "TRANSFER_STOPPED";
     char msg[416];
@@ -504,11 +505,11 @@ static void water_transfer_worker_task(void *arg) {
              slot->status.volume_measured ? 1 : 0, slot->status.gh_id,
              slot->status.occurrence_id, slot->status.batch_id,
              slot->status.cycle_id);
-    (void)event_mgr_log(
+    (void)event_mgr_log_context(
         stop_reason == TRANSFER_STOP_MANUAL_ABORT ? LOG_LEVEL_WARNING
                                                   : LOG_LEVEL_ERROR,
-        "FERTIGATION", "FERTIGATION_FAILED", msg,
-        slot->status.delivery_pump_id);
+        "FERTIGATION", "FERTIGATION_FAILED", msg, NULL,
+        slot->status.gh_id, slot->status.delivery_pump_id, NULL, 0);
   }
 
   transfer_slot_status_t final_snapshot;
@@ -703,9 +704,9 @@ esp_err_t protocol_water_transfer_start(const transfer_protocol_request_t *req,
                "FERTIGASI GAGAL [%s] tahap=PRECHECK alasan=TANK_EMPTY_DRY_RUN: Tandon mixing kosong saat akan dimulai (proteksi dry-run) [gh=%s occ=%s batch=%s cycle=%s]",
                resolved.gh_id, resolved.gh_id, resolved.occurrence_id,
                resolved.batch_id, resolved.cycle_id);
-      (void)event_mgr_log(LOG_LEVEL_ERROR, "FERTIGATION",
-                          "FERTIGATION_ABORTED_DRY", dry_msg,
-                          resolved.delivery_pump_id);
+      (void)event_mgr_log_context(LOG_LEVEL_ERROR, "FERTIGATION",
+                                  "FERTIGATION_ABORTED_DRY", dry_msg, NULL,
+                                  resolved.gh_id, resolved.delivery_pump_id, NULL, 0);
     }
     fertigation_mgr_complete_delivery(resolved.gh_id, resolved.occurrence_id,
                                       false, "TANK_EMPTY_DRY_RUN");
@@ -849,9 +850,9 @@ esp_err_t protocol_water_transfer_start(const transfer_protocol_request_t *req,
                "FERTIGASI GAGAL [%s] tahap=PRECHECK alasan=ACTUATOR_ACTIVATION_FAILED: Gagal mengaktifkan pompa distribusi '%s' [gh=%s occ=%s batch=%s cycle=%s]",
                resolved.gh_id, resolved.delivery_pump_id, resolved.gh_id,
                resolved.occurrence_id, resolved.batch_id, resolved.cycle_id);
-      (void)event_mgr_log(LOG_LEVEL_ERROR, "FERTIGATION",
-                          "FERTIGATION_ACTUATOR_FAULT", act_msg,
-                          resolved.delivery_pump_id);
+      (void)event_mgr_log_context(LOG_LEVEL_ERROR, "FERTIGATION",
+                                  "FERTIGATION_ACTUATOR_FAULT", act_msg, NULL,
+                                  resolved.gh_id, resolved.delivery_pump_id, NULL, 0);
     }
     fertigation_mgr_complete_delivery(resolved.gh_id, resolved.occurrence_id,
                                       false, "ACTUATOR_ACTIVATION_FAILED");
