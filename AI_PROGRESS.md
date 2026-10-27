@@ -1,3 +1,39 @@
+## SP-054-ESTOP-RESUME-LIFECYCLE-AND-OFF-SPAM-ELIMINATION — Emergency Stop & Resume Lifecycle Hardening, Interlock Isolation & Safe OFF Event Suppression
+- **Date**: 2026-10-27
+- **Git Commit**: `dcdb97f`
+- **Status**: COMPLETE & VERIFIED (FIRMWARE BUILD PASS 0 ERRORS, HARDWARE FLASH TO COM3 PASS, LIVE HARDWARE REST E-STOP/RESUME ROUNDTRIP VERIFIED, UNIT TESTS 12/12 PASS, CONTRACT TESTS 28/28 PASS, ZERO EVENT SPAM CONFIRMED, CANONICAL DOCS UPDATED)
+- **Objective**:
+  1. Mengaudit dan memperbaiki lifecycle Emergency Stop dan Resume pada firmware ESP32-S3 agar sistem dapat dipulihkan secara benar, aman, dan konsisten setelah operator mengaktifkan E-stop.
+  2. Mengidentifikasi akar penyebab penolakan Resume ("Lower-level protection remains active") dan menghilangkan circular lock antara status pelampung bawah dan pemulihan E-stop.
+  3. Memisahkan secara tegas: (a) pengakuan alarm oleh operator (ACK), (b) resolusi kondisi alarm, (c) reset latch Emergency Stop di Actuator HAL, dan (d) pemulihan izin operasi aktuator.
+  4. Mencegah alarm E-stop (`EMERGENCY_STOP_ACTIVE` / `EMERGENCY_STOP_LATCHED`) ditutup secara manual melalui API alarm tanpa melakukan eksekusi perintah resmi `RESUME` di command manager.
+  5. Mengeliminasi spam pengiriman sinyal relay OFF berulang setiap 1 detik pada pompa sumur (`pump_well`) dan penulisan redundan ke I2C expander PCF8574 serta ring buffer event manager ketika aktuator sudah dalam kondisi aman (OFF).
+  6. Mempertahankan batasan ketat: tidak melemahkan interlock keselamatan, dry-run protection pada pompa distribusi (`pump_dist`) tetap aktif ketika pelampung bawah kering, dan tidak mengaktifkan aktuator secara paksa.
+- **Verification Results**:
+  1. Automated Safety Lifecycle Suite (`scripts/test_estop_resume_lifecycle.mjs`): PASS (12/12 assertions passed covering all 7 mandatory test scenarios).
+  2. ESP32 Firmware Compilation (`scripts/build_esp32.ps1`): PASS (`agrotech_esp32.bin` 0x1ac3f0 bytes, 44% app headroom).
+  3. Physical Hardware Flash on COM3 (`scripts/flash_esp32.ps1`): PASS (1,754,096 bytes written at 460800 baud, hard reset via RTS pin successful).
+  4. Live REST Hardware Verification on ESP32-S3 (`192.168.0.141`):
+     - REST `/api/v1/health`: Booted with persistent `EMERGENCY_STOP` / `CRITICAL`.
+     - REST `/api/v1/alarms/resolve`: Blocked direct resolution of `alm-1` while latched.
+     - REST `/api/v1/commands`: Sent `RESUME_SYSTEM` $\to$ returned HTTP 202 (`ACCEPTED`).
+     - REST `/api/v1/health`: Transitioned instantly to `"runtimeState": "RUNNING"` / `"health": "HEALTHY"`.
+     - REST `/api/v1/alarms`: `activeAlarms` is `[]`, buzzer disabled, pattern `OFF`.
+     - Full roundtrip verified: Trigger E-stop via REST $\to$ status `EMERGENCY_STOP` $\to$ acknowledge alarm $\to$ Resume via REST $\to$ status returned to `RUNNING` / `HEALTHY`.
+     - Zero spam verified: Polled live event sequence across 5 seconds; sequence remained perfectly constant (`2685458`), confirming zero redundant OFF commands emitted.
+  5. Canonical REST Contract Tests (`npm test`): PASS (28/28 OpenAPI endpoints, 26/26 C handlers registered, mock E2E contract test passed).
+  6. Frontend TypeScript Check (`npx tsc --noEmit`): PASS (0 errors).
+  7. Canonical Documentation Update: `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md` (§93).
+- **Changed Files**:
+  - `esp32/main/services/safety_monitor.c`: Menghapus pengecekan `!sensors.float_lower_ok` dari `safety_monitor_request_recovery` agar tidak memblokir global resume; mempertahankan pengecekan ketat pada `safety_monitor_recover_component` untuk peran distribusi (`role_needs_lower_float_protection`).
+  - `esp32/main/services/alarm_mgr.c`: Menambahkan guard pada `alarm_mgr_resolve_by_id` yang menolak resolusi langsung `EMERGENCY_STOP_ACTIVE` / `EMERGENCY_STOP_LATCHED` saat `actuator_hal_is_emergency_stopped() == true`.
+  - `esp32/main/services/well_pump_mgr.c`: Memindahkan pembacaan `currently_on` ke awal rekonsiliasi dan hanya memanggil `well_pump_apply_relay(false, ...)` jika `currently_on == true`.
+  - `esp32/main/hal/actuator_hal.c`: Menambahkan pengecekan `if (!on && !was_on)` untuk melewati penulisan I2C PCF8574 dan menekan logging event redundan saat aktuator sudah safe OFF.
+  - `scripts/test_estop_resume_lifecycle.mjs`: Test suite pengujian 7 skenario siklus hidup Emergency Stop dan Resume.
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`: Bab 93 dokumentasi kanonik SP-054.
+  - `AI_PROGRESS.md`: Pencatatan safe point SP-054.
+  - `AI_HANDOVER.md`: Dokumen serah terima SP-054.
+
 ## SP-053-MIXING-TANK-CARD-DATA-SOURCE-AND-GH-ISOLATION — Fix Mixing Tank GH Card Data Source, Eliminate First Schedule Fallback & Enforce Strict Greenhouse Isolation
 - **Date**: 2026-10-27
 - **Git Commit**: `797c1a4`

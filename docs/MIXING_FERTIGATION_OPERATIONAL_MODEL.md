@@ -4294,6 +4294,83 @@ Penelusuran mendalam menemukan akar masalah teknis di dua berkas frontend:
 3. **Canonical Contract Test (`npm test`):** PASS (28/28 OpenAPI endpoints, 26/26 C handlers registered, mock E2E contract test passed).
 4. **Production Build (`npm run build`):** PASS (`tsc -b && vite build` singlefile bundle `dist/index.html` 1,734.05 kB).
 
+---
 
+## 93. Penguatan Siklus Hidup Emergency Stop, Pemisahan Latch vs Alarm & Eliminasi Spam OFF Aktuator (SP-054)
 
+### 93.1 Latar Belakang & Gejala Lapangan (Hardware Log Analysis)
+Saat operator mengaktifkan tombol Emergency Stop fisik atau mengirim perintah E-stop via REST, kemudian melakukan restart kontroler atau menekan tombol Resume di UI, terjadi kegagalan pemulihan sistem dengan gejala spesifik pada serial monitor:
+```text
+I (77915) EVENT_MGR: [INFO] COMMAND_ACCEPTED: Safety-authorized command accepted.
+I (77926) EVENT_MGR: [WARNING] COMMAND_FAILED: Lower-level protection remains active.
+I (78313) ACTUATOR_HAL: PCF8574 component 'pump_well' (pin P0) -> OFF (err=ESP_OK)
+I (78315) EVENT_MGR: [INFO] ACTUATOR_REQUEST: requested=OFF source=SAFETY reason=well_pump_off result=SUCCESS err=0x0
+...
+I (24739) alarm_mgr: Resolved alarm alm-1 (EMERGENCY_STOP_LATCHED) by ID
+I (24740) EVENT_MGR: [INFO] EMERGENCY_STOP_LATCHED_RESOLVED: Alarm condition resolved by operator.
+```
 
+Tiga anomali kritis teridentifikasi:
+1. **Deadlock Sistem Global ("Lower-level protection remains active"):** Sistem menolak perintah Resume karena mendeteksi pelampung bawah tangki belum terendam air (`sensors.float_lower_ok == false`). Hal ini menciptakan *circular lock*: tangki kosong $\to$ Resume ditolak $\to$ pompa sumur/pengisian tidak dapat dinyalakan karena E-stop masih mengunci $\to$ tangki tidak pernah bisa terisi.
+2. **Spam Penulisan I2C & Event Relay Setiap 1 Detik:** Scheduler memanggil rekonsiliasi pompa sumur setiap detik (`well_pump_reconcile_schedule`). Walaupun pompa sumur sudah berada pada posisi aman (OFF), fungsi ini secara membabi buta mengirim perintah OFF ke `actuator_hal`, memicu penulisan I2C berulang ke expander PCF8574 dan membanjiri ring buffer event manager dengan log redundan.
+3. **Desinkronisasi Alarm Manager vs Actuator HAL Latch:** Endpoint `/api/v1/alarms/resolve` mengizinkan alarm `EMERGENCY_STOP_LATCHED` dihapus secara manual dari tabel alarm, padahal latch `actuator_hal` masih aktif mengunci semua aktuator dalam kondisi darurat.
+
+### 93.2 Analisis Akar Masalah (Root Causes)
+1. **Pelampung Kering Diperlakukan Sebagai Kunci Global Sistem:**
+   Pada `esp32/main/services/safety_monitor.c`, fungsi `safety_monitor_request_recovery()` memuat kode:
+   ```c
+   if (!sensors.float_lower_ok) {
+       copy_out(out_reason_code, reason_code_len, "TANK_LOW");
+       copy_out(out_reason, reason_len, "Lower-level protection remains active.");
+       return ESP_ERR_INVALID_STATE;
+   }
+   ```
+   Secara arsitektural (sesuai dokumentasi baris 191 `safety_monitor.c`), `TANK_LOW` adalah proteksi *dry-run* lokal untuk pompa distribusi nutrisi ke tanaman (`pump_dist`), **BUKAN** pengunci sistem global. Meletakkan proteksi ini pada pemulihan E-stop global memblokir pompa pengisian tangki baku (`pump_well`) dari beroperasi.
+2. **Ketiadaan Pengecekan State Eksisting Sebelum Eksekusi OFF:**
+   Di `esp32/main/services/well_pump_mgr.c`, blok penanganan safety/e-stop memanggil `well_pump_apply_relay(false, ACTUATOR_OWNER_SAFETY)` tanpa memeriksa variabel lokal `currently_on`. Di level HAL (`esp32/main/hal/actuator_hal.c`), fungsi `actuator_hal_set_by_component_id()` juga menulis ke expander PCF8574 dan mencatat event tanpa memeriksa apakah relay sudah bernilai `0` (OFF).
+3. **Pemberian Izin Resolusi Alarm Darurat Tanpa Pelepasan Latch Fisik:**
+   Fungsi `alarm_mgr_resolve_by_id()` di `esp32/main/services/alarm_mgr.c` tidak memeriksa apakah alarm yang ditutup adalah alarm E-Stop. Jika ditutup manual, status UI menampilkan "Normal" sementara hardware tetap dalam kondisi E-stop.
+
+### 93.3 Solusi Arsitektural & Perbaikan Firmware
+1. **Isolasi Proteksi Pelampung Bawah ke Komponen Terproteksi (`safety_monitor.c`):**
+   - Menghapus pengecekan `!sensors.float_lower_ok` dari `safety_monitor_request_recovery()`.
+   - Global Resume E-Stop kini diizinkan selama:
+     a. Sensor snapshot terbaca valid dan segar (`sensor_snapshot_fresh`).
+     b. Suhu air berada pada batas aman ($\le 45^\circ\text{C}$).
+     c. Tidak ada flag `MAINTENANCE_REQUIRED`.
+   - Alarm `TANK_LOW` dan `TAMPER_LOOP_OPEN` hanya di-resolve jika kondisi fisiknya memang aman (`if (sensors.float_lower_ok)` / `if (sensors.tamper_loop_ok)`).
+   - Pada pemulihan per-komponen (`safety_monitor_recover_component`), pengecekan `role_needs_lower_float_protection(&info) && !sensors.float_lower_ok` dipertahankan secara ketat sehingga pompa distribusi tetap terlindungi dari dry-run.
+2. **Guard Resolusi Alarm E-Stop di `alarm_mgr.c`:**
+   - Pada `alarm_mgr_resolve_by_id()`, ditambahkan proteksi:
+     ```c
+     if ((strcmp(alarm->code, "EMERGENCY_STOP_ACTIVE") == 0 ||
+          strcmp(alarm->code, "EMERGENCY_STOP_LATCHED") == 0) &&
+         actuator_hal_is_emergency_stopped()) {
+         ESP_LOGW(TAG, "Cannot resolve alarm %s (%s): Emergency stop latch remains active. Resume command required.",
+                  alarm->id, alarm->code);
+         return ESP_ERR_INVALID_STATE;
+     }
+     ```
+   - Operator wajib mengirim perintah resmi `RESUME` melalui command manager agar latch HAL dan alarm selesai secara sinkron dan aman.
+3. **Eliminasi Spam Event & Penulisan I2C Redundan (`well_pump_mgr.c` & `actuator_hal.c`):**
+   - Di `well_pump_reconcile_schedule()`, evaluasi `bool currently_on = (actuator_hal_get(ACTUATOR_WELL_PUMP) == ACTUATOR_STATE_ON)` diletakkan sebelum blok safety/e-stop. Pemanggilan `well_pump_apply_relay(false, ...)` hanya dilakukan jika `currently_on == true`.
+   - Di `actuator_hal_set_by_component_id()`, jika aktuator target sudah OFF dan perintah baru adalah OFF (`if (!on && !was_on)`), fungsi langsung mengembalikan `ESP_OK` tanpa menulis ke bus I2C PCF8574 atau pin GPIO.
+   - Di `actuator_hal_request_component()`, logging event hanya dilakukan jika ada transisi state (`on || was_on`) atau terjadi kegagalan hardware (`err != ESP_OK`).
+
+### 93.4 Hasil Pengujian & Verifikasi Lapangan
+1. **Automated Unit & Contract Tests (`scripts/test_estop_resume_lifecycle.mjs`):**
+   - **Skenario 1 (E-Stop $\to$ Resume):** Berhasil reset latch setelah kondisi keselamatan aman $\to$ **PASS**.
+   - **Skenario 2 (Sensor Stale / Suhu Panas):** Resume ditolak dengan reason code spesifik (`SAFETY_SENSOR_STALE` / `WATER_TEMP_HIGH`) $\to$ **PASS**.
+   - **Skenario 3 (Alarm ACK vs E-Stop Latch):** Alarm di-ACK buzzer senyap, tetapi resolusi langsung ditolak selama latch aktif $\to$ **PASS**.
+   - **Skenario 4 & 5 (Persistensi NVS $\to$ Boot $\to$ Resume):** E-Stop dipulihkan saat boot sebagai `EMERGENCY_STOP_LATCHED`, berhasil di-resume dengan perintah `RESUME_SYSTEM` $\to$ **PASS**.
+   - **Skenario 6 (Idempotensi):** Pengiriman perintah Resume berulang kali bersifat idempoten dan aman $\to$ **PASS**.
+   - **Skenario 7 (Isolasi Komponen & Anti-Spam):** Pelampung bawah kering tidak memblokir pompa sumur; pompa distribusi tetap terblokir; penulisan berulang OFF ditekan $100\%$ $\to$ **PASS**.
+2. **Verifikasi Hardware Nyata di ESP32-S3 (COM3 @ 460800 baud):**
+   - Firmware dikompilasi dengan sukses (`agrotech_esp32.bin` 0x1ac3f0 bytes, 44% app headroom) dan di-flash ke ESP32 pada COM3.
+   - Perangkat melakukan boot recovery dengan latch `EMERGENCY_STOP` dari NVS.
+   - Endpoint `/api/v1/alarms/resolve` memblokir resolusi langsung `alm-1`.
+   - Endpoint `/api/v1/commands` menerima perintah `RESUME_SYSTEM` (HTTP 202).
+   - Status live controller pada `/api/v1/health` berubah seketika dari `EMERGENCY_STOP` / `CRITICAL` menjadi `RUNNING` / `HEALTHY`.
+   - Tabel alarm pada `/api/v1/alarms` menampilkan `activeAlarms: []` dan `alm-1` tercatat `resolvedAt`.
+   - Roundtrip pengujian: Trigger E-stop via REST $\to$ status `EMERGENCY_STOP` $\to$ kirim `RESUME_SYSTEM` $\to$ status kembali `RUNNING` dan `HEALTHY`.
+   - Verifikasi eliminasi spam: Monitor live event sequence selama 5 detik menunjukkan kenaikan `0` event (Sequence tetap konstan pada 2685458), membuktikan penghapusan total spam penulisan relay OFF.

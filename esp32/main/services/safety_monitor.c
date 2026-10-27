@@ -644,12 +644,7 @@ esp_err_t safety_monitor_request_recovery(char *out_reason_code, size_t reason_c
     }
     if (sensors.temp_state == SENSOR_STATE_VALID && sensors.temperature_c > 45.0f) {
         copy_out(out_reason_code, reason_code_len, "WATER_TEMP_HIGH");
-        copy_out(out_reason, reason_len, "Water temperature remains above the safety threshold.");
-        return ESP_ERR_INVALID_STATE;
-    }
-    if (!sensors.float_lower_ok) {
-        copy_out(out_reason_code, reason_code_len, "TANK_LOW");
-        copy_out(out_reason, reason_len, "Lower-level protection remains active.");
+        copy_out(out_reason, reason_len, "Water temperature remains above the safety threshold (45.0 C).");
         return ESP_ERR_INVALID_STATE;
     }
 
@@ -672,12 +667,16 @@ esp_err_t safety_monitor_request_recovery(char *out_reason_code, size_t reason_c
     (void)actuator_hal_clear_safety_locks();
     (void)alarm_mgr_resolve("EMERGENCY_STOP_ACTIVE", NULL);
     (void)alarm_mgr_resolve("EMERGENCY_STOP_LATCHED", NULL);
-    (void)alarm_mgr_resolve("TAMPER_LOOP_OPEN", NULL);
     (void)alarm_mgr_resolve("WATER_TEMP_HIGH", NULL);
-    (void)alarm_mgr_resolve("TANK_LOW", NULL);
     (void)alarm_mgr_resolve("FLOW_TIMEOUT", NULL);
     (void)alarm_mgr_resolve("ACTUATOR_MAX_RUNTIME", NULL);
     (void)alarm_mgr_resolve("SAFETY_SENSOR_STALE", NULL);
+    if (sensors.float_lower_ok) {
+        (void)alarm_mgr_resolve("TANK_LOW", NULL);
+    }
+    if (sensors.tamper_loop_ok) {
+        (void)alarm_mgr_resolve("TAMPER_LOOP_OPEN", NULL);
+    }
     (void)event_mgr_log(LOG_LEVEL_WARNING, "SAFETY", "EMERGENCY_STOP_RELEASED", "Safety latch cleared after validated operator recovery.", NULL);
 
     if (xSemaphoreTake(s_mutex, portMAX_DELAY) == pdTRUE) {
@@ -711,6 +710,15 @@ esp_err_t safety_monitor_recover_component(const char *component_id,
         copy_out(out_reason_code, reason_code_len, "WATER_TEMP_HIGH");
         copy_out(out_reason, reason_len, "Water temperature remains above the safety threshold.");
         return ESP_ERR_INVALID_STATE;
+    }
+
+    hw_component_info_t info;
+    if (hardware_registry_find_by_id(component_id, &info) == ESP_OK) {
+        if (role_needs_lower_float_protection(&info) && !sensors.float_lower_ok) {
+            copy_out(out_reason_code, reason_code_len, "TANK_LOW");
+            copy_out(out_reason, reason_len, "Lower-level protection remains active for this component.");
+            return ESP_ERR_INVALID_STATE;
+        }
     }
 
     /* Release safety lock for this specific component only */

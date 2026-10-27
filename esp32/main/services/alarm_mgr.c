@@ -341,6 +341,14 @@ esp_err_t alarm_mgr_resolve_by_id(const char *alarm_id) {
 
     for (int i = 0; i < MAX_ACTIVE_ALARMS; ++i) {
         if (s_alarms[i].active && (strcmp(s_alarms[i].id, alarm_id) == 0 || strcmp(s_alarms[i].code, alarm_id) == 0)) {
+            if ((strcmp(s_alarms[i].code, "EMERGENCY_STOP_ACTIVE") == 0 ||
+                 strcmp(s_alarms[i].code, "EMERGENCY_STOP_LATCHED") == 0) &&
+                actuator_hal_is_emergency_stopped()) {
+                xSemaphoreGive(s_mutex);
+                ESP_LOGW(TAG, "Cannot resolve alarm %s (%s): Emergency stop latch remains active. Resume command required.",
+                         s_alarms[i].id, s_alarms[i].code);
+                return ESP_ERR_INVALID_STATE;
+            }
             s_alarms[i].active = false;
             s_alarms[i].resolved_at_ms = now_ms;
             copy_field(code_buf, sizeof(code_buf), s_alarms[i].code);

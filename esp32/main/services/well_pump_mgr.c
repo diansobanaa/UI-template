@@ -308,8 +308,15 @@ esp_err_t well_pump_reconcile_schedule(time_t now)
 {
     if (!s_mutex || xSemaphoreTake(s_mutex, portMAX_DELAY) != pdTRUE) return ESP_ERR_INVALID_STATE;
 
+    bool currently_on = actuator_hal_get_state(ACTUATOR_WELL_PUMP);
+
     if (actuator_hal_is_emergency_stopped() || !safety_monitor_allows_commands()) {
-        well_pump_apply_relay(false, ACTUATOR_OWNER_SAFETY);
+        if (currently_on) {
+            well_pump_apply_relay(false, ACTUATOR_OWNER_SAFETY);
+            s_manual_session_active = false;
+            s_manual_started_during_schedule = false;
+            s_active_schedule_id[0] = '\0';
+        }
         xSemaphoreGive(s_mutex);
         return ESP_OK;
     }
@@ -317,8 +324,6 @@ esp_err_t well_pump_reconcile_schedule(time_t now)
     uint32_t rem_sec = 0;
     char sched_id[40] = {0};
     bool is_active = scheduler_is_well_pump_schedule_active(now, &rem_sec, sched_id, sizeof(sched_id));
-
-    bool currently_on = actuator_hal_get_state(ACTUATOR_WELL_PUMP);
 
     if (is_active) {
         if (s_manual_schedule_suppression) {

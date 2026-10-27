@@ -1,4 +1,42 @@
-# AI HANDOVER - SP-053-MIXING-TANK-CARD-DATA-SOURCE-AND-GH-ISOLATION (latest)
+# AI HANDOVER - SP-054-ESTOP-RESUME-LIFECYCLE-AND-OFF-SPAM-ELIMINATION (latest)
+
+## Status
+COMPLETE & VERIFIED (EMERGENCY STOP & RESUME LIFECYCLE AUDITED & REPAIRED; CIRCULAR LOCK BETWEEN LOWER FLOAT AND GLOBAL RESUME ELIMINATED; COMPONENT-LEVEL DRY-RUN INTERLOCK PRESERVED; DIRECT ALARM RESOLUTION WHILE LATCHED GUARDED; 1-SECOND RELAY OFF DISPATCH & I2C WRITE SPAM 100% ELIMINATED; FIRMWARE BUILD 0 ERRORS; FLASH TO COM3 VERIFIED; LIVE HARDWARE REST E-STOP/RESUME ROUNDTRIP VERIFIED; ALL 12 SAFETY TESTS PASS; CANONICAL CONTRACT TESTS PASS; CANONICAL DOCS UPDATED).
+**Safe Point**: `SP-054`
+**Git Commit**: `dcdb97f`
+
+### 1. Ringkasan Investigasi & Solusi
+1. **Akar Masalah Penolakan Resume ("Lower-level protection remains active"):**
+   - Di `esp32/main/services/safety_monitor.c`, fungsi `safety_monitor_request_recovery()` mengecek `if (!sensors.float_lower_ok)` dan mengembalikan error `TANK_LOW` ("Lower-level protection remains active").
+   - Secara arsitektural, `TANK_LOW` adalah proteksi dry-run untuk pompa distribusi (`pump_dist`), bukan kunci sistem global. Meletakkannya pada `safety_monitor_request_recovery` memicu deadlock melingkar (*circular lock*): tangki kosong $\to$ operator tidak bisa Resume E-stop $\to$ pompa sumur/pengisian tidak bisa dinyalakan karena E-stop aktif $\to$ tangki tidak bisa diisi.
+   - **Solusi:** Menghapus pengecekan `float_lower_ok` dari `safety_monitor_request_recovery`. Global E-stop resume diizinkan selama sensor valid/fresh, suhu normal ($\le 45^\circ\text{C}$), dan tidak ada maintenance required. Pengecekan `float_lower_ok` diisolasi ketat pada `safety_monitor_recover_component` untuk komponen peran distribusi nutrisi (`role_needs_lower_float_protection`), sehingga pompa distribusi tetap terlindungi dari dry-run sementara pompa sumur dapat mengisi air baku.
+2. **Akar Masalah Spam Relay OFF Setiap 1 Detik:**
+   - Di `esp32/main/services/well_pump_mgr.c`, fungsi `well_pump_reconcile_schedule()` dipanggil oleh scheduler setiap 1 detik. Pada kondisi safety/e-stop, fungsi ini memanggil `well_pump_apply_relay(false, ACTUATOR_OWNER_SAFETY)` tanpa memeriksa apakah relay sudah berstatus OFF.
+   - Di `esp32/main/hal/actuator_hal.c`, fungsi `actuator_hal_set_by_component_id` dan `actuator_hal_request_component` menulis ke bus I2C PCF8574 dan memancarkan event `ACTUATOR_REQUEST` setiap detik meskipun relay sudah OFF.
+   - **Solusi:** Di `well_pump_mgr.c`, pembacaan `currently_on` dipindahkan ke awal dan pemanggilan relay OFF hanya dilakukan bila `currently_on == true`. Di `actuator_hal.c`, ditambahkan guard `if (!on && !was_on)` untuk langsung return `ESP_OK` tanpa bus write dan menekan logging redundan untuk kondisi safe-OFF.
+3. **Pemisahan Latch E-Stop vs Alarm:**
+   - Di `esp32/main/services/alarm_mgr.c`, ditambahkan proteksi pada `alarm_mgr_resolve_by_id`: alarm `EMERGENCY_STOP_ACTIVE` dan `EMERGENCY_STOP_LATCHED` ditolak untuk di-resolve langsung jika `actuator_hal_is_emergency_stopped() == true`. Latch E-stop hanya dapat di-reset melalui perintah resmi `RESUME` di command manager (`CMD_TYPE_RESUME`).
+
+### 2. Hasil Verifikasi
+- **Automated Safety Lifecycle Tests (`scripts/test_estop_resume_lifecycle.mjs`):** PASS (12/12 assertions covering all 7 mandatory scenarios).
+- **ESP32 Firmware Compilation (`scripts/build_esp32.ps1`):** PASS (`agrotech_esp32.bin` 0x1ac3f0 bytes, 44% app partition headroom).
+- **Physical Flash on COM3 (`scripts/flash_esp32.ps1`):** PASS (1,754,096 bytes written at 460800 baud).
+- **Live ESP32-S3 Hardware Verification (`192.168.0.141`):**
+  - Boot recovery dengan persistent E-stop latch diverifikasi.
+  - Percobaan resolusi manual alarm `alm-1` diblokir selama latch aktif.
+  - Perintah `RESUME_SYSTEM` diproses sukses (HTTP 202 ACCEPTED).
+  - `/api/v1/health` seketika bertransisi dari `EMERGENCY_STOP` ke `RUNNING` / `HEALTHY`.
+  - `/api/v1/alarms` menunjukkan `activeAlarms: []`, buzzer mati, pattern `OFF`.
+  - Full roundtrip E-stop $\to$ ACK $\to$ Resume diverifikasi tuntas.
+  - Monitor sequence event live selama 5 detik menunjukkan kenaikan 0 event (sequence konstan `2685458`), membuktikan penghapusan total spam penulisan OFF.
+- **Canonical REST Contract Tests (`npm test`):** PASS (28/28 endpoints, 26/26 C handlers registered, mock E2E contract test passed).
+- **Frontend TypeScript Check (`npx tsc --noEmit`):** PASS (0 error).
+- **Canonical Documentation:** Diperbarui pada `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md` (§93).
+
+---
+
+# AI HANDOVER - SP-053-MIXING-TANK-CARD-DATA-SOURCE-AND-GH-ISOLATION
+
 
 ## Status
 COMPLETE & VERIFIED (MIXING TANK GH CARD DATA SOURCE REMEDIATED; FIRST SCHEDULE BLIND FALLBACKS COMPLETELY ELIMINATED; STRICT GREENHOUSE ISOLATION ENFORCED; RECOVERY / UNAVAILABLE STANDBY STATES PROPERLY REFLECTED; ZERO FIRMWARE/PROTOCOL/SCHEDULER DISTURBANCE; ALL 8 UNIT TESTS PASS; FRONTEND TS CHECK PASS 0 ERRORS; FRONTEND PRODUCTION SINGLEFILE BUILD PASS; CANONICAL DOCS UPDATED).

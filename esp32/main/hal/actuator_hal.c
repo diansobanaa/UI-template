@@ -591,6 +591,19 @@ esp_err_t actuator_hal_set_by_component_id(const char *component_id, bool on)
             pcf_pin = (uint8_t)info.wiring.channel;
         }
         if (pcf_pin <= 7) {
+            if (!on && !was_on) {
+                runtime_set_locked(component_id, false, owner);
+                for (size_t i = 0; i < ACTUATOR_MAX_COUNT; i++) {
+                    uint8_t a_pcf = 0xFF;
+                    if (is_pcf8574_actuator(i, &a_pcf) && a_pcf == pcf_pin) {
+                        s_actuators[i].state = false;
+                        s_actuators[i].owner = owner;
+                        break;
+                    }
+                }
+                xSemaphoreGive(s_lock);
+                return ESP_OK;
+            }
             esp_err_t pcf_err = pcf8574_write_pin(pcf_pin, on ? 0 : 1);
             if (pcf_err != ESP_OK) {
                 xSemaphoreGive(s_lock);
@@ -653,6 +666,19 @@ esp_err_t actuator_hal_set_by_component_id(const char *component_id, bool on)
         return ESP_ERR_NOT_SUPPORTED;
     }
 
+    if (!on && !was_on) {
+        runtime_set_locked(component_id, false, owner);
+        for (size_t i = 0; i < ACTUATOR_MAX_COUNT; i++) {
+            if (s_actuators[i].gpio == gpio) {
+                s_actuators[i].state = false;
+                s_actuators[i].owner = owner;
+                break;
+            }
+        }
+        xSemaphoreGive(s_lock);
+        return ESP_OK;
+    }
+
     // Direct GPIO drive - NO gpio_reset_pin to prevent optocoupler/relay glitching!
     gpio_set_direction(gpio, GPIO_MODE_OUTPUT);
     gpio_set_level(gpio, on ? active_level : !active_level);
@@ -708,8 +734,15 @@ esp_err_t actuator_hal_request_component(const char *component_id, bool on,
         log_request(component_id ? component_id : "gh_lighting", on, source, reason, ESP_ERR_INVALID_STATE);
         return ESP_ERR_INVALID_STATE;
     }
+    bool was_on = false;
+    actuator_owner_t cur_owner = ACTUATOR_OWNER_NONE;
+    uint32_t run_sec = 0;
+    (void)actuator_hal_get_component_status(component_id, &was_on, &cur_owner, &run_sec);
+
     esp_err_t err = actuator_hal_set_by_component_id(component_id, on);
-    log_request(component_id, on, source, reason, err);
+    if (on || was_on || err != ESP_OK) {
+        log_request(component_id, on, source, reason, err);
+    }
     return err;
 }
 
