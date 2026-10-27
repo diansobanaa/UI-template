@@ -120,9 +120,12 @@ runTest('Condition 9: Multi-GH isolation: Discarding GH1 does NOT wipe GH2 ready
   // fertigation_mgr_discard_target branches on gh_id
   assert.match(fertMgrCode, /if\s*\(gh_id\s*&&\s*gh_id\[0\]\)\s*\{[\s\S]*?strcasecmp\(s_delivery_slots\[i\]\.gh_id,\s*gh_id\)\s*==\s*0/);
   assert.match(fertMgrCode, /transfer_mgr_stop_gh\(gh_id,\s*err_code\)/);
-  // scheduler_discard_batch purges queue and occurrences matching cancelled_gh
+  // scheduler_discard_batch purges queue and occurrences matching cancelled_gh (only active/due, NEVER future)
   assert.match(schedulerCode, /else if \(cancelled_gh\[0\] && strcasecmp\(q->gh_id, cancelled_gh\) == 0\) match = true;/);
-  assert.match(schedulerCode, /else if \(cancelled_gh\[0\] && strcasecmp\(occ->gh_id, cancelled_gh\) == 0 && occ->state != OCC_STATE_COMPLETED\) match = true;/);
+  assert.match(schedulerCode, /strcasecmp\(occ->gh_id,\s*cancelled_gh\)\s*==\s*0/);
+  assert.match(schedulerCode, /is_active_or_due/);
+  // Reconciles future unstarted occurrences if accidentally marked FAILED
+  assert.match(schedulerCode, /Reconciling future unstarted occurrence/);
 });
 
 console.log('='.repeat(80));

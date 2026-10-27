@@ -1,3 +1,29 @@
+## SP-043-FUTURE-SCHEDULE-PROTECTION-FROM-BATCH-DISCARD — Protect Future Unstarted Schedules from Discard Batch and Auto-Heal Erroneously Skipped Markers
+- **Date**: 2026-10-27
+- **Status**: COMPLETE & VERIFIED (FIRMWARE BUILD PASS, FLASHED TO ESP32-S3 ON COM3, SERIAL BOOT LOG VERIFIED, AUTOMATED VERIFICATION SUITE PASS, CANONICAL DOCS UPDATED)
+- **Objective**:
+  1. Mencegah aksi "Tolak & Buang Batch" membatalkan jadwal-jadwal di masa depan yang belum tiba waktunya (seperti jadwal 13:20, 21:10, 22:23 pada GH-01 saat jam masih menunjukkan pukul 11:14).
+  2. Memperbaiki logika matching `scheduler_discard_batch()` agar fallback berbasis greenhouse `cancelled_gh` tidak mencocokkan jadwal masa depan (`now_ts < scheduled_timestamp`).
+  3. Mengimplementasikan rekonsiliasi mandiri (*self-healing*) pada tick scheduler 1 detik agar occurrence di masa depan yang keliru ditandai `FAILED` atau `MARKER_SKIPPED` dipulihkan secara otomatis ke `OCC_STATE_PENDING` dan marker ke `MARKER_EMPTY`.
+- **Root Cause & Fixes**:
+  1. **Fallback Matching Overreach (`scheduler_discard_batch`):** Ketika perintah discard dijalankan dan batch id tidak cocok dengan unstarted occurrence, evaluasi jatuh ke cabang `else if (cancelled_gh[0] && strcasecmp(occ->gh_id, cancelled_gh) == 0 && occ->state != OCC_STATE_COMPLETED)`. Karena occurrence masa depan berstatus `PENDING` (`!= COMPLETED`), seluruh jadwal masa depan GH-01 ikut ditandai `FAILED` dan markernya diubah menjadi `MARKER_SKIPPED` dengan alasan `DISCARDED_BY_OPERATOR`.
+     *Fix:* Menambahkan guard ketat `is_active_or_due` pada pencocokan `cancelled_gh` dan global: hanya mencocokkan occurrence yang sedang aktif (preparing, awaiting decision, ready to send, distributing, waiting batch), memiliki physical `batch_id`, atau waktunya sudah tiba/lewat (`now_ts >= occ->scheduled_timestamp`).
+  2. **Self-Healing Reconciliation (`try_enqueue_pending_preparations`):**
+     *Fix:* Jika ada occurrence masa depan (`now < occ->scheduled_timestamp`) dalam status `OCC_STATE_FAILED` dan jadwalnya valid (bukan sengaja dimatikan oleh operator dengan `DISABLED_BY_OPERATOR`), scheduler secara otomatis mengembalikannya ke `OCC_STATE_PENDING`, mengosongkan error code/batch id, dan mereset marker dari `MARKER_SKIPPED` menjadi `MARKER_EMPTY` (`marker_update(rs, MARKER_EMPTY, 0, 0, NULL)`).
+- **Verification Results**:
+  1. Automated Test Suite `test_discard_batch_authoritative.mjs`: 9/9 Kondisi PASSED.
+  2. Automated Test Suite `test_mixing_ux_phases_logs_schedule_integrity.mjs`: 14/14 Skenario PASSED.
+  3. ESP32 Firmware Build (`scripts/build_esp32.ps1`): PASS (0x1abb20 bytes, 44% partition free).
+  4. Physical Hardware Flash (`scripts/flash_esp32.ps1 -Port COM3`): PASS flashed to ESP32-S3 on COM3.
+  5. Serial Monitor Boot: DS3231 RTC synced (`Tue Oct 27 11:24:23 2026`), 7 schedules loaded, scheduler loop healthy.
+- **Changed Files**:
+  - `esp32/main/services/scheduler.c`
+  - `scripts/test_discard_batch_authoritative.mjs`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+  - `UI_ESP32_COMMUNICATION_SPEC.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+
 ## SP-MIXING-UX-PHASE-TRACKING-SCHEDULE-INTEGRITY-123 — Fix Mixing Cycle Analysis UX, Multi-Actuator Timeline Stability, Complete Elimination of Target Hardcodes, 4-Phase Authoritative Tracking, Operational Log Simplification, and Schedule Status Integrity
 - **Date**: 2026-10-27
 - **Status**: COMPLETE & VERIFIED (FRONTEND BUILD PASS, ESP32 FIRMWARE BUILD PASS, 5 AUTOMATED TEST SUITES 100% PASS, FLASHED TO ESP32-S3 ON COM3, LIVE ENDPOINTS OBSERVED, UNTRUNCATED TAGS RESTORED, CANONICAL CONTRACT & DOCS UPDATED)

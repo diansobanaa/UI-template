@@ -3950,3 +3950,20 @@ Untuk mencegah batch yang sudah ditolak dihidupkan kembali:
 4. Pada saat reboot/restart ESP32:
    - Slot ready di SPIFFS (`ready_slots.json`) telah dihapus secara persisten saat pembuangan.
    - File marker jadwal di SPIFFS menyimpan status `MARKER_SKIPPED` sehingga scheduler saat boot tidak merekonstruksi batch tertolak sebagai batch aktif.
+
+
+### 86.4 Perlindungan Jadwal Masa Depan dari Tindakan Buang Batch (Future Schedule Protection)
+Tindakan *Tolak & Buang Batch* beroperasi eksklusif pada volume cairan/batch fisik yang sedang diracik atau slot siap kirim yang saat ini aktif/jatuh tempo. Tindakan ini **TIDAK BOLEH** membatalkan atau mengubah jadwal masa depan yang belum tiba waktunya (`scheduled_timestamp > now`).
+
+1. **Strict Guard pada Fallback Pencocokan GH (`scheduler_discard_batch`):**
+   - Ketika operator membuang batch tanpa menyertakan ID batch spesifik (pencarian fallback berbasis `cancelled_gh`), firmware hanya mencocokkan occurrence yang berstatus aktif atau sudah jatuh tempo (`is_active_or_due`):
+     - Berstatus `PREPARING`, `AWAITING_DECISION`, `READY_TO_SEND`, `DISTRIBUTING`, `WAITING_BATCH`, ATAU
+     - Memiliki `batch_id` fisik aktif, ATAU
+     - Waktu saat ini telah mencapai waktu jadwal (`(int64_t)now_ts >= occ->scheduled_timestamp`).
+   - Seluruh occurrence masa depan (`(int64_t)now_ts < occ->scheduled_timestamp`) tanpa batch aktif diisolasi secara ketat dan tidak pernah ditandai `FAILED` atau `DISCARDED_BY_OPERATOR`.
+
+2. **Self-Healing Reconciliation pada Scheduler Loop (`try_enqueue_pending_preparations`):**
+   - Pada setiap tick evaluasi 1 detik scheduler, firmware memeriksa occurrence harian:
+     - Jika sebuah occurrence berstatus `OCC_STATE_FAILED` namun waktu jadwalnya masih di masa depan (`(int64_t)now < occ->scheduled_timestamp`) dan jadwal induknya valid (tidak dimatikan permanen oleh toggle `DISABLED_BY_OPERATOR`), firmware secara otomatis merekonsiliasi occurrence tersebut kembali ke `OCC_STATE_PENDING`.
+     - `batch_id`, `queue_id`, dan `error_code` dibersihkan.
+     - Marker jadwal `rs->marker_state` yang sebelumnya tertandai `MARKER_SKIPPED` dikembalikan ke `MARKER_EMPTY` (`marker_update(rs, MARKER_EMPTY, 0, 0, NULL)`), memulihkan tampilan jadwal di Web UI dari status "Dibatalkan" menjadi status aktif/terjadwal normal.

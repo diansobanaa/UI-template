@@ -1723,3 +1723,5 @@ Aborts the current manual or scheduled fertigation execution for the target gree
 ### 53.3 Multi-GH Isolation & Anti-Resurrection Invariants
 1. **Targeted Discard:** Discarding a batch targeting Greenhouse `gh1` purges only `gh1` delivery slots from `s_delivery_slots` and persists the updated table into `/spiffs/ready_slots.json`. Ready batches belonging to other greenhouses (`gh2`, `gh3`) remain untouched.
 2. **Anti-Resurrection Protection:** Discarded batches are tagged with `DISCARDED_BY_OPERATOR` and runtime markers are set to `MARKER_SKIPPED`. The scheduler recovery engine (`enforce_latest_missed_schedule_policy`) strictly forbids resurrecting any occurrence flagged with operator cancellation codes.
+
+3. **Future Schedule Protection & Self-Healing:** Discarding an active batch strictly targets the current active/due batch and does NOT cancel future unstarted occurrences (`scheduled_timestamp > now`). If any future schedule was marked skipped/failed, the scheduler 1-second tick automatically heals it back to `OCC_STATE_PENDING` and restores marker state to `MARKER_EMPTY`.

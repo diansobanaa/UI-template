@@ -4502,17 +4502,23 @@ static void try_enqueue_pending_preparations(time_t now) {
     }
   }
 
-  /* FIX 2026-10-14: Reconcile future occurrences that were erroneously marked
-   * FAILED due to transient dispatch rejection, while preserving intentional
-   * operator skips/cancellations. */
+  /* Reconcile future unstarted occurrences ((int64_t)now < occ->scheduled_timestamp):
+   * An occurrence whose scheduled time is in the future must remain PENDING unless the schedule
+   * itself was explicitly disabled by the user (DISABLED_BY_OPERATOR / rs->enabled == false).
+   * Discarding a prior batch must NEVER kill future unstarted schedules! */
   for (size_t i = 0; i < s_today_occurrence_count; i++) {
     today_occurrence_t *occ = &s_today_occurrences[i];
     if (occ->state == OCC_STATE_FAILED &&
-        !is_operator_cancelled_code(occ->error_code) &&
         (int64_t)now < occ->scheduled_timestamp) {
+      runtime_schedule_t *rs = find_schedule_by_id(occ->schedule_id);
+      if (rs && !rs->valid) {
+        continue;
+      }
+      if (strcmp(occ->error_code, "DISABLED_BY_OPERATOR") == 0) {
+        continue;
+      }
       ESP_LOGI(TAG,
-               "Reconciling future occurrence %s (sched %lld > %lld) from "
-               "FAILED to PENDING",
+               "Reconciling future unstarted occurrence %s (sched %lld > %lld) to PENDING",
                occ->occurrence_id, (long long)occ->scheduled_timestamp,
                (long long)now);
       occ->state = OCC_STATE_PENDING;
@@ -4520,6 +4526,10 @@ static void try_enqueue_pending_preparations(time_t now) {
       occ->batch_id[0] = '\0';
       occ->error_code[0] = '\0';
       occ->affected_component_id[0] = '\0';
+      if (rs && rs->marker_state == MARKER_SKIPPED) {
+        rs->marker_state = MARKER_EMPTY;
+        marker_update(rs, MARKER_EMPTY, 0, 0, NULL);
+      }
     }
   }
 
@@ -7540,10 +7550,37 @@ esp_err_t scheduler_discard_batch(const char *gh_id, const char *batch_id, const
     for (size_t i = 0; i < s_today_occurrence_count; i++) {
       today_occurrence_t *occ = &s_today_occurrences[i];
       bool match = false;
-      if (cancelled_occ[0] && strcmp(occ->occurrence_id, cancelled_occ) == 0) match = true;
-      else if (cancelled_batch[0] && occ->batch_id[0] && strcmp(occ->batch_id, cancelled_batch) == 0) match = true;
-      else if (cancelled_gh[0] && strcasecmp(occ->gh_id, cancelled_gh) == 0 && occ->state != OCC_STATE_COMPLETED) match = true;
-      else if (!cancelled_occ[0] && !cancelled_batch[0] && !cancelled_gh[0] && occ->state != OCC_STATE_COMPLETED) match = true;
+      if (cancelled_occ[0]) {
+        /* Specific occurrence requested: ONLY match if occurrence_id matches */
+        if (strcmp(occ->occurrence_id, cancelled_occ) == 0) match = true;
+      } else if (cancelled_batch[0]) {
+        /* Specific batch requested: ONLY match if batch_id matches */
+        if (occ->batch_id[0] && strcmp(occ->batch_id, cancelled_batch) == 0) match = true;
+      } else if (cancelled_gh[0]) {
+        /* Matching by GH alone (no batch or occ specified):
+         * ONLY match the active or currently due occurrence for this GH!
+         * NEVER match future unstarted occurrences ((int64_t)now_ts < occ->scheduled_timestamp)! */
+        if (strcasecmp(occ->gh_id, cancelled_gh) == 0) {
+          bool is_active_or_due = (occ->state == OCC_STATE_PREPARING ||
+                                   occ->state == OCC_STATE_AWAITING_DECISION ||
+                                   occ->state == OCC_STATE_READY_TO_SEND ||
+                                   occ->state == OCC_STATE_DISTRIBUTING ||
+                                   occ->state == OCC_STATE_WAITING_BATCH ||
+                                   (occ->batch_id[0] != '\0' && occ->state != OCC_STATE_COMPLETED) ||
+                                   ((int64_t)now_ts >= occ->scheduled_timestamp && occ->state != OCC_STATE_COMPLETED));
+          if (is_active_or_due) match = true;
+        }
+      } else {
+        /* Global discard: ONLY match active or currently due occurrences */
+        bool is_active_or_due = (occ->state == OCC_STATE_PREPARING ||
+                                 occ->state == OCC_STATE_AWAITING_DECISION ||
+                                 occ->state == OCC_STATE_READY_TO_SEND ||
+                                 occ->state == OCC_STATE_DISTRIBUTING ||
+                                 occ->state == OCC_STATE_WAITING_BATCH ||
+                                 (occ->batch_id[0] != '\0' && occ->state != OCC_STATE_COMPLETED) ||
+                                 ((int64_t)now_ts >= occ->scheduled_timestamp && occ->state != OCC_STATE_COMPLETED));
+        if (is_active_or_due) match = true;
+      }
 
       if (match) {
         occ->state = OCC_STATE_FAILED;

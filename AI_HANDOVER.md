@@ -1,4 +1,50 @@
-# AI HANDOVER - SP-042-FIX-TOMBOL-TOLAK-BUANG-BATCH-AUTHORITATIVE (latest)
+# AI HANDOVER - SP-043-FUTURE-SCHEDULE-PROTECTION-FROM-BATCH-DISCARD (latest)
+
+## Status
+COMPLETE & VERIFIED (BUILD PASS, FLASHED KE ESP32-S3 DI COM3, SERIAL BOOT LOG VERIFIED, AUTOMATED VERIFICATION SUITE PASS, CANONICAL DOCS UPDATED).
+
+### 1. Ringkasan Akar Masalah yang Ditemukan:
+1. **Fallback Matching Overreach pada `scheduler_discard_batch()`:**
+   Ketika operator menekan tombol "Tolak & Buang Batch", jika payload tidak memiliki batch ID yang cocok dengan jadwal yang belum dimulai, sistem firmware jatuh ke evaluasi `else if (cancelled_gh[0] && strcasecmp(occ->gh_id, cancelled_gh) == 0 && occ->state != OCC_STATE_COMPLETED)`.
+   Karena seluruh jadwal masa depan (seperti 13:20, 21:10, 22:23) untuk GH-01 berstatus `OCC_STATE_PENDING` (yang memenuhi `!= OCC_STATE_COMPLETED`), loop pembatalan menyapu bersih seluruh jadwal GH-01 hari itu dan menandainya sebagai `FAILED` dengan alasan `DISCARDED_BY_OPERATOR`.
+2. **Marker `s_markers` Ditandai `MARKER_SKIPPED`:**
+   Pada jadwal-jadwal masa depan tersebut, fungsi `marker_update` menulis `MARKER_SKIPPED` dengan alasan `DISCARDED_BY_OPERATOR`. Akibatnya, Web UI menampilkan badge merah: `Cancelled` / `Dibatalkan / batch dibuang oleh operator`.
+3. **Reconciliation Loop Mengabaikan Operator Cancelled Code:**
+   Loop rekonsiliasi yang ada sebelumnya memiliki filter `!is_operator_cancelled_code(occ->error_code)`, sehingga jadwal masa depan yang terlanjur tertandai `DISCARDED_BY_OPERATOR` tidak dapat dipulihkan secara otomatis.
+
+### 2. Modifikasi yang Dilakukan:
+1. **Perlindungan Jadwal Masa Depan pada `scheduler_discard_batch()` (`esp32/main/services/scheduler.c`):**
+   - Menambahkan guard ketat `is_active_or_due` pada pencocokan berbasis `cancelled_gh` dan pencocokan global:
+     ```c
+     bool is_active_or_due = (occ->state == OCC_STATE_PREPARING ||
+                              occ->state == OCC_STATE_AWAITING_DECISION ||
+                              occ->state == OCC_STATE_READY_TO_SEND ||
+                              occ->state == OCC_STATE_DISTRIBUTING ||
+                              occ->state == OCC_STATE_WAITING_BATCH ||
+                              (occ->batch_id[0] != '\0' && occ->state != OCC_STATE_COMPLETED) ||
+                              ((int64_t)now_ts >= occ->scheduled_timestamp && occ->state != OCC_STATE_COMPLETED));
+     ```
+   - Jadwal-jadwal masa depan (`(int64_t)now_ts < occ->scheduled_timestamp`) tanpa batch fisik aktif **tidak akan pernah** dicocokkan atau dibatalkan saat pembuangan batch.
+2. **Self-Healing Reconciliation pada Evaluasi Scheduler (`try_enqueue_pending_preparations` di `scheduler.c`):**
+   - Menambahkan mekanisme pemulihan otomatis: setiap kali scheduler mengevaluasi jadwal pada tick 1 detik, jika ditemukan occurrence yang berstatus `OCC_STATE_FAILED` namun waktu jadwalnya masih di masa depan (`(int64_t)now < occ->scheduled_timestamp`), firmware secara otomatis mengembalikannya ke `OCC_STATE_PENDING` (selama jadwal tidak dinonaktifkan oleh switch operator dengan `DISABLED_BY_OPERATOR`).
+   - Membersihkan `queue_id`, `batch_id`, dan `error_code`.
+   - Mengembalikan marker jadwal `rs->marker_state` dari `MARKER_SKIPPED` menjadi `MARKER_EMPTY` (`marker_update(rs, MARKER_EMPTY, 0, 0, NULL)`), sehingga Web UI langsung memulihkan statusnya menjadi normal/terjadwal.
+3. **Pembaruan Test Suite & Dokumentasi Kanonikal:**
+   - Memperbarui `scripts/test_discard_batch_authoritative.mjs` (9/9 kondisi pass).
+   - Menambahkan Bab 86.4 pada `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`.
+   - Menambahkan Bab 53.3 butir 3 pada `UI_ESP32_COMMUNICATION_SPEC.md`.
+
+### 3. Hasil Pengujian dan Verifikasi:
+- **Build Firmware:** `scripts/build_esp32.ps1` -> PASS (`agrotech_esp32.bin` 0x1abb20 bytes, 44% partition free).
+- **Flashing ke Hardware:** `scripts/flash_esp32.ps1 -Port COM3` -> PASS ke ESP32-S3 di COM3, hash verified.
+- **Serial Boot Verification (COM3):** Bootloader OK, Octal PSRAM 8MB OK, DS3231 RTC sinkron (`Tue Oct 27 11:24:23 2026`), 7 compiled schedules dimuat, task scheduler aktif.
+- **Automated Verification:**
+  - `test_discard_batch_authoritative.mjs`: PASS (9/9).
+  - `test_mixing_ux_phases_logs_schedule_integrity.mjs`: PASS (14/14).
+
+---
+
+# AI HANDOVER - SP-042-FIX-TOMBOL-TOLAK-BUANG-BATCH-AUTHORITATIVE
 
 ## Status
 COMPLETE & VERIFIED (SEMUA 9 KONDISI PENGUJIAN PASS, ESP32 FIRMWARE BUILD PASS, FLASHED KE ESP32-S3 DI COM3, SERIAL BOOT LOG VERIFIED, FRONTEND PRODUCTION BUILD PASS, E2E CONTRACT PASS, CANONICAL DOCS UPDATED).
