@@ -1,6 +1,6 @@
 ## SP-051-WEB-UI-ACCURACY-CYCLE-ANALYSIS-AND-LOG-NOISE — Hardware Cycle Analysis Modal Context Binding, Realtime Monotonic Progress & 3-Tier Operational Log Separation
 - **Date**: 2026-10-27
-- **Git Commit**: `PENDING_COMMIT`
+- **Git Commit**: `d172df0`
 - **Status**: COMPLETE & VERIFIED (FRONTEND TS CHECK PASS 0 ERRORS, FRONTEND BUILD PASS 0 ERRORS, E2E CONTRACT TEST PASS 28/28, ZERO PHYSICAL/PROTOCOL TAMPERING, CANONICAL DOCS UPDATED)
 - **Objective**:
   1. Memperbaiki modal **Analisis Potensi & Estimasi Waktu Siklus (Hardware)** agar selalu terikat deterministik pada jadwal, batch, occurrence, dan greenhouse yang benar-benar aktif/dipilih, bukan mengambil jadwal default pertama (`ghSchedules[0]`) atau data stale.
