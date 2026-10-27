@@ -1163,6 +1163,21 @@ esp_err_t fertigation_mgr_get_delivery_slots(delivery_slot_t *out_slots, size_t 
     return ESP_OK;
 }
 
+bool fertigation_mgr_get_slot_for_gh(const char *gh_id, delivery_slot_t *out_slot) {
+    if (!gh_id || !out_slot) return false;
+    bool found = false;
+    if (s_mutex) xSemaphoreTake(s_mutex, portMAX_DELAY);
+    for (size_t i = 0; i < FERT_MAX_DELIVERY_SLOTS; i++) {
+        if (s_delivery_slots[i].occupied && strcasecmp(s_delivery_slots[i].gh_id, gh_id) == 0) {
+            *out_slot = s_delivery_slots[i];
+            found = true;
+            break;
+        }
+    }
+    if (s_mutex) xSemaphoreGive(s_mutex);
+    return found;
+}
+
 esp_err_t fertigation_mgr_start_agitation(const char *gh_id, const char *occurrence_id) {
     (void)gh_id;
     (void)occurrence_id;

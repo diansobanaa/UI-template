@@ -4455,6 +4455,11 @@ static void materialize_today_schedule(time_t now) {
 }
 
 static void try_enqueue_pending_preparations(time_t now) {
+  const system_storage_state_t *st = storage_mgr_get_state();
+  if (st && st->safe_boot_active) {
+    return;
+  }
+
   enforce_latest_missed_schedule_policy(now);
 
   /* FIX 2026-10-14: Reconcile ghost READY_TO_SEND occurrences.
@@ -4566,9 +4571,13 @@ static void try_enqueue_pending_preparations(time_t now) {
              * distribute */
             runtime_schedule_t *rs = find_schedule_by_id(occ->schedule_id);
             if (!rs || !rs->valid || occ->state == OCC_STATE_FAILED) {
-              ESP_LOGW(TAG,
-                       "Slot %s for GH %s originates from disabled/failed schedule %s; skipping distribution",
-                       dslots[s].batch_id, dslots[s].gh_id, occ->schedule_id);
+              static time_t s_last_skip_warn = 0;
+              if (now - s_last_skip_warn >= 60) {
+                s_last_skip_warn = now;
+                ESP_LOGW(TAG,
+                         "Slot %s for GH %s originates from disabled/failed schedule %s; skipping distribution",
+                         dslots[s].batch_id, dslots[s].gh_id, occ->schedule_id);
+              }
               continue;
             }
             int64_t cutoff = scheduler_get_fertigation_execution_cutoff(occ->gh_id, occ->scheduled_timestamp);
@@ -4613,10 +4622,6 @@ static void try_enqueue_pending_preparations(time_t now) {
    * Only enqueue batch preparation when the occurrence's scheduled time has
    * arrived.
    */
-  const system_storage_state_t *st = storage_mgr_get_state();
-  if (st && st->safe_boot_active) {
-    return;
-  }
   if (fertigation_mgr_is_recovery_required()) {
     return;
   }
@@ -7748,22 +7753,16 @@ esp_err_t scheduler_start_fertigation_worker(const char *gh_id, const char *occu
   (void)transfer_mgr_resolve_gh_components(req.gh_id, NULL, &req);
 
   /* Populate target volume and batchId from ready delivery slot if present */
-  delivery_slot_t dslots_local[FERT_MAX_DELIVERY_SLOTS];
-  size_t dcnt_local = 0;
-  if (fertigation_mgr_get_delivery_slots(dslots_local, FERT_MAX_DELIVERY_SLOTS, &dcnt_local) == ESP_OK) {
-    for (size_t s = 0; s < dcnt_local; s++) {
-      if (dslots_local[s].occupied && strcasecmp(dslots_local[s].gh_id, target_gh) == 0) {
-        if (dslots_local[s].batch_id[0]) {
-          copy_string(req.batch_id, sizeof(req.batch_id), dslots_local[s].batch_id);
-        }
-        if (dslots_local[s].delivery_target_ml > 0) {
-          req.target_volume_ml = (uint32_t)dslots_local[s].delivery_target_ml;
-        }
-        if (dslots_local[s].schedule_name[0]) {
-          copy_string(req.schedule_name, sizeof(req.schedule_name), dslots_local[s].schedule_name);
-        }
-        break;
-      }
+  delivery_slot_t slot_local;
+  if (fertigation_mgr_get_slot_for_gh(target_gh, &slot_local)) {
+    if (slot_local.batch_id[0]) {
+      copy_string(req.batch_id, sizeof(req.batch_id), slot_local.batch_id);
+    }
+    if (slot_local.delivery_target_ml > 0) {
+      req.target_volume_ml = (uint32_t)slot_local.delivery_target_ml;
+    }
+    if (slot_local.schedule_name[0]) {
+      copy_string(req.schedule_name, sizeof(req.schedule_name), slot_local.schedule_name);
     }
   }
 

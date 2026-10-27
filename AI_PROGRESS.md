@@ -1,3 +1,33 @@
+## SP-048-TASK-MAIN-STACK-OVERFLOW-ELIMINATION — Task Main Stack Headroom Restoration, Safe-Boot Physical Guard & 4.8KB Stack Frame Elimination in Fertigation Worker
+- **Date**: 2026-10-27
+- **Status**: COMPLETE & VERIFIED (ESP32 FIRMWARE BUILD PASS, COM3 PHYSICAL FLASH PASS, BOOT TO HTTP SERVER + WIFI ONLINE PASS 0 CRASH, 17/17 SENSOR RETRY TESTS PASS, FRONTEND BUILD PASS, CANONICAL DOCS UPDATED)
+- **Objective**:
+  1. Mengatasi `***ERROR*** A stack overflow in task main has been detected` yang terjadi saat booting ESP32 ketika ada delivery slot aktif / due schedule (`Rule 1: Slot batch-gh-muii7dtg-1793085780 for GH gh-muii7dtg is from past/due schedule -> distributing immediately`).
+  2. Mencegah eksekusi fisik distribusi fertigasi / preparasi JIT saat proses safe-boot masih berlangsung (`safe_boot_active == true`) di `app_main`.
+  3. Mengeliminasi alokasi array stack raksasa `delivery_slot_t dslots_local[FERT_MAX_DELIVERY_SLOTS]` (4.8 KB) di dalam `scheduler_start_fertigation_worker`.
+  4. Mengembalikan ukuran stack `CONFIG_ESP_MAIN_TASK_STACK_SIZE` ke 16384 bytes (16 KB) agar aman untuk inisialisasi 18 subsistem dan operasi JSON/NVS.
+  5. Melakukan flashing ke hardware fisik ESP32 via COM3 dan memverifikasi serial boot monitor sampai `Returned from app_main()` dan HTTP Server aktif.
+- **Root Cause & Fixes**:
+  1. **Premature Physical Actuation During Boot:** `rebuild_dosing_queue_on_boot(init_now)` dipanggil secara sinkron di dalam `scheduler_init()` saat `app_main` masih berjalan dan `safe_boot_active == true`. Karena pemeriksaan `safe_boot_active` di `try_enqueue_pending_preparations()` diletakkan setelah Rule 1, evaluasi delivery slot langsung memicu `fertigation_mgr_trigger_distribution` sebelum inisialisasi seluruh sistem selesai. *Fix:* Memindahkan `if (st && st->safe_boot_active) return;` ke awal fungsi `try_enqueue_pending_preparations()`.
+  2. **4.8 KB Stack Array di `scheduler_start_fertigation_worker`:** Fungsi ini mengalokasikan `delivery_slot_t dslots_local[FERT_MAX_DELIVERY_SLOTS]` di stack lokal pemanggil (8 * ~600 B = 4.8 KB). Ditambah struct request dan buffer pesan, kedalaman stack melebihi 9 KB. *Fix:* Menambahkan helper efisien `fertigation_mgr_get_slot_for_gh(gh_id, &slot_local)` di `fertigation_mgr.c` yang hanya menyalin 1 slot spesifik yang cocok, mengeliminasi 4.2 KB konsumsi stack.
+  3. **Stack `task main` Terlalu Ketat:** `CONFIG_ESP_MAIN_TASK_STACK_SIZE` sebelumnya diperkecil menjadi 8192 byte. Padahal stack `main` otomatis di-free ke heap setelah `app_main` selesai via `vTaskDelete(NULL)`. *Fix:* Mengembalikan ukuran stack ke 16384 byte di `sdkconfig.defaults` dan `sdkconfig`.
+  4. **UART Log Flooding:** Pesan `Slot ... originates from disabled/failed schedule ... skipping distribution` muncul setiap 1 detik. *Fix:* Menambahkan pembatas waktu (rate-limit 60s) pada log warning tersebut.
+- **Verification Results**:
+  1. ESP32 Firmware Build (`scripts/build_esp32.ps1`): PASS (`agrotech_esp32.bin` 0x1abb00 bytes, 44% partition free).
+  2. Hardware Flash on COM3 (`scripts/flash_esp32.ps1`): PASS (1,751,808 bytes written and verified via RTS hard reset).
+  3. Physical Boot Serial Verification (`scripts/reset_and_bootlog.py`): PASS (`Returned from app_main()`, WiFi ONLINE, HTTP Server port 80 up, ST7735 TFT up, TelemetryStore 22,030 records restored, Zero stack overflow).
+  4. Automated Test Suite `scripts/test_sensor_retry_max10.mjs`: PASS (17/17 tests passed).
+  5. Frontend Production Build (`npm run build`): PASS (`tsc -b && vite build` 0 errors, singlefile Vite bundle generated).
+- **Changed Files**:
+  - `esp32/main/services/fertigation_mgr.h`: Deklarasi `fertigation_mgr_get_slot_for_gh`.
+  - `esp32/main/services/fertigation_mgr.c`: Implementasi `fertigation_mgr_get_slot_for_gh`.
+  - `esp32/main/services/scheduler.c`: Safe-boot guard di `try_enqueue_pending_preparations`, eliminasi `dslots_local[8]`, dan rate-limiting warning log.
+  - `esp32/sdkconfig.defaults`: Peningkatan `CONFIG_ESP_MAIN_TASK_STACK_SIZE` ke 16384.
+  - `esp32/sdkconfig`: Sinkronisasi `CONFIG_ESP_MAIN_TASK_STACK_SIZE` ke 16384.
+  - `docs/ESP32_STORAGE_AND_TASK_RESILIENCE.md`: Dokumentasi kanonik SP-048.
+  - `AI_PROGRESS.md`: Pencatatan safe point SP-048.
+  - `AI_HANDOVER.md`: Dokumen serah terima SP-048.
+
 ## SP-047-DHT22-TIMING-HANDSHAKE-DRIVER-OPTIMIZATION — Robust Monotonic Hardware Timer, Active 30us Release Pulse, Bit 39 Saturation Arbiter & Confirmed GPIO 1 Binding for DHT22 Sensor
 - **Date**: 2026-10-27
 - **Status**: COMPLETE & VERIFIED (ESP32 FIRMWARE BUILD PASS, 17/17 SENSOR RETRY TESTS PASS, FRONTEND BUILD PASS, CLEAN GIT STATE)

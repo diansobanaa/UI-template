@@ -10,7 +10,8 @@ static const char *TAG = "DHT22";
 
 /* DHT22 / AM2302 High-Precision Single-Wire Driver
  * Timing specification:
- * - Start signal: MCU pulls LOW for 20ms, drives HIGH for 30us, then switches to INPUT with pullup.
+ * - Start signal: MCU pulls LOW for 25ms.
+ * - Inside critical section: MCU drives HIGH for 20us, then switches to INPUT with pullup.
  * - Sensor response:
  *   Phase B: DHT pulls signal LOW after 20-40us (detect response)
  *   Phase C: DHT holds signal LOW for ~80us
@@ -32,6 +33,8 @@ static portMUX_TYPE s_dht22_mux = portMUX_INITIALIZER_UNLOCKED;
 esp_err_t dht22_init(gpio_num_t gpio) {
   if (gpio < 0 || gpio > 48)
     return ESP_ERR_INVALID_ARG;
+
+  gpio_reset_pin(gpio);
 
   gpio_config_t io_conf = {
       .pin_bit_mask = (1ULL << gpio),
@@ -60,7 +63,6 @@ static inline esp_err_t dht_await_pin_state(gpio_num_t pin, uint32_t timeout_us,
         *duration = (uint32_t)(esp_timer_get_time() - start);
       return ESP_ERR_TIMEOUT;
     }
-    esp_rom_delay_us(1);
   }
   if (duration) {
     *duration = (uint32_t)(esp_timer_get_time() - start);
@@ -78,21 +80,23 @@ esp_err_t dht22_read(gpio_num_t gpio, float *out_temp_c,
   uint32_t low_duration = 0;
   uint32_t high_duration = 0;
 
-  /* 1. Host sends Start Signal: Pull line LOW for 20ms */
+  /* 1. Host sends Start Signal: Pull line LOW for 25ms */
   gpio_set_direction(gpio, GPIO_MODE_OUTPUT);
   gpio_set_level(gpio, 0);
-  vTaskDelay(pdMS_TO_TICKS(20)); // Yield FreeRTOS during 20ms low pulse
+  vTaskDelay(pdMS_TO_TICKS(25)); // Yield FreeRTOS during 25ms low pulse
 
-  /* 2. Host pulls HIGH for 30us to actively bring line to 3.3V */
-  gpio_set_level(gpio, 1);
-  esp_rom_delay_us(30);
-
-  /* 3. Enter critical section and release line to INPUT with pull-up */
+  /* 2. Enter critical section BEFORE releasing to eliminate any context-switch delay */
   portENTER_CRITICAL(&s_dht22_mux);
+
+  /* Host pulls HIGH for 20us to actively transition line to 3.3V */
+  gpio_set_level(gpio, 1);
+  esp_rom_delay_us(20);
+
+  /* Release line to INPUT with internal pull-up */
   gpio_set_direction(gpio, GPIO_MODE_INPUT);
   gpio_set_pull_mode(gpio, GPIO_PULLUP_ONLY);
 
-  /* 4. Sensor Handshake:
+  /* 3. Sensor Handshake:
    * Phase B: MCU waits up to 100us for DHT to pull LOW
    * Phase C: DHT holds LOW for ~80us (wait up to 120us for HIGH)
    * Phase D: DHT holds HIGH for ~80us (wait up to 120us for start of bit 0 LOW)
@@ -113,7 +117,7 @@ esp_err_t dht22_read(gpio_num_t gpio, float *out_temp_c,
     return ESP_ERR_TIMEOUT;
   }
 
-  /* 5. Read 40 data bits */
+  /* 4. Read 40 data bits */
   for (int i = 0; i < DHT_DATA_BITS; i++) {
     if (dht_await_pin_state(gpio, 90, 1, &low_duration) != ESP_OK) {
       portEXIT_CRITICAL(&s_dht22_mux);
@@ -140,7 +144,7 @@ esp_err_t dht22_read(gpio_num_t gpio, float *out_temp_c,
 
   portEXIT_CRITICAL(&s_dht22_mux);
 
-  /* 6. Verify Checksum: (byte0 + byte1 + byte2 + byte3) & 0xFF == byte4 */
+  /* 5. Verify Checksum: (byte0 + byte1 + byte2 + byte3) & 0xFF == byte4 */
   uint8_t checksum = (uint8_t)((data[0] + data[1] + data[2] + data[3]) & 0xFF);
   if (checksum != data[4]) {
     ESP_LOGW(TAG,
@@ -149,18 +153,18 @@ esp_err_t dht22_read(gpio_num_t gpio, float *out_temp_c,
     return ESP_ERR_INVALID_CRC;
   }
 
-  /* 7. Parse Humidity (% RH) */
+  /* 6. Parse Humidity (% RH) */
   uint16_t raw_hum = (uint16_t)((data[0] << 8) | data[1]);
   float hum = (float)raw_hum * 0.1f;
 
-  /* 8. Parse Temperature (Celsius) */
+  /* 7. Parse Temperature (Celsius) */
   int16_t raw_temp = (int16_t)(((data[2] & 0x7F) << 8) | data[3]);
   float temp = (float)raw_temp * 0.1f;
   if (data[2] & 0x80) {
     temp = -temp;
   }
 
-  /* 9. Range Validation (-40C to 80C, 0% to 100% RH; note: 0.0 is explicitly VALID) */
+  /* 8. Range Validation (-40C to 80C, 0% to 100% RH; note: 0.0 is explicitly VALID) */
   if (hum < 0.0f || hum > 100.0f || temp < -40.0f || temp > 80.0f) {
     ESP_LOGW(TAG, "DHT22 range fail: temp=%.1fC, hum=%.1f%%", temp, hum);
     return ESP_ERR_INVALID_RESPONSE;

@@ -205,6 +205,7 @@ esp_err_t fertigation_mgr_acknowledge_delivery(const char *gh_id, const char *oc
 esp_err_t fertigation_mgr_link_delivery_slot(const char *gh_id, const char *occurrence_id, const char *schedule_id);
 size_t fertigation_mgr_get_active_delivery_count(void);
 esp_err_t fertigation_mgr_get_delivery_slots(delivery_slot_t *out_slots, size_t max_count, size_t *out_count);
+bool fertigation_mgr_get_slot_for_gh(const char *gh_id, delivery_slot_t *out_slot);
 esp_err_t fertigation_mgr_start_agitation(const char *gh_id, const char *occurrence_id);
 bool fertigation_mgr_is_agitation_active(const char *gh_id, const char *occurrence_id);
 esp_err_t fertigation_mgr_stop_agitation(const char *gh_id, const char *occurrence_id);

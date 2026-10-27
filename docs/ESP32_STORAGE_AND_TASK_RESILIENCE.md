@@ -193,3 +193,31 @@ Every reboot or firmware flash cycle previously led to lost calibration data, re
      - `flowFertPulsesPerL`: 295.0 pulses/L
      - All 8 versioned records persisted and active!
 
+## Task Main Stack Headroom & Safe-Boot Distribution Guard (SP-048)
+### Problem Statement
+On booting with past/due occurrences or active delivery slots, `vApplicationStackOverflowHook` was detected in task `main` right after:
+`I (5110) SCHEDULER: Rule 1: Slot batch-gh-muii7dtg-1793085780 for GH gh-muii7dtg is from past/due schedule (1793086200 <= 1793086241) -> distributing immediately`
+`***ERROR*** A stack overflow in task main has been detected.`
+
+### Root Cause
+1. **Premature Physical Execution During Safe Boot**:
+   - `rebuild_dosing_queue_on_boot(init_now)` was called synchronously inside `scheduler_init()` during `app_main()` while `safe_boot_active == true`.
+   - `try_enqueue_pending_preparations()` previously evaluated Rule 1 delivery slot distribution *before* the `safe_boot_active` guard, attempting to activate physical actuators and spawn worker tasks in the middle of boot sequence.
+2. **Excessive Caller Stack Frames**:
+   - `scheduler_start_fertigation_worker()` allocated `delivery_slot_t dslots_local[FERT_MAX_DELIVERY_SLOTS];` directly on the stack (8 * ~600 B = 4,800 bytes).
+   - In combination with `transfer_protocol_request_t` and nested diagnostic strings (`dry_msg`, `act_msg`, `start_diag` in `protocol_water_transfer_start`), total stack depth exceeded 9 KB.
+3. **Constrained Main Task Stack**:
+   - `CONFIG_ESP_MAIN_TASK_STACK_SIZE` had been reduced to 8192 bytes, which was insufficient for deep 18-subsystem boot initialization with NVS and cJSON parsing.
+
+### Architecture & Implementation Fixes
+1. **Safe Boot Entry Guard**:
+   - Moved `if (st && st->safe_boot_active) return;` to the very top of `try_enqueue_pending_preparations()`.
+   - Prevents any physical distribution or JIT preparation from running during `app_main()`. `scheduler_task` (18 KB stack on Core 1) cleanly evaluates schedules once boot completes and `safe_boot_active` is cleared.
+2. **Stack Allocation Elimination**:
+   - Added `fertigation_mgr_get_slot_for_gh(const char *gh_id, delivery_slot_t *out_slot)` in `fertigation_mgr`.
+   - Replaced `dslots_local[8]` in `scheduler_start_fertigation_worker()` with single stack query, saving 4.2 KB of stack headroom.
+3. **Restored Main Task Stack**:
+   - Updated `CONFIG_ESP_MAIN_TASK_STACK_SIZE=16384` in `sdkconfig.defaults` and `sdkconfig`. Stack memory is reclaimed back to heap when `app_main()` returns via FreeRTOS `vTaskDelete(NULL)`.
+4. **Log Rate Limiting**:
+   - Added 60s throttling to `Slot %s for GH %s originates from disabled/failed schedule %s; skipping distribution` warning in `scheduler.c` to eliminate UART flooding.
+

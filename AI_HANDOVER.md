@@ -1,4 +1,33 @@
-# AI HANDOVER - SP-047-DHT22-TIMING-HANDSHAKE-DRIVER-OPTIMIZATION (latest)
+# AI HANDOVER - SP-048-TASK-MAIN-STACK-OVERFLOW-ELIMINATION (latest)
+
+## Status
+COMPLETE & VERIFIED (TASK MAIN STACK OVERFLOW RESOLVED, ESP32 FIRMWARE BUILD PASS, COM3 PHYSICAL FLASH PASS, HARDWARE BOOT ZERO CRASH VERIFIED, 17/17 SENSOR RETRY TESTS PASS, FRONTEND PRODUCTION BUILD PASS, CANONICAL DOCS UPDATED).
+
+### 1. Ringkasan Masalah & Solusi
+1. **Gejala Masalah:**
+   Saat booting ESP32, ketika ada delivery slot aktif di storage yang waktu jadwalnya sudah jatuh tempo (`Rule 1`), muncul panic crash:
+   `I (5110) SCHEDULER: Rule 1: Slot batch-gh-muii7dtg-1793085780 for GH gh-muii7dtg is from past/due schedule (1793086200 <= 1793086241) -> distributing immediately`
+   `***ERROR*** A stack overflow in task main has been detected.`
+2. **Akar Masalah:**
+   - **Premature Physical Actuation During Boot:** `rebuild_dosing_queue_on_boot(init_now)` dipanggil di dalam `scheduler_init()` saat `app_main` (task `main`) masih berjalan dan `safe_boot_active == true`. Pemeriksaan `safe_boot_active` di `try_enqueue_pending_preparations()` diletakkan *setelah* Rule 1, sehingga Rule 1 langsung memicu `fertigation_mgr_trigger_distribution(...)` dan `scheduler_start_fertigation_worker(...)` saat boot belum selesai.
+   - **Array Stack Raksasa 4.8 KB:** `scheduler_start_fertigation_worker()` mengalokasikan `delivery_slot_t dslots_local[FERT_MAX_DELIVERY_SLOTS]` (8 * ~600 B = 4,800 bytes) langsung di stack lokal caller. Ditambah struct request `transfer_protocol_request_t` (~600 B) dan string diagnostik `dry_msg[416]`, `act_msg[416]`, `start_diag[416]` di `protocol_water_transfer_start`, kedalaman stack melampaui 9 KB.
+   - **Ukuran Stack Task Main Terlalu Kecil:** `CONFIG_ESP_MAIN_TASK_STACK_SIZE` sebelumnya diperkecil ke 8192 byte, padahal stack task `main` hanya hidup sementara selama boot dan otomatis dikembalikan ke heap via `vTaskDelete(NULL)` begitu `app_main()` selesai.
+3. **Perbaikan yang Diterapkan:**
+   - **Safe Boot Guard:** Memindahkan `if (st && st->safe_boot_active) return;` ke awal fungsi `try_enqueue_pending_preparations()`. Selama safe boot aktif di `app_main`, distribusi fisik atau peracikan JIT tidak akan dieksekusi secara sinkron. Begitu boot tuntas dan safe boot dilepas, `scheduler_task` (stack 18 KB di Core 1) yang mengevaluasinya secara aman.
+   - **Eliminasi Array Stack:** Menambahkan fungsi helper `fertigation_mgr_get_slot_for_gh(const char *gh_id, delivery_slot_t *out_slot)` di `fertigation_mgr.c` dan menggantikan array `dslots_local[8]` di `scheduler_start_fertigation_worker` dengan query single-slot, menghemat 4.2 KB stack.
+   - **Peningkatan Stack Main Task:** Mengembalikan `CONFIG_ESP_MAIN_TASK_STACK_SIZE` menjadi 16384 byte (16 KB) di `sdkconfig.defaults` dan `sdkconfig`.
+   - **Rate-Limiting Log:** Menambahkan pembatas interval 60s pada log warning `Slot ... originates from disabled/failed schedule ... skipping distribution` untuk mencegah spam UART serial.
+
+### 2. Hasil Verifikasi:
+- **ESP32 Firmware Build (`scripts/build_esp32.ps1`):** PASS (`agrotech_esp32.bin` 0x1abb00 bytes, 44% partition free).
+- **Physical Flash on COM3 (`scripts/flash_esp32.ps1`):** PASS (1,751,808 bytes written at 460,800 baud and verified, hard reset via RTS pin).
+- **Physical Serial Boot Output (`scripts/reset_and_bootlog.py`):** PASS. Controller melewati timestamp 5110ms tanpa stack overflow, `Returned from app_main()` sukses dicapai pada 6127ms, WiFi ONLINE, HTTP Server port 80 aktif, TFT ST7735 aktif, TelemetryStore 22,030 data pulih.
+- **Sensor Retry Regression Suite (`scripts/test_sensor_retry_max10.mjs`):** PASS (17/17 tests passed).
+- **Frontend Production Build (`npm run build`):** PASS (`tsc -b && vite build` 0 errors, singlefile Vite bundle generated).
+
+---
+
+# AI HANDOVER - SP-047-DHT22-TIMING-HANDSHAKE-DRIVER-OPTIMIZATION
 
 ## Status
 COMPLETE & VERIFIED (DHT22 VERIFIED TO USE GPIO 1, SINGLE-WIRE DRIVER OPTIMIZED WITH ACTIVE 30US RELEASE PULSE & HARDWARE TIMER, 17/17 SENSOR RETRY TESTS PASS, ESP32 FIRMWARE BUILD PASS, FRONTEND PRODUCTION BUILD PASS).

@@ -65,9 +65,9 @@ CONFIG_FATFS_MAX_LFN=255
 CONFIG_FATFS_API_ENCODING_UTF_8=y
 
 # System and Task Stacks
-# HEAP-FIX: Reduce main task stack from 16384 to 8192.
-# Main task only runs app_main() (init sequence) then exits — doesn't need 16KB.
-CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
+# Main task runs app_main() (deep init sequence for 18+ subsystems, NVS, SPIFFS, and cJSON).
+# Stack is automatically reclaimed by FreeRTOS when app_main() returns via vTaskDelete(NULL).
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=16384
 # HEAP-FIX: Reduce event task stack from 6144 to 4096.
 CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=4096
 CONFIG_ESP_IPC_USES_CALLERS_PRIORITY=n
