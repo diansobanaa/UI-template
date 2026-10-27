@@ -13477,3 +13477,55 @@ Physical verification remains BLOCKED pending real ESP32-S3, router, phone, TFT,
   - `AI_PROGRESS.md`
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Both calibration test mixing and automated schedule fertigation are fully unified and physically verified.
+
+## SP-042: FIX TOMBOL TOLAK & BUANG BATCH OTORITATIF (FRONTEND TO FIRMWARE)
+- **Objective**: Memperbaiki fungsi tombol "Tolak & Buang Batch" secara menyeluruh dari frontend hingga firmware ESP32, menghentikan aktuator mixing/dosing/transfer fisik secara aman, membersihkan antrean dosing tanpa double-popping, menegakkan isolasi multi-GH (penolakan batch GH1 tidak merusak slot/batch GH2), menandai terminal status `FAILED`/`SKIPPED` dengan `DISCARDED_BY_OPERATOR`, dan mencegah penghidupan kembali (anti-resurrection) pada evaluasi scheduler, polling UI, dan reboot ESP32.
+- **Completed Work**:
+  1. `src/lib/api/esp32-client.ts`: Memperbarui `discardFertigation` dan `stopFertigation` untuk meneruskan payload `ghId`, `batchId`, `occurrenceId`, dan `reason` ke firmware.
+  2. `src/lib/services.ts`: Memperbarui `fertigationService.discardFertigation` dan `stopManual` untuk mengalirkan target identifiers.
+  3. `src/components/fertigation/FertigationQueueDashboard.tsx`: Memperbarui handler `handleDiscardFertigation` dan `handleAbort` untuk mengambil `targetGhId`, `targetBatchId`, `targetOccId` dari `recoveryPool` / `activeJob` / `effectiveGhId` dan meneruskannya ke service.
+  4. `src/components/fertigation/DosingQueueSection.tsx`: Menambahkan `batchId?: string; occurrenceId?: string;` ke interface `DosingQueueJob`.
+  5. `contracts/UI_ESP32_OPENAPI.yaml`: Menambahkan deklarasi `requestBody` opsional dengan `ghId`, `batchId`, `occurrenceId`, dan `reason` untuk `/api/v1/fertigation/discard` dan `/api/v1/fertigation/stop`.
+  6. `esp32/main/services/fertigation_mgr.h` & `c`:
+     - Mengimplementasikan `fertigation_mgr_discard_target(gh_id, batch_id, occ_id, reason)` dan `fertigation_mgr_cancel_target`.
+     - Menghentikan transfer target via `transfer_mgr_stop_gh(gh_id)` (atau `transfer_mgr_stop_all` jika general).
+     - Memaksa OFF dan melepaskan kepemilikan pompa distribusi & mixing via HAL.
+     - Membersihkan slot pengiriman `s_delivery_slots` HANYA untuk target GH yang ditolak dan menyimpan perubahan ke `/spiffs/ready_slots.json`, menjaga batch siap kirim pada GH lain tetap utuh.
+  7. `esp32/main/services/scheduler.h` & `c`:
+     - Mengimplementasikan `scheduler_discard_batch(gh_id, batch_id, occ_id, reason)`.
+     - Menghentikan proses mixing yang sedang berjalan jika cocok dengan target: menyetel `s_scheduled_mixing_abort_requested = true;`, memaksa OFF seluruh pompa mixing/dosing/submersible, menunggu secara kooperatif hingga worker task selesai, dan melepaskan ownership `ACTUATOR_OWNER_SCHEDULER`.
+     - Membersihkan `s_dosing_queue` dan membatalkan command manager dengan pencocokan terisolasi.
+     - Menghapus resiko double-popping di `scheduled_mixing_worker_task` dengan mencocokkan ID job sebelum pop antrean.
+     - Menandai occurrence dan paired occurrence (mixing + fertigasi) sebagai `OCC_STATE_FAILED` dengan kode `DISCARDED_BY_OPERATOR` serta memperbarui schedule marker menjadi `MARKER_SKIPPED`.
+     - Menerapkan helper `is_operator_cancelled_code` pada `enforce_latest_missed_schedule_policy` untuk mencegah penghidupan kembali (anti-resurrection) batch yang telah ditolak operator.
+  8. `esp32/main/http/api_fertigation_handlers.c`:
+     - Memperbarui `discard_handler` dan `stop_handler` untuk mem-parse `ghId`, `batchId`, `occurrenceId`, dan `reason` dari body JSON dan memanggil fungsi target yang bersangkutan.
+     - Memperbarui `clear_ready_handler` untuk memanggil `scheduler_discard_batch` saat slot siap kirim di-clear, memastikan occurrence dan marker ikut ditandai skipped.
+  9. `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`: Menambahkan Bab 86 "Tolak & Buang Batch: Jalur Eksekusi Otoritatif, Isolasi Multi-GH, dan Invarian Anti-Resurrection".
+  10. `UI_ESP32_COMMUNICATION_SPEC.md`: Menambahkan Bab 53 "Fertigation Control & Discard Operations" mendokumentasikan endpoint, schema, dan jaminan anti-resurrection.
+- **Verification Result**:
+  - `node scripts/test_discard_batch_authoritative.mjs`: PASS (Semua 9 kondisi verifikasi wajib passed 100%).
+  - `node scripts/test_fertigation_recovery_and_protocol_architecture.mjs`: PASS (16/16 skenario recovery passed 100%).
+  - `npm test` (`verify_e2e_contracts.mjs`): PASS (28 endpoint OpenAPI + 26 C handlers match).
+  - Frontend production build (`npm run build`): PASS (`dist/index.html` 1,723.82 kB).
+  - ESP32 firmware build (`scripts/build_esp32.ps1`): PASS (`agrotech_esp32.bin` size 0x1aba00 bytes).
+  - ESP32 physical flash (`scripts/flash_esp32.ps1 -Port COM3`): PASS (1,751,552 bytes written at 0x20000, hash verified, hard reset via RTS).
+  - Serial boot output (COM3): PASS (Bootloader, PSRAM 8MB OK, DS3231 RTC synced, MicroSD mounted, runtime scheduler active).
+- **Changed Files**:
+  - `src/lib/api/esp32-client.ts`
+  - `src/lib/services.ts`
+  - `src/components/fertigation/FertigationQueueDashboard.tsx`
+  - `src/components/fertigation/DosingQueueSection.tsx`
+  - `contracts/UI_ESP32_OPENAPI.yaml`
+  - `esp32/main/http/api_fertigation_handlers.c`
+  - `esp32/main/services/fertigation_mgr.h`
+  - `esp32/main/services/fertigation_mgr.c`
+  - `esp32/main/services/scheduler.h`
+  - `esp32/main/services/scheduler.c`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
+  - `UI_ESP32_COMMUNICATION_SPEC.md`
+  - `scripts/test_discard_batch_authoritative.mjs`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: SP-042 complete. Handover to next operator/assistant.

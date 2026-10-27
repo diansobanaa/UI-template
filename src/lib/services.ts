@@ -3511,12 +3511,12 @@ export const fertigationService = {
     throw new ServiceError("DEVICE_OFFLINE", "No authoritative fertigation execution path is configured.");
   },
 
-  async stopManual(ghId: string): Promise<void> {
+  async stopManual(ghId: string, batchId?: string, occurrenceId?: string): Promise<void> {
     const gh = assertFound(greenhouseService.get(ghId), "Greenhouse");
     const cmdId = `fert-stop-${gh.complexId}-${ghId}-${Date.now()}`;
     if (isDirectEsp32Enabled()) {
       try {
-        await esp32Client.stopFertigation();
+        await esp32Client.stopFertigation({ ghId, batchId, occurrenceId });
       } catch {
         await esp32Client.postCommand(cmdId, "FERTIGATION_STOP", {
           targetComplexId: gh.complexId,
@@ -3564,9 +3564,9 @@ export const fertigationService = {
     return { status: "RESUMED" };
   },
 
-  async discardFertigation(): Promise<any> {
+  async discardFertigation(payload?: { ghId?: string; batchId?: string; occurrenceId?: string; reason?: string }): Promise<any> {
     if (isDirectEsp32Enabled()) {
-      return await esp32Client.discardFertigation();
+      return await esp32Client.discardFertigation(payload);
     }
     return { status: "DISCARDED" };
   },

@@ -1665,6 +1665,20 @@ paths:
       operationId: stopFertigation
       security:
         - bearerAuth: []
+      requestBody:
+        description: Optional target greenhouse, batch, or occurrence to stop
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ghId:
+                  type: string
+                batchId:
+                  type: string
+                occurrenceId:
+                  type: string
       responses:
         "200":
           description: Fertigation run aborted
@@ -1752,6 +1766,22 @@ paths:
       operationId: discardFertigation
       security:
         - bearerAuth: []
+      requestBody:
+        description: Target batch / greenhouse / occurrence to reject and discard
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ghId:
+                  type: string
+                batchId:
+                  type: string
+                occurrenceId:
+                  type: string
+                reason:
+                  type: string
       responses:
         "200":
           description: Fertigation batch discarded

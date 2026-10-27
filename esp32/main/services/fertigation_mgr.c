@@ -18,6 +18,9 @@
 
 static const char *TAG = "FERTIGATION_MGR";
 #define READY_SLOTS_FILE "/spiffs/ready_slots.json"
+#ifndef FERT_MAX_DOSING_CHANNELS
+#define FERT_MAX_DOSING_CHANNELS 7
+#endif
 
 static SemaphoreHandle_t s_mutex = NULL;
 static fertigation_state_t s_state = FERT_STATE_IDLE;
@@ -337,23 +340,66 @@ esp_err_t fertigation_mgr_start_from_json(const char *json_payload) {
     return ESP_OK;
 }
 
-esp_err_t fertigation_mgr_cancel_batch(void) {
-    (void)scheduler_abort_mixing();
-    (void)transfer_mgr_stop_all("USER_CANCEL");
+esp_err_t fertigation_mgr_discard_target(const char *gh_id, const char *batch_id, const char *occurrence_id, const char *reason) {
+    const char *err_code = (reason && reason[0]) ? reason : "DISCARDED_BY_OPERATOR";
+    (void)scheduler_discard_batch(gh_id, batch_id, occurrence_id, err_code);
+    if (gh_id && gh_id[0]) {
+        (void)transfer_mgr_stop_gh(gh_id, err_code);
+    } else {
+        (void)transfer_mgr_stop_all(err_code);
+    }
     (void)scheduler_abort_fertigation();
     (void)mixing_pool_delete();
     s_recovery_required = false;
-    (void)actuator_hal_request_component("pump_dist", false, ACTUATOR_SOURCE_MANUAL, "abort_batch");
-    (void)actuator_hal_request_component("pump_mixing", false, ACTUATOR_SOURCE_MANUAL, "abort_batch");
+    (void)actuator_hal_request_component("pump_dist", false, ACTUATOR_SOURCE_MANUAL, "discard_target");
+    (void)actuator_hal_request_component("pump_mixing", false, ACTUATOR_SOURCE_MANUAL, "discard_target");
     (void)actuator_hal_release_component("pump_dist", ACTUATOR_OWNER_FERTIGATION);
     (void)actuator_hal_release_component("pump_mixing", ACTUATOR_OWNER_FERTIGATION);
     actuator_hal_set_dist_dry_run_bypass(false);
-    if (!s_mutex) return ESP_ERR_INVALID_STATE;
-    if (xSemaphoreTake(s_mutex, portMAX_DELAY) != pdTRUE) return ESP_FAIL;
-    s_state = FERT_STATE_IDLE;
-    memset(&s_batch, 0, sizeof(s_batch));
-    xSemaphoreGive(s_mutex);
+    (void)alarm_mgr_resolve("RAW_WATER_EMPTY", NULL);
+
+    char *json_to_persist = NULL;
+    bool all_cleared = false;
+    if (s_mutex && xSemaphoreTake(s_mutex, portMAX_DELAY) == pdTRUE) {
+        if (gh_id && gh_id[0]) {
+            for (size_t i = 0; i < FERT_MAX_DELIVERY_SLOTS; i++) {
+                if (s_delivery_slots[i].occupied && strcasecmp(s_delivery_slots[i].gh_id, gh_id) == 0) {
+                    if (!occurrence_id || !occurrence_id[0] ||
+                        s_delivery_slots[i].occurrence_id[0] == '\0' ||
+                        strcmp(s_delivery_slots[i].occurrence_id, occurrence_id) == 0 ||
+                        (batch_id && batch_id[0] && strcmp(s_delivery_slots[i].batch_id, batch_id) == 0)) {
+                        memset(&s_delivery_slots[i], 0, sizeof(delivery_slot_t));
+                        json_to_persist = serialize_ready_slots_if_changed_locked();
+                        break;
+                    }
+                }
+            }
+            if (s_batch.gh_id[0] && strcasecmp(s_batch.gh_id, gh_id) == 0) {
+                memset(&s_batch, 0, sizeof(s_batch));
+                s_state = FERT_STATE_IDLE;
+            }
+        } else {
+            memset(&s_batch, 0, sizeof(s_batch));
+            memset(s_delivery_slots, 0, sizeof(s_delivery_slots));
+            s_state = FERT_STATE_IDLE;
+            all_cleared = true;
+        }
+        xSemaphoreGive(s_mutex);
+    }
+    if (all_cleared) {
+        remove(READY_SLOTS_FILE);
+    } else if (json_to_persist) {
+        persist_ready_slots_outside_lock(json_to_persist);
+    }
     return ESP_OK;
+}
+
+esp_err_t fertigation_mgr_cancel_target(const char *gh_id, const char *batch_id, const char *occurrence_id) {
+    return fertigation_mgr_discard_target(gh_id, batch_id, occurrence_id, "CANCELLED_BY_OPERATOR");
+}
+
+esp_err_t fertigation_mgr_cancel_batch(void) {
+    return fertigation_mgr_cancel_target(NULL, NULL, NULL);
 }
 
 esp_err_t fertigation_mgr_pause(void) {
@@ -386,25 +432,7 @@ esp_err_t fertigation_mgr_resume(void) {
 }
 
 esp_err_t fertigation_mgr_discard(void) {
-    (void)scheduler_discard_mixing_batch();
-    (void)transfer_mgr_stop_all("USER_DISCARD");
-    (void)scheduler_abort_fertigation();
-    (void)mixing_pool_delete();
-    s_recovery_required = false;
-    (void)actuator_hal_request_component("pump_dist", false, ACTUATOR_SOURCE_MANUAL, "discard_batch");
-    (void)actuator_hal_request_component("pump_mixing", false, ACTUATOR_SOURCE_MANUAL, "discard_batch");
-    (void)actuator_hal_release_component("pump_dist", ACTUATOR_OWNER_FERTIGATION);
-    (void)actuator_hal_release_component("pump_mixing", ACTUATOR_OWNER_FERTIGATION);
-    actuator_hal_set_dist_dry_run_bypass(false);
-    (void)alarm_mgr_resolve("RAW_WATER_EMPTY", NULL);
-    if (s_mutex && xSemaphoreTake(s_mutex, portMAX_DELAY) == pdTRUE) {
-        s_state = FERT_STATE_IDLE;
-        memset(&s_batch, 0, sizeof(s_batch));
-        memset(s_delivery_slots, 0, sizeof(s_delivery_slots));
-        remove(READY_SLOTS_FILE);
-        xSemaphoreGive(s_mutex);
-    }
-    return ESP_OK;
+    return fertigation_mgr_discard_target(NULL, NULL, NULL, "USER_DISCARD");
 }
 
 bool fertigation_mgr_is_recovery_required(void) {

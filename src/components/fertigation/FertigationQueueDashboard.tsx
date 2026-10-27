@@ -1336,9 +1336,11 @@ function FertigationQueueDashboardComponent({
   const handleAbort = async () => {
     setActionInProgress("abort");
     try {
-      const ghId = activeJob?.ghId || ghs[0]?.id;
+      const ghId = activeJob?.ghId || effectiveGhId || ghs[0]?.id;
+      const batchId = activeJob?.batchId;
+      const occurrenceId = activeJob?.occurrenceId || activeJob?.id;
       if (ghId) {
-        await fertigationService.stopManual(ghId);
+        await fertigationService.stopManual(ghId, batchId, occurrenceId);
       }
       setLiveStatus((prev: any) =>
         prev
@@ -1447,7 +1449,15 @@ function FertigationQueueDashboardComponent({
   const handleDiscardFertigation = async () => {
     setActionInProgress("discard-fertigation");
     try {
-      await fertigationService.discardFertigation();
+      const targetGhId = recoveryPool?.ghId || activeJob?.ghId || effectiveGhId;
+      const targetBatchId = recoveryPool?.batchId || activeJob?.batchId;
+      const targetOccId = recoveryPool?.occurrenceId || activeJob?.occurrenceId || activeJob?.id;
+
+      await fertigationService.discardFertigation({
+        ghId: targetGhId,
+        batchId: targetBatchId,
+        occurrenceId: targetOccId,
+      });
       setLiveStatus((prev: any) =>
         prev
           ? {

@@ -3877,3 +3877,76 @@ Kontainer tahapan peracikan pada Web UI menampilkan 4 fase operasional yang sink
    - Aktif ketika mixing telah selesai, larutan siap di tangki mixing target GH, namun waktu pengiriman/fertigasi belum tiba. Menampilkan estimasi waktu fertigasi terjadwal.
 4. **Fase 4 — Fertigasi:**
    - Status penyaluran aktual ke Greenhouse, volume larutan yang dialirkan, dan status pengaliran (WAITING, ACTIVE, COMPLETED, FAILED).
+
+
+## 86. Tolak & Buang Batch: Jalur Eksekusi Otoritatif, Isolasi Multi-GH, dan Invarian Anti-Resurrection
+
+### 86.1 Makna Operasional Tegas Tindakan
+Tindakan **Tolak & Buang Batch** (`DISCARDED_BY_OPERATOR`) merupakan intervensi operator berprioritas tinggi yang bermakna bahwa batch larutan aktif atau tertahan dinyatakan cacat, gagal, atau tidak boleh disalurkan ke tanaman. Penolakan batch bersifat **terminal, definitif, dan permanen**:
+1. **Penghentian Fisik Seketika:** Seluruh proses mixing, dosing, atau transfer penyiraman yang sedang berjalan untuk batch terkait dihentikan secara aman melalui mekanisme HAL resmi (`actuator_hal_request_component` dan `actuator_hal_release_component`).
+2. **Isolasi Multi-GH Penuh:** Penolakan batch pada suatu Greenhouse (misalnya GH1) hanya menghapus slot dan state milik GH1, tanpa menghapus atau mengganggu batch siap kirim atau antrean pada Greenhouse lain (misalnya GH2).
+3. **Pembersihan Antrean & Command:** Batch yang ditolak segera dipurging dari `s_dosing_queue` dan command ID terkait dibatalkan pada `command_mgr`, mencegah timbulnya aksi ganda (*double-popping*).
+4. **Penandaan Status Terminal Konsisten:** Baik occurrence peracikan (mixing) maupun occurrence penyaluran (fertigasi) yang berpasangan ditandai sebagai `OCC_STATE_FAILED` dengan kode error resmi `DISCARDED_BY_OPERATOR`, dan marker jadwal runtime diperbarui menjadi `MARKER_SKIPPED`.
+5. **Invarian Anti-Resurrection:** Batch yang telah ditolak dilarang keras dihidupkan kembali (*resurrected*) oleh scheduler periodic tick, evaluasi `enforce_latest_missed_schedule_policy`, sinkronisasi polling UI, maupun saat ESP32 melakukan reboot/restart.
+
+### 86.2 Alur Perintah Menyeluruh (End-to-End Command Path)
+```
+[Web UI: FertigationQueueDashboard]
+   │
+   ├─► Klik Tombol "Tolak & Buang Batch" (handleDiscardFertigation)
+   │   Mengambil: targetGhId, targetBatchId, targetOccId dari recoveryPool/activeJob
+   │
+   ▼
+[Frontend Service Layer: fertigationService.discardFertigation / esp32Client]
+   │
+   ├─► Mengirim HTTP POST /api/v1/fertigation/discard
+   │   Payload JSON: { "ghId": "...", "batchId": "...", "occurrenceId": "...", "reason": "DISCARDED_BY_OPERATOR" }
+   │
+   ▼
+[Firmware HTTP Dispatcher: discard_handler (api_fertigation_handlers.c)]
+   │
+   ├─► Mem-parse parameter target (ghId, batchId, occurrenceId, reason)
+   │   Memanggil fertigation_mgr_discard_target(gh_id, batch_id, occ_id, reason)
+   │
+   ▼
+[Fertigation Manager: fertigation_mgr_discard_target (fertigation_mgr.c)]
+   │
+   ├─► 1. Memanggil scheduler_discard_batch(gh_id, batch_id, occ_id, err_code)
+   ├─► 2. Menghentikan distribusi GH terkait via transfer_mgr_stop_gh(gh_id, err_code)
+   ├─► 3. Mematikan & melepas kepemilikan pompa distribusi & mixing HAL
+   ├─► 4. Menghapus recovery pool fisik & alarm RAW_WATER_EMPTY jika ada
+   ├─► 5. Membersihkan slot pengiriman (delivery_slot) HANYA untuk GH target (Multi-GH safe)
+   └─► 6. Mempersistensikan ready_slots.json yang telah diperbarui ke SPIFFS
+   │
+   ▼
+[Scheduler Core: scheduler_discard_batch (scheduler.c)]
+   │
+   ├─► Memeriksa apakah mixing sedang aktif untuk target:
+   │   - Mengaktifkan flag s_scheduled_mixing_abort_requested = true
+   │   - Memaksa OFF seluruh pompa: submersible, dosing_a, dosing_b, mixing
+   │   - Menunggu secara kooperatif hingga worker task selesai (sampai 1000ms)
+   │   - Melepas hak kepemilikan aktuator ACTUATOR_OWNER_SCHEDULER
+   ├─► Menghapus entri target dari s_dosing_queue (pembatalan command_mgr)
+   ├─► Mencari today_occurrences yang cocok:
+   │   - Mengubah state menjadi OCC_STATE_FAILED
+   │   - Menyimpan error_code "DISCARDED_BY_OPERATOR"
+   │   - Mengubah schedule marker menjadi MARKER_SKIPPED
+   ├─► Mencari paired occurrence (fertigasi/mixing pasangannya):
+   │   - Mengubah state menjadi OCC_STATE_FAILED
+   │   - Mengubah paired schedule marker menjadi MARKER_SKIPPED
+   └─► Mencatat event log audit: BATCH_DISCARDED_BY_OPERATOR
+```
+
+### 86.3 Invarian Anti-Resurrection & Perlindungan Siklus
+Untuk mencegah batch yang sudah ditolak dihidupkan kembali:
+1. `is_operator_cancelled_code` mengenali kode `DISCARDED_BY_OPERATOR`, `CANCELLED_BY_OPERATOR`, `SKIPPED_BY_OPERATOR`, `ABORTED_BY_OPERATOR`, `USER_DISCARD`, dan `USER_CANCEL`.
+2. Di dalam `enforce_latest_missed_schedule_policy()`:
+   - Skenario C tidak akan menandai `mix_done = true` jika mixing occurrence atau schedule marker memiliki kode pembatalan operator atau state `MARKER_SKIPPED`.
+   - Fertigation occurrence tidak akan ditransisikan ke `OCC_STATE_READY_TO_SEND` jika sudah berstatus `OCC_STATE_FAILED` atau mengandung kode pembatalan operator.
+   - Status `OCC_STATE_AWAITING_DECISION` tidak akan di-reset ke `OCC_STATE_PENDING` jika occurrence telah dibatalkan operator.
+3. Di dalam `scheduled_mixing_worker_task()`:
+   - Pada saat worker task keluar akibat kegagalan atau abort, antrean `s_dosing_queue` dicocokkan spesifik berdasarkan ID konfigurasi (bukan pop indeks 0 buta), sehingga tidak terjadi *double-popping* terhadap job antrean berikutnya.
+   - Status occurrence dan paired occurrence yang telah ditandai `DISCARDED_BY_OPERATOR` dilindungi agar tidak ditimpa oleh kode abort generik.
+4. Pada saat reboot/restart ESP32:
+   - Slot ready di SPIFFS (`ready_slots.json`) telah dihapus secara persisten saat pembuangan.
+   - File marker jadwal di SPIFFS menyimpan status `MARKER_SKIPPED` sehingga scheduler saat boot tidak merekonstruksi batch tertolak sebagai batch aktif.

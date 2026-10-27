@@ -3642,6 +3642,17 @@ static void remove_occurrence_from_dosing_queue(const char *occurrence_id) {
   }
 }
 
+static bool is_operator_cancelled_code(const char *code) {
+  if (!code || !code[0]) return false;
+  return strcmp(code, "SKIPPED_BY_OPERATOR") == 0 ||
+         strcmp(code, "CANCELLED_BY_OPERATOR") == 0 ||
+         strcmp(code, "DISCARDED_BY_OPERATOR") == 0 ||
+         strcmp(code, "DISABLED_BY_OPERATOR") == 0 ||
+         strcmp(code, "ABORTED_BY_OPERATOR") == 0 ||
+         strcmp(code, "USER_DISCARD") == 0 ||
+         strcmp(code, "USER_CANCEL") == 0;
+}
+
 /*
  * Missed Schedule Recovery — Latest-Only Policy:
  * 1. Groups each GH's today occurrences into chronological cycles (pairing
@@ -3836,10 +3847,12 @@ static void enforce_latest_missed_schedule_policy(time_t now) {
       if (lat->mix_occ) {
         runtime_schedule_t *mrs = find_schedule_by_id(lat->mix_occ->schedule_id);
         int m_idx = mrs ? find_marker(mrs->compiled_id) : -1;
-        if (lat->mix_occ->state == OCC_STATE_COMPLETED ||
-            (m_idx >= 0 && s_markers[m_idx].state == MARKER_COMPLETE &&
-             s_markers[m_idx].last_occurrence_timestamp ==
-                 lat->mix_occ->scheduled_timestamp)) {
+        if ((lat->mix_occ->state == OCC_STATE_COMPLETED ||
+             (m_idx >= 0 && s_markers[m_idx].state == MARKER_COMPLETE &&
+              s_markers[m_idx].last_occurrence_timestamp ==
+                  lat->mix_occ->scheduled_timestamp)) &&
+            !is_operator_cancelled_code(lat->mix_occ->error_code) &&
+            !(m_idx >= 0 && s_markers[m_idx].state == MARKER_SKIPPED)) {
           lat->mix_occ->state = OCC_STATE_COMPLETED;
           lat->mix_occ->error_code[0] = '\0';
           if (mrs) {
@@ -3881,8 +3894,8 @@ static void enforce_latest_missed_schedule_policy(time_t now) {
       if (mix_done && lat->fert_occ) {
         if (lat->fert_occ->state != OCC_STATE_COMPLETED &&
             lat->fert_occ->state != OCC_STATE_DISTRIBUTING &&
-            !(lat->fert_occ->state == OCC_STATE_FAILED &&
-              strcmp(lat->fert_occ->error_code, "SKIPPED_BY_OPERATOR") == 0)) {
+            lat->fert_occ->state != OCC_STATE_FAILED &&
+            !is_operator_cancelled_code(lat->fert_occ->error_code)) {
           if (!ready_batch[0]) {
             snprintf(ready_batch, sizeof(ready_batch), "batch-%s-%lld", gh_id,
                      (long long)lat->fert_occ->scheduled_timestamp);
@@ -3933,7 +3946,8 @@ static void enforce_latest_missed_schedule_policy(time_t now) {
                                                     : "MIXING_FAILED");
           }
         } else if (lat->fert_occ &&
-                   lat->fert_occ->state == OCC_STATE_AWAITING_DECISION) {
+                   lat->fert_occ->state == OCC_STATE_AWAITING_DECISION &&
+                   !is_operator_cancelled_code(lat->fert_occ->error_code)) {
           lat->fert_occ->state = OCC_STATE_PENDING;
           lat->fert_occ->error_code[0] = '\0';
         }
@@ -3986,13 +4000,7 @@ static void restore_skipped_marker_code(const char *cmd_id, char *out,
   }
 }
 
-static bool is_operator_cancelled_code(const char *code) {
-  if (!code || !code[0]) return false;
-  return strcmp(code, "SKIPPED_BY_OPERATOR") == 0 ||
-         strcmp(code, "CANCELLED_BY_OPERATOR") == 0 ||
-         strcmp(code, "DISCARDED_BY_OPERATOR") == 0 ||
-         strcmp(code, "DISABLED_BY_OPERATOR") == 0;
-}
+/* is_operator_cancelled_code declared above enforce_latest_missed_schedule_policy */
 
 static void populate_occurrence_from_runtime(today_occurrence_t *occ,
                                              const runtime_schedule_t *rs,
@@ -7034,46 +7042,57 @@ static void scheduled_mixing_worker_task(void *pvParameters) {
     time_t now_fail = time(NULL);
     if (s_mutex && xSemaphoreTake(s_mutex, pdMS_TO_TICKS(5000)) == pdTRUE) {
       if (s_dosing_queue_count > 0) {
-        s_dosing_queue[0].state = QUEUE_STATE_FAILED;
-        copy_string(s_dosing_queue[0].error_code, sizeof(s_dosing_queue[0].error_code),
-                    err_str);
-        for (size_t i = 1; i < s_dosing_queue_count; i++) {
-          s_dosing_queue[i - 1] = s_dosing_queue[i];
+        for (size_t q = 0; q < s_dosing_queue_count; q++) {
+          if ((cfg->batch_id[0] && strcmp(s_dosing_queue[q].batch_id, cfg->batch_id) == 0) ||
+              (cfg->cycle_id[0] && strcmp(s_dosing_queue[q].occurrence_id, cfg->cycle_id) == 0) ||
+              (cfg->gh_id[0] && strcasecmp(s_dosing_queue[q].gh_id, cfg->gh_id) == 0)) {
+            s_dosing_queue[q].state = QUEUE_STATE_FAILED;
+            copy_string(s_dosing_queue[q].error_code, sizeof(s_dosing_queue[q].error_code), err_str);
+            for (size_t m = q + 1; m < s_dosing_queue_count; m++) {
+              s_dosing_queue[m - 1] = s_dosing_queue[m];
+            }
+            s_dosing_queue_count--;
+            break;
+          }
         }
-        s_dosing_queue_count--;
       }
       for (size_t i = 0; i < s_today_occurrence_count; i++) {
         if ((cfg->cycle_id[0] && strcmp(s_today_occurrences[i].occurrence_id, cfg->cycle_id) == 0) ||
             (!cfg->cycle_id[0] && strcasecmp(s_today_occurrences[i].gh_id, cfg->gh_id) == 0 &&
              (s_today_occurrences[i].state == OCC_STATE_PREPARING ||
               s_today_occurrences[i].state == OCC_STATE_PENDING ||
-              s_today_occurrences[i].state == OCC_STATE_WAITING_BATCH))) {
-          s_today_occurrences[i].state = OCC_STATE_FAILED;
-          s_today_occurrences[i].actual_water_ml = (int32_t)res.actual_raw_water_ml;
-          s_today_occurrences[i].actual_duration_sec = res.total_duration_sec;
-          s_today_occurrences[i].volume_measured = res.volume_measured;
-          s_today_occurrences[i].completed_timestamp = (int64_t)now_fail;
-          copy_string(s_today_occurrences[i].error_code,
-                      sizeof(s_today_occurrences[i].error_code),
-                      err_str);
-          runtime_schedule_t *rs_fail = find_schedule_by_id(s_today_occurrences[i].schedule_id);
-          if (rs_fail) {
-            rs_fail->last_mixing_timestamp = s_today_occurrences[i].scheduled_timestamp;
-            rs_fail->marker_state = MARKER_SKIPPED;
-            marker_update(rs_fail, MARKER_SKIPPED, s_today_occurrences[i].scheduled_timestamp,
-                          now_fail, err_str);
+              s_today_occurrences[i].state == OCC_STATE_WAITING_BATCH ||
+              (s_today_occurrences[i].state == OCC_STATE_FAILED && is_operator_cancelled_code(s_today_occurrences[i].error_code))))) {
+          if (s_today_occurrences[i].state != OCC_STATE_FAILED || !is_operator_cancelled_code(s_today_occurrences[i].error_code)) {
+            s_today_occurrences[i].state = OCC_STATE_FAILED;
+            s_today_occurrences[i].actual_water_ml = (int32_t)res.actual_raw_water_ml;
+            s_today_occurrences[i].actual_duration_sec = res.total_duration_sec;
+            s_today_occurrences[i].volume_measured = res.volume_measured;
+            s_today_occurrences[i].completed_timestamp = (int64_t)now_fail;
+            copy_string(s_today_occurrences[i].error_code,
+                        sizeof(s_today_occurrences[i].error_code),
+                        err_str);
+            runtime_schedule_t *rs_fail = find_schedule_by_id(s_today_occurrences[i].schedule_id);
+            if (rs_fail) {
+              rs_fail->last_mixing_timestamp = s_today_occurrences[i].scheduled_timestamp;
+              rs_fail->marker_state = MARKER_SKIPPED;
+              marker_update(rs_fail, MARKER_SKIPPED, s_today_occurrences[i].scheduled_timestamp,
+                            now_fail, err_str);
+            }
           }
           today_occurrence_t *paired_fert = find_paired_fertigation_occurrence(&s_today_occurrences[i]);
           if (paired_fert && paired_fert->state != OCC_STATE_COMPLETED) {
-            paired_fert->state = OCC_STATE_FAILED;
-            copy_string(paired_fert->error_code, sizeof(paired_fert->error_code),
-                        err_str);
-            runtime_schedule_t *rs_pf = find_schedule_by_id(paired_fert->schedule_id);
-            if (rs_pf) {
-              rs_pf->last_fertigation_timestamp = paired_fert->scheduled_timestamp;
-              rs_pf->marker_state = MARKER_SKIPPED;
-              marker_update(rs_pf, MARKER_SKIPPED, paired_fert->scheduled_timestamp,
-                            now_fail, err_str);
+            if (paired_fert->state != OCC_STATE_FAILED || !is_operator_cancelled_code(paired_fert->error_code)) {
+              paired_fert->state = OCC_STATE_FAILED;
+              copy_string(paired_fert->error_code, sizeof(paired_fert->error_code),
+                          err_str);
+              runtime_schedule_t *rs_pf = find_schedule_by_id(paired_fert->schedule_id);
+              if (rs_pf) {
+                rs_pf->last_fertigation_timestamp = paired_fert->scheduled_timestamp;
+                rs_pf->marker_state = MARKER_SKIPPED;
+                marker_update(rs_pf, MARKER_SKIPPED, paired_fert->scheduled_timestamp,
+                              now_fail, err_str);
+              }
             }
           }
           break;
@@ -7421,56 +7440,110 @@ esp_err_t scheduler_abort_fertigation(void) {
   return ESP_ERR_INVALID_STATE;
 }
 
-esp_err_t scheduler_cancel_mixing_batch(const char *reason) {
-  const char *err_code_str = (reason && reason[0]) ? reason : "CANCELLED_BY_OPERATOR";
-  s_scheduled_mixing_abort_requested = true;
-  s_mixing_running = false;
-  ESP_LOGI(TAG, "Mixing batch %s requested by operator - forcing actuators OFF and clearing queue", err_code_str);
-  (void)actuator_hal_request_component("pump_submersible", false, ACTUATOR_SOURCE_MANUAL, "cancel_mixing");
-  (void)actuator_hal_request_component("pump_dosing_a", false, ACTUATOR_SOURCE_MANUAL, "cancel_mixing");
-  (void)actuator_hal_request_component("pump_dosing_b", false, ACTUATOR_SOURCE_MANUAL, "cancel_mixing");
-  (void)actuator_hal_request_component("pump_mixing", false, ACTUATOR_SOURCE_MANUAL, "cancel_mixing");
-  (void)actuator_hal_release_component("pump_submersible", ACTUATOR_OWNER_SCHEDULER);
-  (void)actuator_hal_release_component("pump_dosing_a", ACTUATOR_OWNER_SCHEDULER);
-  (void)actuator_hal_release_component("pump_dosing_b", ACTUATOR_OWNER_SCHEDULER);
-  (void)actuator_hal_release_component("pump_mixing", ACTUATOR_OWNER_SCHEDULER);
-  (void)mixing_pool_delete();
-  fertigation_mgr_set_recovery_required(false);
-  (void)alarm_mgr_resolve("RAW_WATER_EMPTY", NULL);
+esp_err_t scheduler_discard_batch(const char *gh_id, const char *batch_id, const char *occurrence_id, const char *reason) {
+  const char *err_code_str = (reason && reason[0]) ? reason : "DISCARDED_BY_OPERATOR";
+  ESP_LOGI(TAG, "scheduler_discard_batch requested: gh=%s batch=%s occ=%s reason=%s",
+           gh_id ? gh_id : "ALL", batch_id ? batch_id : "ALL", occurrence_id ? occurrence_id : "ALL", err_code_str);
+
+  /* Check if active mixing matches the target */
+  bool target_mixing_active = false;
+  if (s_mixing_running) {
+    if (!gh_id && !batch_id && !occurrence_id) {
+      target_mixing_active = true;
+    } else {
+      if (s_mutex && xSemaphoreTake(s_mutex, pdMS_TO_TICKS(500)) == pdTRUE) {
+        if (s_dosing_queue_count > 0) {
+          dosing_queue_entry_t *head = &s_dosing_queue[0];
+          if ((gh_id && gh_id[0] && strcasecmp(head->gh_id, gh_id) == 0) ||
+              (batch_id && batch_id[0] && strcmp(head->batch_id, batch_id) == 0) ||
+              (occurrence_id && occurrence_id[0] && strcmp(head->occurrence_id, occurrence_id) == 0)) {
+            target_mixing_active = true;
+          }
+        }
+        xSemaphoreGive(s_mutex);
+      } else {
+        target_mixing_active = true;
+      }
+    }
+  }
+
+  if (target_mixing_active) {
+    s_scheduled_mixing_abort_requested = true;
+    ESP_LOGI(TAG, "Forcing mixing actuators OFF for discard");
+    (void)actuator_hal_request_component("pump_submersible", false, ACTUATOR_SOURCE_MANUAL, "discard_batch");
+    (void)actuator_hal_request_component("pump_dosing_a", false, ACTUATOR_SOURCE_MANUAL, "discard_batch");
+    (void)actuator_hal_request_component("pump_dosing_b", false, ACTUATOR_SOURCE_MANUAL, "discard_batch");
+    (void)actuator_hal_request_component("pump_mixing", false, ACTUATOR_SOURCE_MANUAL, "discard_batch");
+
+    for (int w = 0; w < 20 && s_mixing_running; w++) {
+      vTaskDelay(pdMS_TO_TICKS(50));
+    }
+    s_mixing_running = false;
+
+    (void)actuator_hal_release_component("pump_submersible", ACTUATOR_OWNER_SCHEDULER);
+    (void)actuator_hal_release_component("pump_dosing_a", ACTUATOR_OWNER_SCHEDULER);
+    (void)actuator_hal_release_component("pump_dosing_b", ACTUATOR_OWNER_SCHEDULER);
+    (void)actuator_hal_release_component("pump_mixing", ACTUATOR_OWNER_SCHEDULER);
+  }
+
+  /* Clear recovery pool and alarm if target matches or general */
+  mixing_pool_t p;
+  if (mixing_pool_load(&p) == ESP_OK && p.is_active) {
+    bool pool_matches = (!gh_id || !gh_id[0] || strcasecmp(p.gh_id, gh_id) == 0);
+    if (batch_id && batch_id[0] && strcmp(p.batch_id, batch_id) != 0) pool_matches = false;
+    if (pool_matches) {
+      (void)mixing_pool_delete();
+      fertigation_mgr_set_recovery_required(false);
+      (void)alarm_mgr_resolve("RAW_WATER_EMPTY", NULL);
+    }
+  }
 
   char cancelled_gh[32] = {0};
   char cancelled_batch[48] = {0};
   char cancelled_occ[64] = {0};
+  if (gh_id && gh_id[0]) copy_string(cancelled_gh, sizeof(cancelled_gh), gh_id);
+  if (batch_id && batch_id[0]) copy_string(cancelled_batch, sizeof(cancelled_batch), batch_id);
+  if (occurrence_id && occurrence_id[0]) copy_string(cancelled_occ, sizeof(cancelled_occ), occurrence_id);
 
-  if (s_mutex && xSemaphoreTake(s_mutex, pdMS_TO_TICKS(200)) == pdTRUE) {
-    /* 1. Purge head entry from dosing queue if active or pending */
-    if (s_dosing_queue_count > 0) {
-      dosing_queue_entry_t *head = &s_dosing_queue[0];
-      copy_string(cancelled_gh, sizeof(cancelled_gh), head->gh_id);
-      copy_string(cancelled_batch, sizeof(cancelled_batch), head->batch_id);
-      copy_string(cancelled_occ, sizeof(cancelled_occ), head->occurrence_id);
+  if (s_mutex && xSemaphoreTake(s_mutex, pdMS_TO_TICKS(3000)) == pdTRUE) {
+    /* 1. Purge matching entries from dosing queue */
+    for (size_t k = 0; k < s_dosing_queue_count; ) {
+      dosing_queue_entry_t *q = &s_dosing_queue[k];
+      bool match = false;
+      if (cancelled_occ[0] && strcmp(q->occurrence_id, cancelled_occ) == 0) match = true;
+      else if (cancelled_batch[0] && strcmp(q->batch_id, cancelled_batch) == 0) match = true;
+      else if (cancelled_gh[0] && strcasecmp(q->gh_id, cancelled_gh) == 0) match = true;
+      else if (!cancelled_occ[0] && !cancelled_batch[0] && !cancelled_gh[0]) match = true;
 
-      char cancel_cmd_id[48];
-      snprintf(cancel_cmd_id, sizeof(cancel_cmd_id), "cmd-%.30s", head->queue_id);
-      (void)command_mgr_cancel(cancel_cmd_id);
+      if (match) {
+        if (!cancelled_gh[0]) copy_string(cancelled_gh, sizeof(cancelled_gh), q->gh_id);
+        if (!cancelled_batch[0]) copy_string(cancelled_batch, sizeof(cancelled_batch), q->batch_id);
+        if (!cancelled_occ[0]) copy_string(cancelled_occ, sizeof(cancelled_occ), q->occurrence_id);
 
-      for (size_t k = 1; k < s_dosing_queue_count; k++) {
-        s_dosing_queue[k - 1] = s_dosing_queue[k];
+        char cancel_cmd_id[48];
+        snprintf(cancel_cmd_id, sizeof(cancel_cmd_id), "cmd-%.30s", q->queue_id);
+        (void)command_mgr_cancel(cancel_cmd_id);
+
+        for (size_t m = k + 1; m < s_dosing_queue_count; m++) {
+          s_dosing_queue[m - 1] = s_dosing_queue[m];
+        }
+        s_dosing_queue_count--;
+        ESP_LOGI(TAG, "Removed batch %s (occ %s, GH %s) from dosing queue (remaining: %u)",
+                 q->batch_id, q->occurrence_id, q->gh_id, (unsigned)s_dosing_queue_count);
+      } else {
+        k++;
       }
-      s_dosing_queue_count--;
-      ESP_LOGI(TAG, "Removed batch %s from dosing queue (remaining: %u)",
-               cancelled_batch[0] ? cancelled_batch : "head", (unsigned)s_dosing_queue_count);
     }
 
-    /* 2. Update matching today occurrence */
+    /* 2. Update matching today occurrences */
+    time_t now_ts = time(NULL);
     for (size_t i = 0; i < s_today_occurrence_count; i++) {
       today_occurrence_t *occ = &s_today_occurrences[i];
       bool match = false;
       if (cancelled_occ[0] && strcmp(occ->occurrence_id, cancelled_occ) == 0) match = true;
-      else if (cancelled_batch[0] && strcmp(occ->batch_id, cancelled_batch) == 0) match = true;
-      else if (cancelled_gh[0] && strcasecmp(occ->gh_id, cancelled_gh) == 0 &&
-               (occ->state == OCC_STATE_PREPARING || occ->state == OCC_STATE_AWAITING_DECISION || occ->state == OCC_STATE_PENDING)) match = true;
-      else if (occ->state == OCC_STATE_PREPARING || occ->state == OCC_STATE_AWAITING_DECISION) match = true;
+      else if (cancelled_batch[0] && occ->batch_id[0] && strcmp(occ->batch_id, cancelled_batch) == 0) match = true;
+      else if (cancelled_gh[0] && strcasecmp(occ->gh_id, cancelled_gh) == 0 && occ->state != OCC_STATE_COMPLETED) match = true;
+      else if (!cancelled_occ[0] && !cancelled_batch[0] && !cancelled_gh[0] && occ->state != OCC_STATE_COMPLETED) match = true;
 
       if (match) {
         occ->state = OCC_STATE_FAILED;
@@ -7478,10 +7551,22 @@ esp_err_t scheduler_cancel_mixing_batch(const char *reason) {
         runtime_schedule_t *rs = find_schedule_by_id(occ->schedule_id);
         if (rs) {
           rs->marker_state = MARKER_SKIPPED;
-          marker_update(rs, MARKER_SKIPPED, occ->scheduled_timestamp, time(NULL), err_code_str);
+          marker_update(rs, MARKER_SKIPPED, occ->scheduled_timestamp, now_ts, err_code_str);
         }
-        ESP_LOGI(TAG, "Marked occurrence %s as %s", occ->occurrence_id, err_code_str);
-        break;
+        ESP_LOGI(TAG, "Marked occurrence %s (GH %s) as %s", occ->occurrence_id, occ->gh_id, err_code_str);
+
+        today_occurrence_t *paired = find_paired_fertigation_occurrence(occ);
+        if (!paired) paired = find_paired_mixing_occurrence(occ);
+        if (paired && paired->state != OCC_STATE_COMPLETED) {
+          paired->state = OCC_STATE_FAILED;
+          copy_string(paired->error_code, sizeof(paired->error_code), err_code_str);
+          runtime_schedule_t *prs = find_schedule_by_id(paired->schedule_id);
+          if (prs) {
+            prs->marker_state = MARKER_SKIPPED;
+            marker_update(prs, MARKER_SKIPPED, paired->scheduled_timestamp, now_ts, err_code_str);
+          }
+          ESP_LOGI(TAG, "Marked paired occurrence %s (GH %s) as %s", paired->occurrence_id, paired->gh_id, err_code_str);
+        }
       }
     }
     xSemaphoreGive(s_mutex);
@@ -7491,6 +7576,10 @@ esp_err_t scheduler_cancel_mixing_batch(const char *reason) {
                       (strcmp(err_code_str, "DISCARDED_BY_OPERATOR") == 0) ? "BATCH_DISCARDED_BY_OPERATOR" : "BATCH_CANCELLED_BY_OPERATOR",
                       err_code_str, cancelled_gh[0] ? cancelled_gh : NULL);
   return ESP_OK;
+}
+
+esp_err_t scheduler_cancel_mixing_batch(const char *reason) {
+  return scheduler_discard_batch(NULL, NULL, NULL, reason ? reason : "CANCELLED_BY_OPERATOR");
 }
 
 esp_err_t scheduler_abort_mixing(void) {

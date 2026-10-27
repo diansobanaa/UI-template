@@ -102,6 +102,8 @@ esp_err_t fertigation_mgr_cancel_batch(void);
 esp_err_t fertigation_mgr_pause(void);
 esp_err_t fertigation_mgr_resume(void);
 esp_err_t fertigation_mgr_discard(void);
+esp_err_t fertigation_mgr_cancel_target(const char *gh_id, const char *batch_id, const char *occurrence_id);
+esp_err_t fertigation_mgr_discard_target(const char *gh_id, const char *batch_id, const char *occurrence_id, const char *reason);
 bool fertigation_mgr_is_recovery_required(void);
 void fertigation_mgr_set_recovery_required(bool required);
 esp_err_t fertigation_mgr_get_status(fertigation_runtime_snapshot_t *out);

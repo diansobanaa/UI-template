@@ -372,13 +372,49 @@ static esp_err_t deliver_bypass_handler(httpd_req_t *req){
 
 static esp_err_t stop_handler(httpd_req_t *req){
     if (http_check_auth(req) != ESP_OK) return ESP_OK;
-    if (fertigation_mgr_cancel_batch() != ESP_OK) {
+    char gh_id_buf[32] = {0};
+    char batch_id_buf[48] = {0};
+    char occ_id_buf[64] = {0};
+
+    if (req && req->content_len > 0) {
+        cJSON *body = NULL;
+        if (http_parse_json_body(req, &body) == ESP_OK && body) {
+            cJSON *payload = cJSON_GetObjectItem(body, "payload");
+            cJSON *target = payload ? payload : body;
+            cJSON *gh = cJSON_GetObjectItem(target, "ghId");
+            if (!gh) gh = cJSON_GetObjectItem(target, "targetGhId");
+            if (gh && cJSON_IsString(gh) && gh->valuestring[0]) {
+                strncpy(gh_id_buf, gh->valuestring, sizeof(gh_id_buf) - 1);
+            }
+            cJSON *bat = cJSON_GetObjectItem(target, "batchId");
+            if (!bat) bat = cJSON_GetObjectItem(target, "targetBatchId");
+            if (bat && cJSON_IsString(bat) && bat->valuestring[0]) {
+                strncpy(batch_id_buf, bat->valuestring, sizeof(batch_id_buf) - 1);
+            }
+            cJSON *occ = cJSON_GetObjectItem(target, "occurrenceId");
+            if (!occ) occ = cJSON_GetObjectItem(target, "targetOccId");
+            if (occ && cJSON_IsString(occ) && occ->valuestring[0]) {
+                strncpy(occ_id_buf, occ->valuestring, sizeof(occ_id_buf) - 1);
+            }
+            cJSON_Delete(body);
+        }
+    }
+
+    const char *gh_id = gh_id_buf[0] ? gh_id_buf : NULL;
+    const char *batch_id = batch_id_buf[0] ? batch_id_buf : NULL;
+    const char *occurrence_id = occ_id_buf[0] ? occ_id_buf : NULL;
+
+    esp_err_t err = fertigation_mgr_cancel_target(gh_id, batch_id, occurrence_id);
+    if (err != ESP_OK) {
         http_send_error(req, 409, "FERTIGATION_STOP_FAILED", "Fertigation is not in a stoppable state.", NULL);
         return ESP_FAIL;
     }
     cJSON *o = cJSON_CreateObject();
     cJSON_AddStringToObject(o, "status", "CANCELLED");
     cJSON_AddStringToObject(o, "state", "IDLE");
+    if (gh_id) cJSON_AddStringToObject(o, "ghId", gh_id);
+    if (batch_id) cJSON_AddStringToObject(o, "batchId", batch_id);
+    if (occurrence_id) cJSON_AddStringToObject(o, "occurrenceId", occurrence_id);
     return http_send_enveloped_response(req, 200, NULL, o);
 }
 
@@ -427,12 +463,45 @@ static esp_err_t resume_handler(httpd_req_t *req){
 
 static esp_err_t discard_handler(httpd_req_t *req){
     if (http_check_auth(req) != ESP_OK) return ESP_OK;
+    char gh_id_buf[32] = {0};
+    char batch_id_buf[48] = {0};
+    char occ_id_buf[64] = {0};
+    char reason_buf[48] = {0};
+
     if (req && req->content_len > 0) {
-        cJSON *drain = NULL;
-        (void)http_parse_json_body(req, &drain);
-        if (drain) cJSON_Delete(drain);
+        cJSON *body = NULL;
+        if (http_parse_json_body(req, &body) == ESP_OK && body) {
+            cJSON *payload = cJSON_GetObjectItem(body, "payload");
+            cJSON *target = payload ? payload : body;
+            cJSON *gh = cJSON_GetObjectItem(target, "ghId");
+            if (!gh) gh = cJSON_GetObjectItem(target, "targetGhId");
+            if (gh && cJSON_IsString(gh) && gh->valuestring[0]) {
+                strncpy(gh_id_buf, gh->valuestring, sizeof(gh_id_buf) - 1);
+            }
+            cJSON *bat = cJSON_GetObjectItem(target, "batchId");
+            if (!bat) bat = cJSON_GetObjectItem(target, "targetBatchId");
+            if (bat && cJSON_IsString(bat) && bat->valuestring[0]) {
+                strncpy(batch_id_buf, bat->valuestring, sizeof(batch_id_buf) - 1);
+            }
+            cJSON *occ = cJSON_GetObjectItem(target, "occurrenceId");
+            if (!occ) occ = cJSON_GetObjectItem(target, "targetOccId");
+            if (occ && cJSON_IsString(occ) && occ->valuestring[0]) {
+                strncpy(occ_id_buf, occ->valuestring, sizeof(occ_id_buf) - 1);
+            }
+            cJSON *rsn = cJSON_GetObjectItem(target, "reason");
+            if (rsn && cJSON_IsString(rsn) && rsn->valuestring[0]) {
+                strncpy(reason_buf, rsn->valuestring, sizeof(reason_buf) - 1);
+            }
+            cJSON_Delete(body);
+        }
     }
-    esp_err_t err = fertigation_mgr_discard();
+
+    const char *gh_id = gh_id_buf[0] ? gh_id_buf : NULL;
+    const char *batch_id = batch_id_buf[0] ? batch_id_buf : NULL;
+    const char *occurrence_id = occ_id_buf[0] ? occ_id_buf : NULL;
+    const char *reason = reason_buf[0] ? reason_buf : "DISCARDED_BY_OPERATOR";
+
+    esp_err_t err = fertigation_mgr_discard_target(gh_id, batch_id, occurrence_id, reason);
     if (err != ESP_OK) {
         http_send_error(req, 422, "FERTIGATION_DISCARD_FAILED", "Unable to discard fertigation batch.", NULL);
         return ESP_FAIL;
@@ -440,6 +509,9 @@ static esp_err_t discard_handler(httpd_req_t *req){
     cJSON *o = cJSON_CreateObject();
     cJSON_AddStringToObject(o, "status", "DISCARDED");
     cJSON_AddStringToObject(o, "state", "IDLE");
+    if (gh_id) cJSON_AddStringToObject(o, "ghId", gh_id);
+    if (batch_id) cJSON_AddStringToObject(o, "batchId", batch_id);
+    if (occurrence_id) cJSON_AddStringToObject(o, "occurrenceId", occurrence_id);
     return http_send_enveloped_response(req, 200, NULL, o);
 }
 
@@ -934,7 +1006,10 @@ static esp_err_t clear_ready_handler(httpd_req_t *req){
       return ESP_FAIL;
     }
     bool cleared=(err==ESP_OK||err==ESP_ERR_NOT_FOUND);
-    if(cleared){fert_auto_mark_cleared(target_occ);}
+    if(cleared){
+      fert_auto_mark_cleared(target_occ);
+      (void)scheduler_discard_batch(gh_id, batch_id, target_occ, "DISCARDED_BY_OPERATOR");
+    }
     cJSON_AddBoolToObject(o,"ok",cleared);
     cJSON_AddBoolToObject(o,"cleared",cleared);
     cJSON_AddStringToObject(o,"reason",cleared?"ok":"not_ready");

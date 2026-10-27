@@ -33,6 +33,8 @@ export interface OperationalStep {
 
 export interface DosingQueueJob {
   id: string;
+  batchId?: string;
+  occurrenceId?: string;
   scheduleId?: string;
   ghId: string;
   ghCode: string;

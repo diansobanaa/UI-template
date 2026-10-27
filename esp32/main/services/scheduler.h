@@ -238,6 +238,7 @@ esp_err_t scheduler_abort_fertigation(void);
 esp_err_t scheduler_abort_mixing(void);
 esp_err_t scheduler_cancel_mixing_batch(const char *reason);
 esp_err_t scheduler_discard_mixing_batch(void);
+esp_err_t scheduler_discard_batch(const char *gh_id, const char *batch_id, const char *occurrence_id, const char *reason);
 esp_err_t scheduler_pause_mixing(void);
 esp_err_t scheduler_resume_mixing_from_pool(const mixing_pool_t *pool);
 esp_err_t scheduler_start_mixing_from_payload(const char *json_payload);

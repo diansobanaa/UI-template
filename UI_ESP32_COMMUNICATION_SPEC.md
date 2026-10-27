@@ -1662,3 +1662,64 @@ Provides the authoritative runtime snapshot across physical hardware, mixing tan
    - Phase 2: `Dosing Dimasukkan` (`dosingAml`, `dosingBml`, parallel dosing status)
    - Phase 3: `Waiting for Fertigate` (ready batch in tank, waiting for transfer)
    - Phase 4: `Fertigasi` (water transfer active / delivered)
+
+
+## 53. Fertigation Control & Discard Operations
+
+### 53.1 Discard Fertigation Batch (`POST /api/v1/fertigation/discard`)
+Definitively discards an active, ready, or held fertigation batch. All physical mixing, dosing, or transfer operations associated with the target batch are forced OFF safely, hardware actuator locks are released, matching queue jobs are purged, and paired occurrences/schedule markers are updated to terminal `FAILED` / `SKIPPED` status with error code `DISCARDED_BY_OPERATOR`.
+
+#### Request Schema:
+```json
+{
+  "ghId": "gh1",
+  "batchId": "batch-gh1-1793068800",
+  "occurrenceId": "occ-fert-1793041771240-1793041980",
+  "reason": "DISCARDED_BY_OPERATOR"
+}
+```
+*Note: All fields are optional. When omitted, all active batches and ready slots are discarded globally.*
+
+#### Response Envelope:
+```json
+{
+  "ok": true,
+  "data": {
+    "status": "DISCARDED",
+    "state": "IDLE",
+    "ghId": "gh1",
+    "batchId": "batch-gh1-1793068800",
+    "occurrenceId": "occ-fert-1793041771240-1793041980"
+  }
+}
+```
+
+### 53.2 Stop / Cancel Fertigation Batch (`POST /api/v1/fertigation/stop`)
+Aborts the current manual or scheduled fertigation execution for the target greenhouse or active batch, resetting actuators to safe OFF state.
+
+#### Request Schema:
+```json
+{
+  "ghId": "gh1",
+  "batchId": "batch-gh1-1793068800",
+  "occurrenceId": "occ-fert-1793041771240-1793041980"
+}
+```
+
+#### Response Envelope:
+```json
+{
+  "ok": true,
+  "data": {
+    "status": "CANCELLED",
+    "state": "IDLE",
+    "ghId": "gh1",
+    "batchId": "batch-gh1-1793068800",
+    "occurrenceId": "occ-fert-1793041771240-1793041980"
+  }
+}
+```
+
+### 53.3 Multi-GH Isolation & Anti-Resurrection Invariants
+1. **Targeted Discard:** Discarding a batch targeting Greenhouse `gh1` purges only `gh1` delivery slots from `s_delivery_slots` and persists the updated table into `/spiffs/ready_slots.json`. Ready batches belonging to other greenhouses (`gh2`, `gh3`) remain untouched.
+2. **Anti-Resurrection Protection:** Discarded batches are tagged with `DISCARDED_BY_OPERATOR` and runtime markers are set to `MARKER_SKIPPED`. The scheduler recovery engine (`enforce_latest_missed_schedule_policy`) strictly forbids resurrecting any occurrence flagged with operator cancellation codes.

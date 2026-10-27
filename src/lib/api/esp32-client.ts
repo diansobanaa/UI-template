@@ -684,8 +684,8 @@ export class Esp32Client {
     return this.postEnveloped<any>("/api/v1/fertigation/start", payload);
   }
 
-  async stopFertigation(): Promise<any> {
-    return this.postEnveloped<any>("/api/v1/fertigation/stop", {});
+  async stopFertigation(payload?: { ghId?: string; batchId?: string; occurrenceId?: string }): Promise<any> {
+    return this.postEnveloped<any>("/api/v1/fertigation/stop", payload || {});
   }
 
   async pauseFertigation(): Promise<any> {
@@ -696,8 +696,8 @@ export class Esp32Client {
     return this.postEnveloped<any>("/api/v1/fertigation/resume", {});
   }
 
-  async discardFertigation(): Promise<any> {
-    return this.postEnveloped<any>("/api/v1/fertigation/discard", {});
+  async discardFertigation(payload?: { ghId?: string; batchId?: string; occurrenceId?: string; reason?: string }): Promise<any> {
+    return this.postEnveloped<any>("/api/v1/fertigation/discard", payload || {});
   }
 
   async primingTest(durationMs: number = 5000): Promise<any> {
