@@ -15,6 +15,8 @@
   2. ESP32 Firmware Build (`scripts/build_esp32.ps1`): PASS (`agrotech_esp32.bin` 0x1ac010 bytes, 44% app partition headroom).
   3. Canonical Contract Tests (`npm test`): PASS (28/28 endpoints, 26/26 C handlers registered, E2E direct REST passed).
   4. Master Fertigation Simulation Suite (`simulate_56_scenarios.mjs`): PASS (56/56 scenarios passed).
+  5. Hardware Flash on COM3 (`scripts/flash_esp32.ps1`): PASS (1,753,104 bytes written to COM3 at 460800 baud).
+  6. Live Hardware Boot & REST Verification: PASS (Booted cleanly, WiFi ONLINE at 192.168.0.141, HTTP Server port 80 up, live POST `/api/v1/schedule-intents` returned 200 PERSISTED, orphan schedule `mix-1793085677379` purged).
 - **Changed Files**:
   - `esp32/main/http/api_schedule_handlers.c`: 64KB intent blob size, PSRAM deserialization, SPIFFS re-mount guard, safe NVS partition guard (<= 3.5KB), dan pesan error diagnostik.
   - `esp32/main/services/scheduler.c`: 64KB stat check pada `sync_intents_locked` dan alokasi buffer di PSRAM.

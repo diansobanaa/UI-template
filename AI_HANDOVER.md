@@ -24,6 +24,8 @@ COMPLETE & VERIFIED (SCHEDULE INTENT PERSISTENCE AUDITED & FIXED; SPIFFS CAPACIT
 - **ESP32 Firmware Build (`scripts/build_esp32.ps1`):** PASS (`agrotech_esp32.bin` 0x1ac010 bytes, 44% app partition free).
 - **Canonical Contract Verification (`npm test`):** PASS (28/28 endpoints, 26/26 C handlers registered, E2E direct REST passed).
 - **Master Fertigation Simulation Suite (`simulate_56_scenarios.mjs`):** PASS (56/56 scenarios passed 100%).
+- **Hardware Flash on COM3 (`scripts/flash_esp32.ps1`):** PASS (1,753,104 bytes written to COM3 at 460800 baud).
+- **Live Hardware Boot & REST Verification:** PASS (Booted cleanly, WiFi ONLINE at 192.168.0.141, HTTP Server port 80 up, live POST `/api/v1/schedule-intents` returned 200 PERSISTED, orphan schedule `mix-1793085677379` purged).
 - **Canonical Documentation:** Diperbarui pada `docs/ESP32_UI_TELEMETRY_CRUD_ARCHITECTURE.md` (§33.1 & §33.2).
 
 ---
