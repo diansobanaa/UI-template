@@ -30,6 +30,7 @@
      - `test_discard_batch_authoritative.mjs`: 9/9 PASSED.
      - `test_mixing_ux_phases_logs_schedule_integrity.mjs`: 14/14 PASSED.
   4. Repository Consistency Audit: `git grep -i "gpio 41"` memverifikasi tidak ada lagi dokumen yang menyatakan DHT22 aktif di GPIO 41. Seluruhnya seragam menyatakan migrasi ke GPIO 1.
+  5. Git Commit: `b8bdfa2`
 - **Changed Files**:
   - `docs/HARDWARE_WIRING_MAP.md`
   - `docs/HARDWARE_INVENTORY.md`

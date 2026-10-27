@@ -36,6 +36,7 @@ Pengguna melaporkan bahwa sensor DHT22 telah dipindahkan ke GPIO lain (seperti y
   - `test_discard_batch_authoritative.mjs`: 9/9 PASSED.
   - `test_mixing_ux_phases_logs_schedule_integrity.mjs`: 14/14 PASSED.
 - **Konsistensi Repositori:** Seluruh file Markdown dan kode terverifikasi bebas kontradiksi; tidak ada lagi dokumen yang menyatakan DHT22 berada di GPIO 41.
+- **Git Commit:** `b8bdfa2`
 
 ---
 
