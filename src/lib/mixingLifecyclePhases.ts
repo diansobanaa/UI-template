@@ -1,4 +1,5 @@
 import type { FertigationSchedule, Greenhouse } from "./types";
+import { getUpcomingSchedule } from "./fertigationPairedRows";
 
 export type MixingLifecyclePhaseKey =
   | "RAW_WATER_PREP"
@@ -286,20 +287,21 @@ export function resolveAuthoritativeCycleConfig(params: {
     (!reqSchedNorm || !live?.scheduleId || normId(live.scheduleId) === reqSchedNorm || !params.source || params.source !== "SCHEDULE_ROW");
 
   // Match active or ready delivery slot for this GH
-  const ghSlots = activeDeliveries.filter(
-    (s: any) =>
-      s &&
-      (s.occupied || s.transferActive || s.state === "READY_TO_SEND" || s.state === "DISTRIBUTING" || s.state === "COMPLETE" || s.state === "FAULTED") &&
-      (!ghNorm || normId(s.ghId || s.gh_id) === ghNorm)
-  );
+  const ghSlots = ghNorm
+    ? activeDeliveries.filter(
+        (s: any) =>
+          s &&
+          (s.occupied || s.transferActive || s.state === "READY" || s.state === "READY_TO_SEND" || s.state === "DISTRIBUTING" || s.state === "COMPLETE" || s.state === "FAULTED") &&
+          normId(s.ghId || s.gh_id) === ghNorm
+      )
+    : [];
   const activeOrReadySlot =
     ghSlots.find((s: any) => s.transferActive || s.state === "DISTRIBUTING" || s.status === "DISTRIBUTING") ||
-    ghSlots.find((s: any) => s.occupied && (s.state === "READY_TO_SEND" || s.status === "READY_TO_SEND")) ||
-    ghSlots[0] ||
+    ghSlots.find((s: any) => s.occupied && (s.state === "READY" || s.state === "READY_TO_SEND" || s.status === "READY" || s.status === "READY_TO_SEND")) ||
     null;
 
   // Match schedules for this GH
-  const ghSchedules = schedules.filter((s) => !ghNorm || normId(s.ghId) === ghNorm);
+  const ghSchedules = ghNorm ? schedules.filter((s) => normId(s.ghId) === ghNorm) : [];
   let primarySched: FertigationSchedule | undefined;
   if (reqSchedNorm) {
     primarySched =
@@ -326,11 +328,29 @@ export function resolveAuthoritativeCycleConfig(params: {
     primarySched =
       ghSchedules.find((s) => normId(s.id) === ssNorm || normId(s.linkedScheduleId) === ssNorm);
   }
-  if (!primarySched) {
+  if (!primarySched && ghNorm) {
+    const ghOccurrences = todaySchedule.filter((o: any) => normId(o.ghId || o.gh_id) === ghNorm);
+    const activeOcc = ghOccurrences.find((o: any) => {
+      const st = String(o.status || o.state || "").toUpperCase();
+      return st === "PREPARING" || st === "READY_TO_SEND" || st === "DISTRIBUTING";
+    });
+    if (activeOcc?.scheduleId || activeOcc?.schedule_id) {
+      const occSchedNorm = normId(activeOcc.scheduleId || activeOcc.schedule_id);
+      primarySched = ghSchedules.find(
+        (s) => normId(s.id) === occSchedNorm || normId(s.linkedScheduleId) === occSchedNorm
+      );
+    }
+  }
+  if (!primarySched && params.currentMinutes !== undefined && params.currentDate) {
     const enabledFert = ghSchedules.filter(
       (s) => s.enabled && s.kind !== "mixing" && s.action !== "MIXING"
     );
-    primarySched = enabledFert[0] || ghSchedules.find((s) => s.enabled) || ghSchedules[0];
+    const candidateScheds = enabledFert.length > 0 ? enabledFert : ghSchedules.filter((s) => s.enabled);
+    const dateObj = params.currentDate instanceof Date ? params.currentDate : new Date(params.currentDate);
+    const upcoming = getUpcomingSchedule(candidateScheds, dateObj, params.currentMinutes);
+    if (upcoming) {
+      primarySched = upcoming;
+    }
   }
 
   const linkedSched = primarySched?.linkedScheduleId
@@ -347,9 +367,9 @@ export function resolveAuthoritativeCycleConfig(params: {
       : linkedSched;
 
   // Match today's occurrences for this GH / schedule
-  const ghOccurrences = todaySchedule.filter(
-    (o: any) => !ghNorm || normId(o.ghId || o.gh_id) === ghNorm
-  );
+  const ghOccurrences = ghNorm
+    ? todaySchedule.filter((o: any) => normId(o.ghId || o.gh_id) === ghNorm)
+    : [];
   const relevantOcc =
     (reqSchedNorm
       ? ghOccurrences.find(
@@ -369,7 +389,6 @@ export function resolveAuthoritativeCycleConfig(params: {
             (mixSched && normId(o.scheduleId || o.schedule_id) === normId(mixSched.id))
         )
       : null) ||
-    ghOccurrences[0] ||
     null;
 
   // Resolve recipe if referenced
@@ -568,14 +587,18 @@ export function resolveAuthoritativeCycleConfig(params: {
     scheduleId: fertSched?.id || mixSched?.id || params.scheduleId || null,
     scheduleName: fertSched?.name || mixSched?.name || activeOrReadySlot?.scheduleName || null,
     occurrenceId:
-      (liveMatchesGh ? live?.occurrenceId : null) ||
+      (liveMatchesGh ? live?.occurrenceId || live?.occurrence_id : null) ||
       activeOrReadySlot?.occurrenceId ||
+      activeOrReadySlot?.occurrence_id ||
       relevantOcc?.occurrenceId ||
+      relevantOcc?.occurrence_id ||
       null,
     batchId:
-      (liveMatchesGh ? live?.batchId || live?.recoveryPool?.batchId : null) ||
+      (liveMatchesGh ? live?.batchId || live?.batch_id || live?.recoveryPool?.batchId || live?.recoveryPool?.batch_id : null) ||
       activeOrReadySlot?.batchId ||
+      activeOrReadySlot?.batch_id ||
       relevantOcc?.batchId ||
+      relevantOcc?.batch_id ||
       null,
     hasValidTarget,
     targetWaterMl,
@@ -698,14 +721,28 @@ export function deriveFourMixingFertigationPhases(params: {
   const mixOccs = ghOccs.filter(isMixingActionOcc);
   const fertOccs = ghOccs.filter(isFertigationActionOcc);
 
-  // Prioritize active/ready occurrences, then latest failed/completed occurrence
+  // Prioritize occurrences for the active/configured schedule, then active/ready occurrences, then latest finished
+  const targetSchedNorm = normId(config.scheduleId);
   const activeMixOcc =
+    (targetSchedNorm
+      ? mixOccs.find(
+          (o: any) =>
+            normId(o.scheduleId || o.schedule_id) === targetSchedNorm ||
+            normId(o.pairedScheduleId) === targetSchedNorm
+        )
+      : null) ||
     mixOccs.find((o: any) => String(o.status || o.state).toUpperCase() === "PREPARING") ||
     mixOccs.filter((o: any) => ["COMPLETED", "FAILED"].includes(String(o.status || o.state).toUpperCase())).at(-1) ||
-    mixOccs[0] ||
     null;
 
   const activeFertOcc =
+    (targetSchedNorm
+      ? fertOccs.find(
+          (o: any) =>
+            normId(o.scheduleId || o.schedule_id) === targetSchedNorm ||
+            normId(o.pairedScheduleId) === targetSchedNorm
+        )
+      : null) ||
     fertOccs.find((o: any) =>
       ["DISTRIBUTING", "READY_TO_SEND", "PREPARING"].includes(String(o.status || o.state).toUpperCase())
     ) ||
@@ -718,7 +755,6 @@ export function deriveFourMixingFertigationPhases(params: {
         )
       : null) ||
     fertOccs.filter((o: any) => ["COMPLETED", "FAILED"].includes(String(o.status || o.state).toUpperCase())).at(-1) ||
-    fertOccs[0] ||
     null;
 
   const isLiveDeliveringForGh =

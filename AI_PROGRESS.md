@@ -1,3 +1,27 @@
+## SP-053-MIXING-TANK-CARD-DATA-SOURCE-AND-GH-ISOLATION — Fix Mixing Tank GH Card Data Source, Eliminate First Schedule Fallback & Enforce Strict Greenhouse Isolation
+- **Date**: 2026-10-27
+- **Git Commit**: `797c1a4`
+- **Status**: COMPLETE & VERIFIED (UNIT TESTS 8/8 PASS, FRONTEND TS CHECK PASS 0 ERRORS, FRONTEND PRODUCTION SINGLEFILE BUILD PASS, CANONICAL REST CONTRACT TEST PASS, STRICT GH ISOLATION VERIFIED, CANONICAL DOCS UPDATED)
+- **Objective**:
+  1. Menelusuri bagaimana card **Mixing Tank GH** pada halaman jadwal (`http://localhost:5173/#/schedule?complex=complex-01`) memperoleh data dan mengidentifikasi penyebab fallback ke jadwal pertama (`ghSchedules[0]`).
+  2. Mengubah pemilihan data agar card menggunakan relasi otoritatif untuk GH bersangkutan (Active Delivery -> Ready Slot -> Active Job -> Upcoming Schedule GH) tanpa fallback buta ke `ghSchedules[0]`.
+  3. Memastikan isolasi ketat antar-Greenhouse sehingga data card setiap GH tidak bocor atau tertukar dengan GH lain.
+  4. Menangani kondisi saat data Mixing Tank untuk GH tidak tersedia/tidak valid dengan menampilkan status riil (`Target: Target belum tersedia`, `0.0 L (Dasar Kering)`, `Penyaluran: Menunggu Jadwal`) tanpa meminjam data jadwal lain.
+  5. Mempertahankan batasan ketat: tidak mengubah scheduler, protokol mixing, protokol fertigasi, model jadwal secara keseluruhan, atau aktuator kontrol.
+- **Verification Results**:
+  1. Automated Unit Tests (`scripts/test_mixing_tank_card_source.mjs`): PASS (Test A to Test F: Upcoming schedule selection at 10:00 & 15:00, recurring tomorrow wrap, one-time past schedule expiration, all disabled schedules, strict GH-02 isolation without inheriting GH-01, ready batch precedence over schedules, lifecycle descriptions).
+  2. Frontend TypeScript Compilation (`npx tsc --noEmit`): PASS (0 errors).
+  3. Canonical REST Contract Tests (`npm test`): PASS (28/28 OpenAPI endpoints, 26/26 C handlers registered, mock E2E contract test passed).
+  4. Frontend Production Build (`npm run build`): PASS (`tsc -b && vite build` singlefile bundle `dist/index.html` 1,734.05 kB in 12.26s).
+  5. Canonical Documentation Update: `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md` (§92).
+- **Changed Files**:
+  - `src/lib/mixingLifecyclePhases.ts`: Menghapus fallback index `[0]`, hierarki deterministik `primarySched`, strict GH filtering, support state `"READY"`, camel/snake case batch & occurrence ID.
+  - `src/components/fertigation/FertigationQueueDashboard.tsx`: Kalkulasi `authoritativeSchedId` per-GH, passing ke `deriveFourMixingFertigationPhases`, penghapusan fallback `enabledScheds[0]?.time` dan `scheds[0]?.targetWaterL`.
+  - `scripts/test_mixing_tank_card_source.mjs`: Test suite komprehensif 8 skenario pengujian sumber data Mixing Tank card.
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`: Bab 92 dokumentasi kanonik SP-053.
+  - `AI_PROGRESS.md`: Pencatatan safe point SP-053.
+  - `AI_HANDOVER.md`: Dokumen serah terima SP-053.
+
 ## SP-052-FIRMWARE-RUNTIME-DATA-AND-TIMESTAMP-INTEGRITY — Comprehensive Firmware & Frontend Audit for Hardware Cycle Context, Accurate Event Timestamps & Stale Log Noise Elimination
 - **Date**: 2026-10-27
 - **Git Commit**: `13b2d7c`

@@ -4208,5 +4208,92 @@ Setelah pengujian mendalam terhadap klaim perbaikan sebelumnya, ditemukan dua ak
    - `npm test`: PASS (28/28 endpoints OpenAPI contract, 26/26 C handlers registered, mock E2E contract test passed).
    - `npm run build`: PASS (singlefile production bundle `dist/index.html` 1,732.82 kB).
 
+## 92. Audit & Perbaikan Sumber Data Card Mixing Tank GH: Eliminasi Fallback Jadwal Pertama & Isolasi Ketat Greenhouse (SP-053)
+
+### 92.1 Investigasi Akar Masalah (Root-Cause Forensic Analysis)
+Pada halaman jadwal (`http://localhost:5173/#/schedule?complex=complex-01`), card **Mixing Tank GH** ditemukan masih menampilkan data dari jadwal pertama (indeks 0 / jadwal pagi 06:00), meskipun siklus yang aktif atau upcoming untuk greenhouse bersangkutan berbeda.
+
+Penelusuran mendalam menemukan akar masalah teknis di dua berkas frontend:
+1. **Frontend Lifecycle Evaluator (`src/lib/mixingLifecyclePhases.ts`):**
+   - **Pemaksaan Fallback Jadwal Pertama:** Pada baris 333 (fungsi `resolveAuthoritativeCycleConfig`), ketika tidak ada `selectedScheduleId` eksplisit yang diteruskan dari pemanggil, kode memiliki fallback agresif:
+     ```typescript
+     primarySched = enabledFert[0] || ghSchedules.find((s) => s.enabled) || ghSchedules[0];
+     ```
+     Kondisi ini memaksa `primarySched` SELALU mengunci ke elemen pertama `[0]`. Akibatnya, pada siang hari (pukul 12:00) atau sore hari (pukul 18:00), konfigurasi target air, dosing, dan waktu fertigasi yang dihasilkan tangki tetap mengacu pada jadwal pagi (06:00, 10L).
+   - **Blind Occurrence Fallback:** Pada baris 372 dan baris 722/738, kode mengambil `ghOccurrences[0]`, `mixOccs[0]`, dan `fertOccs[0]` secara buta tanpa mencocokkan `scheduleId` atau status aktif/ready.
+   - **Kebocoran Filter Antar-GH:** Filter jadwal menggunakan ekspresi longgar:
+     ```typescript
+     const ghSchedules = schedules.filter((s) => !ghNorm || normId(s.ghId) === ghNorm);
+     ```
+     Jika `ghNorm` bernilai kosong atau tidak terdefinisi, seluruh jadwal complex masuk ke array dan GH lain mewarisi jadwal GH pertama.
+
+2. **Frontend UI Dashboard (`src/components/fertigation/FertigationQueueDashboard.tsx`):**
+   - **Kehilangan Konteks Jadwal Otoritatif:** Pada pemetaan `mixingTanks` (baris 964), pemanggilan `deriveFourMixingFertigationPhases` TIDAK meneruskan `scheduleId` maupun `selectedScheduleId`, sehingga `mixingLifecyclePhases.ts` tidak mengetahui jadwal mana yang seharusnya aktif untuk GH tersebut dan langsung jatuh ke `ghSchedules[0]`.
+   - **Fallback Waktu Jadwal Pertama:** Pada baris 1163:
+     ```typescript
+     const targetScheduleTime = lifecycle.config.fertigationTimeStr || displayNextTime || (enabledScheds[0]?.time ?? null);
+     ```
+     Menghasilkan fallback buta ke `enabledScheds[0]?.time`.
+   - **Fallback Volume Air Jadwal Pertama:** Pada baris 1350 dan baris 1391:
+     ```typescript
+     const cycleWaterL = nextSched?.targetWaterL || scheds[0]?.targetWaterL || ...
+     targetWaterL: tank?.targetWaterL ?? (nextSched?.targetWaterL || scheds[0]?.targetWaterL || ...)
+     ```
+     Jika `nextSched` bernilai null atau belum terpetakan, volume target tangki jatuh ke `scheds[0]?.targetWaterL`.
+
+### 92.2 Solusi & Implementasi Perbaikan
+1. **Isolasi Ketat Greenhouse & Eliminasi Fallback Buta di `src/lib/mixingLifecyclePhases.ts`:**
+   - Memastikan isolasi ketat identitas GH:
+     ```typescript
+     const ghSlots = ghNorm ? activeDeliveries.filter(...) : [];
+     const ghSchedules = ghNorm ? schedules.filter((s) => normId(s.ghId) === ghNorm) : [];
+     const ghOccurrences = ghNorm ? todaySchedule.filter(...) : [];
+     ```
+   - Menghapus semua fallback indeks `[0]`: `ghSlots[0]`, `ghOccurrences[0]`, `mixOccs[0]`, `fertOccs[0]`, dan `primarySched = ... || ghSchedules[0]`.
+   - Menetapkan hierarki deterministik pemilihan `primarySched`:
+     1. Jadwal spesifik yang diminta (`reqSchedNorm`).
+     2. Batch hardware yang sedang aktif dan cocok dengan GH bersangkutan.
+     3. Delivery slot aktif (`DISTRIBUTING`) atau siap (`READY` / `READY_TO_SEND`) milik GH bersangkutan.
+     4. Occurrence aktif (`PREPARING`, `READY_TO_SEND`, `DISTRIBUTING`) milik GH bersangkutan.
+     5. Jadwal terdekat yang akan datang untuk GH tersebut via `getUpcomingSchedule(candidateScheds, dateObj, params.currentMinutes)`.
+     6. **Terminal Standby:** Jika tidak ada satupun yang cocok (misal GH tidak memiliki jadwal, semua jadwal nonaktif, atau semua jadwal hari ini selesai), `primarySched` bernilai `undefined`, menghasilkan `hasValidTarget: false`, `targetWaterL: null`, `fertigationTimeStr: null`. Tidak ada peminjaman jadwal lain!
+   - Mendukung delivery state `"READY"` di samping `"READY_TO_SEND"`, serta atribut `batch_id` dan `occurrence_id` (snake_case) dari controller.
+
+2. **Resolusi Otoritatif Card Mixing Tank di `src/components/fertigation/FertigationQueueDashboard.tsx`:**
+   - Menghitung `authoritativeSchedId` per-GH dengan urutan prioritas:
+     ```typescript
+     const authoritativeSchedId =
+       ghDeliveryActive?.scheduleId ||
+       ghDeliveryActive?.schedule_id ||
+       ghDeliveryReadySlot?.scheduleId ||
+       ghDeliveryReadySlot?.schedule_id ||
+       ghOccReady?.schedule_id ||
+       ghOccReady?.scheduleId ||
+       (isTargetActive ? activeJob?.scheduleId : undefined) ||
+       queueItem?.scheduleId ||
+       queueItem?.schedule_id ||
+       nextSched?.id ||
+       null;
+     ```
+   - Meneruskan `scheduleId: authoritativeSchedId` dan `selectedScheduleId: authoritativeSchedId` ke `deriveFourMixingFertigationPhases`.
+   - Menghapus fallback `(enabledScheds[0]?.time ?? null)` menjadi `null`.
+   - Menghapus fallback `scheds[0]?.targetWaterL` pada kalkulasi volume siklus.
+   - Jika data Mixing Tank untuk GH tidak tersedia (misal GH tanpa jadwal): card menampilkan kondisi riil yang akurat (`Target: Target belum tersedia`, `0.0 L (Dasar Kering)`, `Penyaluran: Menunggu Jadwal`) tanpa meminjam data dari GH lain atau jadwal masa lalu.
+
+### 92.3 Hasil Pengujian & Verifikasi
+1. **Automated Unit Tests (`scripts/test_mixing_tank_card_source.mjs`):**
+   - **Test A (10:00 AM):** Terpilih Jadwal 2 (12:00, 25L), BUKAN fallback ke Jadwal 1 (06:00, 10L) -> **PASS**.
+   - **Test B (15:00 PM):** Terpilih Jadwal 3 (18:00, 40L), BUKAN fallback ke Jadwal 1 (06:00, 10L) -> **PASS**.
+   - **Test C1 (21:00 PM - Recurring):** Terpilih jadwal paling awal esok hari (Besok 06:00, 10L) -> **PASS**.
+   - **Test C2 (21:00 PM - One-Time):** Jadwal sekali jalan yang sudah lewat menghasilkan `hasValidTarget = false`, `targetWaterL = null` tanpa fallback ke Jadwal 1 -> **PASS**.
+   - **Test C3 (All Disabled):** Seluruh jadwal nonaktif menghasilkan `hasValidTarget = false`, `targetWaterL = null` -> **PASS**.
+   - **Test D (Strict GH Isolation):** GH-02 tanpa jadwal tidak mewarisi jadwal GH-01 (`hasValidTarget = false`, `targetWaterL = null`) -> **PASS**.
+   - **Test E (Ready Batch Precedence):** Batch siap di tangki mixing mengesampingkan jadwal mendatang dan mengunci ke batch target 40L -> **PASS**.
+   - **Test F (Lifecycle Description):** Evaluasi fase menghasilkan *"Target air baku belum tersedia pada jadwal aktif"* tanpa false defaults -> **PASS**.
+2. **Frontend Type Check (`npx tsc --noEmit`):** PASS (0 error).
+3. **Canonical Contract Test (`npm test`):** PASS (28/28 OpenAPI endpoints, 26/26 C handlers registered, mock E2E contract test passed).
+4. **Production Build (`npm run build`):** PASS (`tsc -b && vite build` singlefile bundle `dist/index.html` 1,734.05 kB).
+
+
 
 

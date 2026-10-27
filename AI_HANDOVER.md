@@ -1,3 +1,39 @@
+# AI HANDOVER - SP-053-MIXING-TANK-CARD-DATA-SOURCE-AND-GH-ISOLATION (latest)
+
+## Status
+COMPLETE & VERIFIED (MIXING TANK GH CARD DATA SOURCE REMEDIATED; FIRST SCHEDULE BLIND FALLBACKS COMPLETELY ELIMINATED; STRICT GREENHOUSE ISOLATION ENFORCED; RECOVERY / UNAVAILABLE STANDBY STATES PROPERLY REFLECTED; ZERO FIRMWARE/PROTOCOL/SCHEDULER DISTURBANCE; ALL 8 UNIT TESTS PASS; FRONTEND TS CHECK PASS 0 ERRORS; FRONTEND PRODUCTION SINGLEFILE BUILD PASS; CANONICAL DOCS UPDATED).
+**Safe Point**: `SP-053`
+**Git Commit**: `797c1a4`
+
+### 1. Ringkasan Investigasi & Solusi
+1. **Akar Masalah Fallback ke Jadwal Pertama:**
+   - **`src/lib/mixingLifecyclePhases.ts`:**
+     - Baris 333: `primarySched = enabledFert[0] || ghSchedules.find((s) => s.enabled) || ghSchedules[0];` memaksa pemilihan jadwal pertama (indeks 0 / jadwal 06:00) setiap kali tidak ada `selectedScheduleId` eksplisit.
+     - Baris 372 dan baris 722/738: fallback buta ke `ghOccurrences[0]`, `mixOccs[0]`, dan `fertOccs[0]`.
+     - Baris 302: filter longgar `!ghNorm || s.ghId === ghNorm` menyebabkan kebocoran lintas GH jika `ghNorm` kosong.
+   - **`src/components/fertigation/FertigationQueueDashboard.tsx`:**
+     - Baris 964: pemanggilan `deriveFourMixingFertigationPhases` untuk kartu mixing tank tidak memasok `scheduleId` maupun `selectedScheduleId`, sehingga evaluator selalu jatuh ke jadwal pertama.
+     - Baris 1163, 1350, 1391: ekspresi `enabledScheds[0]?.time` dan `scheds[0]?.targetWaterL` mengambil data indeks 0 saat upcoming schedule belum siap atau null.
+2. **Solusi & Implementasi:**
+   - **`src/lib/mixingLifecyclePhases.ts`:**
+     - Isolasi ketat: `const ghSlots = ghNorm ? ... : [];`, `const ghSchedules = ghNorm ? ... : [];`, `const ghOccurrences = ghNorm ? ... : [];`.
+     - Penghapusan semua fallback indeks `[0]`.
+     - Penentuan hierarki deterministik `primarySched`: (1) `reqSchedNorm`, (2) live batch cocok GH, (3) active/ready delivery slot (`DISTRIBUTING`/`READY`/`READY_TO_SEND`), (4) active occurrence, (5) upcoming schedule untuk GH tersebut via `getUpcomingSchedule(candidateScheds, dateObj, params.currentMinutes)`. Jika tidak ada satupun yang aktif atau upcoming, `primarySched = undefined`, `hasValidTarget = false`, `targetWaterL = null`.
+   - **`src/components/fertigation/FertigationQueueDashboard.tsx`:**
+     - Menghitung `authoritativeSchedId` per-GH dan meneruskannya ke `deriveFourMixingFertigationPhases`.
+     - Mengganti fallback waktu jadwal pertama menjadi `null`.
+     - Menghapus fallback `scheds[0]?.targetWaterL`.
+     - Jika GH tidak memiliki jadwal atau jadwal nonaktif, card secara anggun menampilkan `"Target: Target belum tersedia"`, `"0.0 L (Dasar Kering)"`, dan `"Penyaluran: Menunggu Jadwal"`.
+
+### 2. Hasil Verifikasi
+- **Automated Unit Tests (`scripts/test_mixing_tank_card_source.mjs`):** PASS (8/8 skenario uji: seleksi jadwal mendatang jam 10:00 & 15:00, wrap jadwal esok hari, kedaluwarsa jadwal sekali jalan, semua jadwal nonaktif, isolasi ketat GH-02, preseden batch siap di tangki, deskripsi fase).
+- **TypeScript Check (`npx tsc --noEmit`):** PASS (0 error).
+- **Canonical REST Contract Tests (`npm test`):** PASS (28/28 endpoints, 26/26 C handlers registered, mock E2E contract test passed).
+- **Frontend Production Build (`npm run build`):** PASS (`tsc -b && vite build` singlefile bundle `dist/index.html` 1,734.05 kB).
+- **Canonical Documentation:** Diperbarui pada `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md` (§92).
+
+---
+
 # AI HANDOVER - SP-052-FIRMWARE-RUNTIME-DATA-AND-TIMESTAMP-INTEGRITY (latest)
 
 ## Status

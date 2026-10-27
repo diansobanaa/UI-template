@@ -960,10 +960,27 @@ function FertigationQueueDashboardComponent({
       const displayNextTime = nextRunRes ? extractNextScheduleDisplayTime(nextRunRes.nextRun) : nextSched?.time || null;
       const capacityL = gh.telemetry?.tankCapacityL || 300;
 
+      // Authoritative schedule for this tank:
+      // Priority: Active delivery -> Ready delivery slot -> Ready occurrence -> Active job -> Queue item -> Upcoming schedule
+      const authoritativeSchedId =
+        ghDeliveryActive?.scheduleId ||
+        ghDeliveryActive?.schedule_id ||
+        ghDeliveryReadySlot?.scheduleId ||
+        ghDeliveryReadySlot?.schedule_id ||
+        ghOccReady?.schedule_id ||
+        ghOccReady?.scheduleId ||
+        (isTargetActive ? activeJob?.scheduleId : undefined) ||
+        queueItem?.scheduleId ||
+        queueItem?.schedule_id ||
+        nextSched?.id ||
+        null;
+
       // Derive 4-phase authoritative lifecycle for this GH
       const lifecycle = deriveFourMixingFertigationPhases({
         ghId: gh.id,
         gh,
+        scheduleId: authoritativeSchedId,
+        selectedScheduleId: authoritativeSchedId,
         schedules: scheds,
         liveStatus,
         todaySchedule: occurrences,
@@ -1160,7 +1177,7 @@ function FertigationQueueDashboardComponent({
       const targetScheduleTime: string | null =
         lifecycle.config.fertigationTimeStr ||
         displayNextTime ||
-        (enabledScheds[0]?.time ?? null);
+        null;
       const targetScheduleLabel = targetScheduleTime
         ? mixingTankState === "READY_TO_FERTIGATE"
           ? `Larutan Siap untuk Pukul ${targetScheduleTime}`
@@ -1347,7 +1364,7 @@ function FertigationQueueDashboardComponent({
         failedReasons.push("Gagal Eksekusi");
       }
 
-      const cycleWaterL = nextSched?.targetWaterL || scheds[0]?.targetWaterL || gh.recipes?.[0]?.waterL || 0;
+      const cycleWaterL = nextSched?.targetWaterL || (tank?.targetWaterL ?? gh.recipes?.[0]?.waterL ?? 0);
 
       let totalDeliveredLitersToday = 0;
       let totalTargetLitersToday = 0;
@@ -1388,7 +1405,7 @@ function FertigationQueueDashboardComponent({
         statusDesc,
         nextScheduleTime: displayNextTime,
         nextRecipeName: gh.recipes?.find((r) => r.id === nextSched?.recipeId)?.name || (nextSched ? "Nutrisi Standar" : null),
-        targetWaterL: tank?.targetWaterL ?? (nextSched?.targetWaterL || scheds[0]?.targetWaterL || (totalCyclesToday > 0 && totalTargetLitersToday > 0 ? Math.round(totalTargetLitersToday / totalCyclesToday) : null)),
+        targetWaterL: tank?.targetWaterL ?? (nextSched?.targetWaterL ?? (totalCyclesToday > 0 && totalTargetLitersToday > 0 ? Math.round(totalTargetLitersToday / totalCyclesToday) : null)),
         cyclesCompletedToday,
         totalCyclesToday,
         cyclesFailedToday,
@@ -1413,7 +1430,9 @@ function FertigationQueueDashboardComponent({
     try {
       const gh = greenhouseService.get(ghId);
       const recipe = gh?.recipes?.[0];
-      const sched = allSchedules.find((s) => s.ghId === ghId && s.targetWaterL > 0) || allSchedules.find((s) => s.ghId === ghId);
+      const scheds = allSchedules.filter((s) => s.ghId === ghId);
+      const upcomingSched = getUpcomingSchedule(scheds.filter((s) => s.enabled), clock.date, currentMinutes);
+      const sched = upcomingSched || scheds.find((s) => s.enabled && s.targetWaterL > 0) || scheds.find((s) => s.targetWaterL > 0);
       const targetWater = sched?.targetWaterL || recipe?.waterL || 0;
 
       if (!recipe) throw new Error("Belum ada resep nutrisi untuk greenhouse ini.");
