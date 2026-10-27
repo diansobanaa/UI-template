@@ -1,3 +1,34 @@
+# AI HANDOVER - SP-051-WEB-UI-ACCURACY-CYCLE-ANALYSIS-AND-LOG-NOISE (latest)
+
+## Status
+COMPLETE & VERIFIED (HARDWARE CYCLE ANALYSIS MODAL CONTEXT BINDING FIXED; MONOTONIC HARDWARE SENSOR TRACKING STABILIZED; 3-TIER OPERATIONAL LOG SEPARATION IMPLEMENTED; HISTORICAL INTEGRITY 100% PRESERVED; ZERO FIRMWARE/PROTOCOL TAMPERING; FRONTEND TS CHECK PASS 0 ERRORS; FRONTEND BUILD PASS 0 ERRORS; CANONICAL DOCS UPDATED).
+**Safe Point**: `SP-051`
+**Git Commit**: `PENDING_COMMIT`
+
+### 1. Ringkasan Akar Masalah & Solusi
+1. **Modal Analisis Potensi & Estimasi Waktu Siklus (Hardware) Tidak Sesuai Siklus Berjalan:**
+   - *Akar Masalah:* Saat modal dibuka dari kartu greenhouse atau tombol antrean, state `selectedAnalysisRef` hanya menyimpan `{ ghId, scheduleId }` tanpa snapshot aktif atau ID siklus runtime. Akibatnya fungsi `resolveAuthoritativeCycleConfig` jatuh ke fallback buta `ghSchedules[0]`, menggabungkan target/komponen dari jadwal yang salah. Selain itu, kondisi hardware aktif hanya memeriksa `isHardwareMixing`, sehingga saat air/larutan sedang disalurkan (`DELIVERING`/`DISTRIBUTING`) atau larutan siap di tangki mixing (`MIX_READY`), modal menganggap hardware idle dan mereset metrik sensor aktual ke 0 atau menghitung ulang secara acak pada setiap polling telemetri.
+   - *Solusi:*
+     - Mengembangkan `selectedAnalysisRef` agar menyimpan konteks lengkap `{ ghId, scheduleId, batchId, occurrenceId, cycleKey, source, snapshot }`.
+     - `resolveAuthoritativeCycleConfig` memprioritaskan snapshot batch/tangki aktif. Jika snapshot ada, nilai target air baku, dosis A/B, resep, dan volume aktual diambil langsung tanpa manipulasi atau fallback silang.
+     - Memperluas deteksi fase aktif: mengenali `FILLING`, `PRECHECK`, `DOSING`, `FINAL_MIXING`, `POST_MIX`, `PAUSED`, `RECOVERY_HOLD`, `DELIVERING`, `DISTRIBUTING`, `WATER_TRANSFER`, dan `MIX_READY`.
+     - Menstabilkan monotonic tracking sensor di modal berbasis `${batchId || occurrenceId || cycleKey}:${greenhouseName}:${rawWaterTargetMl}` sehingga pulsa sensor alir dan volume aktual tidak ter-reset atau melompat mundur saat polling telemetri.
+     - Memisahkan visualisasi modal: konfigurasi & target, estimasi teoritis, progres pengukuran sensor riil, dan status hardware disajikan dalam kartu dan badge yang jelas.
+2. **Noise Log Fertigasi yang Sudah Terlewat:**
+   - *Akar Masalah:* Wadah log `FertigationMixingLogContainer.tsx` sebelumnya hanya memiliki 2 mode (`OPERATIONAL` dan `DIAGNOSTIC`), di mana mode operasional menggabungkan seluruh jadwal hari ini (`todaySchedule`) dan histori lokal (`localStorage`) ke dalam satu daftar tanpa menyaring occurrence kedaluwarsa. Akibatnya, kegagalan dari occurrence historis (seperti kegagalan sensor pelampung kering jam 17:17) terus-menerus muncul sebagai kegagalan aktif setiap kali polling atau halaman di-refresh, meskipun siklus baru telah sukses dieksekusi.
+   - *Solusi (Arsitektur 3-Tier):*
+     - **Ringkasan Operasional:** Difilter ketat hanya untuk menampilkan hasil terminal terbaru per Greenhouse & tipe operasi (`MIXING` & `FERTIGATION`) serta jadwal yang menunggu keputusan operator (`TERLEWAT`). Seluruh kegagalan historis yang telah tersupersesi disembunyikan dari tampilan operasional tanpa mengubah status aslinya.
+     - **Riwayat Eksekusi:** Tab tersendiri yang menampilkan seluruh 100% catatan historis eksekusi (sukses, gagal, dibatalkan, terlewat) secara kronologis lengkap dengan label `TERKINI` dan `HISTORIS`.
+     - **Log Diagnostik:** Tab khusus untuk log event teknis internal kontroler ESP32.
+
+### 2. Hasil Verifikasi
+- **Frontend TypeScript Check (`npx tsc --noEmit`):** PASS (0 error).
+- **Canonical REST Contract Tests (`npm test`):** PASS (28/28 endpoints, 26/26 C handlers registered, mock E2E contract test passed).
+- **Frontend Production Build (`npm run build`):** PASS (`tsc -b && vite build` singlefile artifact `dist/index.html` 1,731.72 kB).
+- **Canonical Documentation:** Diperbarui pada `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md` (§90).
+
+---
+
 # AI HANDOVER - SP-050-SCHEDULE-INTENT-PERSISTENCE-AND-NVS-HARDENING (latest)
 
 ## Status

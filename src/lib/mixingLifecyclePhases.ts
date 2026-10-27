@@ -177,6 +177,11 @@ export function resolveAuthoritativeCycleConfig(params: {
   ghId?: string | null;
   scheduleId?: string | null;
   selectedScheduleId?: string | null;
+  batchId?: string | null;
+  occurrenceId?: string | null;
+  cycleKey?: string | null;
+  source?: string | null;
+  snapshot?: any;
   schedules?: FertigationSchedule[];
   greenhouse?: Greenhouse | null;
   gh?: Greenhouse | null;
@@ -199,6 +204,48 @@ export function resolveAuthoritativeCycleConfig(params: {
     ? params.liveStatus.activeDeliveries
     : [];
 
+  // 0. Explicit snapshot precedence (authoritative when opened directly from an active job or tank)
+  if (params.snapshot && (params.snapshot.targetWaterMl > 0 || params.snapshot.targetWaterL > 0)) {
+    const snap = params.snapshot;
+    const targetWaterMl = snap.targetWaterMl || (snap.targetWaterL ? Math.round(snap.targetWaterL * 1000) : 0);
+    const targetWaterL = targetWaterMl > 0 ? Number((targetWaterMl / 1000).toFixed(2)) : null;
+    const dosingAml = Number(snap.dosingAml ?? 0);
+    const dosingBml = Number(snap.dosingBml ?? 0);
+    const thresholdPercent = Number(snap.thresholdPercent) > 0 ? Number(snap.thresholdPercent) : 20;
+    const thresholdWaterMl = Math.round((targetWaterMl * thresholdPercent) / 100);
+    const thresholdWaterL = Number((thresholdWaterMl / 1000).toFixed(2));
+    const postMixDurationSec = Math.max(0, Number(snap.postMixDurationSec ?? 0));
+    const actualWaterMl = Math.max(0, Number(snap.actualWaterMl ?? 0));
+    const volumeMeasured = Boolean(snap.volumeMeasured);
+    const actualDurationSec = Number(snap.actualDurationSec) > 0 ? Number(snap.actualDurationSec) : undefined;
+    const recipeName = snap.recipeName ?? null;
+
+    return {
+      ghId,
+      scheduleId: snap.scheduleId || params.scheduleId || params.selectedScheduleId || null,
+      scheduleName: snap.scheduleName || snap.recipeName || null,
+      occurrenceId: snap.occurrenceId || params.occurrenceId || null,
+      batchId: snap.batchId || params.batchId || null,
+      hasValidTarget: targetWaterMl > 0,
+      targetWaterMl,
+      targetWaterL,
+      dosingAml,
+      dosingBml,
+      hasValidDosing: dosingAml > 0 || dosingBml > 0,
+      thresholdPercent,
+      thresholdWaterMl,
+      thresholdWaterL,
+      postMixDurationSec,
+      recipeName,
+      fertigationTimeStr: snap.fertigationTimeStr || null,
+      mixingTimeStr: snap.mixingTimeStr || null,
+      actualWaterMl,
+      volumeMeasured,
+      actualDurationSec,
+      source: snap.source || "LIVE_BATCH",
+    };
+  }
+
   const live = params.liveStatus;
   const fwRuntime = String(live?.runtimeState || live?.currentPhase || live?.state || "IDLE").toUpperCase();
   const isLiveMixingActive =
@@ -206,6 +253,7 @@ export function resolveAuthoritativeCycleConfig(params: {
     fwRuntime === "PRECHECK" ||
     fwRuntime === "DOSING" ||
     fwRuntime === "FINAL_MIXING" ||
+    fwRuntime === "POST_MIX" ||
     fwRuntime === "MIXING" ||
     fwRuntime === "FERT_STATE_MIXING" ||
     fwRuntime === "PAUSED" ||
@@ -213,11 +261,23 @@ export function resolveAuthoritativeCycleConfig(params: {
     fwRuntime === "FERT_STATE_RECOVERY_HOLD" ||
     Boolean(live?.recoveryRequired);
 
+  const isLiveDeliveryActive =
+    fwRuntime === "DELIVERING" ||
+    fwRuntime === "DISTRIBUTING" ||
+    fwRuntime === "WATER_TRANSFER" ||
+    fwRuntime === "TRANSFERRING";
+
+  const isLiveReady =
+    fwRuntime === "MIX_READY" ||
+    fwRuntime === "READY_TO_SEND";
+
+  const isLiveBatchActive = isLiveMixingActive || isLiveDeliveryActive || isLiveReady;
+
   const liveMatchesGh =
     Boolean(live) &&
-    isLiveMixingActive &&
+    isLiveBatchActive &&
     (!ghNorm || normId(live?.ghId) === ghNorm || normId(live?.recoveryPool?.ghId) === ghNorm) &&
-    (!reqSchedNorm || !live?.scheduleId || normId(live.scheduleId) === reqSchedNorm);
+    (!reqSchedNorm || !live?.scheduleId || normId(live.scheduleId) === reqSchedNorm || !params.source || params.source !== "SCHEDULE_ROW");
 
   // Match active or ready delivery slot for this GH
   const ghSlots = activeDeliveries.filter(
@@ -1162,6 +1222,8 @@ export interface CleanOperationalLogEntry {
   affectedComponent?: string;
   deliveryPumpId?: string;
   isDiagnosticOnly: boolean;
+  isSuperseded?: boolean;
+  isLatestForGh?: boolean;
   rawCode?: string;
   rawMessage?: string;
   source: "ESP32_EVENT" | "ESP32_OCCURRENCE" | "ESP32_DELIVERY" | "STORED_HISTORY";
@@ -1220,6 +1282,7 @@ export function buildCleanOperationalLogs(params: {
   nowMs?: number;
 }): {
   operationalLogs: CleanOperationalLogEntry[];
+  historyLogs: CleanOperationalLogEntry[];
   diagnosticLogs: Array<{ id: string; timestampMs: number; timestamp: string; ghId: string; category: string; code: string; cycleKey: string; message: string }>;
 } {
   const events = Array.isArray(params.events) ? params.events : [];
@@ -1731,7 +1794,7 @@ export function buildCleanOperationalLogs(params: {
     );
   });
 
-  const operationalLogs = Array.from(byDedupKey.values())
+  const historyLogs = Array.from(byDedupKey.values())
     .map((item) => {
       const copy = { ...item };
       delete (copy as any)._p;
@@ -1739,7 +1802,30 @@ export function buildCleanOperationalLogs(params: {
     })
     .sort((a, b) => b.timestampMs - a.timestampMs);
 
+  // Group by (normId(ghId) + ":" + type) to identify the single latest execution
+  const latestByGhType = new Map<string, CleanOperationalLogEntry>();
+  historyLogs.forEach((item) => {
+    const k = `${normId(item.ghId)}:${item.type}`;
+    if (!latestByGhType.has(k)) {
+      latestByGhType.set(k, item);
+      item.isLatestForGh = true;
+      item.isSuperseded = false;
+    } else {
+      item.isLatestForGh = false;
+      item.isSuperseded = true;
+    }
+  });
+
+  // Operational logs: ONLY active/awaiting_decision cycles or the latest execution per (gh, type)
+  // Older superseded occurrences (e.g. earlier failed runs when a newer cycle already ran) do NOT clutter operational summary
+  const operationalLogs = historyLogs.filter((item) => {
+    // Keep pending decisions for operator action
+    if (item.outcome === "TERLEWAT") return true;
+    // Only latest execution per greenhouse & operation type
+    return item.isLatestForGh === true;
+  });
+
   diagnosticLogs.sort((a, b) => b.timestampMs - a.timestampMs);
 
-  return { operationalLogs, diagnosticLogs };
+  return { operationalLogs, historyLogs, diagnosticLogs };
 }

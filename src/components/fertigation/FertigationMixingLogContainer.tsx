@@ -99,7 +99,7 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
   const toast = useToast();
   const [resetConfirmOpen, setResetConfirmOpen] = useState<boolean>(false);
   const [decisionInProgress, setDecisionInProgress] = useState<string | null>(null);
-  const [viewMode, setViewMode] = useState<"OPERATIONAL" | "DIAGNOSTIC">("OPERATIONAL");
+  const [viewMode, setViewMode] = useState<"OPERATIONAL" | "HISTORY" | "DIAGNOSTIC">("OPERATIONAL");
 
   // Active filter states
   const [filterType, setFilterType] = useState<"ALL" | "MIXING" | "FERTIGATION" | "FAILED">("ALL");
@@ -218,8 +218,8 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
     };
   }, [fetchEsp32Events]);
 
-  // Compute authoritative terminal operational logs + separate developer diagnostic trace
-  const { liveOperationalLogs, diagnosticLogs } = useMemo(() => {
+  // Compute authoritative terminal operational logs, full history, and developer diagnostic trace
+  const { liveOperationalLogs, liveHistoryLogs, diagnosticLogs } = useMemo(() => {
     const built = buildCleanOperationalLogs({
       events: rawEsp32Events,
       todaySchedule,
@@ -230,6 +230,7 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
     });
     return {
       liveOperationalLogs: built.operationalLogs,
+      liveHistoryLogs: built.historyLogs,
       diagnosticLogs: built.diagnosticLogs,
     };
   }, [
@@ -241,10 +242,10 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
     resetCutoff,
   ]);
 
-  // Merge live terminal summaries into persisted history without creating duplicate cycle entries
+  // Merge live history into persisted storage without creating duplicate cycle entries
   const lastLiveSigRef = useRef<string>("");
   useEffect(() => {
-    const sig = liveOperationalLogs
+    const sig = liveHistoryLogs
       .map(
         (x) =>
           `${x.dedupKey}:${x.outcome}:${x.volumeMeasured ? 1 : 0}:${x.measuredWaterL ?? ""}:${x.durationSec ?? ""}:${x.errorCode ?? ""}`
@@ -253,7 +254,7 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
     if (sig === lastLiveSigRef.current) return;
     lastLiveSigRef.current = sig;
 
-    if (liveOperationalLogs.length === 0) return;
+    if (liveHistoryLogs.length === 0) return;
 
     setPersistedSummaries((prev) => {
       const byKey = new Map<string, CleanOperationalLogEntry>();
@@ -262,7 +263,7 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
           byKey.set(item.dedupKey, item);
         }
       });
-      liveOperationalLogs.forEach((liveItem) => {
+      liveHistoryLogs.forEach((liveItem) => {
         const prevItem = byKey.get(liveItem.dedupKey);
         if (!prevItem) {
           byKey.set(liveItem.dedupKey, liveItem);
@@ -293,19 +294,45 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
       } catch {}
       return merged;
     });
-  }, [liveOperationalLogs, resetCutoff]);
+  }, [liveHistoryLogs, resetCutoff]);
 
-  const allOperationalLogs = useMemo(() => {
+  // All historical logs: complete timeline of all executions
+  const allHistoricalLogs = useMemo(() => {
     const byKey = new Map<string, CleanOperationalLogEntry>();
     persistedSummaries.forEach((item) => {
       if (item.timestampMs > resetCutoff) byKey.set(item.dedupKey, item);
     });
-    liveOperationalLogs.forEach((item) => {
+    liveHistoryLogs.forEach((item) => {
       const existing = byKey.get(item.dedupKey);
       byKey.set(item.dedupKey, existing ? { ...existing, ...item } : item);
     });
-    return Array.from(byKey.values()).sort((a, b) => b.timestampMs - a.timestampMs);
-  }, [persistedSummaries, liveOperationalLogs, resetCutoff]);
+    const sorted = Array.from(byKey.values()).sort((a, b) => b.timestampMs - a.timestampMs);
+
+    // Identify latest vs superseded per greenhouse & type
+    const latestByGhType = new Map<string, boolean>();
+    sorted.forEach((item) => {
+      const k = `${(item.ghId || "").trim().toLowerCase()}:${item.type}`;
+      if (!latestByGhType.has(k)) {
+        latestByGhType.set(k, true);
+        item.isLatestForGh = true;
+        item.isSuperseded = false;
+      } else {
+        item.isLatestForGh = false;
+        item.isSuperseded = true;
+      }
+    });
+
+    return sorted;
+  }, [persistedSummaries, liveHistoryLogs, resetCutoff]);
+
+  // Operational logs: ONLY active/awaiting decision cycles or the single latest execution per greenhouse & operation type
+  // Past expired/superseded failures do NOT pollute the operational summary view!
+  const allOperationalLogs = useMemo(() => {
+    return allHistoricalLogs.filter((item) => {
+      if (item.outcome === "TERLEWAT") return true;
+      return item.isLatestForGh === true;
+    });
+  }, [allHistoricalLogs]);
 
   const confirmResetLogs = () => {
     const now = Date.now();
@@ -382,27 +409,31 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
   };
 
   const counts = useMemo(() => {
+    const activeLogs = viewMode === "OPERATIONAL" ? allOperationalLogs : allHistoricalLogs;
     let mixingCount = 0;
     let fertCount = 0;
     let failedCount = 0;
 
-    allOperationalLogs.forEach((item) => {
+    activeLogs.forEach((item) => {
       if (item.type === "MIXING") mixingCount++;
       if (item.type === "FERTIGATION") fertCount++;
       if (item.outcome === "GAGAL" || item.outcome === "TERLEWAT") failedCount++;
     });
 
     return {
-      all: allOperationalLogs.length,
+      all: activeLogs.length,
+      operational: allOperationalLogs.length,
+      history: allHistoricalLogs.length,
       mixing: mixingCount,
       fertigation: fertCount,
       failed: failedCount,
       diagnostic: diagnosticLogs.length,
     };
-  }, [allOperationalLogs, diagnosticLogs]);
+  }, [viewMode, allOperationalLogs, allHistoricalLogs, diagnosticLogs]);
 
-  const filteredOperationalLogs = useMemo(() => {
-    return allOperationalLogs.filter((item) => {
+  const filteredLogs = useMemo(() => {
+    const sourceList = viewMode === "OPERATIONAL" ? allOperationalLogs : allHistoricalLogs;
+    return sourceList.filter((item) => {
       if (selectedGhFilter !== "ALL" && item.ghId.toLowerCase() !== selectedGhFilter.toLowerCase()) {
         return false;
       }
@@ -426,7 +457,7 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
       }
       return true;
     });
-  }, [allOperationalLogs, selectedGhFilter, filterType, searchQuery]);
+  }, [viewMode, allOperationalLogs, allHistoricalLogs, selectedGhFilter, filterType, searchQuery]);
 
   const filteredDiagnosticLogs = useMemo(() => {
     return diagnosticLogs.filter((d) => {
@@ -465,15 +496,27 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
             <span className="font-bold text-slate-200">Ringkasan Log Mixing &amp; Fertigasi</span>
             <span className="text-slate-500">•</span>
             <span className="text-slate-400 font-semibold">{resolvedComplexCode}</span>
-            <span className="text-[10px] text-emerald-400 font-semibold bg-emerald-500/10 border border-emerald-500/20 px-1.5 py-0.5 rounded">
-              RINGKASAN SIKLUS TERMINAL
-            </span>
+            {viewMode === "OPERATIONAL" && (
+              <span className="text-[10px] text-cyan-400 font-semibold bg-cyan-500/10 border border-cyan-500/20 px-1.5 py-0.5 rounded">
+                RINGKASAN OPERASIONAL AKTIF
+              </span>
+            )}
+            {viewMode === "HISTORY" && (
+              <span className="text-[10px] text-indigo-400 font-semibold bg-indigo-500/10 border border-indigo-500/20 px-1.5 py-0.5 rounded">
+                RIWAYAT EKSEKUSI LENGKAP
+              </span>
+            )}
+            {viewMode === "DIAGNOSTIC" && (
+              <span className="text-[10px] text-amber-400 font-semibold bg-amber-500/10 border border-amber-500/20 px-1.5 py-0.5 rounded">
+                LOG DIAGNOSTIK DEV
+              </span>
+            )}
             <span className="text-[10px] text-slate-400 font-semibold bg-slate-800/80 border border-slate-700 px-1.5 py-0.5 rounded">
-              SIKLUS: {counts.all}
+              {viewMode === "DIAGNOSTIC" ? `EVENT: ${counts.diagnostic}` : `SIKLUS: ${counts.all}`}
             </span>
-            {counts.failed > 0 && (
+            {viewMode !== "DIAGNOSTIC" && counts.failed > 0 && (
               <span className="text-[10px] text-rose-300 font-bold bg-rose-500/20 border border-rose-500/40 px-1.5 py-0.5 rounded">
-                PERLU PERHATIAN: {counts.failed}
+                {viewMode === "OPERATIONAL" ? "PERLU PERHATIAN:" : "GAGAL/TERLEWAT:"} {counts.failed}
               </span>
             )}
           </div>
@@ -485,13 +528,26 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
             <button
               type="button"
               onClick={() => setViewMode("OPERATIONAL")}
+              title="Ringkasan operasional: hanya siklus aktif atau eksekusi terbaru per greenhouse tanpa kebisingan log lama"
               className={`px-2.5 py-0.5 rounded-md transition ${
                 viewMode === "OPERATIONAL"
                   ? "bg-cyan-500/20 text-cyan-300 font-bold border border-cyan-500/30"
                   : "text-slate-400 hover:text-slate-200"
               }`}
             >
-              Ringkasan Operasional ({counts.all})
+              Ringkasan Operasional ({counts.operational})
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode("HISTORY")}
+              title="Riwayat eksekusi lengkap: menyimpan seluruh rekam jejak historis termasuk kegagalan dan jadwal terlewat"
+              className={`px-2.5 py-0.5 rounded-md transition ${
+                viewMode === "HISTORY"
+                  ? "bg-indigo-500/20 text-indigo-300 font-bold border border-indigo-500/30"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              Riwayat Eksekusi ({counts.history})
             </button>
             <button
               type="button"
@@ -533,7 +589,7 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
 
       {/* ================= Filter Row ================= */}
       <div className="flex flex-wrap items-center justify-between gap-2.5 py-2.5 border-b border-slate-800/60 text-[11px]">
-        {viewMode === "OPERATIONAL" ? (
+        {viewMode !== "DIAGNOSTIC" ? (
           <div className="flex flex-wrap items-center gap-1 text-slate-400">
             <span className="text-slate-600 mr-1">$ filter:</span>
             <button
@@ -652,19 +708,21 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
               ))}
             </div>
           )
-        ) : filteredOperationalLogs.length === 0 ? (
+        ) : filteredLogs.length === 0 ? (
           <div className="py-8 text-center text-slate-500 space-y-1">
             <p>
-              &gt; [INFO] Belum ada ringkasan siklus selesai/gagal{" "}
+              &gt; [INFO] Belum ada rekaman siklus {viewMode === "OPERATIONAL" ? "operasional aktif" : "riwayat eksekusi"}{" "}
               {filterType !== "ALL" ? `dengan filter ${filterType}` : ""}.
             </p>
             <p className="text-[10px] text-slate-600">
-              Hanya hasil terminal siklus (MIXING — SUKSES/GAGAL &amp; FERTIGASI — SUKSES/GAGAL) yang dicatat agar log tetap bersih.
+              {viewMode === "OPERATIONAL"
+                ? "Ringkasan operasional difilter ketat untuk siklus aktif atau eksekusi terbaru per greenhouse agar bebas dari noise."
+                : "Semua riwayat eksekusi masa lalu tersimpan aman di tab Riwayat Eksekusi tanpa menghapus histori sah."}
             </p>
           </div>
         ) : (
           <div className="space-y-3.5">
-            {filteredOperationalLogs.map((item) => {
+            {filteredLogs.map((item) => {
               const isMixing = item.type === "MIXING";
               const isFertigation = item.type === "FERTIGATION";
               const isSuccess = item.outcome === "SUKSES";
@@ -718,6 +776,16 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
                         <span className="text-slate-600">•</span>
                         <span className="text-slate-300">{item.scheduleName}</span>
                       </>
+                    )}
+                    {item.isLatestForGh && viewMode === "HISTORY" && (
+                      <span className="text-[10px] text-cyan-400 font-semibold bg-cyan-500/10 border border-cyan-500/20 px-1 py-0.2 rounded">
+                        TERKINI
+                      </span>
+                    )}
+                    {item.isSuperseded && viewMode === "HISTORY" && (
+                      <span className="text-[10px] text-slate-500 font-semibold bg-slate-800/80 border border-slate-700/60 px-1 py-0.2 rounded" title="Jadwal/siklus historis yang telah terlewati oleh eksekusi yang lebih baru">
+                        HISTORIS
+                      </span>
                     )}
                     <span className="ml-auto text-[10px] text-slate-600 font-mono">
                       siklus:{item.cycleKey}

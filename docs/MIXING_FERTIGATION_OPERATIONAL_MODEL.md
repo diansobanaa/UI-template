@@ -4095,3 +4095,59 @@ Audit mendalam terhadap seluruh jalur penjadwalan fertigasi dan mixing AgroTech 
 - Frontend TypeScript Build (`npm run build`): PASS (0 error, singlefile artifact).
 - Firmware ESP32 Build (`powershell scripts/build_esp32.ps1`): PASS (`agrotech_esp32.bin` 1.7 MB, 44% partition headroom).
 
+---
+
+## 90. Akurasi Penyajian Web UI: Analisis Siklus Hardware & Eliminasi Noise Log Fertigasi Terlewat (SP-051)
+
+### 90.1 Latar Belakang & Masalah
+Meskipun logika pembuatan jadwal, eksekusi mixing, dan penyaluran air/nutrisi secara nyata pada firmware ESP32 telah berjalan benar dan lulus verifikasi, terdapat dua masalah utama pada lapisan penyajian Web UI:
+1. **Modal "Analisis Potensi & Estimasi Waktu Siklus (Hardware)" Tidak Sesuai Siklus Berjalan:**
+   - Saat modal dibuka ketika proses mixing sedang berlangsung, larutan siap di tangki mixing (*mix-ready*), atau water transfer sedang mendistribusikan nutrisi, modal berpotensi menampilkan parameter dari jadwal default/pertama (`ghSchedules[0]`) alih-alih batch aktif.
+   - Variabel live sensor (volume air terukur, pulsa sensor alir, debit aktual) mereset ke 0 atau melonjak karena modal tidak mengunci identitas siklus secara stabil (`selectedAnalysisRef` hanya menyimpan `ghId` dan `scheduleId`, mengabaikan `batchId`, `occurrenceId`, dan snapshot live).
+   - Penentuan fase hardware aktif di modal hanya memeriksa `isHardwareMixing`, sehingga fase penyaluran (`DELIVERING`/`DISTRIBUTING`) dan fase siap tangki (`MIX_READY`) dianggap idle dan jatuh ke estimasi teoritis jadwal lain.
+2. **Noise Log dari Fertigasi yang Sudah Terlewat:**
+   - Bagian **Ringkasan Log Mixing & Fertigasi** sebelumnya hanya memiliki 2 mode (`OPERATIONAL` dan `DIAGNOSTIC`), di mana mode operasional menggabungkan seluruh jadwal hari ini (`todaySchedule`) dan histori lokal (`localStorage`) ke dalam satu daftar tanpa filter kedaluwarsa.
+   - Akibatnya, catatan kegagalan dari jadwal historis yang sudah terlewat (misalnya kegagalan sensor pelampung kering pada jam 17:17) terus-menerus muncul sebagai kegagalan aktif setiap kali polling atau halaman diperbarui, meskipun siklus yang lebih baru sudah berhasil dijalankan.
+
+### 90.2 Prinsip Arsitektur Perbaikan (Separation of Concerns)
+Sesuai batasan sistem:
+- **Tidak mengubah** protokol mixing, protokol water transfer, scheduler FreeRTOS, aturan recovery, atau driver aktuator.
+- **Tidak menghapus** atau mengubah catatan kegagalan historis yang sah (tidak merekayasa log historis menjadi sukses).
+- Menerapkan pemisahan tiga lapis (*Three-Tier Presentation Architecture*):
+  1. **Ringkasan Operasional (Operational Summary):**
+     - Difilter ketat untuk hanya menampilkan siklus yang relevan dengan aktivitas operasional saat ini.
+     - Hanya menampilkan hasil eksekusi terminal terbaru per Greenhouse dan per tipe operasi (`MIXING` & `FERTIGATION`), ditambah siklus yang sedang berstatus `TERLEWAT (MENUNGGU TINDAKAN)`.
+     - Log kegagalan lama yang sudah tersupersesi (*superseded*) oleh siklus yang lebih baru otomatis tidak ditampilkan di ringkasan operasional sehingga pandangan operator bebas dari kebisingan.
+  2. **Riwayat Eksekusi (Execution History):**
+     - Tab baru "Riwayat Eksekusi" yang mempertahankan 100% catatan historis lengkap (selesai, gagal, dibatalkan, terlewat) secara kronologis tanpa ada data yang dihapus.
+     - Setiap item diberi penanda jelas: badge `TERKINI` untuk eksekusi terbaru dan badge `HISTORIS` untuk siklus terdahulu yang telah tersupersesi.
+  3. **Log Diagnostik (Diagnostic Dev):**
+     - Menampilkan event transisi internal dan marker diagnostik dari kontroler ESP32 untuk kebutuhan penelusuran developer.
+
+### 90.3 Perubahan pada Modal Analisis Siklus Hardware
+1. **Binding Identitas Siklus Penuh:**
+   - `selectedAnalysisRef` kini menyimpan `{ ghId, scheduleId, batchId, occurrenceId, cycleKey, source, snapshot }`.
+   - `resolveAuthoritativeCycleConfig` memprioritaskan `snapshot` langsung dari batch/pekerjaan aktif atau tangki mixing siap. Jika snapshot tersedia, target air baku, dosis A/B, resep, dan volume aktual diambil secara deterministik tanpa fallback buta ke jadwal lain.
+2. **Pengenalan Seluruh Fase Siklus Aktif:**
+   - Memperluas deteksi hardware aktif (`isHardwareActive` & `isPhaseTransfer` / `isPhaseReady`):
+     - `FILLING`, `PRECHECK`, `DOSING`, `FINAL_MIXING`, `POST_MIX`, `PAUSED`, `RECOVERY_HOLD` -> Fase Mixing Aktif.
+     - `DELIVERING`, `DISTRIBUTING`, `WATER_TRANSFER` -> Fase Penyaluran Nutrisi Aktif.
+     - `MIX_READY` -> Larutan Siap di Tangki Pencampuran.
+3. **Monotonic Hardware Metric Tracking:**
+   - Kunci identitas tracking di modal distabilkan berbasis `${batchId || occurrenceId || cycleKey}:${greenhouseName}:${rawWaterTargetMl}`.
+   - Sensor pulsa dan volume air terukur diikat ke siklus aktif sehingga nilai tidak jump backward atau reset ke 0 saat polling telemetri berkala.
+4. **Pemisahan Tampilan:**
+   - Badge header modal secara tegas membedakan:
+     - `Penyaluran Nutrisi (Water Transfer) Aktif`
+     - `Larutan Siap di Tangki Pencampuran`
+     - `Estimasi & Progres Hardware Aktif`
+     - `Durasi Aktual Pasca-Eksekusi`
+     - `Estimasi Teoritis (Konfigurasi & Kalibrasi)`
+   - Nilai konfigurasi/target, estimasi teoritis, progres pengukuran aktual (sensor flow), dan state proses disajikan dalam kartu terpisah tanpa saling menimpa.
+
+### 90.4 Hasil Verifikasi
+1. `npx tsc --noEmit`: PASS (0 type errors).
+2. `npm test`: PASS (28/28 endpoints OpenAPI, 26/26 C handlers registered, direct REST tests passed).
+3. `npm run build`: PASS (`tsc -b && vite build` singlefile artifact `dist/index.html` 1,731.72 kB).
+
+

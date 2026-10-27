@@ -28,6 +28,9 @@ export interface MixingCycleAnalysisModalProps {
   onClose: () => void;
   // Batch details (single authoritative source)
   batchId?: string | null;
+  occurrenceId?: string | null;
+  cycleKey?: string | null;
+  cycleSource?: string | null;
   batchTitle?: string;
   greenhouseName?: string;
   recipeName?: string | null;
@@ -63,6 +66,9 @@ export function MixingCycleAnalysisModal({
   open,
   onClose,
   batchId,
+  occurrenceId,
+  cycleKey,
+  cycleSource,
   batchTitle = "Siklus Peracikan Nutrisi",
   greenhouseName,
   recipeName,
@@ -96,19 +102,21 @@ export function MixingCycleAnalysisModal({
   const isPhaseDosing = phaseUpper.includes("DOSING") || phaseUpper.includes("MIXING_AND_DOSING");
   const isPhasePostMix = phaseUpper.includes("POST_MIX") || phaseUpper.includes("FINAL_MIXING");
   const isPhaseRawWater = phaseUpper.includes("RAW_WATER") || phaseUpper.includes("FILLING");
+  const isPhaseTransfer = phaseUpper.includes("DELIVER") || phaseUpper.includes("DISTRIBUT") || phaseUpper.includes("TRANSFER");
+  const isPhaseReady = phaseUpper === "MIX_READY" || phaseUpper === "READY";
   const isPhaseSuccess =
-    phaseUpper.includes("SUCCESS") || phaseUpper.includes("COMPLETE") || phaseUpper === "MIX_READY";
+    phaseUpper.includes("SUCCESS") || phaseUpper.includes("COMPLETE") || isPhaseReady;
 
   const isActuallyRunning = Boolean(
     isActive &&
       !isPhaseSuccess &&
+      !isPhaseReady &&
       phaseUpper !== "IDLE" &&
-      phaseUpper !== "COMPLETE" &&
-      phaseUpper !== "MIX_READY"
+      phaseUpper !== "COMPLETE"
   );
 
   // Monotonic tracker keyed by active batch identity so live progress never jumps backward on polling
-  const batchIdentity = `${batchId || "standby"}:${greenhouseName || ""}:${rawWaterTargetMl}`;
+  const batchIdentity = `${batchId || occurrenceId || cycleKey || "standby"}:${greenhouseName || ""}:${rawWaterTargetMl}`;
   const monotonicRef = useRef<{
     key: string;
     elapsedSec: number;
@@ -121,7 +129,7 @@ export function MixingCycleAnalysisModal({
     pulses: 0,
   });
 
-  if (monotonicRef.current.key !== batchIdentity || (!isActuallyRunning && !isPhaseSuccess)) {
+  if (monotonicRef.current.key !== batchIdentity || (!isActuallyRunning && !isPhaseSuccess && !isPhaseReady && !isPhaseTransfer)) {
     monotonicRef.current = {
       key: batchIdentity,
       elapsedSec: 0,
@@ -318,7 +326,14 @@ export function MixingCycleAnalysisModal({
                   Analisis Potensi &amp; Estimasi Waktu Siklus (Hardware)
                 </h3>
 
-                {/* Explicit 3-Mode Classification Badge (Never claims live hardware when theoretical standby!) */}
+                {/* Explicit Cycle Identity Badge */}
+                {(batchId || cycleKey) && (
+                  <span className="inline-flex items-center gap-1 text-[10px] font-mono text-cyan-300 bg-cyan-950/70 border border-cyan-500/40 px-2 py-0.5 rounded-md">
+                    Siklus: {batchId || cycleKey}
+                  </span>
+                )}
+
+                {/* Explicit State Classification Badge */}
                 {!hasValidTarget || (!hasValidCalibration && ratesLoaded) ? (
                   <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-300 bg-amber-500/15 border border-amber-500/40 px-2 py-0.5 rounded-full">
                     <AlertTriangle className="h-3 w-3 text-amber-400" />
@@ -328,6 +343,16 @@ export function MixingCycleAnalysisModal({
                   <span className="inline-flex items-center gap-1 text-[10px] font-bold text-cyan-300 bg-cyan-500/20 border border-cyan-500/40 px-2 py-0.5 rounded-full animate-pulse">
                     <Activity className="h-3 w-3 animate-spin text-cyan-400" />
                     Estimasi &amp; Progres Hardware Aktif
+                  </span>
+                ) : isPhaseTransfer ? (
+                  <span className="inline-flex items-center gap-1 text-[10px] font-bold text-cyan-300 bg-cyan-500/20 border border-cyan-500/40 px-2 py-0.5 rounded-full">
+                    <Waves className="h-3 w-3 text-cyan-400" />
+                    Penyaluran Nutrisi (Water Transfer) Aktif
+                  </span>
+                ) : isPhaseReady ? (
+                  <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-300 bg-emerald-500/20 border border-emerald-500/40 px-2 py-0.5 rounded-full">
+                    <CheckCircle2 className="h-3 w-3 text-emerald-400" />
+                    Larutan Siap di Tangki Pencampuran
                   </span>
                 ) : isPhaseSuccess && timingAnalysis.actualCompletedDurationSec !== null ? (
                   <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-300 bg-emerald-500/20 border border-emerald-500/40 px-2 py-0.5 rounded-full">
@@ -345,7 +370,11 @@ export function MixingCycleAnalysisModal({
                 {greenhouseName ? `${greenhouseName} • ` : ""}
                 {recipeName ? `Formula: ${recipeName} • ` : ""}
                 Target Batch:{" "}
-                <strong className="text-slate-200 font-mono">{targetLitersText}</strong> • Aturan paralel{" "}
+                <strong className="text-slate-200 font-mono">{targetLitersText}</strong>
+                {occurrenceId ? (
+                  <span className="text-slate-500 font-mono"> • Occ: {occurrenceId}</span>
+                ) : null}
+                {" • "}Aturan paralel{" "}
                 <code className="font-mono text-emerald-400 font-semibold">protocol_mixing()</code>
               </p>
             </div>

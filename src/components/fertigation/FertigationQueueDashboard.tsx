@@ -137,11 +137,16 @@ function FertigationQueueDashboardComponent({
   const hasTriggeredRemoteRef = useRef(false);
   const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
 
-  // Cycle Timing Analysis Modal State — stores ONLY target identity so config/schedule changes reactively update the modal!
+  // Cycle Timing Analysis Modal State — stores target identity & snapshot
   const [cycleAnalysisModalOpen, setCycleAnalysisModalOpen] = useState(false);
   const [selectedAnalysisRef, setSelectedAnalysisRef] = useState<{
     ghId?: string;
     scheduleId?: string;
+    batchId?: string;
+    occurrenceId?: string;
+    cycleKey?: string;
+    source?: "ACTIVE_JOB" | "MIXING_TANK" | "SCHEDULE_ROW";
+    snapshot?: any;
   } | null>(null);
 
   const handleOpenActiveJobAnalysis = () => {
@@ -149,15 +154,64 @@ function FertigationQueueDashboardComponent({
       setSelectedAnalysisRef({
         ghId: activeJob.ghId,
         scheduleId: activeJob.scheduleId,
+        batchId: activeJob.id,
+        cycleKey: activeJob.id,
+        source: "ACTIVE_JOB",
+        snapshot: {
+          targetWaterMl: activeJob.targetWaterMl,
+          dosingAml: activeJob.dosingAml,
+          dosingBml: activeJob.dosingBml,
+          postMixDurationSec: activeJob.mixingDurationSec,
+          recipeName: activeJob.recipeName,
+          batchId: activeJob.id,
+          scheduleId: activeJob.scheduleId,
+          isActive: true,
+          currentPhase: liveStatus?.currentPhase || liveStatus?.mixingPhase || fwState,
+          actualWaterMl: liveStatus?.actualWaterMl ?? liveStatus?.rawWaterActualMl ?? 0,
+          rawWaterPulses: liveStatus?.rawWaterPulses ?? 0,
+          flowRateLpm: liveStatus?.flowRateLpm ?? 0,
+          flowRateMlSec: liveStatus?.flowRateMlSec ?? 0,
+          elapsedSec: liveStatus?.runtimeSec ?? liveStatus?.elapsedSec,
+        },
       });
       setCycleAnalysisModalOpen(true);
     }
   };
 
   const handleOpenTankAnalysis = (tank: GreenhouseTankInfo) => {
+    const isReady = tank.status === "Ready for fertigation" || tank.mixingTankState === "READY_TO_FERTIGATE";
+    const isDelivering = tank.status === "Fertigation in progress";
+    const isMixing =
+      tank.status === "Mixing" ||
+      tank.status === "Preparing water" ||
+      tank.status === "Dosing nutrients" ||
+      tank.mixingTankState === "FILLING";
+    const isBusy = isMixing || isDelivering;
+    const isComplete = tank.status === "Completed" || isReady;
+    const targetMl = (tank.targetWaterL || tank.measuredVolumeL || 0) * 1000;
+    const actualMl = tank.measuredVolumeL ? tank.measuredVolumeL * 1000 : 0;
+
     setSelectedAnalysisRef({
       ghId: tank.ghId,
       scheduleId: tank.lifecycle?.config.scheduleId ?? undefined,
+      batchId: tank.readyBatchId ?? tank.lifecycle?.config.batchId ?? undefined,
+      occurrenceId: tank.readyOccurrenceId ?? tank.lifecycle?.config.occurrenceId ?? undefined,
+      cycleKey: tank.readyBatchId || tank.readyOccurrenceId || `tank-${tank.ghId}`,
+      source: "MIXING_TANK",
+      snapshot: {
+        targetWaterMl: targetMl > 0 ? targetMl : (tank.lifecycle?.config.targetWaterMl ?? 0),
+        dosingAml: tank.lifecycle?.config.dosingAml ?? 0,
+        dosingBml: tank.lifecycle?.config.dosingBml ?? 0,
+        postMixDurationSec: tank.lifecycle?.config.postMixDurationSec ?? 0,
+        thresholdPercent: tank.lifecycle?.config.thresholdPercent ?? 20,
+        recipeName: tank.recipeName || tank.lifecycle?.config.recipeName,
+        actualWaterMl: actualMl > 0 ? actualMl : (tank.lifecycle?.config.actualWaterMl ?? 0),
+        volumeMeasured: Boolean(tank.measuredVolumeL && tank.measuredVolumeL > 0) || Boolean(tank.lifecycle?.config.volumeMeasured),
+        actualDurationSec: tank.lifecycle?.config.actualDurationSec,
+        currentPhase: isReady ? "MIX_READY" : isDelivering ? "DELIVERING" : isMixing ? "MIXING" : "IDLE",
+        isActive: isBusy,
+        isComplete: isComplete,
+      },
     });
     setCycleAnalysisModalOpen(true);
   };
@@ -657,6 +711,11 @@ function FertigationQueueDashboardComponent({
       gh,
       schedules: ghSchedules,
       selectedScheduleId: selectedAnalysisRef?.scheduleId,
+      batchId: selectedAnalysisRef?.batchId,
+      occurrenceId: selectedAnalysisRef?.occurrenceId,
+      cycleKey: selectedAnalysisRef?.cycleKey,
+      source: selectedAnalysisRef?.source,
+      snapshot: selectedAnalysisRef?.snapshot,
       liveStatus,
       todaySchedule: Array.isArray(liveStatus?.todaySchedule) ? liveStatus.todaySchedule : [],
       activeDeliveries: Array.isArray(liveStatus?.activeDeliveries) ? liveStatus.activeDeliveries : [],
@@ -671,20 +730,68 @@ function FertigationQueueDashboardComponent({
     };
   }, [selectedAnalysisRef, effectiveGhId, activeJob, ghs, allSchedules, liveStatus, liveQueue, currentMinutes, clock.date]);
 
-  // Reactive detection of active mixing for Cycle Timing Analysis Modal
-  const isHardwareMixing = Boolean(
+  // Reactive detection of active mixing or water transfer for Cycle Timing Analysis Modal
+  const isHardwareActive = Boolean(
     liveStatus &&
-    (liveStatus.state === "MIXING" || liveStatus.phase === "MIXING" || fwState === "MIXING" || fwState === "DOSING" || fwState === "FILLING")
+    (
+      liveStatus.state === "MIXING" || liveStatus.phase === "MIXING" ||
+      fwState === "MIXING" || fwState === "DOSING" || fwState === "FILLING" ||
+      fwState === "PRECHECK" || fwState === "FINAL_MIXING" || fwState === "POST_MIX" ||
+      fwState === "PAUSED" || fwState === "RECOVERY_HOLD" ||
+      fwState === "DELIVERING" || fwState === "DISTRIBUTING" || fwState === "WATER_TRANSFER"
+    )
   );
 
   const isModalTargetActive = Boolean(
-    isHardwareMixing &&
-    resolvedAnalysisData &&
+    selectedAnalysisRef?.snapshot?.isActive ||
     (
-      resolvedAnalysisData.ghId === liveStatus?.ghId ||
-      (activeJob && activeJob.ghId === resolvedAnalysisData.ghId)
+      isHardwareActive &&
+      resolvedAnalysisData &&
+      (
+        resolvedAnalysisData.ghId === liveStatus?.ghId ||
+        (activeJob && activeJob.ghId === resolvedAnalysisData.ghId)
+      )
     )
   );
+
+  const modalBatchId =
+    resolvedAnalysisData?.config.batchId ||
+    selectedAnalysisRef?.batchId ||
+    selectedAnalysisRef?.snapshot?.batchId ||
+    (isModalTargetActive ? liveStatus?.batchId : undefined) ||
+    null;
+
+  const modalOccurrenceId =
+    resolvedAnalysisData?.config.occurrenceId ||
+    selectedAnalysisRef?.occurrenceId ||
+    selectedAnalysisRef?.snapshot?.occurrenceId ||
+    (isModalTargetActive ? liveStatus?.occurrenceId : undefined) ||
+    null;
+
+  const modalCycleKey = selectedAnalysisRef?.cycleKey || modalBatchId || modalOccurrenceId || null;
+
+  const modalCurrentPhase = isModalTargetActive
+    ? (liveStatus?.currentPhase || liveStatus?.mixingPhase || fwState || selectedAnalysisRef?.snapshot?.currentPhase || "MIXING")
+    : (selectedAnalysisRef?.snapshot?.currentPhase || (resolvedAnalysisData?.config.actualDurationSec ? "COMPLETE" : "IDLE"));
+
+  const modalActualWaterMl = isModalTargetActive
+    ? (liveStatus?.actualWaterMl ?? liveStatus?.rawWaterActualMl ?? selectedAnalysisRef?.snapshot?.actualWaterMl ?? 0)
+    : (selectedAnalysisRef?.snapshot?.actualWaterMl ?? (resolvedAnalysisData?.config.volumeMeasured ? (resolvedAnalysisData.config.actualWaterMl ?? 0) : 0));
+
+  const modalRawWaterPulses = isModalTargetActive
+    ? (liveStatus?.rawWaterPulses ?? selectedAnalysisRef?.snapshot?.rawWaterPulses ?? 0)
+    : (selectedAnalysisRef?.snapshot?.rawWaterPulses ?? 0);
+
+  const modalFlowRateLpm = isModalTargetActive ? (liveStatus?.flowRateLpm ?? selectedAnalysisRef?.snapshot?.flowRateLpm ?? 0) : 0;
+  const modalFlowRateMlSec = isModalTargetActive ? (liveStatus?.flowRateMlSec ?? selectedAnalysisRef?.snapshot?.flowRateMlSec ?? 0) : 0;
+
+  const modalElapsedSec = isModalTargetActive
+    ? (typeof liveStatus?.runtimeSec === "number" && liveStatus.runtimeSec > 0
+        ? liveStatus.runtimeSec
+        : typeof liveStatus?.elapsedSec === "number" && liveStatus.elapsedSec > 0
+        ? liveStatus.elapsedSec
+        : selectedAnalysisRef?.snapshot?.elapsedSec ?? (liveStatus?.startEpoch ? Math.max(0, Math.round(Date.now() / 1000 - liveStatus.startEpoch)) : undefined))
+    : undefined;
 
   // -------------------------------------------------------------------------
   // Construct Next Scheduled Operation (Section 5 & 8)
@@ -1896,6 +2003,10 @@ function FertigationQueueDashboardComponent({
           <MixingCycleAnalysisModal
             open={cycleAnalysisModalOpen}
             onClose={() => setCycleAnalysisModalOpen(false)}
+            batchId={modalBatchId}
+            occurrenceId={modalOccurrenceId}
+            cycleKey={modalCycleKey}
+            cycleSource={selectedAnalysisRef?.source}
             batchTitle={resolvedAnalysisData?.ghName ? `Peracikan ${resolvedAnalysisData.ghName}` : "Siklus Peracikan Nutrisi"}
             greenhouseName={resolvedAnalysisData?.ghName}
             recipeName={resolvedAnalysisData?.config.recipeName}
@@ -1905,31 +2016,13 @@ function FertigationQueueDashboardComponent({
             thresholdPercent={resolvedAnalysisData?.config.thresholdPercent ?? 20}
             postMixDurationSec={resolvedAnalysisData?.config.postMixDurationSec ?? 0}
             isActive={isModalTargetActive}
-            currentPhase={
-              isModalTargetActive
-                ? (liveStatus?.currentPhase || liveStatus?.mixingPhase || fwState)
-                : (resolvedAnalysisData?.config.actualDurationSec ? "COMPLETE" : "IDLE")
-            }
-            actualWaterMl={
-              isModalTargetActive
-                ? (liveStatus?.actualWaterMl ?? liveStatus?.rawWaterActualMl ?? 0)
-                : (resolvedAnalysisData?.config.volumeMeasured ? (resolvedAnalysisData.config.actualWaterMl ?? 0) : 0)
-            }
-            rawWaterPulses={isModalTargetActive ? liveStatus?.rawWaterPulses : 0}
-            flowRateLpm={isModalTargetActive ? liveStatus?.flowRateLpm : 0}
-            flowRateMlSec={isModalTargetActive ? liveStatus?.flowRateMlSec : 0}
+            currentPhase={modalCurrentPhase}
+            actualWaterMl={modalActualWaterMl}
+            rawWaterPulses={modalRawWaterPulses}
+            flowRateLpm={modalFlowRateLpm}
+            flowRateMlSec={modalFlowRateMlSec}
             actualCompletedDurationSec={resolvedAnalysisData?.config.actualDurationSec ?? undefined}
-            elapsedSec={
-              isModalTargetActive
-                ? (typeof liveStatus?.runtimeSec === "number" && liveStatus.runtimeSec > 0
-                    ? liveStatus.runtimeSec
-                    : typeof liveStatus?.elapsedSec === "number" && liveStatus.elapsedSec > 0
-                    ? liveStatus.elapsedSec
-                    : liveStatus?.startEpoch
-                    ? Math.max(0, Math.round(Date.now() / 1000 - liveStatus.startEpoch))
-                    : undefined)
-                : undefined
-            }
+            elapsedSec={modalElapsedSec}
           />
         </div>
       );
@@ -2062,6 +2155,10 @@ function FertigationQueueDashboardComponent({
         <MixingCycleAnalysisModal
           open={cycleAnalysisModalOpen}
           onClose={() => setCycleAnalysisModalOpen(false)}
+          batchId={modalBatchId}
+          occurrenceId={modalOccurrenceId}
+          cycleKey={modalCycleKey}
+          cycleSource={selectedAnalysisRef?.source}
           batchTitle={resolvedAnalysisData?.ghName ? `Peracikan ${resolvedAnalysisData.ghName}` : "Siklus Peracikan Nutrisi"}
           greenhouseName={resolvedAnalysisData?.ghName}
           recipeName={resolvedAnalysisData?.config.recipeName}
@@ -2071,31 +2168,13 @@ function FertigationQueueDashboardComponent({
           thresholdPercent={resolvedAnalysisData?.config.thresholdPercent ?? 20}
           postMixDurationSec={resolvedAnalysisData?.config.postMixDurationSec ?? 0}
           isActive={isModalTargetActive}
-          currentPhase={
-            isModalTargetActive
-              ? (liveStatus?.currentPhase || liveStatus?.mixingPhase || fwState)
-              : (resolvedAnalysisData?.config.actualDurationSec ? "COMPLETE" : "IDLE")
-          }
-          actualWaterMl={
-            isModalTargetActive
-              ? (liveStatus?.actualWaterMl ?? liveStatus?.rawWaterActualMl ?? 0)
-              : (resolvedAnalysisData?.config.volumeMeasured ? (resolvedAnalysisData.config.actualWaterMl ?? 0) : 0)
-          }
-          rawWaterPulses={isModalTargetActive ? liveStatus?.rawWaterPulses : 0}
-          flowRateLpm={isModalTargetActive ? liveStatus?.flowRateLpm : 0}
-          flowRateMlSec={isModalTargetActive ? liveStatus?.flowRateMlSec : 0}
+          currentPhase={modalCurrentPhase}
+          actualWaterMl={modalActualWaterMl}
+          rawWaterPulses={modalRawWaterPulses}
+          flowRateLpm={modalFlowRateLpm}
+          flowRateMlSec={modalFlowRateMlSec}
           actualCompletedDurationSec={resolvedAnalysisData?.config.actualDurationSec ?? undefined}
-          elapsedSec={
-            isModalTargetActive
-              ? (typeof liveStatus?.runtimeSec === "number" && liveStatus.runtimeSec > 0
-                  ? liveStatus.runtimeSec
-                  : typeof liveStatus?.elapsedSec === "number" && liveStatus.elapsedSec > 0
-                  ? liveStatus.elapsedSec
-                  : liveStatus?.startEpoch
-                  ? Math.max(0, Math.round(Date.now() / 1000 - liveStatus.startEpoch))
-                  : undefined)
-              : undefined
-          }
+          elapsedSec={modalElapsedSec}
         />
 
         {/* Discard Interrupted Batch Confirmation Modal */}

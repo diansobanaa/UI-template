@@ -1,3 +1,32 @@
+## SP-051-WEB-UI-ACCURACY-CYCLE-ANALYSIS-AND-LOG-NOISE — Hardware Cycle Analysis Modal Context Binding, Realtime Monotonic Progress & 3-Tier Operational Log Separation
+- **Date**: 2026-10-27
+- **Git Commit**: `PENDING_COMMIT`
+- **Status**: COMPLETE & VERIFIED (FRONTEND TS CHECK PASS 0 ERRORS, FRONTEND BUILD PASS 0 ERRORS, E2E CONTRACT TEST PASS 28/28, ZERO PHYSICAL/PROTOCOL TAMPERING, CANONICAL DOCS UPDATED)
+- **Objective**:
+  1. Memperbaiki modal **Analisis Potensi & Estimasi Waktu Siklus (Hardware)** agar selalu terikat deterministik pada jadwal, batch, occurrence, dan greenhouse yang benar-benar aktif/dipilih, bukan mengambil jadwal default pertama (`ghSchedules[0]`) atau data stale.
+  2. Mengikat parameter live telemetri (volume air baku terukur sensor alir, akumulasi pulsa flow meter, laju alir, dan elapsed time) secara monotonik pada identitas siklus aktif sehingga nilai sensor tidak mereset ke 0 atau melonjak saat polling telemetri berkala.
+  3. Memperluas deteksi fase hardware aktif pada modal dan dashboard (`isHardwareActive`, `isPhaseTransfer`, `isPhaseReady`): mengenali fase mixing (`FILLING`, `PRECHECK`, `DOSING`, `FINAL_MIXING`, `POST_MIX`, `PAUSED`, `RECOVERY_HOLD`), fase water transfer (`DELIVERING`, `DISTRIBUTING`), dan fase tangki siap (`MIX_READY`).
+  4. Memisahkan tampilan modal dengan jelas antara konfigurasi/target batch, estimasi teoritis, progres pengukuran aktual sensor, dan state proses saat ini.
+  5. Mengeliminasi noise log operasional dari jadwal fertigasi yang sudah terlewat (misal kegagalan sensor pelampung kering jam 17:17 yang sudah tersupersesi oleh siklus baru) tanpa menghapus rekaman riwayat yang sah.
+  6. Menerapkan arsitektur log 3-tier:
+     - **Ringkasan Operasional:** Difilter ketat hanya untuk eksekusi terminal terbaru per GH & tipe operasi (`MIXING` & `FERTIGATION`) serta jadwal yang menunggu aksi operator (`TERLEWAT`), bebas dari kebisingan masa lalu.
+     - **Riwayat Eksekusi:** Menyimpan 100% catatan historis lengkap secara kronologis dengan penanda `TERKINI` vs `HISTORIS`.
+     - **Log Diagnostik:** Log event teknis internal kontroler ESP32 dengan siklus ID untuk investigasi developer.
+  7. Menjaga batasan ketat: tidak mengubah protokol mixing, protokol water transfer, scheduler FreeRTOS, aturan recovery, atau driver aktuator.
+- **Verification Results**:
+  1. Frontend TypeScript Compilation (`npx tsc --noEmit`): PASS (0 type errors).
+  2. Canonical REST Contract Tests (`npm test`): PASS (28/28 OpenAPI endpoints, 26/26 C handlers registered, mock E2E contract test passed).
+  3. Frontend Production Build (`npm run build`): PASS (`tsc -b && vite build` singlefile artifact `dist/index.html` 1,731.72 kB).
+  4. Live Controller Telemetry Verification (`http://192.168.0.141/api/v1/fertigation/status` & `/api/v1/events`): Confirmed active live status and event stream.
+- **Changed Files**:
+  - `src/lib/mixingLifecyclePhases.ts`: Dukungan context snapshot pada `resolveAuthoritativeCycleConfig`, flag `isSuperseded` & `isLatestForGh`, dan pemisahan `operationalLogs`, `historyLogs`, `diagnosticLogs`.
+  - `src/components/fertigation/MixingCycleAnalysisModal.tsx`: Props batchId/occurrenceId/cycleKey, stabilisasi monotonic tracking per siklus, dan badge pemisah status proses hardware vs teoritis vs aktual.
+  - `src/components/fertigation/FertigationQueueDashboard.tsx`: Capture snapshot lengkap pada `selectedAnalysisRef` (untuk active job dan ready tank), perluasan cakupan deteksi fase aktif.
+  - `src/components/fertigation/FertigationMixingLogContainer.tsx`: 3-tier viewMode (`OPERATIONAL`, `HISTORY`, `DIAGNOSTIC`), tab switching, filter count dinamis, dan badge item `TERKINI` / `HISTORIS`.
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`: Bab 90 dokumentasi kanonik SP-051.
+  - `AI_PROGRESS.md`: Pencatatan safe point SP-051.
+  - `AI_HANDOVER.md`: Dokumen serah terima SP-051.
+
 ## SP-050-SCHEDULE-INTENT-PERSISTENCE-AND-NVS-HARDENING — 64KB SPIFFS Intent Store Capacity, Safe NVS Mirror Partition Guard, PSRAM Deserialization & Frontend Rollback Protection
 - **Date**: 2026-10-27
 - **Git Commit**: `13932bd`
