@@ -1,5 +1,6 @@
 ## SP-050-SCHEDULE-INTENT-PERSISTENCE-AND-NVS-HARDENING — 64KB SPIFFS Intent Store Capacity, Safe NVS Mirror Partition Guard, PSRAM Deserialization & Frontend Rollback Protection
 - **Date**: 2026-10-27
+- **Git Commit**: `13932bd`
 - **Status**: COMPLETE & VERIFIED (ESP32 FIRMWARE BUILD PASS 0 ERRORS, FRONTEND BUILD PASS 0 TS ERRORS, MASTER SIMULATION SUITE 56/56 PASS, CONTRACT TESTS PASS, CANONICAL DOCS UPDATED)
 - **Objective**:
   1. Mengatasi error `Failed to commit schedule intent to NVS` (HTTP 500 PERSISTENCE_FAILED) saat membuat atau memperbarui jadwal fertigasi di Web UI.
