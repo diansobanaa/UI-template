@@ -3,6 +3,8 @@
 #include "services/scheduler.h"
 #include "storage/storage_mgr.h"
 #include "esp_log.h"
+#include "esp_spiffs.h"
+#include "esp_heap_caps.h"
 #include "cJSON.h"
 #include "nvs.h"
 #include <string.h>
@@ -11,6 +13,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#include <errno.h>
 
 static const char *TAG = "API_SCHED";
 
@@ -18,7 +21,7 @@ static const char *TAG = "API_SCHED";
 #define NVS_KEY_SCHEDULE_INTENTS "sched_intents"
 #define SPIFFS_SCHEDULE_INTENTS_FILE "/spiffs/sched_intents.json"
 #define MAX_SCHEDULE_INTENTS 32
-#define MAX_INTENTS_BLOB_SIZE 16384
+#define MAX_INTENTS_BLOB_SIZE 65536
 
 static const char *type_to_str(schedule_type_t t)
 {
@@ -44,6 +47,10 @@ static const char *action_to_str(schedule_action_t a)
 
 static cJSON *load_schedule_intents_from_spiffs(void)
 {
+    if (!esp_spiffs_mounted("storage")) {
+        return NULL;
+    }
+
     int fd = open(SPIFFS_SCHEDULE_INTENTS_FILE, O_RDONLY);
     if (fd < 0) return NULL;
 
@@ -53,7 +60,10 @@ static cJSON *load_schedule_intents_from_spiffs(void)
         return NULL;
     }
 
-    char *buf = malloc(st.st_size + 1);
+    char *buf = (char *)heap_caps_malloc(st.st_size + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!buf) {
+        buf = (char *)malloc(st.st_size + 1);
+    }
     if (!buf) {
         close(fd);
         return NULL;
@@ -112,7 +122,10 @@ static cJSON *load_schedule_intents_from_nvs(void)
         return root;
     }
 
-    char *buf = malloc(length + 1);
+    char *buf = (char *)heap_caps_malloc(length + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!buf) {
+        buf = (char *)malloc(length + 1);
+    }
     if (!buf) {
         nvs_close(handle);
         cJSON *root = cJSON_CreateObject();
@@ -158,12 +171,29 @@ static cJSON *load_schedule_intents_from_nvs(void)
 static esp_err_t save_schedule_intents_to_spiffs(const char *json_str)
 {
     if (!json_str) return ESP_ERR_INVALID_ARG;
+    if (!esp_spiffs_mounted("storage")) {
+        ESP_LOGW(TAG, "SPIFFS storage not mounted, attempting re-mount...");
+        esp_vfs_spiffs_conf_t spiffs_conf = {
+            .base_path = "/spiffs",
+            .partition_label = "storage",
+            .max_files = 8,
+            .format_if_mount_failed = true
+        };
+        (void)esp_vfs_spiffs_register(&spiffs_conf);
+    }
     int fd = open(SPIFFS_SCHEDULE_INTENTS_FILE, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-    if (fd < 0) return ESP_FAIL;
+    if (fd < 0) {
+        ESP_LOGW(TAG, "save_schedule_intents_to_spiffs: open failed (errno=%d: %s)", errno, strerror(errno));
+        return ESP_FAIL;
+    }
     size_t len = strlen(json_str);
     ssize_t written = write(fd, json_str, (int)len);
     close(fd);
-    return ((size_t)written == len) ? ESP_OK : ESP_FAIL;
+    if ((size_t)written != len) {
+        ESP_LOGW(TAG, "save_schedule_intents_to_spiffs: partial write (%d/%u, errno=%d)", (int)written, (unsigned)len, errno);
+        return ESP_FAIL;
+    }
+    return ESP_OK;
 }
 
 static esp_err_t save_schedule_intents_to_nvs(cJSON *root)
@@ -183,6 +213,7 @@ static esp_err_t save_schedule_intents_to_nvs(cJSON *root)
 
     size_t len = strlen(json_str) + 1;
     if (len > MAX_INTENTS_BLOB_SIZE) {
+        ESP_LOGE(TAG, "Schedule intents JSON string too large (%u > %u)", (unsigned)len, (unsigned)MAX_INTENTS_BLOB_SIZE);
         free(json_str);
         return ESP_ERR_NO_MEM;
     }
@@ -195,15 +226,26 @@ static esp_err_t save_schedule_intents_to_nvs(cJSON *root)
         ESP_LOGW(TAG, "SPIFFS schedule intents save failed (err=%d)", spiffs_err);
     }
 
-    /* 2. Secondary/mirror persistence: NVS (erase old key first to avoid fragmentation/double-allocation) */
+    /* 2. Secondary/mirror persistence: NVS.
+     * Note: NVS partition is only 24KB. Blobs > 3500 bytes will fail with ESP_ERR_NVS_NOT_ENOUGH_SPACE.
+     * Only mirror to NVS if payload fits safely (<= 3500 bytes). If larger, erase old NVS key to free partition space. */
+    esp_err_t nvs_err = ESP_ERR_NOT_SUPPORTED;
     nvs_handle_t handle;
-    esp_err_t nvs_err = nvs_open(NVS_NAMESPACE_AGROTECH, NVS_READWRITE, &handle);
-    if (nvs_err == ESP_OK) {
-        (void)nvs_erase_key(handle, NVS_KEY_SCHEDULE_INTENTS);
-        (void)nvs_commit(handle);
-        nvs_err = nvs_set_blob(handle, NVS_KEY_SCHEDULE_INTENTS, json_str, len);
-        if (nvs_err == ESP_OK) {
-            nvs_err = nvs_commit(handle);
+    if (nvs_open(NVS_NAMESPACE_AGROTECH, NVS_READWRITE, &handle) == ESP_OK) {
+        if (len <= 3500) {
+            (void)nvs_erase_key(handle, NVS_KEY_SCHEDULE_INTENTS);
+            (void)nvs_commit(handle);
+            nvs_err = nvs_set_blob(handle, NVS_KEY_SCHEDULE_INTENTS, json_str, len);
+            if (nvs_err == ESP_OK) {
+                nvs_err = nvs_commit(handle);
+            }
+        } else {
+            /* Large store safely handled in SPIFFS; clear legacy NVS blob to avoid partition starvation */
+            (void)nvs_erase_key(handle, NVS_KEY_SCHEDULE_INTENTS);
+            (void)nvs_commit(handle);
+            if (spiffs_err == ESP_OK) {
+                nvs_err = ESP_OK; // SPIFFS has it, NVS partition intentionally unburdened
+            }
         }
         nvs_close(handle);
     }
@@ -215,7 +257,7 @@ static esp_err_t save_schedule_intents_to_nvs(cJSON *root)
         return ESP_OK;
     }
 
-    ESP_LOGE(TAG, "Both SPIFFS and NVS persistence failed (spiffs=%d, nvs=%d)", spiffs_err, nvs_err);
+    ESP_LOGE(TAG, "Both SPIFFS and NVS persistence failed (spiffs=%d, nvs=%d, len=%u)", spiffs_err, nvs_err, (unsigned)len);
     return ESP_FAIL;
 }
 
@@ -453,7 +495,8 @@ static esp_err_t api_schedule_intents_post_handler(httpd_req_t *req)
     cJSON_Delete(json);
     if (err != ESP_OK) {
         cJSON_Delete(store);
-        return http_send_error(req, 500, "PERSISTENCE_FAILED", "Failed to commit schedule intent to NVS", request_id);
+        const char *err_msg = (err == ESP_ERR_NO_MEM) ? "Schedule intent store memory limit exceeded" : "Failed to commit schedule intent to storage";
+        return http_send_error(req, 500, "PERSISTENCE_FAILED", err_msg, request_id);
     }
 
     /* Synchronize local runtime scheduler with the persisted intents and evaluate daily schedule */
@@ -594,7 +637,8 @@ static esp_err_t api_schedule_intents_delete_handler(httpd_req_t *req)
     esp_err_t err = save_schedule_intents_to_nvs(store);
     if (err != ESP_OK) {
         cJSON_Delete(store);
-        return http_send_error(req, 500, "PERSISTENCE_FAILED", "Failed to commit updated schedule intents to NVS", NULL);
+        const char *err_msg = (err == ESP_ERR_NO_MEM) ? "Schedule intent store memory limit exceeded" : "Failed to commit updated schedule intents to storage";
+        return http_send_error(req, 500, "PERSISTENCE_FAILED", err_msg, NULL);
     }
 
     /* Super-user purge: purge occurrences, dosing queues, locks, and markers for deleted intent(s) */

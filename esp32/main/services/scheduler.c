@@ -4,6 +4,7 @@
 #include "esp_attr.h"
 #include "esp_log.h"
 #include "esp_spiffs.h"
+#include "esp_heap_caps.h"
 #include "esp_task_wdt.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -1793,11 +1794,14 @@ static esp_err_t sync_intents_locked(void) {
     return ESP_ERR_NOT_FOUND;
   }
   struct stat st;
-  if (fstat(fd, &st) != 0 || st.st_size <= 0 || st.st_size > 16384) {
+  if (fstat(fd, &st) != 0 || st.st_size <= 0 || st.st_size > 65536) {
     close(fd);
     return ESP_ERR_INVALID_SIZE;
   }
-  char *buf = malloc(st.st_size + 1);
+  char *buf = (char *)heap_caps_malloc(st.st_size + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (!buf) {
+    buf = (char *)malloc(st.st_size + 1);
+  }
   if (!buf) {
     close(fd);
     return ESP_ERR_NO_MEM;

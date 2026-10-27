@@ -1,7 +1,32 @@
-# AI HANDOVER - SP-049-FULL-END-TO-END-FERTIGATION-SCHEDULING-AUDIT-AND-FIXES (latest)
+# AI HANDOVER - SP-050-SCHEDULE-INTENT-PERSISTENCE-AND-NVS-HARDENING (latest)
 
 ## Status
-COMPLETE & VERIFIED (FULL AUDIT COMPLETED ACROSS UI, JSON, FREERTOS SCHEDULER, MIXING & WATER TRANSFER PROTOCOLS; BUG-1, BUG-2, BUG-3 & BUG-4 RESOLVED WITH SURGICAL TARGETED FIXES; FIRMWARE BUILD PASS 0 ERRORS; FRONTEND BUILD PASS 0 ERRORS; 14/14 UX PHASES PASS; 19/19 TRIGGERS PASS; 16/16 ARCHITECTURE PASS; 4/4 USER TWO RUNNING NOW PASS; 9/9 DISCARD PASS; CANONICAL DOCS UPDATED).
+COMPLETE & VERIFIED (SCHEDULE INTENT PERSISTENCE AUDITED & FIXED; SPIFFS CAPACITY EXPANDED TO 64KB; 24KB NVS PARTITION GUARDED AGAINST EXHAUSTION; PSRAM BUFFER ALLOCATION IMPLEMENTED; FRONTEND PAIRED INTENT ROLLBACK INTEGRATED; ESP32 FIRMWARE BUILD PASS 0 ERRORS; FRONTEND BUILD PASS 0 TS ERRORS; MASTER SIMULATION SUITE 56/56 PASS; CONTRACT TESTS 28/28 PASS; CANONICAL DOCS UPDATED).
+
+### 1. Ringkasan Akar Masalah & Solusi
+1. **Akar Masalah `Failed to commit schedule intent to NVS` (HTTP 500 PERSISTENCE_FAILED):**
+   - Batas buatan `MAX_INTENTS_BLOB_SIZE = 16384` (16 KB) di `api_schedule_handlers.c` dan `scheduler.c` menolak penyimpanan begitu dokumen JSON store intent melebihi 16 KB (yang terjadi saat ada beberapa jadwal dengan execution plan lengkap).
+   - Penulisan cermin ke NVS partition 24 KB (`0x6000`) mencoba menulis blob multi-kilobyte via `nvs_set_blob()`, memicu error `ESP_ERR_NVS_NOT_ENOUGH_SPACE` (0x1105).
+   - Tidak ada penanganan error spesifik di handler: baik kegagalan alokasi memori, pelampauan 16 KB, maupun kegagalan penulisan flash, semuanya ditelan dan me-return HTTP 500 dengan string legacy `"Failed to commit schedule intent to NVS"`.
+   - Tidak adanya proteksi atomik/rollback di frontend: jika intent pertama (`mixIntent`) berhasil disimpan tetapi intent kedua (`fertIntent`) gagal, tercipta "jadwal yatim" (*orphan schedule*) di ESP32.
+2. **Solusi yang Diterapkan:**
+   - **Kapasitas 64 KB di SPIFFS (`api_schedule_handlers.c` & `scheduler.c`):** Menaikkan `MAX_INTENTS_BLOB_SIZE` dari 16384 ke 65536 byte (64 KB). Partisi SPIFFS 9 MB (`0x900000`) memiliki kapasitas sangat melimpah untuk menampung puluhan jadwal.
+   - **SPIFFS Auto Re-mount Guard (`api_schedule_handlers.c`):** Mengecek `!esp_spiffs_mounted("storage")` sebelum penulisan; bila belum ter-mount, firmware secara otomatis mencoba mendaftarkan dan me-mount SPIFFS kembali, serta mencatat detail `errno` jika terjadi kegagalan I/O.
+   - **Safe NVS Partition Guard (`api_schedule_handlers.c`):** Cermin NVS hanya ditulis bila payload $\le 3500\text{ byte}$ agar partisi NVS 24 KB tidak kelaparan atau terfragmentasi. Jika payload $> 3500\text{ byte}$, key NVS lama dihapus via `nvs_erase_key()` sehingga delegasi data sepenuhnya ditangani oleh SPIFFS primer.
+   - **PSRAM Buffer Allocation:** Mengalokasikan buffer deserialisasi intent menggunakan `heap_caps_malloc(..., MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)` dengan fallback ke internal SRAM agar tidak mengikis internal heap.
+   - **Frontend Atomic Rollback (`services.ts`):** Menambahkan `try ... catch` pada penyimpanan jadwal berpasangan. Jika `fertIntent` gagal disimpan, `mixIntent` yang sudah sempat terkirim otomatis di-delete dari ESP32 untuk mencegah penumpukan jadwal yatim.
+   - **Payload Pruning (`services.ts`):** Memangkas field `plan.resources` yang tidak dibaca firmware dari executionPlan untuk menghemat konsumsi memori dan flash.
+
+### 2. Hasil Verifikasi
+- **Frontend TypeScript Check (`npx tsc --noEmit`):** PASS (0 error).
+- **ESP32 Firmware Build (`scripts/build_esp32.ps1`):** PASS (`agrotech_esp32.bin` 0x1ac010 bytes, 44% app partition free).
+- **Canonical Contract Verification (`npm test`):** PASS (28/28 endpoints, 26/26 C handlers registered, E2E direct REST passed).
+- **Master Fertigation Simulation Suite (`simulate_56_scenarios.mjs`):** PASS (56/56 scenarios passed 100%).
+- **Canonical Documentation:** Diperbarui pada `docs/ESP32_UI_TELEMETRY_CRUD_ARCHITECTURE.md` (§33.1 & §33.2).
+
+---
+
+# AI HANDOVER - SP-049-FULL-END-TO-END-FERTIGATION-SCHEDULING-AUDIT-AND-FIXES
 
 ### 1. Ringkasan Temuan Audit & Solusi
 1. **BUG-1 (Status UI Fase 3 & Jendela Pre-mixing Pipelined Multi-GH):**

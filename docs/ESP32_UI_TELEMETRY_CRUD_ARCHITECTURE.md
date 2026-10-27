@@ -1692,7 +1692,7 @@ The AgroTech architecture strictly separates user configuration intent from runt
 ```text
 ESP32 Physical Controller
 ├── Schedule Intent Store (AUTHORITATIVE)
-│     ├── Location: ESP32 NVS (namespace: "agrotech", key: "sched_intents")
+│     ├── Location: Primary SPIFFS (`/spiffs/sched_intents.json`, up to 64 KB capacity) + Secondary NVS mirror (key: "sched_intents", <=3.5 KB)
 │     ├── Holds full operator configuration parameters
 │     ├── Retains ACTIVE, BLOCKED, and DISABLED statuses
 │     ├── Survives browser refresh & hard device reboots
@@ -1711,10 +1711,10 @@ ESP32 Physical Controller
 The ESP32 exposes canonical REST CRUD endpoints for durable schedule intent management:
 
 - `GET /api/v1/schedule-intents`: Returns `{ revision, total, items: [...] }` containing all persisted schedule intents.
-- `POST /api/v1/schedule-intents`: Creates a new intent or upserts an existing intent atomically into NVS.
-- `DELETE /api/v1/schedule-intents/{id}` (optional query: `?linkedId={linkedId}`): Deletes an intent and optional/discovered linked paired intent from NVS and SPIFFS atomically in a single flash pass.
+- `POST /api/v1/schedule-intents`: Creates a new intent or upserts an existing intent into primary SPIFFS storage (up to 64 KB) with safe NVS partition mirroring.
+- `DELETE /api/v1/schedule-intents/{id}` (optional query: `?linkedId={linkedId}`): Deletes an intent and optional/discovered linked paired intent from SPIFFS and NVS in a single flash pass.
 
-All mutations commit atomically to ESP32 NVS using `nvs_set_blob` and `nvs_commit`.
+All mutations persist primary state to SPIFFS flash and mirror to NVS where safe without starving the 24 KB NVS partition.
 
 ## 33.3 Mandatory Semantics: BLOCKED != DELETED
 When a schedule depends on missing hardware resources (e.g. missing flow meter, unassigned mixing tank, offline temperature sensor, or absent exhaust fan):

@@ -1213,10 +1213,11 @@ async function buildIntentExecutionPlan(schedule: FertigationSchedule, complexId
       console.warn("[buildIntentExecutionPlan] blocked:", res.blockedReasons.map((r: any) => r.message).join("; "));
       return null;
     }
-    // Keep the SPIFFS intent store small (16 KB cap): drop fields the firmware never reads.
+    // Keep the SPIFFS intent store lean: drop fields the firmware never reads from intent executionPlan.
     const plan: any = { ...res.executionPlan };
     delete plan.topologyPaths;
     delete plan.resourceResolution;
+    delete plan.resources;
     if (plan.mixing) plan.mixing = { ...plan.mixing, dosingChannels: undefined };
     if (plan.recipe) plan.recipe = { recipeId: plan.recipe.recipeId, version: plan.recipe.version };
     return plan;
@@ -2145,7 +2146,13 @@ export const scheduleService = {
     // 1. Authoritative persistence on ESP32 (both paired intents saved)
     if (isDirectEsp32Enabled()) {
       await esp32Client.saveScheduleIntent(mixIntent as any);
-      await esp32Client.saveScheduleIntent(fertIntent as any);
+      try {
+        await esp32Client.saveScheduleIntent(fertIntent as any);
+      } catch (err) {
+        // Rollback mixIntent to prevent orphan schedule on ESP32
+        await esp32Client.deleteScheduleIntent(mixId).catch(() => {});
+        throw err;
+      }
     }
     if (isPythonBackendEnabled() && !isDirectEsp32Enabled()) {
       operationalPythonClient.createSchedule(gh.complexId, "fertigation", mixIntent as any).catch(() => { });

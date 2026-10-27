@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-10-02T17:08:10.947Z",
+  "timestamp": "2026-10-27T10:01:13.128Z",
   "totalScenarios": 56,
   "passed": 56,
   "failed": 0,
@@ -27,7 +27,7 @@
       "title": "Multiple FIFO Jobs",
       "group": "A: FIFO Queue",
       "status": "PASS",
-      "durationMs": 0,
+      "durationMs": 1,
       "evidence": "All assertions satisfied."
     },
     {
@@ -43,7 +43,7 @@
       "title": "Simultaneous Schedule Triggers",
       "group": "A: FIFO Queue",
       "status": "PASS",
-      "durationMs": 15,
+      "durationMs": 17,
       "evidence": "All assertions satisfied."
     },
     {
@@ -59,7 +59,7 @@
       "title": "Duplicate Scheduler Trigger",
       "group": "A: FIFO Queue",
       "status": "PASS",
-      "durationMs": 0,
+      "durationMs": 1,
       "evidence": "All assertions satisfied."
     },
     {
@@ -99,7 +99,7 @@
       "title": "Mixing Tank Busy",
       "group": "B: Mixing Tank",
       "status": "PASS",
-      "durationMs": 0,
+      "durationMs": 1,
       "evidence": "All assertions satisfied."
     },
     {
@@ -107,7 +107,7 @@
       "title": "Sensor Not Installed",
       "group": "B: Mixing Tank",
       "status": "PASS",
-      "durationMs": 1,
+      "durationMs": 2,
       "evidence": "All assertions satisfied."
     },
     {
@@ -115,7 +115,7 @@
       "title": "Sensor Disconnected During Operation",
       "group": "B: Mixing Tank",
       "status": "PASS",
-      "durationMs": 1,
+      "durationMs": 2,
       "evidence": "All assertions satisfied."
     },
     {
@@ -123,7 +123,7 @@
       "title": "Sensor Always Reads Zero",
       "group": "B: Mixing Tank",
       "status": "PASS",
-      "durationMs": 0,
+      "durationMs": 1,
       "evidence": "All assertions satisfied."
     },
     {
@@ -147,7 +147,7 @@
       "title": "Target Exceeds Tank Capacity",
       "group": "B: Mixing Tank",
       "status": "PASS",
-      "durationMs": 0,
+      "durationMs": 1,
       "evidence": "All assertions satisfied."
     },
     {
@@ -163,7 +163,7 @@
       "title": "Water Filling Timeout",
       "group": "B: Mixing Tank",
       "status": "PASS",
-      "durationMs": 0,
+      "durationMs": 1,
       "evidence": "All assertions satisfied."
     },
     {
@@ -275,7 +275,7 @@
       "title": "Invalid Pump Feedback",
       "group": "C: Pump & Volumetric",
       "status": "PASS",
-      "durationMs": 1,
+      "durationMs": 0,
       "evidence": "All assertions satisfied."
     },
     {
@@ -379,7 +379,7 @@
       "title": "First Mixing Tank Is Busy",
       "group": "E: Multi-GH Isolation",
       "status": "PASS",
-      "durationMs": 1,
+      "durationMs": 0,
       "evidence": "All assertions satisfied."
     },
     {
@@ -387,7 +387,7 @@
       "title": "Three Greenhouses in Sequence",
       "group": "E: Multi-GH Isolation",
       "status": "PASS",
-      "durationMs": 0,
+      "durationMs": 1,
       "evidence": "All assertions satisfied."
     },
     {
@@ -411,7 +411,7 @@
       "title": "Empty Queue With and Without Future Schedules",
       "group": "F: UI Consistency",
       "status": "PASS",
-      "durationMs": 1,
+      "durationMs": 4,
       "evidence": "All assertions satisfied."
     },
     {
@@ -419,7 +419,7 @@
       "title": "Waiting for Schedule",
       "group": "F: UI Consistency",
       "status": "PASS",
-      "durationMs": 0,
+      "durationMs": 1,
       "evidence": "All assertions satisfied."
     },
     {
@@ -435,7 +435,7 @@
       "title": "Active Process",
       "group": "F: UI Consistency",
       "status": "PASS",
-      "durationMs": 1,
+      "durationMs": 0,
       "evidence": "All assertions satisfied."
     },
     {
@@ -443,7 +443,7 @@
       "title": "Active Volumetric Fallback",
       "group": "F: UI Consistency",
       "status": "PASS",
-      "durationMs": 0,
+      "durationMs": 1,
       "evidence": "All assertions satisfied."
     },
     {

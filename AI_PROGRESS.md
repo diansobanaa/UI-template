@@ -1,3 +1,27 @@
+## SP-050-SCHEDULE-INTENT-PERSISTENCE-AND-NVS-HARDENING — 64KB SPIFFS Intent Store Capacity, Safe NVS Mirror Partition Guard, PSRAM Deserialization & Frontend Rollback Protection
+- **Date**: 2026-10-27
+- **Status**: COMPLETE & VERIFIED (ESP32 FIRMWARE BUILD PASS 0 ERRORS, FRONTEND BUILD PASS 0 TS ERRORS, MASTER SIMULATION SUITE 56/56 PASS, CONTRACT TESTS PASS, CANONICAL DOCS UPDATED)
+- **Objective**:
+  1. Mengatasi error `Failed to commit schedule intent to NVS` (HTTP 500 PERSISTENCE_FAILED) saat membuat atau memperbarui jadwal fertigasi di Web UI.
+  2. Mengeliminasi limit artificial 16 KB (`MAX_INTENTS_BLOB_SIZE = 16384`) pada store intent SPIFFS, menaikkannya ke 64 KB (65536 byte) yang didukung penuh oleh partisi SPIFFS 9 MB (`0x900000`).
+  3. Mencegah partisi NVS 24 KB mengalami kehabisan alokasi (`ESP_ERR_NVS_NOT_ENOUGH_SPACE` 0x1105) dengan menerapkan pengamanan ukuran: cermin NVS hanya ditulis bila payload <= 3500 byte, dan menghapus key NVS lama bila store berukuran besar sehingga sepenuhnya didelegasikan ke SPIFFS primer.
+  4. Menambahkan re-mount guard otomatis pada `save_schedule_intents_to_spiffs` jika SPIFFS belum terdaftar di VFS, serta mencatat `errno` diagnostik secara presisi.
+  5. Mengalokasikan buffer deserialisasi intent menggunakan PSRAM (`MALLOC_CAP_SPIRAM`) dengan fallback SRAM agar tidak menghabiskan internal heap.
+  6. Menambahkan proteksi rollback atomik di frontend (`scheduleService.createFertigation`): jika penyimpanan `fertIntent` gagal, intent `mixIntent` yang sudah tersimpan otomatis di-rollback (dihapus via DELETE) untuk mencegah timbulnya jadwal yatim (*orphan schedule*).
+  7. Memangkas field `plan.resources` yang tidak dibaca firmware dari payload `executionPlan` intent untuk menghemat footprint penyimpanan.
+- **Verification Results**:
+  1. Frontend TypeScript Build (`npx tsc --noEmit`): PASS (0 error).
+  2. ESP32 Firmware Build (`scripts/build_esp32.ps1`): PASS (`agrotech_esp32.bin` 0x1ac010 bytes, 44% app partition headroom).
+  3. Canonical Contract Tests (`npm test`): PASS (28/28 endpoints, 26/26 C handlers registered, E2E direct REST passed).
+  4. Master Fertigation Simulation Suite (`simulate_56_scenarios.mjs`): PASS (56/56 scenarios passed).
+- **Changed Files**:
+  - `esp32/main/http/api_schedule_handlers.c`: 64KB intent blob size, PSRAM deserialization, SPIFFS re-mount guard, safe NVS partition guard (<= 3.5KB), dan pesan error diagnostik.
+  - `esp32/main/services/scheduler.c`: 64KB stat check pada `sync_intents_locked` dan alokasi buffer di PSRAM.
+  - `src/lib/services.ts`: Rollback atomik untuk paired intent creation dan optimasi pruning `plan.resources`.
+  - `docs/ESP32_UI_TELEMETRY_CRUD_ARCHITECTURE.md`: Dokumentasi kanonik update arsitektur dual SPIFFS/NVS intent store.
+  - `AI_PROGRESS.md`: Pencatatan safe point SP-050.
+  - `AI_HANDOVER.md`: Dokumen serah terima SP-050.
+
 ## SP-049-FULL-END-TO-END-FERTIGATION-SCHEDULING-AUDIT-AND-FIXES — Full End-to-End Fertigation & Mixing Scheduling Lifecycle Audit, Queue Integrity Hardening & Multi-GH State Sync
 - **Date**: 2026-10-27
 - **Status**: COMPLETE & VERIFIED (FIRMWARE BUILD PASS 0 ERRORS, FRONTEND BUILD PASS 0 ERRORS, 14/14 UX PHASES PASS, 19/19 TRIGGERS PASS, 16/16 ARCHITECTURE PASS, 4/4 TWO RUNNING NOW PASS, 9/9 DISCARD PASS, CANONICAL DOCS UPDATED)
