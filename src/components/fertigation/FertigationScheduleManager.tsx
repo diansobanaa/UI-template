@@ -363,14 +363,14 @@ export function FertigationScheduleManager({
                       <div className="flex items-center justify-between text-xs">
                         <span className="text-slate-400">Target Air Baku:</span>
                         <span className="font-mono font-semibold text-slate-200">
-                          {s.targetWaterL} Liter
+                          {s.targetWaterL && s.targetWaterL > 0 ? `${s.targetWaterL} Liter` : "Data belum tersedia"}
                         </span>
                       </div>
 
                       <div className="flex items-center justify-between text-xs">
                         <span className="text-slate-400">Dosing A / B:</span>
                         <span className="font-mono text-slate-300">
-                          {s.dosingAml || recipe?.dosingAml || Math.round((s.targetWaterL || 80) * 1.875)} ml / {s.dosingBml || recipe?.dosingBml || Math.round((s.targetWaterL || 80) * 1.875)} ml
+                          {s.dosingAml || s.dosingChannels?.[0]?.requestedMl || recipe?.dosingAml || 0} mL / {s.dosingBml || s.dosingChannels?.[1]?.requestedMl || recipe?.dosingBml || 0} mL
                         </span>
                       </div>
 

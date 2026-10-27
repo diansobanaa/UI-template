@@ -53,9 +53,12 @@ export const DosingQueueCard: React.FC<DosingQueueCardProps> = ({ currentGhId, c
           )),
           activeChannel: data.activeChannel || '',
           rawWaterActualMl: data.rawWaterActualMl ?? data.actualWaterMl ?? 0,
-          rawWaterTargetMl: data.rawWaterTargetMl ?? data.targetWaterMl ?? 20000,
+          rawWaterTargetMl: data.rawWaterTargetMl ?? data.targetWaterMl ?? 0,
           thresholdPercent: data.thresholdPercent ?? 20,
-          dosing: data.dosing || { A: 20, B: 20, N: 20 },
+          dosing: data.dosing || {
+            A: Number(data.dosingAml ?? data.dosing_a_ml ?? data.channels?.[0]?.requestedMl ?? 0),
+            B: Number(data.dosingBml ?? data.dosing_b_ml ?? data.channels?.[1]?.requestedMl ?? 0),
+          },
           queuedBatches: data.queuedBatches || []
         };
         setSnapshot(normalized);
@@ -70,9 +73,9 @@ export const DosingQueueCard: React.FC<DosingQueueCardProps> = ({ currentGhId, c
           runtimeState: 'IDLE',
           activeChannel: '',
           rawWaterActualMl: 0,
-          rawWaterTargetMl: 20000,
+          rawWaterTargetMl: 0,
           thresholdPercent: 20,
-          dosing: { A: 20, B: 20, N: 20 },
+          dosing: { A: 0, B: 0 },
           queuedBatches: []
         });
       }
@@ -130,10 +133,10 @@ export const DosingQueueCard: React.FC<DosingQueueCardProps> = ({ currentGhId, c
 
   const thresholdPercent = snapshot?.thresholdPercent ?? 20;
   const rawActual = snapshot?.rawWaterActualMl ?? 0;
-  const rawTarget = snapshot?.rawWaterTargetMl ?? 20000;
+  const rawTarget = snapshot?.rawWaterTargetMl ?? 0;
   const rawFillPct = rawTarget > 0 ? Math.min(100, Math.round((rawActual / rawTarget) * 100)) : 0;
-  const thresholdVolume = Math.round((rawTarget * thresholdPercent) / 100);
-  const thresholdReached = rawActual >= thresholdVolume;
+  const thresholdVolume = rawTarget > 0 ? Math.round((rawTarget * thresholdPercent) / 100) : 0;
+  const thresholdReached = rawTarget > 0 && rawActual >= thresholdVolume;
 
   const activeGhMatches = currentGhId ? snapshot?.ghId?.toLowerCase() === currentGhId.toLowerCase() : false;
 
@@ -234,11 +237,11 @@ export const DosingQueueCard: React.FC<DosingQueueCardProps> = ({ currentGhId, c
                 <Droplets className="w-3.5 h-3.5 text-blue-400" />
                 Air Baku (Raw Water Flow):
                 <span className="font-mono text-slate-200 font-medium">
-                  {rawActual.toLocaleString()} mL / {rawTarget.toLocaleString()} mL
+                  {rawTarget > 0 ? `${rawActual.toLocaleString()} mL / ${rawTarget.toLocaleString()} mL` : 'Target belum tersedia'}
                 </span>
               </span>
-              <span className={`text-[11px] font-mono ${thresholdReached ? 'text-emerald-400' : 'text-amber-400'}`}>
-                {rawFillPct}% {thresholdReached ? '(Threshold Tercapai)' : `(Butuh ${thresholdVolume.toLocaleString()} mL)`}
+              <span className={`text-[11px] font-mono ${rawTarget === 0 ? 'text-slate-500' : thresholdReached ? 'text-emerald-400' : 'text-amber-400'}`}>
+                {rawTarget === 0 ? 'Standby' : `${rawFillPct}% ${thresholdReached ? '(Threshold Tercapai)' : `(Butuh ${thresholdVolume.toLocaleString()} mL)`}`}
               </span>
             </div>
 
@@ -271,9 +274,9 @@ export const DosingQueueCard: React.FC<DosingQueueCardProps> = ({ currentGhId, c
               <FlaskConical className="w-3.5 h-3.5 text-emerald-400" />
               Status Saluran Dosing Nutrisi (Eksekusi Serial A → B → N):
             </div>
-            <div className="grid grid-cols-3 gap-2">
-              {['A', 'B', 'N'].map((channel) => {
-                const targetMl = snapshot?.dosing?.[channel] ?? 20;
+            <div className="grid grid-cols-2 gap-2">
+              {['A', 'B'].map((channel) => {
+                const targetMl = snapshot?.dosing?.[channel] ?? 0;
                 const isCurrentActive = isDosing && snapshot?.activeChannel === channel;
                 const isPast = isReady || (isDosing && (
                   (channel === 'A' && snapshot?.activeChannel !== 'A') ||

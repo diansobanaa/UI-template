@@ -141,6 +141,7 @@ typedef struct {
     char complex_id[40];
     char gh_id[40];
     char recipe_id[40];
+    char schedule_id[48];                  /**< Authoritative schedule ID when launched by scheduler */
     char schedule_name[64];                /**< Fertigation/schedule name for logging */
     char fertigation_time_str[16];         /**< Scheduled transfer time string, e.g. "06:00" */
     char mixing_tank_id[40];               /**< Target GH mixing tank ID */
@@ -177,6 +178,14 @@ struct mixing_result_s {
     uint32_t post_mix_actual_runtime_ms;
     uint32_t mixing_actual_runtime_ms;
     uint32_t total_runtime_ms;
+    uint32_t total_duration_sec;
+
+    uint8_t threshold_percent;
+    uint32_t post_mix_duration_sec;
+    bool threshold_reached;
+    bool raw_water_completed;
+    bool all_dosing_completed;
+    bool volume_measured;
 
     uint32_t channel_count;
     mixing_channel_result_t channels[MAX_MIXING_DOSING_CHANNELS];

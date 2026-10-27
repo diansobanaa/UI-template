@@ -180,15 +180,26 @@ typedef struct {
 typedef struct {
     char occurrence_id[64];
     char schedule_id[40];
+    char linked_schedule_id[48];
+    char action[16];
     char complex_id[40];
     char gh_id[40];
     int64_t scheduled_timestamp;
+    int64_t paired_fertigation_ts;
     occurrence_state_t state;
     char queue_id[48];
     char batch_id[48];
     char error_code[32];
     char affected_component_id[32];
     int32_t target_water_ml;
+    int32_t dosing_a_ml;
+    int32_t dosing_b_ml;
+    uint8_t threshold_percent;
+    uint32_t post_mix_duration_sec;
+    uint32_t actual_water_ml;
+    uint32_t actual_duration_sec;
+    bool volume_measured;
+    int64_t completed_timestamp;
     char schedule_name[64];
 } today_occurrence_t;
 

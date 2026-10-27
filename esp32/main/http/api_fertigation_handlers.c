@@ -1,5 +1,6 @@
 #include "http_server.h"
 #include "services/fertigation_mgr.h"
+#include "services/transfer_mgr.h"
 #include "services/command_mgr.h"
 #include "services/scheduler.h"
 #include "storage/storage_mgr.h"
@@ -31,6 +32,18 @@ static esp_err_t start_handler(httpd_req_t *req){
     esp_err_t err=command_mgr_submit(cmd,receipt);
     if(err!=ESP_OK){http_send_error(req,err==ESP_ERR_INVALID_STATE?409:422,"FERTIGATION_START_REJECTED",receipt->message[0]?receipt->message:"Fertigation command rejected by local validation.",NULL);free(receipt);free(cmd);return ESP_FAIL;}
     cJSON *out=cJSON_CreateObject(); cJSON_AddStringToObject(out,"status",receipt->status==CMD_STATUS_RUNNING?"RUNNING":"ACCEPTED"); cJSON_AddStringToObject(out,"commandId",receipt->command_id); cJSON_AddStringToObject(out,"resultCode",receipt->result_code); free(receipt);free(cmd); return http_send_enveloped_response(req,202,NULL,out);
+}
+
+static const char *transfer_stop_reason_to_str(transfer_stop_reason_t r) {
+    switch (r) {
+        case TRANSFER_STOP_FLOAT_EMPTY: return "FLOAT_EMPTY";
+        case TRANSFER_STOP_TARGET_VOLUME: return "TARGET_VOLUME";
+        case TRANSFER_STOP_MAX_DURATION: return "MAX_DURATION";
+        case TRANSFER_STOP_MANUAL_ABORT: return "MANUAL_ABORT";
+        case TRANSFER_STOP_SAFETY_FAULT: return "SAFETY_FAULT";
+        case TRANSFER_STOP_ACTUATOR_ERROR: return "ACTUATOR_ERROR";
+        default: return "";
+    }
 }
 
 static void attach_queue_and_today_schedule(cJSON *out) {
@@ -81,12 +94,20 @@ static void attach_queue_and_today_schedule(cJSON *out) {
             cJSON_AddStringToObject(item, "ghId", occs[i].gh_id);
             cJSON_AddNumberToObject(item, "scheduledTimestamp", (double)occs[i].scheduled_timestamp);
             const char *act_str = "FERTIGATION";
-            if (strstr(occs[i].occurrence_id, "-mix-") != NULL ||
-                strstr(occs[i].schedule_id, "mix-") != NULL) {
+            if (occs[i].action[0]) {
+                act_str = occs[i].action;
+            } else if (strstr(occs[i].occurrence_id, "-mix-") != NULL ||
+                       strstr(occs[i].schedule_id, "mix-") != NULL) {
                 act_str = "MIXING";
             }
             cJSON_AddStringToObject(item, "action", act_str);
             cJSON_AddStringToObject(item, "scheduleAction", act_str);
+            if (occs[i].linked_schedule_id[0]) {
+                cJSON_AddStringToObject(item, "linkedScheduleId", occs[i].linked_schedule_id);
+            }
+            if (occs[i].paired_fertigation_ts > 0) {
+                cJSON_AddNumberToObject(item, "pairedFertigationTimestamp", (double)occs[i].paired_fertigation_ts);
+            }
             const char *st_str = "PENDING";
             if (occs[i].state == OCC_STATE_PREPARING) st_str = "PREPARING";
             else if (occs[i].state == OCC_STATE_WAITING_BATCH) st_str = "WAITING_BATCH";
@@ -107,6 +128,30 @@ static void attach_queue_and_today_schedule(cJSON *out) {
             if (occs[i].target_water_ml > 0) {
                 cJSON_AddNumberToObject(item, "targetWaterMl", (double)occs[i].target_water_ml);
                 cJSON_AddNumberToObject(item, "targetWaterL", (double)(occs[i].target_water_ml / 1000.0));
+            }
+            if (occs[i].dosing_a_ml > 0) {
+                cJSON_AddNumberToObject(item, "dosingAml", (double)occs[i].dosing_a_ml);
+            }
+            if (occs[i].dosing_b_ml > 0) {
+                cJSON_AddNumberToObject(item, "dosingBml", (double)occs[i].dosing_b_ml);
+            }
+            if (occs[i].threshold_percent > 0) {
+                cJSON_AddNumberToObject(item, "thresholdPercent", (double)occs[i].threshold_percent);
+            }
+            if (occs[i].post_mix_duration_sec > 0) {
+                cJSON_AddNumberToObject(item, "postMixDurationSec", (double)occs[i].post_mix_duration_sec);
+            }
+            if (occs[i].actual_water_ml > 0 || occs[i].volume_measured) {
+                cJSON_AddNumberToObject(item, "actualWaterMl", (double)occs[i].actual_water_ml);
+                cJSON_AddBoolToObject(item, "volumeMeasured", occs[i].volume_measured);
+            } else {
+                cJSON_AddBoolToObject(item, "volumeMeasured", false);
+            }
+            if (occs[i].actual_duration_sec > 0) {
+                cJSON_AddNumberToObject(item, "actualDurationSec", (double)occs[i].actual_duration_sec);
+            }
+            if (occs[i].completed_timestamp > 0) {
+                cJSON_AddNumberToObject(item, "completedTimestamp", (double)occs[i].completed_timestamp);
             }
             if (occs[i].schedule_name[0]) {
                 cJSON_AddStringToObject(item, "scheduleName", occs[i].schedule_name);
@@ -133,6 +178,12 @@ static void attach_queue_and_today_schedule(cJSON *out) {
             cJSON_AddStringToObject(ds_item, "ghId", dslots[i].gh_id);
             cJSON_AddStringToObject(ds_item, "occurrenceId", dslots[i].occurrence_id);
             cJSON_AddStringToObject(ds_item, "batchId", dslots[i].batch_id);
+            if (dslots[i].schedule_id[0]) {
+                cJSON_AddStringToObject(ds_item, "scheduleId", dslots[i].schedule_id);
+            }
+            if (dslots[i].schedule_name[0]) {
+                cJSON_AddStringToObject(ds_item, "scheduleName", dslots[i].schedule_name);
+            }
             const char *st = "IDLE";
             if (dslots[i].state == DELIVERY_SLOT_READY_TO_SEND) st = "READY_TO_SEND";
             else if (dslots[i].state == DELIVERY_SLOT_DISTRIBUTING) st = "DISTRIBUTING";
@@ -150,6 +201,54 @@ static void attach_queue_and_today_schedule(cJSON *out) {
                 cJSON_AddNumberToObject(ds_item, "deliveryTargetMl", (double)dslots[i].delivery_target_ml);
                 cJSON_AddNumberToObject(ds_item, "targetWaterL", (double)(dslots[i].delivery_target_ml / 1000.0));
             }
+            if (dslots[i].dosing_a_ml > 0) {
+                cJSON_AddNumberToObject(ds_item, "dosingAml", (double)dslots[i].dosing_a_ml);
+            }
+            if (dslots[i].dosing_b_ml > 0) {
+                cJSON_AddNumberToObject(ds_item, "dosingBml", (double)dslots[i].dosing_b_ml);
+            }
+            if (dslots[i].threshold_percent > 0) {
+                cJSON_AddNumberToObject(ds_item, "thresholdPercent", (double)dslots[i].threshold_percent);
+            }
+            if (dslots[i].post_mix_duration_sec > 0) {
+                cJSON_AddNumberToObject(ds_item, "postMixDurationSec", (double)dslots[i].post_mix_duration_sec);
+            }
+            if (dslots[i].scheduled_fertigation_ts > 0) {
+                cJSON_AddNumberToObject(ds_item, "scheduledFertigationTimestamp", (double)dslots[i].scheduled_fertigation_ts);
+            }
+            if (dslots[i].actual_raw_water_ml > 0 || dslots[i].raw_volume_measured) {
+                cJSON_AddNumberToObject(ds_item, "actualRawWaterMl", (double)dslots[i].actual_raw_water_ml);
+            }
+            cJSON_AddBoolToObject(ds_item, "rawVolumeMeasured", dslots[i].raw_volume_measured);
+            if (dslots[i].mixing_duration_sec > 0) {
+                cJSON_AddNumberToObject(ds_item, "mixingDurationSec", (double)dslots[i].mixing_duration_sec);
+            }
+
+            transfer_slot_status_t tr_st = {0};
+            if (transfer_mgr_get_gh_status(dslots[i].gh_id, &tr_st) == ESP_OK) {
+                cJSON_AddBoolToObject(ds_item, "transferActive", tr_st.active);
+                if (tr_st.elapsed_sec > 0) {
+                    cJSON_AddNumberToObject(ds_item, "elapsedSec", (double)tr_st.elapsed_sec);
+                }
+                if (tr_st.delivered_volume_ml > 0 || tr_st.volume_measured) {
+                    cJSON_AddNumberToObject(ds_item, "deliveredVolumeMl", (double)tr_st.delivered_volume_ml);
+                }
+                cJSON_AddBoolToObject(ds_item, "volumeMeasured", tr_st.volume_measured);
+                if (tr_st.target_volume_ml > 0 && dslots[i].delivery_target_ml <= 0) {
+                    cJSON_AddNumberToObject(ds_item, "deliveryTargetMl", (double)tr_st.target_volume_ml);
+                }
+                if (tr_st.started_at > 0) {
+                    cJSON_AddNumberToObject(ds_item, "startedAt", (double)tr_st.started_at);
+                }
+                const char *sr_str = transfer_stop_reason_to_str(tr_st.stop_reason);
+                if (sr_str && sr_str[0]) {
+                    cJSON_AddStringToObject(ds_item, "stopReason", sr_str);
+                }
+                if (tr_st.error_code[0]) {
+                    cJSON_AddStringToObject(ds_item, "errorCode", tr_st.error_code);
+                }
+            }
+
             mixing_tank_state_t dt_st = fertigation_mgr_get_mixing_tank_state(dslots[i].gh_id);
             cJSON_AddStringToObject(ds_item, "mixingTankState", fertigation_mgr_mixing_tank_state_to_str(dt_st));
             cJSON_AddItemToArray(ds_arr, ds_item);

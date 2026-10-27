@@ -1558,6 +1558,10 @@ paths:
                             properties:
                               status: { type: string }
                           thresholdPercent: { type: integer }
+                          thresholdReached: { type: boolean, description: "True when raw water fill reached threshold percent" }
+                          rawWaterCompleted: { type: boolean, description: "True when raw water fill target is completed" }
+                          allDosingCompleted: { type: boolean, description: "True when all parallel dosing channels completed" }
+                          volumeMeasured: { type: boolean, description: "True when actual volume is measured via physical flow meter rather than calculated" }
                           queuedBatches:
                             type: array
                             items:
@@ -1590,6 +1594,16 @@ paths:
                                   type: string
                                   enum: [EMPTY, FILLING, READY_TO_FERTIGATE]
                                   description: Authoritative physical state of target GH mixing tank
+                                targetWaterMl: { type: integer }
+                                targetWaterL: { type: number }
+                                dosingAml: { type: integer }
+                                dosingBml: { type: integer }
+                                thresholdPercent: { type: integer }
+                                postMixDurationSec: { type: integer }
+                                volumeMeasured: { type: boolean }
+                                actualWaterMl: { type: integer }
+                                actualDurationSec: { type: integer }
+                                completedTimestamp: { type: integer, format: int64 }
                           activeDeliveries:
                             type: array
                             items:

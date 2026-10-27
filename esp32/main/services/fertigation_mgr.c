@@ -48,7 +48,7 @@ static void safe_copy(char *dst, size_t dst_len, const char *src) {
     dst[dst_len - 1] = '\0';
 }
 
-static char s_last_persisted_slots_json[1024] = "[]";
+static char s_last_persisted_slots_json[2048] = "[]";
 static bool s_ready_slots_file_exists = false;
 
 static char *serialize_ready_slots_if_changed_locked(void) {
@@ -65,9 +65,18 @@ static char *serialize_ready_slots_if_changed_locked(void) {
         cJSON_AddStringToObject(it, "occurrenceId", s_delivery_slots[i].occurrence_id);
         cJSON_AddStringToObject(it, "batchId", s_delivery_slots[i].batch_id);
         cJSON_AddStringToObject(it, "scheduleId", s_delivery_slots[i].schedule_id);
+        cJSON_AddStringToObject(it, "scheduleName", s_delivery_slots[i].schedule_name);
         cJSON_AddStringToObject(it, "mixingPumpId", s_delivery_slots[i].mixing_pump_id);
         cJSON_AddStringToObject(it, "deliveryPumpId", s_delivery_slots[i].delivery_pump_id);
         cJSON_AddNumberToObject(it, "deliveryTargetMl", s_delivery_slots[i].delivery_target_ml);
+        cJSON_AddNumberToObject(it, "dosingAml", s_delivery_slots[i].dosing_a_ml);
+        cJSON_AddNumberToObject(it, "dosingBml", s_delivery_slots[i].dosing_b_ml);
+        cJSON_AddNumberToObject(it, "thresholdPercent", s_delivery_slots[i].threshold_percent);
+        cJSON_AddNumberToObject(it, "postMixDurationSec", s_delivery_slots[i].post_mix_duration_sec);
+        cJSON_AddNumberToObject(it, "scheduledFertigationTs", (double)s_delivery_slots[i].scheduled_fertigation_ts);
+        cJSON_AddNumberToObject(it, "actualRawWaterMl", (double)s_delivery_slots[i].actual_raw_water_ml);
+        cJSON_AddNumberToObject(it, "mixingDurationSec", (double)s_delivery_slots[i].mixing_duration_sec);
+        cJSON_AddBoolToObject(it, "rawVolumeMeasured", s_delivery_slots[i].raw_volume_measured);
         cJSON_AddItemToArray(arr, it);
     }
     char *s = cJSON_PrintUnformatted(arr);
@@ -174,6 +183,24 @@ static void load_ready_slots_locked(void) {
         if (dp && cJSON_IsString(dp)) safe_copy(slot->delivery_pump_id, sizeof(slot->delivery_pump_id), dp->valuestring);
         cJSON *tm = cJSON_GetObjectItem(it, "deliveryTargetMl");
         if (tm && cJSON_IsNumber(tm)) slot->delivery_target_ml = tm->valueint;
+        cJSON *sn = cJSON_GetObjectItem(it, "scheduleName");
+        if (sn && cJSON_IsString(sn)) safe_copy(slot->schedule_name, sizeof(slot->schedule_name), sn->valuestring);
+        cJSON *da = cJSON_GetObjectItem(it, "dosingAml");
+        if (da && cJSON_IsNumber(da)) slot->dosing_a_ml = da->valueint;
+        cJSON *db = cJSON_GetObjectItem(it, "dosingBml");
+        if (db && cJSON_IsNumber(db)) slot->dosing_b_ml = db->valueint;
+        cJSON *th = cJSON_GetObjectItem(it, "thresholdPercent");
+        if (th && cJSON_IsNumber(th)) slot->threshold_percent = (uint8_t)th->valueint;
+        cJSON *pm = cJSON_GetObjectItem(it, "postMixDurationSec");
+        if (pm && cJSON_IsNumber(pm)) slot->post_mix_duration_sec = (uint32_t)pm->valuedouble;
+        cJSON *sft = cJSON_GetObjectItem(it, "scheduledFertigationTs");
+        if (sft && cJSON_IsNumber(sft)) slot->scheduled_fertigation_ts = (int64_t)sft->valuedouble;
+        cJSON *arw = cJSON_GetObjectItem(it, "actualRawWaterMl");
+        if (arw && cJSON_IsNumber(arw)) slot->actual_raw_water_ml = (uint32_t)arw->valuedouble;
+        cJSON *mds = cJSON_GetObjectItem(it, "mixingDurationSec");
+        if (mds && cJSON_IsNumber(mds)) slot->mixing_duration_sec = (uint32_t)mds->valuedouble;
+        cJSON *rvm = cJSON_GetObjectItem(it, "rawVolumeMeasured");
+        if (rvm) slot->raw_volume_measured = cJSON_IsTrue(rvm);
         ESP_LOGI(TAG, "Recovered ready batch slot on boot: gh=%s occ=%s batch=%s",
                  slot->gh_id, slot->occurrence_id, slot->batch_id);
     }
@@ -446,16 +473,40 @@ esp_err_t fertigation_mgr_get_active_snapshot(cJSON **out_json) {
     const char *mix_batch_id = s_batch.run_id;
     uint32_t dosing_a_ml = 0;
     uint32_t dosing_b_ml = 0;
+    uint8_t threshold_pct = 0;
+    uint32_t post_mix_sec = 0;
+    bool threshold_reached = false;
+    bool raw_water_completed = false;
+    bool all_dosing_completed = false;
+    bool volume_measured = false;
 
     mixing_result_t mix_res = {0};
     mixing_protocol_config_t mix_cfg = {0};
     bool has_mix_res = (scheduler_get_active_mixing_result(&mix_res) == ESP_OK);
     bool has_mix_cfg = (scheduler_get_active_mixing_config(&mix_cfg) == ESP_OK);
 
+    delivery_slot_t active_slot = {0};
+    bool has_active_slot = false;
+    if (s_mutex) xSemaphoreTake(s_mutex, portMAX_DELAY);
+    for (size_t i = 0; i < FERT_MAX_DELIVERY_SLOTS; i++) {
+        if (s_delivery_slots[i].occupied &&
+            (s_delivery_slots[i].state == DELIVERY_SLOT_DISTRIBUTING ||
+             s_delivery_slots[i].state == DELIVERY_SLOT_READY_TO_SEND)) {
+            active_slot = s_delivery_slots[i];
+            has_active_slot = true;
+            if (s_delivery_slots[i].state == DELIVERY_SLOT_DISTRIBUTING) {
+                break;
+            }
+        }
+    }
+    if (s_mutex) xSemaphoreGive(s_mutex);
+
     if (is_mix) {
         mix_elapsed = scheduler_get_mixing_elapsed_sec();
         if (has_mix_cfg) {
             target_water_ml = mix_cfg.raw_water_target_ml;
+            threshold_pct = mix_cfg.threshold_percent;
+            post_mix_sec = mix_cfg.post_mix_duration_sec;
             if (mix_cfg.gh_id[0]) mix_gh_id = mix_cfg.gh_id;
             if (mix_cfg.batch_id[0]) mix_batch_id = mix_cfg.batch_id;
         }
@@ -466,6 +517,53 @@ esp_err_t fertigation_mgr_get_active_snapshot(cJSON **out_json) {
             flow_rate_lpm = mix_res.raw_water_flow_lpm;
             flow_rate_ml_sec = mix_res.raw_water_flow_ml_sec;
             current_phase_str = mixing_phase_to_string(mix_res.current_phase);
+            threshold_reached = mix_res.threshold_reached;
+            raw_water_completed = mix_res.raw_water_completed;
+            all_dosing_completed = mix_res.all_dosing_completed;
+            volume_measured = mix_res.volume_measured;
+        }
+    } else if (rec_req) {
+        mixing_pool_t rec_pool;
+        if (mixing_pool_load(&rec_pool) == ESP_OK && rec_pool.is_active) {
+            target_water_ml = rec_pool.target_raw_water_ml;
+            actual_water_ml = rec_pool.actual_raw_water_ml;
+            threshold_pct = rec_pool.threshold_percent;
+            post_mix_sec = rec_pool.post_mix_duration_sec;
+            threshold_reached = rec_pool.threshold_reached;
+            raw_water_completed = rec_pool.raw_water_completed;
+            all_dosing_completed = (rec_pool.channel_count > 0);
+            for (uint32_t c = 0; c < rec_pool.channel_count && c < MAX_MIXING_DOSING_CHANNELS; c++) {
+                if (!rec_pool.channels[c].completed) all_dosing_completed = false;
+                if (c == 0) dosing_a_ml = rec_pool.channels[c].target_volume_ml;
+                if (c == 1) dosing_b_ml = rec_pool.channels[c].target_volume_ml;
+            }
+            current_phase_str = "PAUSED";
+        }
+    } else if (has_active_slot) {
+        mix_gh_id = active_slot.gh_id;
+        mix_batch_id = active_slot.batch_id;
+        if (active_slot.delivery_target_ml > 0) {
+            target_water_ml = (uint32_t)active_slot.delivery_target_ml;
+        }
+        actual_water_ml = active_slot.actual_raw_water_ml > 0
+                              ? active_slot.actual_raw_water_ml
+                              : target_water_ml;
+        dosing_a_ml = active_slot.dosing_a_ml > 0 ? (uint32_t)active_slot.dosing_a_ml : 0;
+        dosing_b_ml = active_slot.dosing_b_ml > 0 ? (uint32_t)active_slot.dosing_b_ml : 0;
+        threshold_pct = active_slot.threshold_percent;
+        post_mix_sec = active_slot.post_mix_duration_sec;
+        threshold_reached = true;
+        raw_water_completed = true;
+        all_dosing_completed = true;
+        volume_measured = active_slot.raw_volume_measured;
+        if (is_fert) {
+            transfer_slot_status_t tstat = {0};
+            if (transfer_mgr_get_gh_status(active_slot.gh_id, &tstat) == ESP_OK && tstat.active) {
+                mix_elapsed = tstat.elapsed_sec;
+            }
+            current_phase_str = "FERTIGATING";
+        } else {
+            current_phase_str = "WAITING_FOR_FERTIGATE";
         }
     }
 
@@ -482,6 +580,10 @@ esp_err_t fertigation_mgr_get_active_snapshot(cJSON **out_json) {
     cJSON_AddNumberToObject(root, "flowRateLpm", flow_rate_lpm);
     cJSON_AddNumberToObject(root, "flowRateMlSec", flow_rate_ml_sec);
     cJSON_AddStringToObject(root, "currentPhase", current_phase_str);
+    cJSON_AddBoolToObject(root, "thresholdReached", threshold_reached);
+    cJSON_AddBoolToObject(root, "rawWaterCompleted", raw_water_completed);
+    cJSON_AddBoolToObject(root, "allDosingCompleted", all_dosing_completed);
+    cJSON_AddBoolToObject(root, "volumeMeasured", volume_measured);
 
     time_t mix_epoch = scheduler_get_mixing_start_epoch();
     if (mix_epoch > 0) {
@@ -497,6 +599,7 @@ esp_err_t fertigation_mgr_get_active_snapshot(cJSON **out_json) {
             cJSON_AddNumberToObject(ch, "targetVolumeMl", mix_cfg.channels[i].target_volume_ml);
             if (has_mix_res && i < mix_res.channel_count) {
                 cJSON_AddNumberToObject(ch, "actualRuntimeMs", mix_res.channels[i].actual_runtime_ms);
+                cJSON_AddNumberToObject(ch, "expectedRuntimeMs", mix_res.channels[i].expected_runtime_ms);
                 cJSON_AddBoolToObject(ch, "completed", mix_res.channels[i].completed);
             }
             cJSON_AddItemToArray(ch_arr, ch);
@@ -507,10 +610,12 @@ esp_err_t fertigation_mgr_get_active_snapshot(cJSON **out_json) {
             if (i == 0) dosing_a_ml = mix_cfg.channels[i].target_volume_ml;
             if (i == 1) dosing_b_ml = mix_cfg.channels[i].target_volume_ml;
         }
+    }
+    if (dosing_a_ml > 0 || dosing_b_ml > 0 || threshold_pct > 0 || post_mix_sec > 0) {
         cJSON_AddNumberToObject(root, "dosingAml", dosing_a_ml);
         cJSON_AddNumberToObject(root, "dosingBml", dosing_b_ml);
-        cJSON_AddNumberToObject(root, "thresholdPercent", mix_cfg.threshold_percent);
-        cJSON_AddNumberToObject(root, "postMixDurationSec", mix_cfg.post_mix_duration_sec);
+        cJSON_AddNumberToObject(root, "thresholdPercent", threshold_pct);
+        cJSON_AddNumberToObject(root, "postMixDurationSec", post_mix_sec);
     }
 
     cJSON_AddArrayToObject(root, "todaySchedule");
@@ -548,16 +653,11 @@ esp_err_t fertigation_mgr_get_active_snapshot(cJSON **out_json) {
     } else if (is_fert) {
         mt_status = "DISTRIBUTING";
         mt_volume_l = (float)actual_water_ml / 1000.0f;
-        mt_level_pct = 50.0f;
-    } else if (fertigation_mgr_is_batch_ready(mix_gh_id, NULL)) {
+        mt_level_pct = mt_target_l > 0.0f ? (mt_volume_l / mt_capacity_l) * 100.0f : 50.0f;
+    } else if (has_active_slot || fertigation_mgr_is_batch_ready(mix_gh_id, NULL)) {
         mt_status = "READY_TO_FERTIGATE";
-        if (target_water_ml > 0) {
-            mt_volume_l = (float)target_water_ml / 1000.0f;
-        } else {
-            mt_volume_l = 80.0f;
-            mt_target_l = 80.0f;
-        }
-        mt_level_pct = (mt_volume_l / mt_capacity_l) * 100.0f;
+        mt_volume_l = (float)target_water_ml / 1000.0f;
+        mt_level_pct = mt_volume_l > 0.0f ? (mt_volume_l / mt_capacity_l) * 100.0f : 0.0f;
     } else if (float_lower_ok) {
         mt_status = "STANDBY";
         mt_volume_l = (float)actual_water_ml / 1000.0f;
@@ -676,6 +776,33 @@ void fertigation_mgr_register_ready_batch(const char *gh_id, const char *occurre
     if (s_mutex) xSemaphoreGive(s_mutex);
     persist_ready_slots_outside_lock(json_to_persist);
     fertigation_mgr_set_mixing_tank_state(gh, "ready", (float)target_water_ml / 1000.0f);
+}
+
+void fertigation_mgr_set_slot_metadata(const char *gh_id, int32_t dosing_a_ml, int32_t dosing_b_ml,
+                                       uint8_t threshold_percent, uint32_t post_mix_sec,
+                                       int64_t scheduled_fert_ts, uint32_t actual_raw_ml,
+                                       uint32_t mix_dur_sec, bool raw_vol_measured,
+                                       const char *schedule_name) {
+    const char *gh = (gh_id && gh_id[0]) ? gh_id : "gh1";
+    char *json_to_persist = NULL;
+    if (s_mutex) xSemaphoreTake(s_mutex, portMAX_DELAY);
+    delivery_slot_t *slot = find_or_alloc_slot_locked(gh);
+    if (slot && slot->occupied) {
+        slot->dosing_a_ml = dosing_a_ml;
+        slot->dosing_b_ml = dosing_b_ml;
+        slot->threshold_percent = threshold_percent;
+        slot->post_mix_duration_sec = post_mix_sec;
+        slot->scheduled_fertigation_ts = scheduled_fert_ts;
+        slot->actual_raw_water_ml = actual_raw_ml;
+        slot->mixing_duration_sec = mix_dur_sec;
+        slot->raw_volume_measured = raw_vol_measured;
+        if (schedule_name && schedule_name[0]) {
+            safe_copy(slot->schedule_name, sizeof(slot->schedule_name), schedule_name);
+        }
+        json_to_persist = serialize_ready_slots_if_changed_locked();
+    }
+    if (s_mutex) xSemaphoreGive(s_mutex);
+    persist_ready_slots_outside_lock(json_to_persist);
 }
 
 void fertigation_mgr_mark_delivering(const char *gh_id, const char *occurrence_id,

@@ -3812,3 +3812,68 @@ Investigasi forensik kode firmware dan web client mengungkap rantai penyebab mul
 3. **Pelepasan `s_mutex` Sebelum I/O Penyimpanan & Deduplikasi Perubahan (`fertigation_mgr.c` & `scheduler.c`):**
    - Pada `fertigation_mgr.c`, `serialize_ready_slots_if_changed_locked()` membandingkan JSON slot terhadap `s_last_persisted_slots_json` di bawah `s_mutex` dan hanya melakukan penulisan file via `persist_ready_slots_outside_lock()` **setelah `s_mutex` dilepas** serta hanya ketika state benar-benar berubah.
    - Pada `scheduler.c`, `marker_update()` kini bersifat idempoten (tidak membangunkan `mk_persist` jika isi marker identik), dan `marker_persist_task` (`mk_persist`) menggunakan batas tunggu `xSemaphoreTake(s_mutex, pdMS_TO_TICKS(200))` disertai reset WDT di antara tahapan `fsync`/`close`/`rename`.
+
+
+--- 
+
+# 85. Integritas Siklus Mixing & Fertigasi, Stabilitas Timeline, dan Model 4-Fase Real-Time
+
+## 85.1 Akar Masalah UX Timeline & Stabilisasi Proyeksi Durasi
+1. **Fluktuasi Batang Timeline Multi-Aktuator:**
+   - Pada modal *Analisis Potensi & Estimasi Waktu Siklus (Hardware)* (MixingCycleAnalysisModal.tsx), lebar geometri batang proyeksi durasi sebelumnya dihitung ulang menggunakan variabel telemetri sesaat pada setiap interval polling (2–5 detik).
+   - Hal ini membuat estimasi durasi tampak berguncang dan tidak dapat dipercaya oleh operator.
+2. **Pemisahan Proyeksi Durasi dan Progres Real-Time:**
+   - **Proyeksi Durasi (Projected Duration):** Dihitung sekali dari parameter konfigurasi batch aktif (target volume air, target dosing nutrisi A & B, debit kalibrasi pompa, dan durasi post-mix). Durasi proyeksi ini tetap stabil (invarian) selama konfigurasi tidak berubah.
+   - **Progres Real-Time (Live Progress):** Dihitung secara terpisah dan dijamin bergerak secara monotonik meningkat ($[0..100\%]$), tidak pernah meloncat mundur hanya karena pembaruan telemetri berkala.
+3. **Tiga Mode Estimasi Durasi Eksplisit:**
+   - THEORETICAL_CONFIG_CALIBRATION: Estimasi teoritis murni berdasarkan konfigurasi resep dan kalibrasi pompa saat siklus belum aktif atau hardware standby.
+   - LIVE_HARDWARE_TELEMETRY: Estimasi dinamis saat hardware fisik benar-benar aktif mengalirkan air/larutan dengan pulsa flow meter terdeteksi.
+   - POST_EXECUTION_ACTUAL: Durasi riil fisik setelah eksekusi siklus dinyatakan selesai oleh firmware ESP32.
+   - **Prinsip Kejujuran Hardware:** Sistem dilarang mengklaim estimasi hardware aktif apabila sensor fisik belum membaca aliran nyata.
+
+## 85.2 Eliminasi Total Hardcode Volume Target (50.0 L, 80 L, 20 L, 34.019 Pulsa)
+1. **Sumber Tunggal Otoritatif:**
+   - Target volume air baku, target dosis nutrisi A & B, ambang batas pengisian (threshold dinamis), dan target pulsa flow meter bersumber langsung dari jadwal aktif atau batch yang terdaftar di Global Dosing Queue.
+   - Header modal, indikator lingkaran, kartu target pulsa, batang timeline, kartu durasi, footer, kartu tangki mixing, dan antrean dosing menggunakan satu sumber kebenaran yang sama.
+2. **Status Konfigurasi Kosong:**
+   - Apabila jadwal atau batch belum memiliki konfigurasi valid, sistem secara transparan menampilkan status Data belum tersedia, dan dilarang kembali ke angka default 50 L atau 80 L secara diam-diam.
+3. **Kalkulasi Target Pulsa Sensor Dinamis:**
+   - Target pulsa dihitung dari target aktual dan kalibrasi flow meter riil:
+     \\text{Target Pulsa} = \\text{Target Air (L)} \\times k_{\\text{pulses_per_liter}}
+
+## 85.3 Penyederhanaan Log Operasional vs Diagnostik Pengembang
+1. **Format Ringkas Terminal Operasional Pengguna:**
+   - **MIXING — SUKSES**: GH tujuan, waktu pelaksanaan, volume air target dan aktual terukur, dosis nutrisi A dan B (mL), rasio target/aktual (mL/L), dan durasi aktual mixing.
+   - **MIXING — GAGAL**: GH tujuan, waktu kejadian, tahap kegagalan, dan alasan/kode error yang dapat ditindaklanjuti.
+   - **FERTIGASI — SUKSES**: GH tujuan, waktu pelaksanaan, volume larutan yang terkirim jika sensor mengukur, serta status tangki mixing.
+   - **FERTIGASI — GAGAL**: GH tujuan, waktu kejadian, tahap kegagalan, dan alasan/kode kesalahan hardware.
+2. **Pemisahan Log Diagnostik:**
+   - Transisi state internal scheduler, polling detak, pembaruan marker, dan evaluasi recovery dipisahkan ke tab Diagnostik (MIXING_DIAG, FERTIGATION_DIAG, SCHEDULER) lengkap dengan identitas siklus ([gh=%s occ=%s batch=%s cycle=%s]) yang utuh tanpa pemotongan ID.
+3. **Deduplikasi Entri Siklus:**
+   - Satu siklus mixing dan fertigasi hanya menghasilkan maksimal satu entri operasional sukses per fase. Polling telemetri berkala tidak menggandakan entri log.
+4. **Validasi Sukses Berbasis Eksekusi Fisik:**
+   - Sukses operasional hanya dicatat setelah firmware mengonfirmasi penghentian aktuator secara normal dan seluruh tahapan fisik tuntas, bukan hanya karena waktu jadwal tercapai.
+
+## 85.4 Integritas Status Jadwal & Pencegahan Regresi MISSED
+1. **Proteksi Status Terminal Sah:**
+   - Occurrence yang telah mencapai OCC_STATE_COMPLETED atau jadwal dengan marker MARKER_COMPLETE dilindungi dari penimpaan status menjadi OCC_STATE_MISSED saat re-evaluasi scheduler berikutnya, setelah cutoff window berlalu, setelah polling 5 detik, maupun setelah ESP32 melakukan restart.
+2. **Pembedaan Semantik Status yang Jelas:**
+   - COMPLETED: Siklus selesai dieksekusi secara normal dan tuntas.
+   - RUNNING: Proses mixing atau penyaluran air aktif berjalan di hardware.
+   - WAITING (*Waiting for Fertigate*): Mixing selesai, larutan siap di tangki mixing target GH, menunggu tibanya waktu penyiraman yang dijadwalkan.
+   - MISSED: Jadwal yang belum dieksekusi sama sekali hingga melewati jendela cutoff eksekusi yang diizinkan.
+   - FAILED: Siklus mengalami kegagalan fisik (timeout aliran, sensor trip, atau kegagalan aktuator).
+   - CANCELLED: Jadwal lampau yang sengaja dilewati karena telah digantikan oleh jadwal yang lebih baru (*superseded by latest schedule recovery policy*).
+3. **Pemisahan Hasil Mixing dan Hasil Fertigasi:**
+   - Keberhasilan fase mixing tidak otomatis dianggap sebagai keberhasilan fertigasi. Keduanya memiliki occurrence, marker, dan jejak histori yang independen namun berpasangan.
+
+## 85.5 Kontainer Tahapan Mixing Otoritatif 4-Fase
+Kontainer tahapan peracikan pada Web UI menampilkan 4 fase operasional yang sinkron dengan firmware ESP32:
+1. **Fase 1 — Persiapan Air Baku:**
+   - Target air baku dari jadwal/batch aktif, volume aktual yang terisi, threshold dinamis (misal 20%), dan status pengisian (WAITING, ACTIVE, COMPLETED, FAILED).
+2. **Fase 2 — Dosing Dimasukkan:**
+   - Status proses dosing, target nutrisi A dan B (mL), progres dosing simultan, dan status selesai hanya setelah seluruh pompa dosing menyelesaikan target dosisnya.
+3. **Fase 3 — Waiting for Fertigate:**
+   - Aktif ketika mixing telah selesai, larutan siap di tangki mixing target GH, namun waktu pengiriman/fertigasi belum tiba. Menampilkan estimasi waktu fertigasi terjadwal.
+4. **Fase 4 — Fertigasi:**
+   - Status penyaluran aktual ke Greenhouse, volume larutan yang dialirkan, dan status pengaliran (WAITING, ACTIVE, COMPLETED, FAILED).

@@ -1,3 +1,50 @@
+# AI HANDOVER - SP-MIXING-UX-PHASE-TRACKING-SCHEDULE-INTEGRITY-123 (latest)
+
+## Status
+COMPLETE & VERIFIED (FRONTEND BUILD PASS, ESP32 FIRMWARE BUILD PASS, 5 TEST SUITES 100% PASS, FLASHED TO ESP32-S3 ON COM3, LIVE ENDPOINTS OBSERVED, UNTRUNCATED TAGS RESTORED, CANONICAL CONTRACT & DOCS UPDATED).
+
+### 1. Ringkasan Pekerjaan yang Diselesaikan:
+1. **Stabilisasi Timeline Eksekusi Multi-Aktuator (`MixingCycleAnalysisModal.tsx` & `calibration-math.ts`):**
+   - Mengisolasi perhitungan durasi proyeksi dari update telemetri real-time yang masuk berkala sehingga lebar batang timeline tidak melompat-lompat.
+   - Mengunci progres fisik agar selalu meningkat secara monotonik keyed pada batch identity.
+   - Menyediakan 3 mode estimasi eksplisit (`THEORETICAL_CONFIG_CALIBRATION`, `LIVE_HARDWARE_TELEMETRY`, `POST_EXECUTION_ACTUAL`), melarang klaim hardware aktif jika sensor belum mengukur secara fisik.
+2. **Eliminasi Total Nilai Target Hardcoded (`50.0 L`, `80 L`, `20 L`, `34.019 Pulsa`):**
+   - Menyelaraskan seluruh komponen (modal header, indikator lingkaran, kartu target pulsa, timeline, estimasi waktu, tangki mixing, kartu fase) ke satu sumber otoritatif (jadwal/batch aktif).
+   - Menghapus fallback diam-diam ke 50 L / 80 L; menampilkan `"Data belum tersedia"` secara eksplisit jika target belum dikonfigurasi.
+   - Menghitung target pulsa flow sensor secara dinamis berbasis volume target aktual dan kalibrasi sensor riil ($k = 680.38\text{ pulsa/L}$).
+3. **Penyederhanaan dan Deduplikasi Log Mixing & Fertigasi (`FertigationMixingLogContainer.tsx` & `mixingLifecyclePhases.ts`):**
+   - Memformat log terminal operasional pengguna: `MIXING — SUKSES`, `MIXING — GAGAL`, `FERTIGASI — SUKSES`, `FERTIGASI — GAGAL` dengan rincian GH, waktu, volume air, dosis nutrisi A & B (mL), rasio (mL/L), durasi, dan tahap kegagalan.
+   - Memisahkan log teknis/diagnostik ke tab terpisah (`MIXING_DIAG`, `FERTIGATION_DIAG`, `SCHEDULER`) lengkap dengan identitas tag `[gh=%s occ=%s batch=%s cycle=%s]` yang tidak terpotong.
+   - Mencegah duplikasi entri sukses (maksimal 1 log per siklus per fase).
+4. **Integritas Status Jadwal & Pencegahan Regresi `MISSED` (`scheduler.c`, `fertigationPairedRows.ts`, `services.ts`):**
+   - Mengunci status terminal `COMPLETED`: occurrence yang sudah selesai dieksekusi dengan bukti valid tidak boleh ditimpa menjadi `MISSED` oleh re-evaluasi scheduler, batas cutoff window, polling telemetri, atau reboot.
+   - Membedakan dengan tegas status `COMPLETED`, `RUNNING`, `WAITING` (*Waiting for Fertigate*), `MISSED`, `FAILED`, dan `CANCELLED` (*superseded by newer schedule*).
+   - Memisahkan status mixing dari status fertigasi secara independen namun berpasangan.
+5. **Model 4-Fase Otoritatif Firmware (`mixingLifecyclePhases.ts`):**
+   - Mengaktifkan kontainer tahapan peracikan dengan 4 fase dinamis:
+     - Fase 1: `Persiapan Air Baku`
+     - Fase 2: `Dosing Dimasukkan`
+     - Fase 3: `Waiting for Fertigate`
+     - Fase 4: `Fertigasi`
+   - Menyinkronkan status firmware: `thresholdReached`, `rawWaterCompleted`, `allDosingCompleted`, `volumeMeasured`.
+
+### 2. Verifikasi Hasil:
+- **Frontend Production Build**: `npm run build` -> Clean PASS, `dist/index.html` (1,723.58 kB)
+- **ESP32 Firmware Build**: `scripts/build_esp32.ps1` -> Clean PASS, `agrotech_esp32.bin` (0x1ab0f0 bytes)
+- **ESP32 Flash**: `scripts/flash_esp32.ps1 -Port COM3` -> Clean PASS pada ESP32-S3 di COM3
+- **Live Endpoint Verification**: `GET http://192.168.0.112/api/v1/fertigation/status` -> HTTP 200, status `COMPLETED`, `targetWaterMl`: 10000 (10 L), seluruh snapshot flags terisi
+- **Automated Test Suites**:
+  - `node --experimental-transform-types scripts/test_mixing_ux_phases_logs_schedule_integrity.mjs`: 14/14 PASSED
+  - `node scripts/test_fertigation_recovery_and_protocol_architecture.mjs`: 16/16 PASSED
+  - `node scripts/test_mixing_timing_analysis.mjs`: PASSED
+  - `node scripts/test_protocol_mixing.mjs`: 100% PASSED
+  - `node scripts/test_paired_mixing_fertigation_scheduling.mjs`: 7/7 PASSED
+
+### 3. Langkah Selanjutnya (Next Action):
+- Operasi normal mixing dan fertigasi dapat dijalankan via Web UI atau scheduler otomatis. Semua status, log, dan fase kini sinkron secara presisi dengan firmware ESP32.
+
+---
+
 # AI HANDOVER - SP-FERTIGATION-EXECUTION-RECOVERY-WATER-TRANSFER-122 (latest)
 
 ## Status

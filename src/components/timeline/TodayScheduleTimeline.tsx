@@ -283,30 +283,65 @@ function TodayScheduleTimelineComponent({
           activeGh.recipes?.find((r) => r.id === s.recipeId) ||
           recipeService.get(s.recipeId || "") || { name: "Nutrient Standard" };
 
+        const runtimeSnap = scheduleService.getLatestFertigationRuntimeSnapshot();
+        const runtimeOccs = Array.isArray(runtimeSnap?.todaySchedule) ? runtimeSnap.todaySchedule : [];
+        const runtimeDeliveries = Array.isArray(runtimeSnap?.activeDeliveries) ? runtimeSnap.activeDeliveries : [];
+
         occTimes.forEach((occTime, oIdx) => {
           const isMixing = s.kind === "mixing" || s.action === "MIXING" || s.name.toLowerCase().startsWith("[mixing]");
           const startMin = parseClockToMinutes(occTime);
           const duration = isMixing ? (s.mixingLeadTimeMinutes || 15) : 20; // 20 min visual footprint for fertigasi delivery (compact, non-stretching)
           const endMin = startMin + duration;
 
+          const matchedOcc = isToday
+            ? runtimeOccs.find((o: any) => {
+                const sid = o?.scheduleId || o?.schedule_id;
+                if (sid !== s.id) return false;
+                if (typeof o?.scheduledTimestamp === "number" && o.scheduledTimestamp > 0) {
+                  const d = new Date(o.scheduledTimestamp * 1000);
+                  const om = d.getHours() * 60 + d.getMinutes();
+                  return Math.abs(om - startMin) <= 20;
+                }
+                return true;
+              })
+            : undefined;
+          const occState = String(matchedOcc?.status || matchedOcc?.state || "").toUpperCase();
+          const occErr = String(matchedOcc?.errorCode || matchedOcc?.error_code || "").toUpperCase();
+          const matchedDeliv = isToday && !isMixing
+            ? runtimeDeliveries.find((d: any) => (matchedOcc?.occurrenceId && d?.occurrenceId === matchedOcc.occurrenceId) || d?.scheduleId === s.id)
+            : undefined;
+          const delivState = String(matchedDeliv?.state || "").toUpperCase();
+
           let status: PlacedTimelineEvent["status"] = "scheduled";
           if (isToday) {
-            const isRunning = currentMinutes >= startMin && currentMinutes < endMin;
             const isPast = endMin < currentMinutes;
-            status = isRunning
-              ? "running"
-              : isPast
-              ? s.lastRun
-                ? "completed"
-                : "missed"
-              : s.status === "blocked"
-              ? "blocked"
-              : "scheduled";
+            if (occState === "COMPLETED" || delivState === "COMPLETED" || s.status === "completed" || (s.lastRun && (s.lastRun.includes("Today") || s.lastRun.includes("Hari ini")))) {
+              status = "completed";
+            } else if (occState === "DISTRIBUTING" || occState === "PREPARING" || delivState === "DELIVERING") {
+              status = "running";
+            } else if (!isMixing && (occState === "READY_TO_SEND" || delivState === "READY" || delivState === "QUEUED" || s.status === "waiting")) {
+              status = "waiting";
+            } else if (occErr === "SCHEDULE_MISSED_SUPERSEDED" || occErr === "SKIPPED_BY_OPERATOR" || occErr === "CANCELLED_BY_OPERATOR" || occErr === "DISCARDED_BY_OPERATOR" || s.status === "cancelled") {
+              status = "cancelled";
+            } else if (occState === "FAILED" && occErr !== "SCHEDULE_MISSED_STALE" && occErr !== "MISSED_AWAITING_DECISION") {
+              status = "failed";
+            } else if (occState === "AWAITING_DECISION" || occErr === "SCHEDULE_MISSED_STALE" || s.status === "missed") {
+              status = "missed";
+            } else if (s.status === "blocked") {
+              status = "blocked";
+            } else if (isPast && !matchedOcc) {
+              status = "missed";
+            } else {
+              status = "scheduled";
+            }
           } else if (offsetDays < 0) {
             status = "completed";
           } else {
             status = s.status === "blocked" ? "blocked" : "scheduled";
           }
+
+          const waterVal = s.targetWaterL && s.targetWaterL > 0 ? s.targetWaterL : undefined;
+          const waterBadge = waterVal ? `${waterVal} L` : "Target belum diatur";
 
           events.push({
             id: `fert-${ghId}-${s.id}-${oIdx}`,
@@ -320,13 +355,13 @@ function TodayScheduleTimelineComponent({
             durationMin: duration,
             title: isMixing ? `Mixing Nutrisi (${recipe.name})` : `Fertigasi (${recipe.name})`,
             subtitle: isMixing
-              ? `Persiapan ${s.targetWaterL || 80} L • Lead ${s.mixingLeadTimeMinutes || 15}m JIT`
-              : `${s.targetWaterL || 80} L • ${recipe.name}`,
+              ? `Persiapan ${waterBadge} • Lead ${s.mixingLeadTimeMinutes || 15}m JIT`
+              : `${waterBadge} • ${recipe.name}`,
             status,
             recipeName: recipe.name,
-            targetWaterL: s.targetWaterL || 80,
-            dosingAml: s.dosingAml || 120,
-            dosingBml: s.dosingBml || 120,
+            targetWaterL: waterVal,
+            dosingAml: s.dosingAml || 0,
+            dosingBml: s.dosingBml || 0,
             repeatRule: s.repeat || (s.trigger === "interval" ? (() => {
               const mins = s.intervalMin ?? (s.intervalHours ? Math.round(s.intervalHours * 60) : 240);
               const h = Math.floor(mins / 60);
@@ -357,9 +392,13 @@ function TodayScheduleTimelineComponent({
               const mixEndMin = mixStartMin + lead;
               let mixStatus: PlacedTimelineEvent["status"] = "scheduled";
               if (isToday) {
-                const isMixRunning = currentMinutes >= mixStartMin && currentMinutes < mixEndMin;
                 const isMixPast = mixEndMin < currentMinutes;
-                mixStatus = isMixRunning ? "running" : isMixPast ? (s.lastRun ? "completed" : "missed") : "scheduled";
+                mixStatus =
+                  status === "completed" || status === "waiting" || status === "running"
+                    ? "completed"
+                    : isMixPast
+                    ? "missed"
+                    : "scheduled";
               } else if (offsetDays < 0) {
                 mixStatus = "completed";
               } else {
@@ -380,9 +419,9 @@ function TodayScheduleTimelineComponent({
                 subtitle: `Persiapan Central Dosing • JIT -${lead}m`,
                 status: mixStatus,
                 recipeName: recipe.name,
-                targetWaterL: s.targetWaterL || 80,
-                dosingAml: s.dosingAml || 120,
-                dosingBml: s.dosingBml || 120,
+                targetWaterL: waterVal,
+                dosingAml: s.dosingAml || 0,
+                dosingBml: s.dosingBml || 0,
                 repeatRule: s.repeat || "Setiap Hari",
                 occurrenceIndex: oIdx + 1,
                 totalOccurrences: occTimes.length,
@@ -1180,7 +1219,7 @@ function TodayScheduleTimelineComponent({
                                 }}
                                 title={
                                   event.isFertigationDelivery
-                                    ? `${event.title}: @ ${event.time} (${event.targetWaterL || 80} L)`
+                                    ? `${event.title}: @ ${event.time} (${event.targetWaterL ? `${event.targetWaterL} L` : "Target belum diatur"})`
                                     : `${event.title}: ${event.time} – ${event.endTime || ""} (${event.displayDurationMin} min)`
                                 }
                               >
@@ -1219,7 +1258,7 @@ function TodayScheduleTimelineComponent({
                                     </span>
                                     {event.isFertigationDelivery ? (
                                       <span className="shrink-0 text-[8px] font-semibold text-emerald-300/90">
-                                        {event.targetWaterL || 80}L
+                                        {event.targetWaterL ? `${event.targetWaterL}L` : "–"}
                                       </span>
                                     ) : (
                                       <span className="shrink-0 text-[8px] text-slate-400">
@@ -1372,18 +1411,24 @@ function TimelineDetailPopover({
                   ? "bg-blue-500/20 text-blue-300 border border-blue-500/40"
                   : event.status === "completed"
                   ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
+                  : event.status === "waiting"
+                  ? "bg-amber-500/20 text-amber-200 border border-amber-500/40"
+                  : event.status === "failed"
+                  ? "bg-rose-500/20 text-rose-300 border border-rose-500/40"
+                  : event.status === "cancelled"
+                  ? "bg-slate-600/30 text-slate-300 border border-slate-500/40"
                   : event.status === "missed"
                   ? "bg-red-500/20 text-red-300 border border-red-500/40"
                   : "bg-slate-700/40 text-slate-300"
               }`}
             >
-              {event.status}
+              {event.status === "waiting" ? "waiting for fertigate" : event.status}
             </span>
           </div>
 
           <div className="text-slate-400">
             {event.isFertigationDelivery ? (
-              <span>Penyaluran Nutrisi @ {event.time} ({event.targetWaterL || 80} L)</span>
+              <span>Penyaluran Nutrisi @ {event.time} ({event.targetWaterL ? `${event.targetWaterL} L` : "Target belum diatur"})</span>
             ) : (
               <span>
                 {event.time}

@@ -185,6 +185,15 @@ typedef struct {
     char level_sensor_id[40];
     char fault[48];
     int64_t completed_at_ms;
+    int32_t dosing_a_ml;
+    int32_t dosing_b_ml;
+    uint8_t threshold_percent;
+    uint32_t post_mix_duration_sec;
+    int64_t scheduled_fertigation_ts;
+    uint32_t actual_raw_water_ml;
+    uint32_t mixing_duration_sec;
+    bool raw_volume_measured;
+    char schedule_name[64];
 } delivery_slot_t;
 
 bool fertigation_mgr_is_gh_busy(const char *gh_id);
@@ -200,6 +209,11 @@ esp_err_t fertigation_mgr_stop_agitation(const char *gh_id, const char *occurren
 void fertigation_mgr_register_ready_batch(const char *gh_id, const char *occurrence_id,
                                           const char *batch_id, const char *mixing_pump_id,
                                           const char *delivery_pump_id, uint32_t target_water_ml);
+void fertigation_mgr_set_slot_metadata(const char *gh_id, int32_t dosing_a_ml, int32_t dosing_b_ml,
+                                       uint8_t threshold_percent, uint32_t post_mix_sec,
+                                       int64_t scheduled_fert_ts, uint32_t actual_raw_ml,
+                                       uint32_t mix_dur_sec, bool raw_vol_measured,
+                                       const char *schedule_name);
 void fertigation_mgr_mark_delivering(const char *gh_id, const char *occurrence_id,
                                      const char *batch_id, const char *delivery_pump_id);
 void fertigation_mgr_complete_delivery(const char *gh_id, const char *occurrence_id,

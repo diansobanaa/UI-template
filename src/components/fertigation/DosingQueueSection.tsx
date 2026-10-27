@@ -26,7 +26,7 @@ export interface OperationalStep {
   stepNumber: number;
   name: string;
   description: string;
-  status: "COMPLETED" | "RUNNING" | "WAITING" | "FAILED";
+  status: "COMPLETED" | "RUNNING" | "WAITING" | "FAILED" | "CANCELLED";
   details?: string;
   progressPct?: number;
 }
@@ -403,11 +403,12 @@ export function DosingQueueSection({
               </span>
             </div>
 
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
               {activeJob.steps.map((st) => {
                 const isCompleted = st.status === "COMPLETED";
                 const isRunning = st.status === "RUNNING";
                 const isFailed = st.status === "FAILED";
+                const isCancelled = st.status === "CANCELLED";
 
                 return (
                   <div
@@ -419,12 +420,14 @@ export function DosingQueueSection({
                         ? "border-emerald-500/30 bg-emerald-950/20"
                         : isFailed
                         ? "border-rose-500/40 bg-rose-950/30"
+                        : isCancelled
+                        ? "border-slate-600/40 bg-slate-900/50 opacity-70"
                         : "border-slate-800/80 bg-slate-950/40 opacity-75"
                     }`}
                   >
                     <div>
                       <div className="flex items-center justify-between gap-1 text-[10px]">
-                        <span className="font-bold text-slate-400">Tahap {st.stepNumber}</span>
+                        <span className="font-bold text-slate-400">Fase {st.stepNumber}</span>
                         {isCompleted && <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />}
                         {isRunning && <Activity className="h-3.5 w-3.5 text-cyan-400 animate-spin" />}
                         {isFailed && <AlertTriangle className="h-3.5 w-3.5 text-rose-400" />}
@@ -452,10 +455,12 @@ export function DosingQueueSection({
                               ? "text-emerald-400"
                               : isFailed
                               ? "text-rose-400"
+                              : isCancelled
+                              ? "text-slate-400"
                               : "text-slate-500"
                           }`}
                         >
-                          {isRunning ? "Sedang Berjalan" : isCompleted ? "Selesai" : isFailed ? "Gagal" : "Menunggu"}
+                          {isRunning ? "Aktif" : isCompleted ? "Selesai" : isFailed ? "Gagal" : isCancelled ? "Dibatalkan" : "Menunggu"}
                         </span>
                         {st.details && <span className="text-slate-400 font-mono text-[9px]">{st.details}</span>}
                       </div>

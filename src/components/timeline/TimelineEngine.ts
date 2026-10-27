@@ -32,7 +32,7 @@ export interface TimelineRawEvent {
   greenhouseCode: string;
   title: string;
   subtitle?: string;
-  status: "completed" | "running" | "scheduled" | "missed" | "blocked" | "disabled";
+  status: "completed" | "running" | "waiting" | "scheduled" | "missed" | "failed" | "cancelled" | "blocked" | "disabled";
   isSharedResource?: boolean; // True for Complex-level Well Pump projected to GH
   sourceScope: "complex" | "greenhouse";
   occurrenceIndex?: number;

@@ -489,6 +489,9 @@ export function ScheduleContent({
               greenhouses={scheduleGreenhouses}
               complexId={complex.id}
               complexName={complex.code}
+              todaySchedule={scheduleService.getLatestFertigationRuntimeSnapshot().todaySchedule}
+              activeJob={scheduleService.getLatestFertigationRuntimeSnapshot().activeJob}
+              activeDeliveries={scheduleService.getLatestFertigationRuntimeSnapshot().activeDeliveries}
               onToggleSchedule={(id, v) => handleToggle("fert", id, v, "Jadwal Fertigasi")}
             />
           )}
@@ -754,7 +757,15 @@ export function ScheduleContent({
           >
             <ScheduleTable
               rows={[
-                ...buildFertigationPairedRows(fertSchedules, scheduleGreenhouses, currentMinutes, clock.date),
+                ...buildFertigationPairedRows(
+                  fertSchedules,
+                  scheduleGreenhouses,
+                  currentMinutes,
+                  clock.date,
+                  scheduleService.getLatestFertigationRuntimeSnapshot().todaySchedule,
+                  scheduleService.getLatestFertigationRuntimeSnapshot().activeJob,
+                  scheduleService.getLatestFertigationRuntimeSnapshot().activeDeliveries
+                ),
                 ...waterTransfers.map((s) => ({
                   id: s.id,
                   name: s.name,
@@ -960,7 +971,7 @@ type ScheduleTimelineEvent = {
   title: string;
   sub: string;
   durationMin: number;
-  status: "completed" | "running" | "scheduled" | "missed" | "blocked";
+  status: "completed" | "running" | "waiting" | "scheduled" | "missed" | "failed" | "cancelled" | "blocked";
   occurrenceIndex?: number;
   totalOccurrences?: number;
 };
@@ -973,7 +984,10 @@ function parseClock(time: string) {
 function statusAccent(status: ScheduleTimelineEvent["status"]) {
   if (status === "completed") return "border-emerald-400/25 bg-emerald-500/10";
   if (status === "running") return "border-blue-400/45 bg-blue-500/15 shadow-[0_0_28px_rgba(59,130,246,0.2)]";
+  if (status === "waiting") return "border-amber-400/35 bg-amber-500/12";
   if (status === "missed") return "border-red-400/30 bg-red-500/10";
+  if (status === "failed") return "border-rose-400/35 bg-rose-500/15";
+  if (status === "cancelled") return "border-slate-500/35 bg-slate-700/25";
   if (status === "blocked") return "border-amber-400/35 bg-amber-500/10 border-dashed text-amber-200";
   return "border-blue-400/25 bg-blue-500/10";
 }
@@ -1069,6 +1083,7 @@ interface Row {
   nextRun: string | null;
   enabled: boolean;
   status: FertigationSchedule["status"];
+  statusReason?: string;
   activationState?: ScheduleActivationState;
   blockedReasons?: ScheduleBlockedReason[];
   type?: "fertigation" | "fan" | "pump" | "water-transfer";
@@ -1283,7 +1298,16 @@ const ScheduleTable = memo(function ScheduleTable({
                         </div>
                       )}
                     </td>
-                    <td className="py-3.5 pr-3"><StatusPill status={r.status === "running" && (!r.nextRun || !r.nextRun.includes("Running")) ? "scheduled" : r.status} /></td>
+                    <td className="py-3.5 pr-3">
+                      <div className="flex flex-col items-start gap-1">
+                        <StatusPill status={r.status === "running" && (!r.nextRun || !r.nextRun.includes("Running")) ? "scheduled" : r.status} />
+                        {r.statusReason && (r.status === "waiting" || r.status === "failed" || r.status === "cancelled" || r.status === "missed") && (
+                          <span className="max-w-[200px] text-[10px] leading-snug text-slate-400">
+                            {r.statusReason}
+                          </span>
+                        )}
+                      </div>
+                    </td>
                     <td className="py-3.5 pr-3">
                       <ScheduleToggle checked={r.enabled} onChange={(v) => onToggle(r.scheduleId || r.id, v)} disabled={togglingId === (r.scheduleId || r.id)} />
                     </td>
@@ -1348,8 +1372,10 @@ function StatusPill({ status }: { status: FertigationSchedule["status"] }) {
     completed: "border-emerald-400/20 bg-emerald-500/10 text-emerald-300",
     scheduled: "border-blue-400/20 bg-blue-500/10 text-blue-300",
     running: "border-cyan-400/25 bg-cyan-500/10 text-cyan-300",
+    waiting: "border-amber-400/30 bg-amber-500/12 text-amber-200",
     missed: "border-red-400/20 bg-red-500/10 text-red-300",
-    failed: "border-rose-400/20 bg-rose-500/10 text-rose-300",
+    failed: "border-rose-400/25 bg-rose-500/15 text-rose-300",
+    cancelled: "border-slate-500/30 bg-slate-700/35 text-slate-300",
     disabled: "border-slate-700 bg-slate-800/50 text-slate-500",
     blocked: "border-amber-400/30 bg-amber-500/15 text-amber-300",
     draft: "border-slate-600/30 bg-slate-700/20 text-slate-400",
@@ -1359,8 +1385,10 @@ function StatusPill({ status }: { status: FertigationSchedule["status"] }) {
     completed: "Completed",
     scheduled: "Scheduled",
     running: "Running",
+    waiting: "Waiting for Fertigate",
     missed: "Missed",
     failed: "Failed",
+    cancelled: "Cancelled",
     disabled: "Disabled",
     blocked: "Blocked (No Hardware)",
     draft: "Draft",
@@ -1369,9 +1397,11 @@ function StatusPill({ status }: { status: FertigationSchedule["status"] }) {
   const dot: Record<FertigationSchedule["status"], string> = {
     completed: "bg-emerald-400",
     scheduled: "bg-blue-400",
-    running: "bg-cyan-300",
+    running: "bg-cyan-300 animate-pulse",
+    waiting: "bg-amber-300 animate-pulse",
     missed: "bg-red-400",
     failed: "bg-rose-400",
+    cancelled: "bg-slate-400",
     disabled: "bg-slate-500",
     blocked: "bg-amber-400 animate-pulse",
     draft: "bg-slate-400",

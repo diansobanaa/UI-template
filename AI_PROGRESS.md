@@ -1,3 +1,71 @@
+## SP-MIXING-UX-PHASE-TRACKING-SCHEDULE-INTEGRITY-123 — Fix Mixing Cycle Analysis UX, Multi-Actuator Timeline Stability, Complete Elimination of Target Hardcodes, 4-Phase Authoritative Tracking, Operational Log Simplification, and Schedule Status Integrity
+- **Date**: 2026-10-27
+- **Status**: COMPLETE & VERIFIED (FRONTEND BUILD PASS, ESP32 FIRMWARE BUILD PASS, 5 AUTOMATED TEST SUITES 100% PASS, FLASHED TO ESP32-S3 ON COM3, LIVE ENDPOINTS OBSERVED, UNTRUNCATED TAGS RESTORED, CANONICAL CONTRACT & DOCS UPDATED)
+- **Objective**:
+  1. Audit dan perbaiki pengalaman pengguna modal *Analisis Potensi & Estimasi Waktu Siklus (Hardware)* (`MixingCycleAnalysisModal.tsx`): stabilisasi visual timeline eksekusi multi-aktuator agar invariant terhadap polling telemetri berkala (setiap 2-5 detik), pergerakan progres riil bersifat monotonik, serta pemisahan 3 mode estimasi durasi (`THEORETICAL_CONFIG_CALIBRATION`, `LIVE_HARDWARE_TELEMETRY`, `POST_EXECUTION_ACTUAL`) tanpa mengklaim hardware aktif jika sensor belum mengukur secara fisik.
+  2. Eliminasi seluruh nilai target hardcoded (`50.0 L`, `80 L`, `20 L`, `34.019 pulsa`): seluruh target volume air, nutrisi A & B, threshold, dan target pulsa disinkronkan langsung dari jadwal/batch aktif. Tampilkan "Data belum tersedia" secara eksplisit jika belum terkonfigurasi daripada jatuh kembali ke 50 L secara diam-diam.
+  3. Sederhanakan log mixing dan fertigasi (`FertigationMixingLogContainer.tsx`): ringkasan terminal operasional yang bersih (`MIXING — SUKSES`, `MIXING — GAGAL`, `FERTIGASI — SUKSES`, `FERTIGASI — GAGAL`) dengan parameter lengkap (GH, waktu, target/terukur air, dosis A & B mL, rasio mL/L, durasi, tahap & kode error), pemisahan log diagnostik developer (`MIXING_DIAG`, `FERTIGATION_DIAG`, `SCHEDULER`) lengkap dengan identitas tag `[gh=%s occ=%s batch=%s cycle=%s]` yang tidak terpotong, deduplikasi siklus (maksimal 1 entri sukses per siklus per fase), dan validasi sukses berbasis eksekusi fisik.
+  4. Perbaiki ketidaksesuaian status jadwal: jadwal yang telah selesai (`COMPLETED`) dengan bukti eksekusi valid dilindungi dari regresi menjadi `MISSED` saat re-evaluasi scheduler, setelah cutoff window, setelah polling 5s, maupun setelah reboot. Definisi status tegas untuk `COMPLETED`, `RUNNING`, `WAITING` (Waiting for Fertigate), `MISSED`, `FAILED`, dan `CANCELLED` (superseded by newer schedule).
+  5. Perbaiki container tahapan mixing menjadi 4 fase otoritatif yang mencerminkan firmware: `1. Persiapan Air Baku` -> `2. Dosing Dimasukkan` -> `3. Waiting for Fertigate` -> `4. Fertigasi`, dengan pemetaan status `WAITING`, `ACTIVE`, `COMPLETED`, `FAILED`, `CANCELLED`.
+- **Root Cause & Fixes**:
+  1. **Timeline Geometric Jitter (`calibration-math.ts` & `MixingCycleAnalysisModal.tsx`):** Lebar durasi proyeksi sebelumnya dikomputasi ulang secara dinamis menggunakan telemetri sesaat pada setiap interval polling. Diperbaiki dengan mengisolasi durasi proyeksi dari telemetri real-time menggunakan batch config, menghitung progres fisik secara monotonik berbasis ref batch, dan menambahkan pembedaan 3 mode estimasi durasi.
+  2. **Hardcoded Fallbacks (`MixingCycleAnalysisModal.tsx`, `mixingLifecyclePhases.ts`, `FertigationScheduleManager.tsx`, `DosingQueueCard.tsx`, `TodayScheduleTimeline.tsx`, `fertigation_mgr.c`):** Menghapus semua konstanta `50.0 L`, `80 L`, `20000 mL`, dan fallback perkalian manual (`* 1.875`), menggantikannya dengan pembacaan jadwal/batch aktif atau menampilkan `"Data belum tersedia"`.
+  3. **Overcrowded Logs & Premature Success (`FertigationMixingLogContainer.tsx`, `mixingLifecyclePhases.ts`):** Mengimplementasikan parser murni `buildCleanOperationalLogs` yang memfilter transisi internal, mendeduplikasi entri per siklus per fase, memisahkan tab Operasional dan Diagnostik, serta memformat teks ringkas sesuai spesifikasi pengguna.
+  4. **Schedule Status Overwrite / Downgrade (`scheduler.c`, `fertigationPairedRows.ts`, `services.ts`):**
+     - Pada `scheduler.c`, occurrence berstatus `OCC_STATE_COMPLETED` dan schedule dengan `marker_state == MARKER_COMPLETE` dilindungi dari transisi menjadi `OCC_STATE_MISSED`.
+     - Ditambahkan pemetaan status `waiting` (untuk batch siap kirim yang menanti jadwal) dan `cancelled` (untuk jadwal lampau yang dilewati oleh kebijakan latest-recovery).
+     - Menghidrasi snapshot runtime `latestEsp32FertigationRuntimeSnapshot` secara serentak di `refreshSchedulesFromEsp32` dan `getAuthoritativeFertigationStatus`.
+  5. **Four-Phase Authoritative Tracking (`mixingLifecyclePhases.ts`, `FertigationQueueDashboard.tsx`, `GreenhouseMixingTanks.tsx`, `GreenhouseFertigationDetail.tsx`):**
+     - Menggantikan hardcode 3-tahap statis dengan model 4-fase otoritatif (`Persiapan Air Baku` -> `Dosing Dimasukkan` -> `Waiting for Fertigate` -> `Fertigasi`).
+     - Menyinkronkan status firmware: `thresholdReached`, `rawWaterCompleted`, `allDosingCompleted`, `volumeMeasured`.
+- **Verification Results**:
+  1. Frontend Unit & Integration Tests:
+     - `node --experimental-transform-types scripts/test_mixing_ux_phases_logs_schedule_integrity.mjs`: **14 / 14 PASSED**.
+     - `node scripts/test_mixing_timing_analysis.mjs`: **PASSED**.
+     - `node scripts/test_fertigation_recovery_and_protocol_architecture.mjs`: **16 / 16 PASSED**.
+     - `node scripts/test_protocol_mixing.mjs`: **PASSED (100%)**.
+     - `node scripts/test_paired_mixing_fertigation_scheduling.mjs`: **7 / 7 PASSED**.
+  2. Frontend Production Build (`npm run build`): **PASS**, singlefile bundle `dist/index.html` (1,723.58 kB) generated with 0 errors.
+  3. ESP32 Firmware Build (`scripts/build_esp32.ps1`): **PASS**, `agrotech_esp32.bin` (0x1ab0f0 bytes, 44% free) generated with 0 errors.
+  4. ESP32 Firmware Flash (`scripts/flash_esp32.ps1 -Port COM3`): **PASS**, flashed to ESP32-S3 and verified on COM3.
+  5. Live Physical Endpoint Verification (`http://192.168.0.112`):
+     - `GET /api/v1/fertigation/status`: HTTP 200, status `COMPLETED`, `targetWaterMl`: 10000 (10 L, no 50L fallback), snapshot flags populated (`thresholdReached`, `rawWaterCompleted`, `allDosingCompleted`, `volumeMeasured`).
+     - `GET /api/v1/events?limit=10`: HTTP 200, event stream healthy.
+- **Changed Files**:
+  - `src/lib/mixingLifecyclePhases.ts` (created)
+  - `src/lib/calibration-math.ts`
+  - `src/components/fertigation/MixingCycleAnalysisModal.tsx`
+  - `src/lib/types.ts`
+  - `src/lib/fertigationPairedRows.ts`
+  - `src/lib/services.ts`
+  - `src/components/fertigation/FertigationMixingLogContainer.tsx`
+  - `src/components/fertigation/FertigationTransferTable.tsx`
+  - `src/app/schedule/page.tsx`
+  - `src/components/timeline/TimelineEngine.ts`
+  - `src/components/timeline/TodayScheduleTimeline.tsx`
+  - `src/components/fertigation/FertigationScheduleManager.tsx`
+  - `src/components/fertigation/DosingQueueCard.tsx`
+  - `src/components/fertigation/DosingQueueSection.tsx`
+  - `src/components/fertigation/GreenhouseMixingTanks.tsx`
+  - `src/components/fertigation/GreenhouseFertigationDetail.tsx`
+  - `src/components/fertigation/FertigationQueueDashboard.tsx`
+  - `esp32/main/services/event_mgr.c`
+  - `esp32/main/services/transfer_mgr.h`
+  - `esp32/main/services/transfer_mgr.c`
+  - `esp32/main/services/fertigation_mgr.h`
+  - `esp32/main/services/fertigation_mgr.c`
+  - `esp32/main/services/protocol_mixing.h`
+  - `esp32/main/services/protocol_mixing.c`
+  - `esp32/main/services/scheduler.h`
+  - `esp32/main/services/scheduler.c`
+  - `esp32/main/http/api_fertigation_handlers.c`
+  - `scripts/test_mixing_ux_phases_logs_schedule_integrity.mjs` (created)
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md` (Chapter 85)
+  - `contracts/UI_ESP32_OPENAPI.yaml`
+  - `UI_ESP32_COMMUNICATION_SPEC.md` (Section 52)
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+
 ## SP-FERTIGATION-EXECUTION-RECOVERY-WATER-TRANSFER-122 — Fix Mixing → Fertigation Execution, Latest-Only Missed Schedule Recovery, Water Transfer Protocol Separation & Single/Multi-GH Support
 - **Date**: 2026-10-27
 - **Status**: COMPLETE & VERIFIED (BUILD PASS, 3 AUTOMATED TEST SUITES 100% PASS, FLASHED TO ESP32-S3 ON COM3, CANONICAL DOCS UPDATED)

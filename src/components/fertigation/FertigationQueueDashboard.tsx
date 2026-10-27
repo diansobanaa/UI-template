@@ -38,6 +38,10 @@ import {
   calculateScheduleNextRun,
   extractNextScheduleDisplayTime,
 } from "@/lib/fertigationPairedRows";
+import {
+  resolveAuthoritativeCycleConfig,
+  deriveFourMixingFertigationPhases,
+} from "@/lib/mixingLifecyclePhases";
 
 import type { GreenhouseFertigationSummary } from "./ComplexFertigationOverview";
 import type {
@@ -133,83 +137,27 @@ function FertigationQueueDashboardComponent({
   const hasTriggeredRemoteRef = useRef(false);
   const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
 
-  // Cycle Timing Analysis Modal State (mirrors Test Mixing Modal calculations)
+  // Cycle Timing Analysis Modal State — stores ONLY target identity so config/schedule changes reactively update the modal!
   const [cycleAnalysisModalOpen, setCycleAnalysisModalOpen] = useState(false);
-  const [selectedAnalysisTarget, setSelectedAnalysisTarget] = useState<{
+  const [selectedAnalysisRef, setSelectedAnalysisRef] = useState<{
     ghId?: string;
-    ghName?: string;
-    recipeName?: string;
-    targetWaterL: number;
-    dosingAml: number;
-    dosingBml: number;
-    thresholdPercent?: number;
-    postMixDurationSec?: number;
-    isActive?: boolean;
+    scheduleId?: string;
   } | null>(null);
 
   const handleOpenActiveJobAnalysis = () => {
     if (activeJob) {
-      const targetWaterL =
-        (liveStatus?.targetWaterMl ? liveStatus.targetWaterMl / 1000 : undefined) ||
-        (liveStatus?.rawWaterTargetMl ? liveStatus.rawWaterTargetMl / 1000 : undefined) ||
-        activeJob.targetWaterL ||
-        80;
-
-      const dosingA =
-        liveStatus?.dosingAml ||
-        liveStatus?.dosing_a_ml ||
-        liveStatus?.channels?.[0]?.requestedMl ||
-        liveStatus?.mixingPool?.channels?.[0]?.targetVolumeMl ||
-        activeJob.dosingAml ||
-        0;
-
-      const dosingB =
-        liveStatus?.dosingBml ||
-        liveStatus?.dosing_b_ml ||
-        liveStatus?.channels?.[1]?.requestedMl ||
-        liveStatus?.mixingPool?.channels?.[1]?.targetVolumeMl ||
-        activeJob.dosingBml ||
-        0;
-
-      setSelectedAnalysisTarget({
+      setSelectedAnalysisRef({
         ghId: activeJob.ghId,
-        ghName: `${activeJob.ghCode} (${activeJob.ghName})`,
-        recipeName: activeJob.recipeName,
-        targetWaterL,
-        dosingAml: dosingA,
-        dosingBml: dosingB,
-        thresholdPercent: liveStatus?.thresholdPercent || 20,
-        postMixDurationSec: 0,
-        isActive: true,
+        scheduleId: activeJob.scheduleId,
       });
       setCycleAnalysisModalOpen(true);
     }
   };
 
   const handleOpenTankAnalysis = (tank: GreenhouseTankInfo) => {
-    const isThisTankActive = Boolean(activeJob && activeJob.ghId === tank.ghId);
-    const sched = allSchedules.find((s) => s.ghId === tank.ghId);
-    const gh = greenhouseService.get(tank.ghId);
-    const dosingInfo = resolveDosingTargets(sched, gh, tank.targetWaterL, liveStatus);
-
-    const dosingA = isThisTankActive && activeJob
-      ? (liveStatus?.dosingAml || liveStatus?.dosing_a_ml || activeJob.dosingAml || dosingInfo.dosingAml)
-      : dosingInfo.dosingAml;
-
-    const dosingB = isThisTankActive && activeJob
-      ? (liveStatus?.dosingBml || liveStatus?.dosing_b_ml || activeJob.dosingBml || dosingInfo.dosingBml)
-      : dosingInfo.dosingBml;
-
-    setSelectedAnalysisTarget({
+    setSelectedAnalysisRef({
       ghId: tank.ghId,
-      ghName: `${tank.ghCode} (${tank.displayName})`,
-      recipeName: tank.recipeName || dosingInfo.recipeName,
-      targetWaterL: tank.targetWaterL || 80,
-      dosingAml: dosingA,
-      dosingBml: dosingB,
-      thresholdPercent: liveStatus?.thresholdPercent || 20,
-      postMixDurationSec: 0,
-      isActive: isThisTankActive,
+      scheduleId: tank.lifecycle?.config.scheduleId ?? undefined,
     });
     setCycleAnalysisModalOpen(true);
   };
@@ -251,7 +199,7 @@ function FertigationQueueDashboardComponent({
       let qBatches: any[] = [];
 
       try {
-        const statusData = await esp32Client.getFertigationStatus();
+        const statusData = await fertigationService.getAuthoritativeFertigationStatus();
         if (statusData && isMountedRef.current) {
           stVal = statusData;
           setLiveStatus(stVal);
@@ -367,11 +315,11 @@ function FertigationQueueDashboardComponent({
   const fwStateRaw = (liveStatus?.runtimeState || liveStatus?.state || liveStatus?.phase || "IDLE").toUpperCase();
   const fwState = fwStateRaw.replace(/^FERT_STATE_/, "");
 
-  // Helper: Synchronize & resolve authoritative dosing nutrient targets from schedule & recipe
+  // Helper: Synchronize & resolve authoritative dosing nutrient targets from schedule & recipe (zero 50L/80L hardcode)
   const resolveDosingTargets = (
     sched: FertigationSchedule | undefined,
     gh: Greenhouse | undefined,
-    fallbackWaterL = 80,
+    fallbackWaterL = 0,
     sourceItem?: any
   ) => {
     const activeRecipeId = sched?.recipeId || sourceItem?.recipeId || sourceItem?.recipe_id;
@@ -379,13 +327,13 @@ function FertigationQueueDashboardComponent({
       gh?.recipes?.find(
         (r) => r.id === activeRecipeId || r.name.toLowerCase() === (activeRecipeId || "").toLowerCase()
       ) ||
-      (activeRecipeId ? recipeService.get(activeRecipeId) : undefined) ||
-      recipeService.get("rcp-standar");
+      (activeRecipeId ? recipeService.get(activeRecipeId) : undefined);
 
     const targetWaterL =
       sourceItem?.targetWaterL ||
       sourceItem?.waterL ||
       (sourceItem?.targetWaterMl ? sourceItem.targetWaterMl / 1000 : undefined) ||
+      (sourceItem?.rawWaterTargetMl ? sourceItem.rawWaterTargetMl / 1000 : undefined) ||
       sched?.targetWaterL ||
       recipe?.waterL ||
       fallbackWaterL;
@@ -407,8 +355,6 @@ function FertigationQueueDashboardComponent({
       chA = recipe.dosingAml;
     } else if (recipe?.dosingChannels?.[0]?.requestedMl && recipe.dosingChannels[0].requestedMl > 0) {
       chA = recipe.dosingChannels[0].requestedMl;
-    } else {
-      chA = Math.round(targetWaterL * 1.875);
     }
 
     let chB = 0;
@@ -428,15 +374,13 @@ function FertigationQueueDashboardComponent({
       chB = recipe.dosingBml;
     } else if (recipe?.dosingChannels?.[1]?.requestedMl && recipe.dosingChannels[1].requestedMl > 0) {
       chB = recipe.dosingChannels[1].requestedMl;
-    } else {
-      chB = Math.round(targetWaterL * 1.875);
     }
 
     return {
       targetWaterL,
       dosingAml: chA,
       dosingBml: chB,
-      recipeName: recipe?.name || "Nutrisi Standar",
+      recipeName: recipe?.name || (sched?.recipeId ? sched.recipeId : "Data belum tersedia"),
     };
   };
 
@@ -460,7 +404,7 @@ function FertigationQueueDashboardComponent({
         const ghName = formatGreenhouseName(gh, ghIndex >= 0 ? ghIndex : 0);
 
         const sched = allSchedules.find((s) => s.id === schedId);
-        const dosingInfo = resolveDosingTargets(sched, gh, 80, q);
+        const dosingInfo = resolveDosingTargets(sched, gh, 0, q);
 
         const isFailed = q.status === "FAILED" || q.state === 3 || q.status === "BLOCKED" || Boolean(q.errorCode);
         const isDispatched = q.status === "DISPATCHED" || q.state === 1;
@@ -522,7 +466,7 @@ function FertigationQueueDashboardComponent({
 
       const sched = allSchedules.find((s) => s.id === schedId);
       if (!sched) return;
-      const dosingInfo = resolveDosingTargets(sched, gh, 80, o);
+      const dosingInfo = resolveDosingTargets(sched, gh, 0, o);
 
       const isAwaitingDecision =
         o.state === "AWAITING_DECISION" ||
@@ -609,7 +553,7 @@ function FertigationQueueDashboardComponent({
   }, [liveQueue, liveStatus, allSchedules, ghs, dismissedJobIds]);
 
   // -------------------------------------------------------------------------
-  // Construct Active Dosing Queue Job with 5 Real Operational Steps (Section 5)
+  // Construct Active Dosing Queue Job with 4 Authoritative Phases (Section 5)
   // -------------------------------------------------------------------------
   const activeJob: DosingQueueJob | null = useMemo(() => {
     const isHardwareBusy =
@@ -626,105 +570,59 @@ function FertigationQueueDashboardComponent({
       const ghCode = gh?.code || `GH-${String((ghIndex >= 0 ? ghIndex : 0) + 1).padStart(2, "0")}`;
       const ghName = formatGreenhouseName(gh, ghIndex >= 0 ? ghIndex : 0);
 
+      const ghSchedules = allSchedules.filter((s) => s.ghId === targetGhId);
       const schedId = liveStatus.scheduleId || "";
       const sched = allSchedules.find((s) => s.id === schedId);
-      const fallbackWater = (liveStatus.targetWaterMl ? liveStatus.targetWaterMl / 1000 : sched?.targetWaterL) || 80;
-      const dosingInfo = resolveDosingTargets(sched, gh, fallbackWater, liveStatus);
-      const targetWaterL = fallbackWater;
-      const chA = dosingInfo.dosingAml;
-      const chB = dosingInfo.dosingBml;
 
-      // Dosing Protocol Specification: 3 Physical Stages (Dosing Queue Pipeline)
-      // 1. Persiapan Air Baku (Filling to threshold X%)
-      // 2. Dosing & Mixing Simultan (DP-A, DP-B, Mixer ON concurrently, Raw Water to 100%)
-      // 3. Pengadukan Akhir (Final homogenization mixing)
-      const mixPhase = String(liveStatus?.currentPhase || liveStatus?.mixingPhase || "").toUpperCase();
-      const threshReached = Boolean(liveStatus?.thresholdReached);
-      const rawWaterDone = Boolean(liveStatus?.rawWaterCompleted);
+      const lifecycle = deriveFourMixingFertigationPhases({
+        ghId: targetGhId,
+        gh,
+        schedules: ghSchedules,
+        selectedScheduleId: schedId || undefined,
+        liveStatus,
+        todaySchedule: Array.isArray(liveStatus?.todaySchedule) ? liveStatus.todaySchedule : [],
+        activeDeliveries: Array.isArray(liveStatus?.activeDeliveries) ? liveStatus.activeDeliveries : [],
+        queuedBatches: liveQueue,
+        currentMinutes,
+        currentDate: clock.date,
+      });
 
-      const isWaterDone =
-        rawWaterDone ||
-        fwState === "DOSING" ||
-        fwState === "FINAL_MIXING" ||
-        fwState === "MIX_READY" ||
-        fwState === "COMPLETE" ||
-        (fwState === "MIXING" && threshReached);
-      const isWaterRunning =
-        (!threshReached && fwState === "MIXING") ||
-        fwState === "FILLING" ||
-        fwState === "PRECHECK";
+      const targetWaterL = lifecycle.config.targetWaterL;
+      const chA = lifecycle.config.dosingAml;
+      const chB = lifecycle.config.dosingBml;
 
-      const isDosingDone =
-        fwState === "FINAL_MIXING" ||
-        fwState === "MIX_READY" ||
-        fwState === "COMPLETE" ||
-        mixPhase === "POST_MIX" ||
-        mixPhase === "SUCCESS";
-      const isDosingRunning =
-        fwState === "DOSING" ||
-        (fwState === "MIXING" && threshReached && mixPhase !== "POST_MIX" && mixPhase !== "SUCCESS");
-
-      const isMixingDone =
-        fwState === "MIX_READY" ||
-        fwState === "COMPLETE" ||
-        mixPhase === "SUCCESS";
-      const isMixingRunning =
-        fwState === "FINAL_MIXING" ||
-        (fwState === "MIXING" && mixPhase === "POST_MIX");
-
-      const threshPct = liveStatus.thresholdPercent || 20;
-
-      const steps: OperationalStep[] = [
-        {
-          stepNumber: 1,
-          name: "Persiapan Air Baku",
-          description: `Pengisian tangki s/d ${targetWaterL} L (Threshold ${threshPct}%)`,
-          status: isWaterDone ? "COMPLETED" : isWaterRunning ? "RUNNING" : "WAITING",
-          details: isWaterRunning
-            ? (liveStatus.actualWaterMl && liveStatus.actualWaterMl > 0
-                ? `${((liveStatus.actualWaterMl || 0) / 1000).toFixed(1)} / ${targetWaterL} L`
-                : "Mengaktifkan Pompa Air Baku")
-            : undefined,
-          progressPct: isWaterDone
-            ? 100
-            : isWaterRunning && targetWaterL > 0
-            ? Math.min(100, ((liveStatus.actualWaterMl || 0) / (targetWaterL * 1000)) * 100)
-            : 0,
-        },
-        {
-          stepNumber: 2,
-          name: "Dosing & Mixing Simultan",
-          description: `Injeksi Pupuk A (${chA} ml) & B (${chB} ml) bersamaan + Pengaduk AC`,
-          status: isDosingDone ? "COMPLETED" : isDosingRunning ? "RUNNING" : "WAITING",
-          details: isDosingRunning ? "DP-A & DP-B Aktif Simultan" : undefined,
-        },
-        ...((liveStatus.mixingDurationSec && liveStatus.mixingDurationSec > 0)
-          ? [
-              {
-                stepNumber: 3,
-                name: "Pengadukan Akhir",
-                description: `Homogenisasi larutan di tangki (${liveStatus.mixingDurationSec}s)`,
-                status: isMixingDone ? "COMPLETED" : isMixingRunning ? "RUNNING" : "WAITING",
-                details: isMixingRunning ? "Mixer Sirkulasi Aktif" : undefined,
-              } as OperationalStep,
-            ]
-          : []),
-      ];
+      const steps: OperationalStep[] = lifecycle.phases.map((ph) => ({
+        stepNumber: ph.phaseNumber,
+        name: ph.title,
+        description: ph.primaryMetric,
+        status:
+          ph.status === "ACTIVE"
+            ? "RUNNING"
+            : ph.status === "COMPLETED"
+            ? "COMPLETED"
+            : ph.status === "FAILED"
+            ? "FAILED"
+            : ph.status === "CANCELLED"
+            ? "CANCELLED"
+            : "WAITING",
+        details: ph.secondaryDetail,
+        progressPct: ph.progressPct,
+      }));
 
       return {
         id: liveStatus.batchId || "active-batch",
-        scheduleId: schedId,
+        scheduleId: schedId || lifecycle.config.scheduleId,
         ghId: targetGhId,
         ghCode,
         ghName,
         jobTitle: sched?.name || "Peracikan Nutrisi Terjadwal",
-        recipeName: dosingInfo.recipeName,
-        targetWaterL,
-        targetWaterMl: targetWaterL * 1000,
+        recipeName: lifecycle.config.recipeName || "Formula Nutrisi",
+        targetWaterL: targetWaterL ?? 0,
+        targetWaterMl: lifecycle.config.targetWaterMl,
         dosingAml: chA,
         dosingBml: chB,
-        mixingDurationSec: liveStatus.mixingDurationSec || 0,
-        scheduledTimeStr: sched?.time || "Sekarang",
+        mixingDurationSec: lifecycle.config.postMixDurationSec,
+        scheduledTimeStr: lifecycle.config.fertigationTimeStr || sched?.time || "Sekarang",
         queuePosition: 0,
         status: fwState === "MIX_READY" ? ("READY" as any) : "ACTIVE",
         phase: fwState === "MIX_READY" ? "READY" : (fwState === "DELIVERING" ? "DISTRIBUTING" : "MIXING"),
@@ -733,10 +631,8 @@ function FertigationQueueDashboardComponent({
       };
     }
 
-    // When firmware is IDLE, there is NO active hardware execution.
-    // All queued items remain honestly in queuedJobs (waiting for turn or dispatch).
     return null;
-  }, [liveStatus, fwState, ghs, allSchedules]);
+  }, [liveStatus, fwState, ghs, allSchedules, liveQueue, currentMinutes, clock.date]);
 
   // FIFO Queued Jobs rendered in the list:
   // If top job was promoted to activeJob, only show subsequent jobs in the queue list!
@@ -747,6 +643,34 @@ function FertigationQueueDashboardComponent({
     return livingQueuedJobs;
   }, [activeJob, livingQueuedJobs]);
 
+  // Reactive Cycle Analysis Target — always reflects latest schedule / batch / liveStatus!
+  const resolvedAnalysisData = useMemo(() => {
+    const targetGhId = selectedAnalysisRef?.ghId || effectiveGhId || activeJob?.ghId || ghs[0]?.id || "";
+    if (!targetGhId) return null;
+    const gh = greenhouseService.get(targetGhId);
+    const ghIdx = ghs.findIndex((g) => g.id === targetGhId);
+    const ghDisplayName = formatGreenhouseName(gh, ghIdx >= 0 ? ghIdx : 0);
+    const ghCode = gh?.code || ghDisplayName;
+    const ghSchedules = allSchedules.filter((s) => s.ghId === targetGhId);
+    const cfg = resolveAuthoritativeCycleConfig({
+      ghId: targetGhId,
+      gh,
+      schedules: ghSchedules,
+      selectedScheduleId: selectedAnalysisRef?.scheduleId,
+      liveStatus,
+      todaySchedule: Array.isArray(liveStatus?.todaySchedule) ? liveStatus.todaySchedule : [],
+      activeDeliveries: Array.isArray(liveStatus?.activeDeliveries) ? liveStatus.activeDeliveries : [],
+      queuedBatches: liveQueue,
+      currentMinutes,
+      currentDate: clock.date,
+    });
+    return {
+      ghId: targetGhId,
+      ghName: ghCode === ghDisplayName ? ghDisplayName : `${ghCode} (${ghDisplayName})`,
+      config: cfg,
+    };
+  }, [selectedAnalysisRef, effectiveGhId, activeJob, ghs, allSchedules, liveStatus, liveQueue, currentMinutes, clock.date]);
+
   // Reactive detection of active mixing for Cycle Timing Analysis Modal
   const isHardwareMixing = Boolean(
     liveStatus &&
@@ -755,10 +679,10 @@ function FertigationQueueDashboardComponent({
 
   const isModalTargetActive = Boolean(
     isHardwareMixing &&
+    resolvedAnalysisData &&
     (
-      !selectedAnalysisTarget?.ghId ||
-      selectedAnalysisTarget.ghId === liveStatus?.ghId ||
-      (activeJob && activeJob.ghId === selectedAnalysisTarget?.ghId)
+      resolvedAnalysisData.ghId === liveStatus?.ghId ||
+      (activeJob && activeJob.ghId === resolvedAnalysisData.ghId)
     )
   );
 
@@ -846,23 +770,38 @@ function FertigationQueueDashboardComponent({
 
       const isTargetActive = activeJob?.ghId === gh.id;
       const ghDeliveries: any[] = Array.isArray(liveStatus?.activeDeliveries) ? liveStatus.activeDeliveries : [];
-      const hasDelivery = ghDeliveries.some(
-        (d) => (d.ghId || d.gh_id || "").toLowerCase() === gh.id.toLowerCase() && (d.status === "DISTRIBUTING" || d.state === 1)
-      ) || (liveStatus?.state === "DELIVERING" && (!activeJob?.ghId || activeJob?.ghId === gh.id));
-      const ghDeliveryReady = ghDeliveries.some(
-        (d) => (d.ghId || d.gh_id || "").toLowerCase() === gh.id.toLowerCase() && (d.status === "READY_TO_SEND" || d.state === 0)
+      const ghDeliveryActive = ghDeliveries.find(
+        (d) =>
+          (d.ghId || d.gh_id || "").toLowerCase() === gh.id.toLowerCase() &&
+          (d.state === "DELIVERING" || d.status === "DISTRIBUTING" || Boolean(d.transferActive) || d.state === 1)
       );
+      const hasDelivery =
+        Boolean(ghDeliveryActive) ||
+        (liveStatus?.state === "DELIVERING" && (!activeJob?.ghId || activeJob?.ghId === gh.id));
+      const ghDeliveryReadySlot = ghDeliveries.find(
+        (d) =>
+          (d.ghId || d.gh_id || "").toLowerCase() === gh.id.toLowerCase() &&
+          (d.state === "READY" || d.state === "QUEUED" || d.status === "READY_TO_SEND" || d.state === 0)
+      );
+      const ghDeliveryReady = Boolean(ghDeliveryReadySlot);
 
-      // Check occurrences for this GH
+      // Check occurrences for this GH (separate FERTIGATION vs MIXING occurrences)
       const occurrences: any[] = Array.isArray(liveStatus?.todaySchedule) ? liveStatus.todaySchedule : [];
-      const ghOccReady = occurrences.find(
-        (o) => (o.gh_id || o.ghId || "").toLowerCase() === gh.id.toLowerCase() && (o.state === "READY_TO_SEND" || o.state === 3)
+      const ghFertOccurrences = occurrences.filter(
+        (o) =>
+          (o.gh_id || o.ghId || "").toLowerCase() === gh.id.toLowerCase() &&
+          String(o.action || "FERTIGATION").toUpperCase() !== "MIXING"
       );
-      const ghOccCompleted = occurrences.filter(
-        (o) => (o.gh_id || o.ghId || "").toLowerCase() === gh.id.toLowerCase() && (o.state === "COMPLETED" || o.state === 5)
+      const ghOccReady = ghFertOccurrences.find(
+        (o) => o.state === "READY_TO_SEND" || o.status === "READY_TO_SEND" || o.state === 3
+      );
+      const ghOccCompleted = ghFertOccurrences.filter(
+        (o) => o.state === "COMPLETED" || o.status === "COMPLETED" || o.state === 5
       );
       const ghOccFailed = occurrences.filter(
-        (o) => (o.gh_id || o.ghId || "").toLowerCase() === gh.id.toLowerCase() && (o.state === "FAILED" || o.state === 4)
+        (o) =>
+          (o.gh_id || o.ghId || "").toLowerCase() === gh.id.toLowerCase() &&
+          (o.state === "FAILED" || o.status === "FAILED" || o.state === 4)
       );
 
       // Check if queued in FIFO queue
@@ -872,12 +811,37 @@ function FertigationQueueDashboardComponent({
       const queuePosition = queueItem ? liveQueue.indexOf(queueItem) + 1 : null;
 
       const scheds = allSchedules.filter((s) => s.ghId === gh.id);
-      const enabledScheds = scheds.filter((s) => s.enabled);
-      const upcomingSched = getUpcomingSchedule(scheds, clock.date, currentMinutes);
+      const fertScheds = scheds.filter((s) => s.kind !== "mixing" && s.action !== "MIXING");
+      const effectiveScheds = fertScheds.length > 0 ? fertScheds : scheds;
+      const enabledScheds = effectiveScheds.filter((s) => s.enabled);
+      const upcomingSched = getUpcomingSchedule(effectiveScheds, clock.date, currentMinutes);
       const nextSched = upcomingSched;
-      const nextRunRes = nextSched ? calculateScheduleNextRun(nextSched, clock.date, currentMinutes) : null;
+      const nextRunRes = nextSched
+        ? calculateScheduleNextRun(
+            nextSched,
+            clock.date,
+            currentMinutes,
+            scheds.find((p) => p.id === nextSched.linkedScheduleId),
+            occurrences,
+            activeJob,
+            ghDeliveries
+          )
+        : null;
       const displayNextTime = nextRunRes ? extractNextScheduleDisplayTime(nextRunRes.nextRun) : nextSched?.time || null;
-      const capacityL = 300;
+      const capacityL = gh.telemetry?.tankCapacityL || 300;
+
+      // Derive 4-phase authoritative lifecycle for this GH
+      const lifecycle = deriveFourMixingFertigationPhases({
+        ghId: gh.id,
+        gh,
+        schedules: scheds,
+        liveStatus,
+        todaySchedule: occurrences,
+        activeDeliveries: ghDeliveries,
+        queuedBatches: liveQueue,
+        currentMinutes,
+        currentDate: clock.date,
+      });
 
       let status: HumanMixingState = "Standby";
       let statusTone: GreenhouseTankInfo["statusTone"] = "slate";
@@ -890,36 +854,40 @@ function FertigationQueueDashboardComponent({
       let timingLabel = "Status";
       let timingValue = "Siaga";
 
-      if (hasDelivery) {
+      if (hasDelivery || lifecycle.activePhaseIndex === 4) {
         status = "Fertigation in progress";
         statusTone = "purple";
-        statusDesc = "Pompa distribusi sedang menyiram ke tanaman";
+        statusDesc = "Pompa distribusi sedang menyiram larutan ke tanaman";
         timingLabel = "Penyiraman";
         timingValue = "Pompa Aktif Menyiram";
         canPreMixNow = false;
         isActionDisabled = true;
         actionDisabledReason = "Penyiraman sedang berlangsung";
-      } else if (ghOccReady || ghDeliveryReady || (isTargetActive && (fwState === "MIX_READY" || fwState === "READY_TO_SEND"))) {
+      } else if (ghOccReady || ghDeliveryReady || lifecycle.activePhaseIndex === 3 || (isTargetActive && (fwState === "MIX_READY" || fwState === "READY_TO_SEND"))) {
         status = "Ready for fertigation";
         statusTone = "emerald";
-        statusDesc = "Larutan homogen & siap dialirkan ke dripper";
-        timingLabel = "Kesiapan Larutan";
-        timingValue = "Siap Dialirkan Sekarang";
+        statusDesc = lifecycle.config.fertigationTimeStr
+          ? `Batch siap di tangki • Menunggu jadwal fertigasi ${lifecycle.config.fertigationTimeStr}`
+          : "Larutan homogen & siap dialirkan ke dripper";
+        timingLabel = "Waiting for Fertigate";
+        timingValue = lifecycle.config.fertigationTimeStr
+          ? `Menunggu ${lifecycle.config.fertigationTimeStr}`
+          : "Siap Dialirkan Sekarang";
         canDeliverNow = true;
         canPreMixNow = false;
-      } else if (isTargetActive) {
-        if (fwState === "FILLING" || fwState === "PRECHECK") {
-          status = "Preparing water";
-          statusTone = "blue";
-          statusDesc = "Mengisi air baku dari toren ke tangki batch";
-        } else if (fwState === "DOSING") {
+      } else if (isTargetActive || lifecycle.activePhaseIndex === 1 || lifecycle.activePhaseIndex === 2) {
+        if (lifecycle.activePhaseIndex === 2 || fwState === "DOSING") {
           status = "Dosing nutrients";
           statusTone = "cyan";
-          statusDesc = "Injeksi nutrisi A & B berlangsung di central unit";
-        } else if (fwState === "FINAL_MIXING" || fwState === "MIXING") {
+          statusDesc = "Dosing nutrisi A & B + agitasi pencampur sedang berlangsung";
+        } else if (fwState === "FINAL_MIXING") {
           status = "Mixing";
           statusTone = "cyan";
           statusDesc = "Pengadukan & homogenisasi larutan di tangki";
+        } else {
+          status = "Preparing water";
+          statusTone = "blue";
+          statusDesc = "Mengisi air baku ke tangki batch sesuai target jadwal";
         }
         timingLabel = "Status Operasi";
         timingValue = "Sedang Berjalan";
@@ -934,8 +902,15 @@ function FertigationQueueDashboardComponent({
         timingValue = `Urutan #${queuePosition} di Central`;
         canPreMixNow = false;
         isActionDisabled = true;
-        const isAlreadyInQueue = Boolean(queueItem);
         actionDisabledReason = "Sudah terdaftar dalam antrean dosing";
+      } else if (lifecycle.isCycleFailed) {
+        status = "Failed";
+        statusTone = "rose";
+        statusDesc = lifecycle.failureReason || "Siklus mengalami kegagalan / dihentikan aman";
+        timingLabel = "Status Siklus";
+        timingValue = "Gagal / Terhenti";
+        canPreMixNow = true;
+        isActionDisabled = false;
       } else if (displayNextTime) {
         status = "Waiting for schedule";
         statusTone = "slate";
@@ -945,7 +920,7 @@ function FertigationQueueDashboardComponent({
         canPreMixNow = false;
         isActionDisabled = true;
         actionDisabledReason = `Otomatis dijadwalkan pukul ${displayNextTime}`;
-      } else if (ghOccCompleted.length > 0) {
+      } else if (ghOccCompleted.length > 0 || lifecycle.isCycleCompleted) {
         status = "Completed";
         statusTone = "emerald";
         statusDesc = "Semua siklus fertigasi hari ini telah selesai";
@@ -955,7 +930,7 @@ function FertigationQueueDashboardComponent({
         isActionDisabled = true;
         actionDisabledReason = "Semua siklus fertigasi hari ini telah selesai";
       } else if (ghOccFailed.length > 0) {
-        status = "Standby";
+        status = "Failed";
         statusTone = "rose";
         statusDesc = "Siklus fertigasi sebelumnya mengalami kegagalan / dihentikan aman";
         timingLabel = "Status Siklus";
@@ -977,52 +952,68 @@ function FertigationQueueDashboardComponent({
         actionDisabledReason = enabledScheds.length === 0 ? "Semua jadwal dinonaktifkan" : "Tidak ada jadwal aktif untuk di-premix";
       }
 
-      // Volume calculation & sensor availability check (Section 7 Spec)
-      // Lower Float Switch (GPIO 16/38) and ZJ-B1 Flow Meter (GPIO 15)
+      // Volume calculation & sensor availability check — strictly NO hardcoded 50 L or 80 L!
       const isDry = Boolean(liveStatus?.isDry || (liveStatus?.floatLowerOk === false));
       const floatLowerOk = liveStatus?.floatLowerOk !== undefined ? liveStatus.floatLowerOk : !isDry;
       const rawWaterPulses = liveStatus?.rawWaterPulses ?? liveStatus?.mixingTank?.rawWaterPulses ?? 0;
-      const targetWaterL = nextSched?.targetWaterL || scheds[0]?.targetWaterL || 50;
+      const targetWaterL: number =
+        lifecycle.config.hasValidTarget && lifecycle.config.targetWaterL !== null
+          ? lifecycle.config.targetWaterL
+          : 0;
+      const targetLabelStr = targetWaterL > 0 ? `${targetWaterL} L` : "Data belum tersedia";
       const isSensorAvailable = true;
 
       let measuredVolumeL: number | null = null;
       let volumeDisplayLabel = "Volume Tangki Batch";
-      let volumeDisplayValue = `Target: ${targetWaterL} L (Kapasitas: ${capacityL} L)`;
+      let volumeDisplayValue = `Target: ${targetLabelStr}`;
       let levelPct = 0;
 
-      if (isDry) {
-        // Lower Float Switch indicates tank is completely empty (0L zero datum)
-        measuredVolumeL = 0;
-        levelPct = 0;
-        volumeDisplayLabel = "Volume Tangki (Sensor Float)";
-        volumeDisplayValue = `0.0 / ${capacityL} L (Dasar Kering · Titik Nol)`;
+      if (hasDelivery && ghDeliveryActive) {
+        const delivMl = Number(ghDeliveryActive.deliveredVolumeMl ?? ghDeliveryActive.actualWaterMl ?? 0);
+        const tgtMl = Number(ghDeliveryActive.targetVolumeMl ?? targetWaterL * 1000);
+        if (ghDeliveryActive.volumeMeasured && delivMl > 0) {
+          const delivL = Number((delivMl / 1000).toFixed(1));
+          measuredVolumeL = Math.max(0, Number(((tgtMl - delivMl) / 1000).toFixed(1)));
+          levelPct = tgtMl > 0 ? Math.min(100, Math.round((delivMl / tgtMl) * 100)) : 0;
+          volumeDisplayLabel = "Terkirim ke GH (Flow Meter)";
+          volumeDisplayValue = `${delivL} / ${(tgtMl / 1000).toFixed(1)} L terkirim`;
+        } else {
+          measuredVolumeL = targetWaterL > 0 ? targetWaterL : null;
+          levelPct = 50;
+          volumeDisplayLabel = "Penyaluran Aktif";
+          volumeDisplayValue = targetWaterL > 0 ? `Mengirim batch ${targetWaterL} L` : "Transfer larutan aktif";
+        }
       } else if (isTargetActive) {
-        // Active filling via ZJ-B1 pulse accumulation (clean volume without flow rate)
         const liveMl = liveStatus?.actualWaterMl ?? liveStatus?.rawWaterActualMl ?? 0;
         const actualWaterL = Number((liveMl / 1000).toFixed(1));
         measuredVolumeL = actualWaterL;
         levelPct = targetWaterL > 0 ? Math.min(100, (actualWaterL / targetWaterL) * 100) : 0;
         volumeDisplayLabel = "Volume Terisi (Flow Meter ZJ-B1)";
-        volumeDisplayValue = `${actualWaterL} / ${targetWaterL} L (Sensor Pulsa)`;
+        volumeDisplayValue = targetWaterL > 0 ? `${actualWaterL} / ${targetWaterL} L` : `${actualWaterL} L terukur`;
       } else if (status === "Ready for fertigation") {
-        measuredVolumeL = targetWaterL;
-        levelPct = Math.min(100, (targetWaterL / capacityL) * 100);
+        const readyL =
+          lifecycle.config.volumeMeasured && (lifecycle.config.actualWaterMl ?? 0) > 0
+            ? Number(((lifecycle.config.actualWaterMl || 0) / 1000).toFixed(1))
+            : targetWaterL;
+        measuredVolumeL = readyL > 0 ? readyL : null;
+        levelPct = readyL > 0 ? Math.min(100, (readyL / capacityL) * 100) : 0;
         volumeDisplayLabel = "Volume Larutan Siap";
-        volumeDisplayValue = `${targetWaterL} L (Siap Disiram · Pelampung Aman)`;
+        volumeDisplayValue = readyL > 0 ? `${readyL} L siap kirim` : "Batch siap kirim";
+      } else if (isDry) {
+        measuredVolumeL = 0;
+        levelPct = 0;
+        volumeDisplayLabel = "Volume Tangki (Sensor Float)";
+        volumeDisplayValue = `0.0 L (Dasar Kering) • Target: ${targetLabelStr}`;
       } else {
         measuredVolumeL = 0;
         levelPct = 0;
         volumeDisplayLabel = "Volume Tangki Batch";
-        volumeDisplayValue = `0 / ${capacityL} L (0%) · Target: ${targetWaterL} L`;
+        volumeDisplayValue = targetWaterL > 0 ? `0.0 L • Target: ${targetWaterL} L` : "Target belum tersedia";
       }
 
-      // Authoritative AgroTech Mixing Tank State Machine (Tong Mixing):
-      // 1. KOSONG (EMPTY): Tong belum berisi racikan yang siap digunakan. Belum ada batch valid yang menempati tong.
-      // 2. SEDANG DIISI (FILLING): Proses pengisian air dan/atau pencampuran sedang berlangsung. Tong belum boleh dianggap siap untuk fertigasi.
-      // 3. READY TO FERTIGATE (READY_TO_FERTIGATE): Racikan telah selesai diproses dan valid untuk didistribusikan. Waktu distribusi tetap ditentukan oleh jadwal asal batch.
       let mixingTankState: "EMPTY" | "FILLING" | "READY_TO_FERTIGATE" = "EMPTY";
-      const matchedDelivery = ghDeliveries.find(
-        (d) => (d.ghId || d.gh_id || "").toLowerCase() === gh.id.toLowerCase()
+      const matchedDelivery = ghDeliveryActive || ghDeliveryReadySlot || ghDeliveries.find(
+        (d) => (d.ghId || d.gh_id || "").toLowerCase() === gh.id.toLowerCase() && d.state !== "COMPLETED" && d.state !== "ABORTED"
       );
       if (matchedDelivery?.mixingTankState) {
         mixingTankState = matchedDelivery.mixingTankState;
@@ -1036,63 +1027,30 @@ function FertigationQueueDashboardComponent({
         mixingTankState = "EMPTY";
       }
 
-      // Target schedule time for this mixing tank batch (Spec / User Request)
-      let targetScheduleTime: string | null = null;
-      let targetScheduleLabel: string | null = null;
+      const targetScheduleTime: string | null =
+        lifecycle.config.fertigationTimeStr ||
+        displayNextTime ||
+        (enabledScheds[0]?.time ?? null);
+      const targetScheduleLabel = targetScheduleTime
+        ? mixingTankState === "READY_TO_FERTIGATE"
+          ? `Larutan Siap untuk Pukul ${targetScheduleTime}`
+          : mixingTankState === "FILLING"
+          ? `Sedang Diracik untuk Pukul ${targetScheduleTime}`
+          : `Untuk Jadwal Pukul ${targetScheduleTime}`
+        : null;
 
-      // 1. Check matchedDelivery (active delivery slot)
-      if (matchedDelivery) {
-        const occ = occurrences.find((o) =>
-          (o.occurrence_id || o.occurrenceId) === (matchedDelivery.occurrence_id || matchedDelivery.occurrenceId) ||
-          (o.batch_id || o.batchId) === (matchedDelivery.batch_id || matchedDelivery.batchId)
-        );
-        const sched = allSchedules.find((s) => s.id === (occ?.schedule_id || occ?.scheduleId));
-        if (sched?.time) {
-          targetScheduleTime = sched.time;
-        } else if (occ?.scheduled_timestamp || occ?.scheduledTimestamp) {
-          const ts = occ.scheduled_timestamp || occ.scheduledTimestamp;
-          targetScheduleTime = new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-        }
-      }
-
-      // 2. Check ready occurrence in today's schedule
-      if (!targetScheduleTime && ghOccReady) {
-        const sched = allSchedules.find((s) => s.id === (ghOccReady.schedule_id || ghOccReady.scheduleId));
-        if (sched?.time) {
-          targetScheduleTime = sched.time;
-        } else if (ghOccReady.scheduled_timestamp || ghOccReady.scheduledTimestamp) {
-          const ts = ghOccReady.scheduled_timestamp || ghOccReady.scheduledTimestamp;
-          targetScheduleTime = new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-        }
-      }
-
-      // 3. Check active job running on hardware
-      if (!targetScheduleTime && isTargetActive && activeJob?.scheduledTimeStr) {
-        targetScheduleTime = activeJob.scheduledTimeStr;
-      }
-
-      // 4. Check queued item in FIFO queue
-      if (!targetScheduleTime && queueItem) {
-        const qSched = allSchedules.find((s) => s.id === (queueItem.schedule_id || queueItem.scheduleId));
-        if (qSched?.time) targetScheduleTime = qSched.time;
-      }
-
-      // 5. Fallback to upcoming schedule or first schedule of the day
-      if (!targetScheduleTime && displayNextTime) {
-        targetScheduleTime = displayNextTime;
-      } else if (!targetScheduleTime && enabledScheds.length > 0 && enabledScheds[0]?.time) {
-        targetScheduleTime = enabledScheds[0].time;
-      }
-
-      if (targetScheduleTime) {
-        if (mixingTankState === "READY_TO_FERTIGATE") {
-          targetScheduleLabel = `Larutan Siap untuk Pukul ${targetScheduleTime}`;
-        } else if (mixingTankState === "FILLING") {
-          targetScheduleLabel = `Sedang Diracik untuk Pukul ${targetScheduleTime}`;
-        } else {
-          targetScheduleLabel = `Untuk Jadwal Pukul ${targetScheduleTime}`;
-        }
-      }
+      const readyOccurrenceId =
+        ghOccReady?.occurrenceId ||
+        ghOccReady?.occurrence_id ||
+        ghDeliveryReadySlot?.occurrenceId ||
+        ghDeliveryReadySlot?.occurrence_id ||
+        undefined;
+      const readyBatchId =
+        ghDeliveryReadySlot?.batchId ||
+        ghDeliveryReadySlot?.batch_id ||
+        ghOccReady?.batchId ||
+        ghOccReady?.batch_id ||
+        undefined;
 
       return {
         ghId: gh.id,
@@ -1106,7 +1064,7 @@ function FertigationQueueDashboardComponent({
         statusTone,
         statusDescription: statusDesc,
         measuredVolumeL,
-        targetWaterL,
+        targetWaterL: targetWaterL > 0 ? targetWaterL : undefined,
         capacityL,
         levelPct,
         isSensorAvailable,
@@ -1117,14 +1075,17 @@ function FertigationQueueDashboardComponent({
         targetScheduleTime,
         targetScheduleLabel,
         queuePosition,
-        recipeName: gh.recipes?.[0]?.name,
+        recipeName: lifecycle.config.recipeName ?? undefined,
         canDeliverNow,
         canPreMixNow,
         isActionDisabled,
         actionDisabledReason,
+        readyOccurrenceId,
+        readyBatchId,
         floatLowerOk,
         isDry,
         rawWaterPulses,
+        lifecycle,
       };
     });
   }, [ghs, activeJob, fwState, liveStatus, liveQueue, allSchedules, currentMinutes, clock.date]);
@@ -1194,6 +1155,7 @@ function FertigationQueueDashboardComponent({
       const occurrences: any[] = Array.isArray(liveStatus?.todaySchedule) ? liveStatus.todaySchedule : [];
       const ghOccurrences = occurrences.filter((o) => {
         if ((o.gh_id || o.ghId || "").toLowerCase() !== gh.id.toLowerCase()) return false;
+        if (String(o.action || "FERTIGATION").toUpperCase() === "MIXING") return false;
         const occSchedId = o.schedule_id || o.scheduleId;
         const isCompleted = o.status === "COMPLETED" || o.state === "COMPLETED" || o.state === 5;
         // If parent schedule was deleted from allSchedules or is disabled, do not count non-completed zombie occurrences
@@ -1217,8 +1179,9 @@ function FertigationQueueDashboardComponent({
           (Boolean(o.errorCode) && o.status !== "COMPLETED" && o.state !== "COMPLETED")
       );
 
-      const schedsCompleted = enabledScheds.filter((s) => s.lastRun && (s.status === "completed" || s.lastRun.includes("Today")));
-      const schedsFailed = enabledScheds.filter((s) => s.status === "failed");
+      const fertOnlyEnabled = enabledScheds.filter((s) => s.kind !== "mixing" && s.action !== "MIXING");
+      const schedsCompleted = fertOnlyEnabled.filter((s) => s.lastRun && (s.status === "completed" || s.lastRun.includes("Today")));
+      const schedsFailed = fertOnlyEnabled.filter((s) => s.status === "failed");
 
       const cyclesCompletedToday = ghOccurrences.length > 0
         ? ghCompletedOccurrences.length
@@ -1230,7 +1193,7 @@ function FertigationQueueDashboardComponent({
 
       const totalCyclesToday = ghOccurrences.length > 0
         ? ghOccurrences.length
-        : enabledScheds.length;
+        : fertOnlyEnabled.length;
 
       const cyclesPendingToday = Math.max(0, totalCyclesToday - cyclesCompletedToday - cyclesFailedToday);
 
@@ -1254,7 +1217,7 @@ function FertigationQueueDashboardComponent({
         failedReasons.push("Gagal Eksekusi");
       }
 
-      const cycleWaterL = nextSched?.targetWaterL || scheds[0]?.targetWaterL || gh.recipes?.[0]?.waterL || 80;
+      const cycleWaterL = nextSched?.targetWaterL || scheds[0]?.targetWaterL || gh.recipes?.[0]?.waterL || 0;
 
       let totalDeliveredLitersToday = 0;
       let totalTargetLitersToday = 0;
@@ -1295,7 +1258,7 @@ function FertigationQueueDashboardComponent({
         statusDesc,
         nextScheduleTime: displayNextTime,
         nextRecipeName: gh.recipes?.find((r) => r.id === nextSched?.recipeId)?.name || (nextSched ? "Nutrisi Standar" : null),
-        targetWaterL: nextSched?.targetWaterL || scheds[0]?.targetWaterL || (totalCyclesToday > 0 && totalTargetLitersToday > 0 ? Math.round(totalTargetLitersToday / totalCyclesToday) : 50),
+        targetWaterL: tank?.targetWaterL ?? (nextSched?.targetWaterL || scheds[0]?.targetWaterL || (totalCyclesToday > 0 && totalTargetLitersToday > 0 ? Math.round(totalTargetLitersToday / totalCyclesToday) : null)),
         cyclesCompletedToday,
         totalCyclesToday,
         cyclesFailedToday,
@@ -1320,10 +1283,11 @@ function FertigationQueueDashboardComponent({
     try {
       const gh = greenhouseService.get(ghId);
       const recipe = gh?.recipes?.[0];
-      const sched = allSchedules.find((s) => s.ghId === ghId);
-      const targetWater = sched?.targetWaterL || recipe?.waterL || 50;
+      const sched = allSchedules.find((s) => s.ghId === ghId && s.targetWaterL > 0) || allSchedules.find((s) => s.ghId === ghId);
+      const targetWater = sched?.targetWaterL || recipe?.waterL || 0;
 
       if (!recipe) throw new Error("Belum ada resep nutrisi untuk greenhouse ini.");
+      if (targetWater <= 0) throw new Error("Target volume air belum diatur pada jadwal maupun resep greenhouse ini.");
 
       // Check if already in queue or active to prevent duplicate submissions
       const isAlreadyInQueue = liveQueue.some(
@@ -1903,6 +1867,7 @@ function FertigationQueueDashboardComponent({
             isActionLoading={actionInProgress !== null}
             todaySchedule={liveStatus?.todaySchedule}
             activeJob={activeJob}
+            activeDeliveries={liveStatus?.activeDeliveries}
           />
 
           {/* Log & Riwayat Fertigasi & Mixing (1 Container Terpadu) */}
@@ -1921,20 +1886,29 @@ function FertigationQueueDashboardComponent({
           <MixingCycleAnalysisModal
             open={cycleAnalysisModalOpen}
             onClose={() => setCycleAnalysisModalOpen(false)}
-            batchTitle={selectedAnalysisTarget?.ghName ? `Peracikan ${selectedAnalysisTarget.ghName}` : "Siklus Peracikan Nutrisi"}
-            greenhouseName={selectedAnalysisTarget?.ghName}
-            recipeName={selectedAnalysisTarget?.recipeName}
-            rawWaterTargetMl={(selectedAnalysisTarget?.targetWaterL || 80) * 1000}
-            dosingAml={selectedAnalysisTarget?.dosingAml ?? liveStatus?.dosingAml ?? liveStatus?.channels?.[0]?.requestedMl ?? 0}
-            dosingBml={selectedAnalysisTarget?.dosingBml ?? liveStatus?.dosingBml ?? liveStatus?.channels?.[1]?.requestedMl ?? 0}
-            thresholdPercent={selectedAnalysisTarget?.thresholdPercent || liveStatus?.thresholdPercent || 20}
-            postMixDurationSec={selectedAnalysisTarget?.postMixDurationSec ?? liveStatus?.postMixDurationSec ?? 0}
+            batchTitle={resolvedAnalysisData?.ghName ? `Peracikan ${resolvedAnalysisData.ghName}` : "Siklus Peracikan Nutrisi"}
+            greenhouseName={resolvedAnalysisData?.ghName}
+            recipeName={resolvedAnalysisData?.config.recipeName}
+            rawWaterTargetMl={resolvedAnalysisData?.config.targetWaterMl ?? 0}
+            dosingAml={resolvedAnalysisData?.config.dosingAml ?? 0}
+            dosingBml={resolvedAnalysisData?.config.dosingBml ?? 0}
+            thresholdPercent={resolvedAnalysisData?.config.thresholdPercent ?? 20}
+            postMixDurationSec={resolvedAnalysisData?.config.postMixDurationSec ?? 0}
             isActive={isModalTargetActive}
-            currentPhase={isModalTargetActive ? (liveStatus?.currentPhase || liveStatus?.mixingPhase || fwState) : (fwState === "MIX_READY" ? "COMPLETE" : "IDLE")}
-            actualWaterMl={isModalTargetActive ? (liveStatus?.actualWaterMl ?? liveStatus?.rawWaterActualMl ?? 0) : 0}
+            currentPhase={
+              isModalTargetActive
+                ? (liveStatus?.currentPhase || liveStatus?.mixingPhase || fwState)
+                : (resolvedAnalysisData?.config.actualDurationSec ? "COMPLETE" : "IDLE")
+            }
+            actualWaterMl={
+              isModalTargetActive
+                ? (liveStatus?.actualWaterMl ?? liveStatus?.rawWaterActualMl ?? 0)
+                : (resolvedAnalysisData?.config.volumeMeasured ? (resolvedAnalysisData.config.actualWaterMl ?? 0) : 0)
+            }
             rawWaterPulses={isModalTargetActive ? liveStatus?.rawWaterPulses : 0}
             flowRateLpm={isModalTargetActive ? liveStatus?.flowRateLpm : 0}
             flowRateMlSec={isModalTargetActive ? liveStatus?.flowRateMlSec : 0}
+            actualCompletedDurationSec={resolvedAnalysisData?.config.actualDurationSec ?? undefined}
             elapsedSec={
               isModalTargetActive
                 ? (typeof liveStatus?.runtimeSec === "number" && liveStatus.runtimeSec > 0
@@ -2060,6 +2034,7 @@ function FertigationQueueDashboardComponent({
           isActionLoading={actionInProgress !== null}
           todaySchedule={liveStatus?.todaySchedule}
           activeJob={activeJob}
+          activeDeliveries={liveStatus?.activeDeliveries}
         />
 
         {/* Log & Riwayat Fertigasi & Mixing (1 Container Terpadu) */}
@@ -2077,20 +2052,29 @@ function FertigationQueueDashboardComponent({
         <MixingCycleAnalysisModal
           open={cycleAnalysisModalOpen}
           onClose={() => setCycleAnalysisModalOpen(false)}
-          batchTitle={selectedAnalysisTarget?.ghName ? `Peracikan ${selectedAnalysisTarget.ghName}` : "Siklus Peracikan Nutrisi"}
-          greenhouseName={selectedAnalysisTarget?.ghName}
-          recipeName={selectedAnalysisTarget?.recipeName}
-          rawWaterTargetMl={(selectedAnalysisTarget?.targetWaterL || 80) * 1000}
-          dosingAml={selectedAnalysisTarget?.dosingAml ?? liveStatus?.dosingAml ?? liveStatus?.channels?.[0]?.requestedMl ?? 0}
-          dosingBml={selectedAnalysisTarget?.dosingBml ?? liveStatus?.dosingBml ?? liveStatus?.channels?.[1]?.requestedMl ?? 0}
-          thresholdPercent={selectedAnalysisTarget?.thresholdPercent || liveStatus?.thresholdPercent || 20}
-          postMixDurationSec={selectedAnalysisTarget?.postMixDurationSec ?? liveStatus?.postMixDurationSec ?? 0}
+          batchTitle={resolvedAnalysisData?.ghName ? `Peracikan ${resolvedAnalysisData.ghName}` : "Siklus Peracikan Nutrisi"}
+          greenhouseName={resolvedAnalysisData?.ghName}
+          recipeName={resolvedAnalysisData?.config.recipeName}
+          rawWaterTargetMl={resolvedAnalysisData?.config.targetWaterMl ?? 0}
+          dosingAml={resolvedAnalysisData?.config.dosingAml ?? 0}
+          dosingBml={resolvedAnalysisData?.config.dosingBml ?? 0}
+          thresholdPercent={resolvedAnalysisData?.config.thresholdPercent ?? 20}
+          postMixDurationSec={resolvedAnalysisData?.config.postMixDurationSec ?? 0}
           isActive={isModalTargetActive}
-          currentPhase={isModalTargetActive ? (liveStatus?.currentPhase || liveStatus?.mixingPhase || fwState) : (fwState === "MIX_READY" ? "COMPLETE" : "IDLE")}
-          actualWaterMl={isModalTargetActive ? (liveStatus?.actualWaterMl ?? liveStatus?.rawWaterActualMl ?? 0) : 0}
+          currentPhase={
+            isModalTargetActive
+              ? (liveStatus?.currentPhase || liveStatus?.mixingPhase || fwState)
+              : (resolvedAnalysisData?.config.actualDurationSec ? "COMPLETE" : "IDLE")
+          }
+          actualWaterMl={
+            isModalTargetActive
+              ? (liveStatus?.actualWaterMl ?? liveStatus?.rawWaterActualMl ?? 0)
+              : (resolvedAnalysisData?.config.volumeMeasured ? (resolvedAnalysisData.config.actualWaterMl ?? 0) : 0)
+          }
           rawWaterPulses={isModalTargetActive ? liveStatus?.rawWaterPulses : 0}
           flowRateLpm={isModalTargetActive ? liveStatus?.flowRateLpm : 0}
           flowRateMlSec={isModalTargetActive ? liveStatus?.flowRateMlSec : 0}
+          actualCompletedDurationSec={resolvedAnalysisData?.config.actualDurationSec ?? undefined}
           elapsedSec={
             isModalTargetActive
               ? (typeof liveStatus?.runtimeSec === "number" && liveStatus.runtimeSec > 0

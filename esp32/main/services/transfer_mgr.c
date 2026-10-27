@@ -435,10 +435,11 @@ static void water_transfer_worker_task(void *arg) {
 
     /* Update flow telemetry if flow sensor is pulsing */
     uint32_t cur_pulses = sensor_hal_get_fert_flow_pulses();
-    if (cur_pulses >= start_pulses && pulses_per_l > 0.1f) {
+    if (cur_pulses > start_pulses && pulses_per_l > 0.1f) {
       uint32_t delta_p = cur_pulses - start_pulses;
       slot->status.delivered_volume_ml =
           (uint32_t)(((float)delta_p / pulses_per_l) * 1000.0f);
+      slot->status.volume_measured = true;
     }
 
     if (!slot->status.is_manual_bypass && slot->status.target_volume_ml > 0 &&
@@ -475,24 +476,39 @@ static void water_transfer_worker_task(void *arg) {
                   stop_reason == TRANSFER_STOP_MAX_DURATION);
 
   if (success) {
-    char msg[160];
+    const char *stop_lbl =
+        stop_reason == TRANSFER_STOP_FLOAT_EMPTY
+            ? "TANGKI_HABIS_NORMAL"
+            : (stop_reason == TRANSFER_STOP_TARGET_VOLUME
+                   ? "TARGET_VOLUME_TERCAPAI"
+                   : "DURASI_SELESAI");
+    char msg[416];
     snprintf(msg, sizeof(msg),
-             "Protokol fertigasi/water transfer selesai untuk %s (durasi %lus, alasan=%s).",
+             "FERTIGASI SUKSES [%s] durasi=%lus target=%lumL terkirim=%lumL terukur=%d alasan=%s [gh=%s occ=%s batch=%s cycle=%s]",
              slot->status.gh_id, (unsigned long)slot->status.elapsed_sec,
-             stop_reason == TRANSFER_STOP_FLOAT_EMPTY
-                 ? "TANGKI_HABIS_NORMAL"
-                 : (stop_reason == TRANSFER_STOP_TARGET_VOLUME
-                        ? "TARGET_VOLUME_TERCAPAI"
-                        : "DURASI_SELESAI"));
+             (unsigned long)slot->status.target_volume_ml,
+             (unsigned long)slot->status.delivered_volume_ml,
+             slot->status.volume_measured ? 1 : 0, stop_lbl,
+             slot->status.gh_id, slot->status.occurrence_id,
+             slot->status.batch_id, slot->status.cycle_id);
     (void)event_mgr_log(LOG_LEVEL_INFO, "FERTIGATION", "FERTIGATION_COMPLETED",
                         msg, slot->status.delivery_pump_id);
   } else {
-    char msg[160];
+    const char *reason_lbl = err_code[0] ? err_code : "TRANSFER_STOPPED";
+    char msg[416];
     snprintf(msg, sizeof(msg),
-             "Protokol fertigasi/water transfer dihentikan untuk %s (%s).",
-             slot->status.gh_id, err_code[0] ? err_code : "STOPPED");
-    (void)event_mgr_log(LOG_LEVEL_WARNING, "FERTIGATION", "FERTIGATION_STOPPED",
-                        msg, slot->status.delivery_pump_id);
+             "FERTIGASI GAGAL [%s] tahap=TRANSFER alasan=%s durasi=%lus terkirim=%lumL terukur=%d [gh=%s occ=%s batch=%s cycle=%s]",
+             slot->status.gh_id, reason_lbl,
+             (unsigned long)slot->status.elapsed_sec,
+             (unsigned long)slot->status.delivered_volume_ml,
+             slot->status.volume_measured ? 1 : 0, slot->status.gh_id,
+             slot->status.occurrence_id, slot->status.batch_id,
+             slot->status.cycle_id);
+    (void)event_mgr_log(
+        stop_reason == TRANSFER_STOP_MANUAL_ABORT ? LOG_LEVEL_WARNING
+                                                  : LOG_LEVEL_ERROR,
+        "FERTIGATION", "FERTIGATION_FAILED", msg,
+        slot->status.delivery_pump_id);
   }
 
   transfer_slot_status_t final_snapshot;
@@ -531,6 +547,10 @@ static void water_transfer_worker_task(void *arg) {
     cJSON_AddStringToObject(run_obj, "complexId", final_snapshot.complex_id);
     cJSON_AddNumberToObject(run_obj, "targetVolumeMl",
                             final_snapshot.target_volume_ml);
+    cJSON_AddNumberToObject(run_obj, "deliveredVolumeMl",
+                            final_snapshot.delivered_volume_ml);
+    cJSON_AddBoolToObject(run_obj, "volumeMeasured",
+                          final_snapshot.volume_measured);
     cJSON_AddNumberToObject(run_obj, "actualDurationSec",
                             final_snapshot.elapsed_sec);
     cJSON_AddStringToObject(run_obj, "status", success ? "SUCCESS" : "FAILED");
@@ -677,10 +697,16 @@ esp_err_t protocol_water_transfer_start(const transfer_protocol_request_t *req,
     ESP_LOGE(TAG,
              "protocol_water_transfer_start ABORTED (GH=%s): Mixing tank is EMPTY (float '%s' GPIO %d = 1/DRY). Refusing dry-run!",
              resolved.gh_id, resolved.level_sensor_id, (int)float_gpio);
-    (void)event_mgr_log(
-        LOG_LEVEL_ERROR, "FERTIGATION", "FERTIGATION_ABORTED_DRY",
-        "Fertigasi dibatalkan: Tandon mixing kosong saat akan dimulai (proteksi dry-run).",
-        resolved.delivery_pump_id);
+    {
+      char dry_msg[416];
+      snprintf(dry_msg, sizeof(dry_msg),
+               "FERTIGASI GAGAL [%s] tahap=PRECHECK alasan=TANK_EMPTY_DRY_RUN: Tandon mixing kosong saat akan dimulai (proteksi dry-run) [gh=%s occ=%s batch=%s cycle=%s]",
+               resolved.gh_id, resolved.gh_id, resolved.occurrence_id,
+               resolved.batch_id, resolved.cycle_id);
+      (void)event_mgr_log(LOG_LEVEL_ERROR, "FERTIGATION",
+                          "FERTIGATION_ABORTED_DRY", dry_msg,
+                          resolved.delivery_pump_id);
+    }
     fertigation_mgr_complete_delivery(resolved.gh_id, resolved.occurrence_id,
                                       false, "TANK_EMPTY_DRY_RUN");
     return ESP_ERR_INVALID_STATE;
@@ -817,10 +843,18 @@ esp_err_t protocol_water_transfer_start(const transfer_protocol_request_t *req,
     slot->in_use = false;
     xSemaphoreGive(s_mutex);
     copy_str(out_err, max_err_len, "ACTUATOR_ACTIVATION_FAILED");
-    (void)event_mgr_log(LOG_LEVEL_ERROR, "FERTIGATION",
-                        "FERTIGATION_ACTUATOR_FAULT",
-                        "Gagal mengaktifkan pompa distribusi fertigasi.",
-                        resolved.delivery_pump_id);
+    {
+      char act_msg[416];
+      snprintf(act_msg, sizeof(act_msg),
+               "FERTIGASI GAGAL [%s] tahap=PRECHECK alasan=ACTUATOR_ACTIVATION_FAILED: Gagal mengaktifkan pompa distribusi '%s' [gh=%s occ=%s batch=%s cycle=%s]",
+               resolved.gh_id, resolved.delivery_pump_id, resolved.gh_id,
+               resolved.occurrence_id, resolved.batch_id, resolved.cycle_id);
+      (void)event_mgr_log(LOG_LEVEL_ERROR, "FERTIGATION",
+                          "FERTIGATION_ACTUATOR_FAULT", act_msg,
+                          resolved.delivery_pump_id);
+    }
+    fertigation_mgr_complete_delivery(resolved.gh_id, resolved.occurrence_id,
+                                      false, "ACTUATOR_ACTIVATION_FAILED");
     return p_req;
   }
 
@@ -863,12 +897,19 @@ esp_err_t protocol_water_transfer_start(const transfer_protocol_request_t *req,
     return ESP_ERR_NO_MEM;
   }
 
-  (void)event_mgr_log(
-      LOG_LEVEL_INFO, "FERTIGATION", "FERTIGATION_STARTED",
-      resolved.is_manual_bypass
-          ? "Transfer air manual dimulai: Pompa distribusi & pengaduk ON."
-          : "Protokol fertigasi dimulai: Pompa distribusi & pengaduk ON.",
-      resolved.delivery_pump_id);
+  {
+    char start_diag[416];
+    snprintf(start_diag, sizeof(start_diag),
+             "%s [gh=%s occ=%s batch=%s cycle=%s]",
+             resolved.is_manual_bypass
+                 ? "Transfer air manual dimulai: Pompa distribusi & pengaduk ON."
+                 : "Protokol fertigasi dimulai: Pompa distribusi & pengaduk ON.",
+             resolved.gh_id, resolved.occurrence_id, resolved.batch_id,
+             resolved.cycle_id);
+    (void)event_mgr_log(LOG_LEVEL_INFO, "FERTIGATION_DIAG",
+                        "FERTIGATION_STARTED", start_diag,
+                        resolved.delivery_pump_id);
+  }
 
   return ESP_OK;
 }

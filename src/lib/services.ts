@@ -1532,7 +1532,33 @@ async function cleanupAndAbortScheduleInFlight(ghId: string, scheduleId: string,
 }
 
 
+let latestEsp32FertigationRuntimeSnapshot: {
+  todaySchedule: any[];
+  activeDeliveries: any[];
+  activeJob: any | null;
+  updatedAt: number;
+} = {
+  todaySchedule: [],
+  activeDeliveries: [],
+  activeJob: null,
+  updatedAt: 0,
+};
+
+function recordEsp32FertigationRuntimeSnapshot(status: any | null | undefined) {
+  if (!status || typeof status !== "object") return;
+  latestEsp32FertigationRuntimeSnapshot = {
+    todaySchedule: Array.isArray(status.todaySchedule) ? status.todaySchedule : latestEsp32FertigationRuntimeSnapshot.todaySchedule,
+    activeDeliveries: Array.isArray(status.activeDeliveries) ? status.activeDeliveries : latestEsp32FertigationRuntimeSnapshot.activeDeliveries,
+    activeJob: status.activeJob !== undefined ? status.activeJob : latestEsp32FertigationRuntimeSnapshot.activeJob,
+    updatedAt: Date.now(),
+  };
+}
+
 export const scheduleService = {
+  getLatestFertigationRuntimeSnapshot() {
+    return latestEsp32FertigationRuntimeSnapshot;
+  },
+
   async refreshSchedulesFromEsp32(complexId?: string): Promise<{
     wellPump: WellPumpSchedule[];
     fertigation: FertigationSchedule[];
@@ -1543,7 +1569,19 @@ export const scheduleService = {
       return { wellPump: [], fertigation: [], fan: [], lighting: [] };
     }
     try {
-      const intentsRes = await esp32Client.getScheduleIntents();
+      const [intentsRes, fertRuntime] = await Promise.all([
+        esp32Client.getScheduleIntents(),
+        esp32Client.getFertigationStatus({ timeoutMs: 2500 }).catch(() => null),
+      ]);
+      if (fertRuntime) {
+        recordEsp32FertigationRuntimeSnapshot(fertRuntime);
+      }
+      const runtimeTodayOccs = Array.isArray(fertRuntime?.todaySchedule)
+        ? fertRuntime.todaySchedule
+        : latestEsp32FertigationRuntimeSnapshot.todaySchedule;
+      const runtimeDeliveries = Array.isArray(fertRuntime?.activeDeliveries)
+        ? fertRuntime.activeDeliveries
+        : latestEsp32FertigationRuntimeSnapshot.activeDeliveries;
       const items = Array.isArray(intentsRes?.items) ? intentsRes.items : [];
       const snapshot = getOperationalSnapshot();
       // ITEM-1: Removed complexes[0] silent fallback. If complexId is provided but not found,
@@ -1609,12 +1647,100 @@ export const scheduleService = {
           }
 
           const parsedTime = (item.time as string) || (item.hour !== undefined && item.minute !== undefined ? `${String(item.hour).padStart(2, '0')}:${String(item.minute).padStart(2, '0')}` : "06:00");
+          const resolvedKind: "fertigation" | "mixing" =
+            (item.kind as "fertigation" | "mixing" | undefined) ||
+            (item.name?.toLowerCase().includes("[mixing]") || item.action === "MIXING" ? "mixing" : "fertigation");
+          const resolvedAction: "FERTIGATION" | "MIXING" =
+            (item.action as "FERTIGATION" | "MIXING" | undefined) ||
+            (resolvedKind === "mixing" ? "MIXING" : "FERTIGATION");
+          const recIdStr = typeof item.recipeId === "string" ? item.recipeId : "";
+          const matchedRec =
+            gh.recipes.find((r) => r.id === recIdStr || r.name.toLowerCase() === recIdStr.toLowerCase()) ||
+            recipeService.get(recIdStr);
+          const resolvedWaterL =
+            item.targetWaterL !== undefined && Number(item.targetWaterL) > 0
+              ? Number(item.targetWaterL)
+              : item.targetWaterVolumeMl !== undefined && Number(item.targetWaterVolumeMl) > 0
+              ? Number(item.targetWaterVolumeMl) / 1000
+              : Number(matchedRec?.waterL ?? matchedRec?.targetWaterL ?? 0);
+
+          const prevSched = gh.fertigationSchedules.find((p) => p.id === item.id);
+          const matchingOccs = runtimeTodayOccs.filter(
+            (o: any) => (o?.scheduleId === item.id || o?.schedule_id === item.id)
+          );
+          const matchingOcc =
+            matchingOccs.find((o: any) => {
+              const st = String(o?.status || o?.state || "").toUpperCase();
+              return st === "DISTRIBUTING" || st === "PREPARING" || st === "READY_TO_SEND" || st === "AWAITING_DECISION";
+            }) || matchingOccs[matchingOccs.length - 1];
+          const occStatus = String(matchingOcc?.status || matchingOcc?.state || "").toUpperCase();
+          const occErrCode = String(matchingOcc?.errorCode || matchingOcc?.error_code || "").toUpperCase();
+          const matchingDelivery =
+            resolvedAction === "FERTIGATION"
+              ? runtimeDeliveries.find(
+                  (d: any) =>
+                    (matchingOcc?.occurrenceId && d?.occurrenceId === matchingOcc.occurrenceId) ||
+                    d?.scheduleId === item.id
+                )
+              : undefined;
+          const delivState = String(matchingDelivery?.state || "").toUpperCase();
+
+          let hydratedLastRun: string | null = (item.lastRun as string) || prevSched?.lastRun || null;
+          let hydratedStatus: FertigationSchedule["status"] =
+            (item.status as any) || (item.enabled === false ? "disabled" : "scheduled");
+
+          if (item.enabled === false) {
+            hydratedStatus = "disabled";
+          } else if (occStatus === "COMPLETED" || delivState === "COMPLETED") {
+            hydratedStatus = "completed";
+            if (typeof matchingOcc?.scheduledTimestamp === "number" && matchingOcc.scheduledTimestamp > 0) {
+              const d = new Date(matchingOcc.scheduledTimestamp * 1000);
+              hydratedLastRun = `Today ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+            } else if (!hydratedLastRun || !hydratedLastRun.includes("Today")) {
+              hydratedLastRun = `Today ${parsedTime}`;
+            }
+          } else if (occStatus === "DISTRIBUTING" || occStatus === "PREPARING" || delivState === "DELIVERING") {
+            hydratedStatus = "running";
+          } else if (resolvedAction === "FERTIGATION" && (occStatus === "READY_TO_SEND" || delivState === "READY" || delivState === "QUEUED")) {
+            hydratedStatus = "waiting";
+          } else if (occStatus === "AWAITING_DECISION" || occErrCode === "SCHEDULE_MISSED_STALE" || occStatus === "MISSED") {
+            hydratedStatus = "missed";
+          } else if (
+            occErrCode === "SCHEDULE_MISSED_SUPERSEDED" ||
+            occErrCode === "SKIPPED_BY_OPERATOR" ||
+            occErrCode === "CANCELLED_BY_OPERATOR" ||
+            occErrCode === "DISCARDED_BY_OPERATOR" ||
+            occErrCode === "DISABLED_BY_OPERATOR" ||
+            occStatus === "CANCELLED"
+          ) {
+            hydratedStatus = "cancelled";
+          } else if (occStatus === "FAILED") {
+            hydratedStatus = "failed";
+          } else if (prevSched?.status === "completed" && prevSched.lastRun?.includes("Today") && !matchingOcc) {
+            hydratedStatus = "completed";
+          }
+
+          const resolvedDosingA = (() => {
+            const direct = Number(item.dosingAml ?? 0);
+            if (direct > 0) return direct;
+            const ch0 = Array.isArray(item.dosingChannels) ? Number(item.dosingChannels[0]?.requestedMl ?? 0) : 0;
+            if (ch0 > 0) return ch0;
+            return matchedRec?.dosingAml || matchedRec?.dosingChannels?.[0]?.requestedMl || 0;
+          })();
+          const resolvedDosingB = (() => {
+            const direct = Number(item.dosingBml ?? 0);
+            if (direct > 0) return direct;
+            const ch1 = Array.isArray(item.dosingChannels) ? Number(item.dosingChannels[1]?.requestedMl ?? 0) : 0;
+            if (ch1 > 0) return ch1;
+            return matchedRec?.dosingBml || matchedRec?.dosingChannels?.[1]?.requestedMl || 0;
+          })();
+
           const s: FertigationSchedule = {
             id: item.id,
             ghId: gh.id,
             name: (item.name || item.task || "Fertigation Routine") as string,
-            kind: (item.kind as "fertigation" | "mixing" | undefined) || (item.name?.toLowerCase().includes("[mixing]") || item.action === "MIXING" ? "mixing" : "fertigation"),
-            action: (item.action as "FERTIGATION" | "MIXING" | undefined) || (item.name?.toLowerCase().includes("[mixing]") ? "MIXING" : "FERTIGATION"),
+            kind: resolvedKind,
+            action: resolvedAction,
             linkedScheduleId: item.linkedScheduleId as string | undefined,
             targetFertigationTime: item.targetFertigationTime as string | undefined,
             mixingLeadTimeMinutes: item.mixingLeadTimeMinutes !== undefined ? Number(item.mixingLeadTimeMinutes) : 15,
@@ -1628,48 +1754,28 @@ export const scheduleService = {
             intervalMin: item.intervalMin !== undefined ? Number(item.intervalMin) : (item.intervalHours !== undefined ? Math.round(Number(item.intervalHours) * 60) : undefined),
             date: item.date as string | undefined,
             targetMode: (item.targetMode as any) || "volume",
-            targetWaterL: item.targetWaterL !== undefined ? Number(item.targetWaterL) : (item.targetWaterVolumeMl !== undefined ? Number(item.targetWaterVolumeMl) / 1000 : 50),
-            dosingAml: (() => {
-              const direct = Number(item.dosingAml ?? 0);
-              if (direct > 0) return direct;
-              const ch0 = Array.isArray(item.dosingChannels) ? Number(item.dosingChannels[0]?.requestedMl ?? 0) : 0;
-              if (ch0 > 0) return ch0;
-              const recIdStr = typeof item.recipeId === "string" ? item.recipeId : "";
-              const rec = gh.recipes.find((r) => r.id === recIdStr || r.name.toLowerCase() === recIdStr.toLowerCase()) || recipeService.get(recIdStr);
-              return rec?.dosingAml || rec?.dosingChannels?.[0]?.requestedMl || (item.targetWaterL ? Math.round(Number(item.targetWaterL) * 1.875) : 150);
-            })(),
-            dosingBml: (() => {
-              const direct = Number(item.dosingBml ?? 0);
-              if (direct > 0) return direct;
-              const ch1 = Array.isArray(item.dosingChannels) ? Number(item.dosingChannels[1]?.requestedMl ?? 0) : 0;
-              if (ch1 > 0) return ch1;
-              const recIdStr = typeof item.recipeId === "string" ? item.recipeId : "";
-              const rec = gh.recipes.find((r) => r.id === recIdStr || r.name.toLowerCase() === recIdStr.toLowerCase()) || recipeService.get(recIdStr);
-              return rec?.dosingBml || rec?.dosingChannels?.[1]?.requestedMl || (item.targetWaterL ? Math.round(Number(item.targetWaterL) * 1.875) : 150);
-            })(),
+            targetWaterL: resolvedWaterL,
+            rawWaterStartThresholdPercent: item.rawWaterStartThresholdPercent !== undefined ? Number(item.rawWaterStartThresholdPercent) : undefined,
+            dosingAml: resolvedDosingA,
+            dosingBml: resolvedDosingB,
             dosingChannels: (Array.isArray(item.dosingChannels) && item.dosingChannels.length > 0)
               ? item.dosingChannels
-              : (() => {
-                  const recIdStr = typeof item.recipeId === "string" ? item.recipeId : "";
-                  const rec = gh.recipes.find((r) => r.id === recIdStr || r.name.toLowerCase() === recIdStr.toLowerCase()) || recipeService.get(recIdStr);
-                  if (rec?.dosingChannels && rec.dosingChannels.length > 0) return rec.dosingChannels;
-                  const a = rec?.dosingAml || 150;
-                  const b = rec?.dosingBml || 150;
-                  return [
-                    { componentId: "dosing_a", requestedMl: a },
-                    { componentId: "dosing_b", requestedMl: b },
-                  ];
-                })(),
+              : (matchedRec?.dosingChannels && matchedRec.dosingChannels.length > 0)
+              ? matchedRec.dosingChannels
+              : [
+                  { componentId: "dosing_a", requestedMl: resolvedDosingA },
+                  { componentId: "dosing_b", requestedMl: resolvedDosingB },
+                ].filter((c) => c.requestedMl > 0),
             targetPpm: item.targetPpm !== undefined ? Number(item.targetPpm) : undefined,
             fallbackEnabled: Boolean(item.fallbackEnabled),
             fallbackScheduleId: item.fallbackScheduleId as string | undefined,
             missedPolicy: (item.missedPolicy as any) || "skip",
             recoveryWindowH: Number(item.recoveryWindowH ?? 2),
             onlyToday: Boolean(item.onlyToday),
-            status: (item.status as any) || (item.enabled === false ? "disabled" : "scheduled"),
+            status: hydratedStatus,
             activationState: (item.activationState as any) || (item.enabled === false ? "DISABLED" : "ACTIVE"),
             blockedReasons: item.blockedReasons || [],
-            lastRun: (item.lastRun as string) || null,
+            lastRun: hydratedLastRun,
             nextRun: (item.nextRun as string) || null,
           };
           const enriched = enrichScheduleWithActivationState(s, "fertigation", gh?.id, gh?.complexId);
@@ -1766,7 +1872,7 @@ export const scheduleService = {
       let cur = s;
       if (!cur.dosingAml || cur.dosingAml <= 0 || !cur.dosingBml || cur.dosingBml <= 0) {
         const recipe = gh?.recipes?.find((r) => r.id === cur.recipeId || r.name.toLowerCase() === (cur.recipeId || "").toLowerCase()) || recipeService.get(cur.recipeId || "");
-        const targetWater = Number(cur.targetWaterL || recipe?.waterL || 80);
+        const targetWater = Number(cur.targetWaterL || recipe?.waterL || 0);
         const a = (cur.dosingAml && cur.dosingAml > 0)
           ? cur.dosingAml
           : (cur.dosingChannels?.[0]?.requestedMl && cur.dosingChannels[0].requestedMl > 0)
@@ -1775,7 +1881,7 @@ export const scheduleService = {
           ? recipe.dosingAml
           : (recipe?.dosingChannels?.[0]?.requestedMl && recipe.dosingChannels[0].requestedMl > 0)
           ? recipe.dosingChannels[0].requestedMl
-          : Math.round(targetWater * 1.875);
+          : 0;
 
         const b = (cur.dosingBml && cur.dosingBml > 0)
           ? cur.dosingBml
@@ -1785,7 +1891,7 @@ export const scheduleService = {
           ? recipe.dosingBml
           : (recipe?.dosingChannels?.[1]?.requestedMl && recipe.dosingChannels[1].requestedMl > 0)
           ? recipe.dosingChannels[1].requestedMl
-          : Math.round(targetWater * 1.875);
+          : 0;
 
         const channels = (cur.dosingChannels && cur.dosingChannels.length > 0)
           ? cur.dosingChannels
@@ -1794,7 +1900,7 @@ export const scheduleService = {
           : [
               { componentId: "dosing_a", requestedMl: a },
               { componentId: "dosing_b", requestedMl: b },
-            ];
+            ].filter((c) => c.requestedMl > 0);
 
         cur = {
           ...cur,
@@ -1905,7 +2011,10 @@ export const scheduleService = {
     if (!input.name.trim()) throw new ServiceError("VALIDATION_FAILED", "Schedule name is required.", "name");
     if (gh.fertigationSchedules.some((s) => s.name.toLowerCase() === input.name.trim().toLowerCase())) throw new ServiceError("DUPLICATE_ID", `A fertigation schedule named "${input.name.trim()}" already exists in this greenhouse.`, "name");
 
-    const targetWater = Number(input.targetWaterL || recipe?.waterL || 80);
+    const targetWater = Number(input.targetWaterL ?? recipe?.waterL ?? 0);
+    if (!Number.isFinite(targetWater) || targetWater <= 0) {
+      throw new ServiceError("VALIDATION_FAILED", "Target volume air wajib diisi (> 0 L).", "targetWaterL");
+    }
     const resolvedDosingA = (input.dosingAml && input.dosingAml > 0)
       ? input.dosingAml
       : (input.dosingChannels?.[0]?.requestedMl && input.dosingChannels[0].requestedMl > 0)
@@ -1914,7 +2023,7 @@ export const scheduleService = {
       ? recipe.dosingAml
       : (recipe?.dosingChannels?.[0]?.requestedMl && recipe.dosingChannels[0].requestedMl > 0)
       ? recipe.dosingChannels[0].requestedMl
-      : Math.round(targetWater * 1.875);
+      : 0;
 
     const resolvedDosingB = (input.dosingBml && input.dosingBml > 0)
       ? input.dosingBml
@@ -1924,7 +2033,7 @@ export const scheduleService = {
       ? recipe.dosingBml
       : (recipe?.dosingChannels?.[1]?.requestedMl && recipe.dosingChannels[1].requestedMl > 0)
       ? recipe.dosingChannels[1].requestedMl
-      : Math.round(targetWater * 1.875);
+      : 0;
 
     const resolvedChannels = (input.dosingChannels && input.dosingChannels.length > 0)
       ? input.dosingChannels
@@ -3039,6 +3148,7 @@ export const calibrationService = {
     return {
       rateDosingAMlSec: 25.0,
       rateDosingBMlSec: 25.0,
+      rateRawWaterPumpMlSec: 150.0,
       flowRawPulsesPerL: 660.0,
       flowFertPulsesPerL: 288.0,
     };
@@ -3433,7 +3543,9 @@ export const fertigationService = {
 
   async getAuthoritativeFertigationStatus(): Promise<any> {
     if (isDirectEsp32Enabled()) {
-      return esp32Client.getFertigationStatus();
+      const res = await esp32Client.getFertigationStatus();
+      recordEsp32FertigationRuntimeSnapshot(res);
+      return res;
     }
     return null;
   },

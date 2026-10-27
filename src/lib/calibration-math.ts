@@ -314,8 +314,11 @@ export interface MixingTimingAnalysisInput {
     targetVolumeMl: number;
     rateMlSec: number;
     isCalibrated?: boolean;
+    actualRuntimeMs?: number;
+    expectedRuntimeMs?: number;
+    completed?: boolean;
   }>;
-  // Live hardware execution synchronization
+  // Live hardware execution synchronization (strictly separated from projected bar widths)
   isActive?: boolean;
   currentPhase?: string;
   actualWaterMl?: number;
@@ -323,9 +326,20 @@ export interface MixingTimingAnalysisInput {
   flowRateLpm?: number;
   flowRateMlSec?: number;
   elapsedSec?: number;
+  actualCompletedDurationSec?: number;
 }
 
+export type CycleEstimationMode =
+  | "THEORETICAL_CONFIG_CALIBRATION"
+  | "LIVE_HARDWARE_TELEMETRY"
+  | "POST_EXECUTION_ACTUAL"
+  | "DATA_UNAVAILABLE";
+
 export interface MixingTimingAnalysisResult {
+  hasValidTarget: boolean;
+  hasValidCalibration: boolean;
+  estimationMode: CycleEstimationMode;
+
   rawWaterTargetMl: number;
   rawWaterPulses: number;
   rawWaterPulsesActual: number;
@@ -349,6 +363,10 @@ export interface MixingTimingAnalysisResult {
   isDosingBottleneck: boolean;
   estimatedRemainingSec: number;
   effectiveRawRateMlSec: number;
+  calibratedRawRateMlSec: number;
+  liveEffectiveRawRateMlSec: number | null;
+  liveEstimatedTotalSec: number | null;
+  actualCompletedDurationSec: number | null;
 
   longestDosingChannelId: string;
   longestDosingDurationSec: number;
@@ -365,72 +383,73 @@ export interface MixingTimingAnalysisResult {
 
 /**
  * Calculates end-to-end multi-pump timing analysis for canonical protocol_mixing().
- * Mirrors state machine in esp32/main/services/protocol_mixing.c and synchronizes
- * visual timeline bars with live hardware triggers.
+ *
+ * Architectural invariant:
+ * - Projected actuator durations and Gantt positions (`rawWaterPump`, `dosingChannels`,
+ *   `mixingPump`, `thresholdReachedTimeSec`, `postMixStartTimeSec`, `totalTheoreticalTimeSec`)
+ *   are computed STRICTLY from batch target configuration + calibrated rates.
+ * - Periodic telemetry polling (`elapsedSec`, `actualWaterMl`, `flowRateLpm`) NEVER mutates
+ *   projected bar widths or start/end coordinates.
+ * - Live hardware estimates and post-execution actual durations are reported in dedicated fields.
  */
 export function calculateMixingTimingAnalysis(input: MixingTimingAnalysisInput): MixingTimingAnalysisResult {
-  const rawTargetMl = Math.max(0, input.rawWaterTargetMl || 0);
-  // Default calibrated rate for 12V submersible pump (pump_submersible): ~9.04 L/min = 150.67 mL/s (matching ESP32 calibration and protocol_mixing.c)
-  const rawRateMlSec = Math.max(0.1, input.rawWaterRateMlSec > 0 ? input.rawWaterRateMlSec : 150.0);
-  const pulsesPerL = Math.max(1, input.flowPulsesPerL || 661.2);
+  const rawTargetMl = Math.max(0, Number(input.rawWaterTargetMl) || 0);
+  const hasValidTarget = rawTargetMl > 0;
+
+  const calibratedRawRate = Number(input.rawWaterRateMlSec) > 0 ? Number(input.rawWaterRateMlSec) : 0;
+  const pulsesPerL = Number(input.flowPulsesPerL) > 0 ? Number(input.flowPulsesPerL) : 0;
   const thresholdPct = Math.min(100, Math.max(0, input.thresholdPercent ?? 20));
-  // Post-mix duration: defaults to 0 (eliminated per operational model), or user-configured
   const postMixSec = Math.max(0, input.postMixDurationSec ?? 0);
 
-  // Live execution variables
+  const requestedChannels = input.channels || [];
+  const allDosingChannelsCalibrated = requestedChannels.every(
+    (ch) => (ch.targetVolumeMl || 0) <= 0 || ((ch.rateMlSec || 0) > 0 && ch.isCalibrated !== false)
+  );
+  const hasValidCalibration =
+    calibratedRawRate > 0 && pulsesPerL > 0 && allDosingChannelsCalibrated;
+
+  // Live execution telemetry (used ONLY for live telemetry metrics & remaining estimate, NEVER for projected bar widths)
   const isActive = Boolean(input.isActive);
   const elapsedSec = Math.max(0, input.elapsedSec || 0);
+  const rawCompletedDur =
+    input.actualCompletedDurationSec ?? (input as { actualDurationSec?: number }).actualDurationSec;
+  const actualCompletedDurationSec =
+    typeof rawCompletedDur === "number" && rawCompletedDur > 0
+      ? Number(rawCompletedDur.toFixed(1))
+      : null;
 
-  // Raw pulses & actual water:
-  // If rawWaterPulsesActual is provided (> 0), derive actualWaterMl if actualWaterMl is 0:
-  // actualWaterMl = (pulses / pulsesPerL) * 1000
   let rawWaterPulsesActual = Math.max(0, input.rawWaterPulsesActual || 0);
   let actualWaterMl = Math.max(0, input.actualWaterMl || 0);
-  if (rawWaterPulsesActual > 0 && actualWaterMl === 0) {
+  if (rawWaterPulsesActual > 0 && actualWaterMl === 0 && pulsesPerL > 0) {
     actualWaterMl = Math.round((rawWaterPulsesActual / pulsesPerL) * 1000.0);
-  } else if (actualWaterMl > 0 && rawWaterPulsesActual === 0) {
+  } else if (actualWaterMl > 0 && rawWaterPulsesActual === 0 && pulsesPerL > 0) {
     rawWaterPulsesActual = Math.round((actualWaterMl / 1000.0) * pulsesPerL);
   }
   const actualWaterL = Number((actualWaterMl / 1000.0).toFixed(2));
 
-  const phaseUpper = (input.currentPhase || "").toUpperCase();
-
-  const isDosingOrPast =
-    phaseUpper.includes("DOSING") ||
-    phaseUpper.includes("MIXING_AND_DOSING") ||
-    phaseUpper.includes("POST_MIX") ||
-    phaseUpper.includes("FINAL_MIXING") ||
-    phaseUpper.includes("SUCCESS") ||
-    phaseUpper.includes("COMPLETE");
-
-  // Dynamic Effective Raw Water Flow Rate:
-  // Prioritize live instantaneous pulse flow meter reading if available (> 0)
-  let effectiveRawRate = rawRateMlSec;
+  // Live instantaneous flow rate (strictly isolated from projected Gantt geometry)
   let isFlowSensorActive = false;
-  let flowRateLpm = input.flowRateLpm || 0;
-  let flowRateMlSec = input.flowRateMlSec || 0;
+  let flowRateLpm = Math.max(0, input.flowRateLpm || 0);
+  let flowRateMlSec = Math.max(0, input.flowRateMlSec || 0);
+  let liveEffectiveRawRateMlSec: number | null = null;
 
-  if (flowRateMlSec > 0) {
-    effectiveRawRate = flowRateMlSec;
-    isFlowSensorActive = true;
-    if (flowRateLpm <= 0) flowRateLpm = (flowRateMlSec * 60) / 1000;
-  } else if (flowRateLpm > 0) {
-    effectiveRawRate = (flowRateLpm * 1000) / 60;
-    flowRateMlSec = effectiveRawRate;
-    isFlowSensorActive = true;
-  } else if (isActive && elapsedSec > 2 && actualWaterMl > 10) {
-    const liveMeasuredRate = actualWaterMl / elapsedSec;
-    if (liveMeasuredRate >= 5 && liveMeasuredRate <= 1000) {
-      effectiveRawRate = liveMeasuredRate;
-      flowRateMlSec = effectiveRawRate;
-      flowRateLpm = (effectiveRawRate * 60) / 1000;
+  if (isActive) {
+    if (flowRateMlSec > 0) {
+      liveEffectiveRawRateMlSec = flowRateMlSec;
+      isFlowSensorActive = true;
+      if (flowRateLpm <= 0) flowRateLpm = (flowRateMlSec * 60) / 1000;
+    } else if (flowRateLpm > 0) {
+      liveEffectiveRawRateMlSec = (flowRateLpm * 1000) / 60;
+      flowRateMlSec = liveEffectiveRawRateMlSec;
       isFlowSensorActive = true;
     }
   }
 
-  // 1. Raw Water Pump (Volumetric via Flow Meter Pulses)
-  const rawWaterPulses = Math.round((rawTargetMl / 1000.0) * pulsesPerL);
-  const rawRuntimeSec = rawTargetMl > 0 ? rawTargetMl / effectiveRawRate : 0;
+  // 1. Raw Water Pump (Projected strictly from calibrated rate + target)
+  const rawWaterPulses =
+    hasValidTarget && pulsesPerL > 0 ? Math.round((rawTargetMl / 1000.0) * pulsesPerL) : 0;
+  const rawRuntimeSec =
+    hasValidTarget && calibratedRawRate > 0 ? rawTargetMl / calibratedRawRate : 0;
   const rawTimeoutSec = rawRuntimeSec * 1.5;
 
   const rawWaterPump: MixingPumpTiming = {
@@ -438,38 +457,28 @@ export function calculateMixingTimingAnalysis(input: MixingTimingAnalysisInput):
     name: "Pompa Air Baku 12V",
     role: "raw_water",
     targetMl: rawTargetMl,
-    rateMlSec: effectiveRawRate,
-    rateMlMin: effectiveRawRate * 60,
+    rateMlSec: Number(calibratedRawRate.toFixed(2)),
+    rateMlMin: Number((calibratedRawRate * 60).toFixed(1)),
     runtimeSec: Number(rawRuntimeSec.toFixed(2)),
     startTimeSec: 0,
     endTimeSec: Number(rawRuntimeSec.toFixed(2)),
     timeoutSec: Number(rawTimeoutSec.toFixed(2)),
     controlType: "pulse_sensor",
-    isCalibrated: input.rawWaterRateMlSec > 0,
+    isCalibrated: calibratedRawRate > 0 && pulsesPerL > 0,
   };
 
-  // 2. Threshold Dosing Trigger
-  const thresholdVolumeMl = (rawTargetMl * thresholdPct) / 100.0;
-  let thresholdReachedTimeSec = rawTargetMl > 0 && effectiveRawRate > 0
-    ? thresholdVolumeMl / effectiveRawRate
-    : 0;
+  // 2. Threshold Dosing Trigger (Projected strictly from calibrated rate — never mutated by elapsedSec!)
+  const thresholdVolumeMl = hasValidTarget ? (rawTargetMl * thresholdPct) / 100.0 : 0;
+  const thresholdReachedTimeSec =
+    hasValidTarget && calibratedRawRate > 0 ? thresholdVolumeMl / calibratedRawRate : 0;
 
-  // Real-time Hardware Synchronization:
-  // When active and dosing is already triggered or physical volume has reached threshold,
-  // clamp visual threshold start time to at most elapsedSec so the dosing bar aligns 1:1 with hardware reality
-  if (isActive && (isDosingOrPast || (actualWaterMl >= thresholdVolumeMl && thresholdVolumeMl > 0))) {
-    if (thresholdReachedTimeSec > elapsedSec) {
-      thresholdReachedTimeSec = elapsedSec;
-    }
-  }
-
-  // 3. Dosing Channels (Parallel / Simultan execution starting at threshold)
+  // 3. Dosing Channels (Parallel / Simultaneous execution starting at threshold, per protocol_mixing())
   let longestDosingSec = 0;
   let longestChannelId = "";
-  const dosingChannels: MixingPumpTiming[] = (input.channels || []).map((ch, idx) => {
-    const rate = Math.max(0.01, ch.rateMlSec || 1.80);
+  const dosingChannels: MixingPumpTiming[] = requestedChannels.map((ch, idx) => {
+    const rate = ch.rateMlSec > 0 ? Number(ch.rateMlSec) : 0;
     const targetMl = Math.max(0, ch.targetVolumeMl || 0);
-    const runSec = targetMl > 0 ? targetMl / rate : 0;
+    const runSec = hasValidTarget && targetMl > 0 && rate > 0 ? targetMl / rate : 0;
     const startSec = thresholdReachedTimeSec;
     const endSec = startSec + runSec;
     const timeoutSec = runSec * 1.5;
@@ -484,31 +493,34 @@ export function calculateMixingTimingAnalysis(input: MixingTimingAnalysisInput):
       name: ch.name || `Pompa Dosing ${idx + 1}`,
       role: "dosing",
       targetMl,
-      rateMlSec: rate,
-      rateMlMin: rate * 60,
+      rateMlSec: Number(rate.toFixed(2)),
+      rateMlMin: Number((rate * 60).toFixed(1)),
       runtimeSec: Number(runSec.toFixed(2)),
       startTimeSec: Number(startSec.toFixed(2)),
       endTimeSec: Number(endSec.toFixed(2)),
       timeoutSec: Number(timeoutSec.toFixed(2)),
       controlType: "timed",
-      isCalibrated: ch.isCalibrated ?? true,
+      isCalibrated: rate > 0 && ch.isCalibrated !== false,
     };
   });
 
   const dosingFinishTimeSec = thresholdReachedTimeSec + longestDosingSec;
 
-  // 4. Critical Path & Bottleneck Determination
-  // A component is ONLY a bottleneck if its completion time governs the total cycle time.
-  const isDosingBottleneck = dosingFinishTimeSec > rawRuntimeSec;
+  // 4. Critical Path & Bottleneck Determination (Parallel overlap per protocol_mixing)
+  const isDosingBottleneck = dosingFinishTimeSec > rawRuntimeSec && longestDosingSec > 0;
   const isRawWaterBottleneck = !isDosingBottleneck;
-  const bottleneckComponentId = isDosingBottleneck ? (longestChannelId || "pump_dosing_a") : "pump_submersible";
+  const bottleneckComponentId = isDosingBottleneck
+    ? longestChannelId || "pump_dosing_a"
+    : "pump_submersible";
 
-  // 5. Post-Mix Agitation (starts strictly when raw water target reached AND all dosing finished)
+  // 5. Post-Mix Agitation (starts strictly when BOTH raw water target reached AND all parallel dosing finished)
   const postMixStartTimeSec = Math.max(rawRuntimeSec, dosingFinishTimeSec);
-  const postMixEndTimeSec = postMixStartTimeSec + postMixSec;
+  const postMixEndTimeSec = postMixStartTimeSec + (hasValidTarget ? postMixSec : 0);
 
-  // 6. Mixing Pump (Agitation pump active from threshold trigger until cycle completion)
-  const mixingPumpRuntimeSec = Math.max(0, postMixEndTimeSec - thresholdReachedTimeSec);
+  // 6. Mixing Pump (Agitation pump active simultaneously from threshold trigger until cycle completion)
+  const mixingPumpRuntimeSec = hasValidTarget
+    ? Math.max(0, postMixEndTimeSec - thresholdReachedTimeSec)
+    : 0;
   const mixingPump: MixingPumpTiming = {
     componentId: "mixing_pump",
     name: "Pompa Pengaduk (Mixing Pump)",
@@ -523,18 +535,26 @@ export function calculateMixingTimingAnalysis(input: MixingTimingAnalysisInput):
     isCalibrated: true,
   };
 
-  // 7. Total times
+  // 7. Theoretical Projected Totals (Strictly deterministic — invariant under telemetry polling)
   const totalTheoreticalTimeSec = Number(postMixEndTimeSec.toFixed(2));
-  // Real-world operational envelope: incorporates task delay, relay actuation, and hydraulic variance
-  const totalRealMinTimeSec = Number((totalTheoreticalTimeSec * 0.98).toFixed(1));
-  const totalRealMaxTimeSec = Number((totalTheoreticalTimeSec * 1.03 + 2).toFixed(1));
-  const maxSafeTimeoutSec = Number((Math.max(rawTimeoutSec, thresholdReachedTimeSec + (longestDosingSec * 1.5)) + postMixSec).toFixed(1));
+  const totalRealMinTimeSec = hasValidTarget ? Number((totalTheoreticalTimeSec * 0.98).toFixed(1)) : 0;
+  const totalRealMaxTimeSec = hasValidTarget ? Number((totalTheoreticalTimeSec * 1.03 + 2).toFixed(1)) : 0;
+  const maxSafeTimeoutSec = hasValidTarget
+    ? Number(
+        (
+          Math.max(rawTimeoutSec, thresholdReachedTimeSec + longestDosingSec * 1.5) + postMixSec
+        ).toFixed(1)
+      )
+    : 0;
 
-  // 8. Adaptive Remaining Time (Sensor & Flow feedback)
-  let estimatedRemainingSec = Math.max(0, totalTheoreticalTimeSec - elapsedSec);
-  if (isActive) {
+  // 8. Live Hardware Remaining Estimate (Strictly separated from projected bar widths)
+  const rateForRemaining = liveEffectiveRawRateMlSec ?? calibratedRawRate;
+  let estimatedRemainingSec = Math.max(0, Number((totalTheoreticalTimeSec - elapsedSec).toFixed(1)));
+  let liveEstimatedTotalSec: number | null = null;
+
+  if (isActive && hasValidTarget && rateForRemaining > 0) {
     const remainingWaterMl = Math.max(0, rawTargetMl - actualWaterMl);
-    const remainingRawSec = effectiveRawRate > 0 && remainingWaterMl > 0 ? (remainingWaterMl / effectiveRawRate) : 0;
+    const remainingRawSec = remainingWaterMl > 0 ? remainingWaterMl / rateForRemaining : 0;
 
     let maxRemainingDosingSec = 0;
     for (const ch of dosingChannels) {
@@ -546,17 +566,33 @@ export function calculateMixingTimingAnalysis(input: MixingTimingAnalysisInput):
 
     let remainingPostMixSec = 0;
     if (postMixSec > 0) {
-      if (elapsedSec >= postMixStartTimeSec) {
-        remainingPostMixSec = Math.max(0, postMixEndTimeSec - elapsedSec);
-      } else {
-        remainingPostMixSec = postMixSec;
-      }
+      remainingPostMixSec =
+        elapsedSec >= postMixStartTimeSec
+          ? Math.max(0, postMixEndTimeSec - elapsedSec)
+          : postMixSec;
     }
 
-    estimatedRemainingSec = Number((Math.max(remainingRawSec, maxRemainingDosingSec) + remainingPostMixSec).toFixed(1));
+    estimatedRemainingSec = Number(
+      (Math.max(remainingRawSec, maxRemainingDosingSec) + remainingPostMixSec).toFixed(1)
+    );
+    if (isFlowSensorActive) {
+      liveEstimatedTotalSec = Number((elapsedSec + estimatedRemainingSec).toFixed(1));
+    }
+  }
+
+  let estimationMode: CycleEstimationMode = "THEORETICAL_CONFIG_CALIBRATION";
+  if (!hasValidTarget || !hasValidCalibration) {
+    estimationMode = "DATA_UNAVAILABLE";
+  } else if (!isActive && actualCompletedDurationSec !== null) {
+    estimationMode = "POST_EXECUTION_ACTUAL";
+  } else if (isActive && isFlowSensorActive && liveEstimatedTotalSec !== null) {
+    estimationMode = "LIVE_HARDWARE_TELEMETRY";
   }
 
   return {
+    hasValidTarget,
+    hasValidCalibration,
+    estimationMode,
     rawWaterTargetMl: rawTargetMl,
     rawWaterPulses,
     rawWaterPulsesActual,
@@ -577,7 +613,12 @@ export function calculateMixingTimingAnalysis(input: MixingTimingAnalysisInput):
     isRawWaterBottleneck,
     isDosingBottleneck,
     estimatedRemainingSec,
-    effectiveRawRateMlSec: Number(effectiveRawRate.toFixed(2)),
+    effectiveRawRateMlSec: Number((liveEffectiveRawRateMlSec ?? calibratedRawRate).toFixed(2)),
+    calibratedRawRateMlSec: Number(calibratedRawRate.toFixed(2)),
+    liveEffectiveRawRateMlSec:
+      liveEffectiveRawRateMlSec !== null ? Number(liveEffectiveRawRateMlSec.toFixed(2)) : null,
+    liveEstimatedTotalSec,
+    actualCompletedDurationSec,
     longestDosingChannelId: longestChannelId,
     longestDosingDurationSec: Number(longestDosingSec.toFixed(2)),
     dosingFinishTimeSec: Number(dosingFinishTimeSec.toFixed(2)),
@@ -589,5 +630,3 @@ export function calculateMixingTimingAnalysis(input: MixingTimingAnalysisInput):
     maxSafeTimeoutSec,
   };
 }
-
-

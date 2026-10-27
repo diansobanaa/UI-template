@@ -1581,3 +1581,84 @@ ACTIVE (NVS) -> COMPLETING -> ARCHIVE_TO_MICROSD -> VERIFY_ARCHIVE -> ARCHIVED -
 - `GET /api/v1/export/jobs/{exportId}/manifest`: Returns record count, total bytes, CRC32 checksum, and file list.
 - `GET /api/v1/export/jobs/{exportId}/data?chunkIndex=N`: Streams data in bounded chunks (<= 32 KB).
 - `POST /api/v1/export/jobs/{exportId}/ack`: Explicit backend acknowledgement. Purges only the exported historical records. Active operational data is never deleted. Idempotent on repeated calls.
+
+
+---
+
+# 52. Fertigation & Mixing Runtime Snapshot & Lifecycle Contract
+
+## 52.1 Live Fertigation Status Endpoint (`GET /api/v1/fertigation/status`)
+Provides the authoritative runtime snapshot across physical hardware, mixing tank, dynamic dosing queue, and scheduled occurrences.
+
+### Enriched Response Data Schema:
+```json
+{
+  "success": true,
+  "data": {
+    "state": "IDLE",
+    "phase": "STANDBY",
+    "targetWaterMl": 10000,
+    "actualWaterMl": 10000,
+    "thresholdReached": true,
+    "rawWaterCompleted": true,
+    "allDosingCompleted": true,
+    "volumeMeasured": false,
+    "floatLowerOk": false,
+    "isDry": true,
+    "mixingTank": {
+      "status": "EMPTY",
+      "volumeL": 0,
+      "actualWaterL": 0,
+      "targetWaterL": 10,
+      "capacityL": 300,
+      "levelPct": 0,
+      "floatLowerOk": false,
+      "isDry": true,
+      "rawWaterPulses": 0
+    },
+    "todaySchedule": [
+      {
+        "occurrenceId": "occ-mix-1793041771240-1793041860",
+        "scheduleId": "mix-1793041771240",
+        "action": "MIXING",
+        "status": "COMPLETED",
+        "targetWaterMl": 10000,
+        "targetWaterL": 10.0,
+        "dosingAml": 150,
+        "dosingBml": 150,
+        "thresholdPercent": 20,
+        "postMixDurationSec": 60,
+        "volumeMeasured": false,
+        "actualWaterMl": 10000,
+        "actualDurationSec": 85,
+        "completedTimestamp": 1793042059,
+        "mixingTankState": "EMPTY"
+      }
+    ],
+    "activeDeliveries": [
+      {
+        "ghId": "gh-muii7dtg",
+        "occurrenceId": "occ-fert-1793041771240-1793041980",
+        "status": "WAITING",
+        "deliveryTargetMl": 10000,
+        "actualDeliveredMl": 0,
+        "volumeMeasured": false
+      }
+    ]
+  }
+}
+```
+
+## 52.2 Schedule Status & 4-Phase Lifecycle Mapping
+1. **Status Semantics**:
+   - `COMPLETED`: Finished execution normally. Protected against downgrade or reclassification as MISSED.
+   - `RUNNING`: Actively running mixing or water transfer.
+   - `WAITING`: Ready in mixing tank, awaiting scheduled delivery time.
+   - `MISSED`: Unexecuted past cutoff window.
+   - `FAILED`: Aborted due to hardware fault or safety interlock.
+   - `CANCELLED`: Superseded by newer schedule under latest missed recovery policy.
+2. **4-Phase Container Mapping**:
+   - Phase 1: `Persiapan Air Baku` (`targetWaterL`, `actualWaterL`, `thresholdPercent`)
+   - Phase 2: `Dosing Dimasukkan` (`dosingAml`, `dosingBml`, parallel dosing status)
+   - Phase 3: `Waiting for Fertigate` (ready batch in tank, waiting for transfer)
+   - Phase 4: `Fertigasi` (water transfer active / delivered)

@@ -27,7 +27,7 @@ typedef struct {
     event_level_t level;
     char category[24];
     char code[48];
-    char message[128];
+    char message[320];
     char component_id[40];
     char command_id[40];
     char complex_id[32];
@@ -105,7 +105,7 @@ static void resolve_default_context(system_event_t *e, const char *component_id)
 
 static esp_err_t persist_event(const system_event_t *e)
 {
-    char json_buf[512];
+    char json_buf[768];
     const system_storage_state_t *storage = storage_mgr_get_state();
     const char *device_id = storage && storage->device_id[0] ? storage->device_id : "unknown-device";
 

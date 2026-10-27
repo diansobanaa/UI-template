@@ -71,6 +71,7 @@ typedef struct {
   uint32_t max_duration_sec;
   uint32_t delivered_volume_ml;
   uint32_t target_volume_ml;
+  bool volume_measured;
   transfer_stop_reason_t stop_reason;
   char error_code[48];
   char affected_component_id[32];

@@ -3,6 +3,7 @@
 import React from "react";
 import { Link } from "react-router-dom";
 import { ClearReadyButton } from "./ClearReadyButton";
+import type { FourPhaseEvaluation } from "@/lib/mixingLifecyclePhases";
 import {
   Activity,
   AlertTriangle,
@@ -73,6 +74,7 @@ export interface GreenhouseTankInfo {
   floatLowerOk?: boolean;
   isDry?: boolean;
   rawWaterPulses?: number;
+  lifecycle?: FourPhaseEvaluation;
 }
 
 interface GreenhouseMixingTanksProps {
@@ -381,6 +383,81 @@ export function GreenhouseMixingTanks({
                     </div>
                   </div>
                 </div>
+
+                {/* 4-Phase Mixing & Fertigation Lifecycle Strip */}
+                {tank.lifecycle && tank.lifecycle.phases.length === 4 && (
+                  <div className="mt-3 rounded-xl border border-slate-800/80 bg-[#07121d]/90 p-2.5 space-y-2">
+                    <div className="flex items-center justify-between gap-2 text-[10px]">
+                      <span className="font-bold uppercase tracking-wider text-slate-400">
+                        Tahapan Mixing &amp; Fertigasi (4 Fase)
+                      </span>
+                      <span className="font-mono text-[10px] text-cyan-300 font-semibold truncate">
+                        {tank.lifecycle.overallHeadline}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                      {tank.lifecycle.phases.map((ph) => {
+                        const phActive = ph.status === "ACTIVE";
+                        const phDone = ph.status === "COMPLETED";
+                        const phFailed = ph.status === "FAILED";
+                        const phCancelled = ph.status === "CANCELLED";
+                        return (
+                          <div
+                            key={ph.id}
+                            className={`rounded-lg border px-2.5 py-2 transition-all ${
+                              phActive
+                                ? "border-cyan-400/50 bg-cyan-950/35 shadow-[0_0_12px_rgba(6,182,212,0.14)]"
+                                : phDone
+                                ? "border-emerald-500/30 bg-emerald-950/20"
+                                : phFailed
+                                ? "border-rose-500/45 bg-rose-950/30"
+                                : phCancelled
+                                ? "border-slate-600/40 bg-slate-900/50 opacity-75"
+                                : "border-slate-800/70 bg-slate-950/40 opacity-75"
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-1 text-[10px]">
+                              <span className="font-bold text-slate-200 truncate">
+                                {ph.phaseNumber}. {ph.title}
+                              </span>
+                              <span
+                                className={`shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-bold ${
+                                  phActive
+                                    ? "bg-cyan-500/20 text-cyan-300 border border-cyan-400/35"
+                                    : phDone
+                                    ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
+                                    : phFailed
+                                    ? "bg-rose-500/20 text-rose-300 border border-rose-500/35"
+                                    : phCancelled
+                                    ? "bg-slate-700/40 text-slate-300 border border-slate-600/40"
+                                    : "bg-slate-800/70 text-slate-400 border border-slate-700/60"
+                                }`}
+                              >
+                                {ph.statusLabel}
+                              </span>
+                            </div>
+                            <div className="mt-1 text-[10px] text-slate-300 leading-snug">
+                              {ph.primaryMetric}
+                            </div>
+                            {ph.secondaryDetail && (
+                              <div className={`mt-0.5 text-[9px] leading-snug ${phFailed ? "text-rose-300" : "text-slate-400"}`}>
+                                {ph.secondaryDetail}
+                              </div>
+                            )}
+                            {phActive && typeof ph.progressPct === "number" && ph.progressPct > 0 && (
+                              <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-slate-800">
+                                <div
+                                  className="h-full bg-cyan-400 transition-all duration-300"
+                                  style={{ width: `${Math.min(100, Math.max(4, ph.progressPct))}%` }}
+                                />
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 {/* Action Row & Automation Clarity (Section 9 Spec) */}
                 <div className="mt-3.5 flex items-center justify-between gap-2 border-t border-slate-800/60 pt-3">

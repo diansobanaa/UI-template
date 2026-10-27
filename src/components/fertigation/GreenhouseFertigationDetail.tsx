@@ -119,18 +119,19 @@ export function GreenhouseFertigationDetail({
   const activeStep = activeJob?.steps?.find((s) => s.status === "RUNNING");
   const dailyProgressPct = totalCyclesToday > 0 ? Math.round((cyclesCompletedToday / totalCyclesToday) * 100) : 0;
   const failedCount = cyclesFailedToday;
+  const effectiveCycleWater = typeof targetWaterL === "number" && targetWaterL > 0 ? targetWaterL : 0;
   const deliveredLiters =
     typeof totalDeliveredLitersToday === "number"
       ? totalDeliveredLitersToday
-      : cyclesCompletedToday * (targetWaterL || 80);
+      : cyclesCompletedToday * effectiveCycleWater;
   const targetLiters =
     typeof totalTargetLitersToday === "number"
       ? totalTargetLitersToday
-      : totalCyclesToday * (targetWaterL || 80);
+      : totalCyclesToday * effectiveCycleWater;
   const failedLiters =
     typeof failedLitersToday === "number"
       ? failedLitersToday
-      : failedCount * (targetWaterL || 80);
+      : failedCount * effectiveCycleWater;
   const failedReasonsText = failedReasons.length > 0 ? failedReasons.join(", ") : "";
 
   return (
@@ -376,8 +377,95 @@ export function GreenhouseFertigationDetail({
           </div>
         </div>
 
-        {/* ---------------- 2. Active Batch Real-Time Pipeline Strip (Conditional) ---------------- */}
-        {activeJob && (
+        {/* ---------------- 2. Authoritative 4-Phase Mixing & Fertigation Pipeline Strip ---------------- */}
+        {mixingTank.lifecycle && mixingTank.lifecycle.phases.length === 4 ? (
+          <div className="rounded-2xl border border-cyan-500/30 bg-gradient-to-r from-cyan-950/35 via-[#0a1e2d] to-teal-950/25 p-4 shadow-[0_8px_30px_rgba(6,182,212,0.1)] space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-cyan-300 flex items-center gap-2">
+                {mixingTank.lifecycle.phases.some((p) => p.status === "ACTIVE") ? (
+                  <Activity className="h-3.5 w-3.5 text-cyan-400 animate-spin" />
+                ) : (
+                  <Layers className="h-3.5 w-3.5 text-cyan-400" />
+                )}
+                Tahapan Mixing &amp; Fertigasi (4 Fase Otoritatif ESP32) • {mixingTank.lifecycle.overallHeadline}
+              </span>
+              <span className="text-xs font-bold text-white font-mono">
+                Formula: {mixingTank.recipeName || nextRecipeName || "Data belum tersedia"} • Target:{" "}
+                {mixingTank.targetWaterL && mixingTank.targetWaterL > 0 ? `${mixingTank.targetWaterL} L` : "Data belum tersedia"}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+              {mixingTank.lifecycle.phases.map((ph) => {
+                const isRunning = ph.status === "ACTIVE";
+                const isDone = ph.status === "COMPLETED";
+                const isFailed = ph.status === "FAILED";
+                const isCancelled = ph.status === "CANCELLED";
+                return (
+                  <div
+                    key={ph.id}
+                    className={`flex flex-col justify-between rounded-xl border p-3 transition-all ${
+                      isRunning
+                        ? "border-cyan-400/60 bg-cyan-500/15 shadow-[0_0_15px_rgba(6,182,212,0.22)] ring-1 ring-cyan-400/25"
+                        : isDone
+                        ? "border-emerald-500/40 bg-emerald-500/10"
+                        : isFailed
+                        ? "border-rose-500/45 bg-rose-500/15"
+                        : isCancelled
+                        ? "border-slate-600/45 bg-slate-900/65 opacity-75"
+                        : "border-slate-800/80 bg-slate-900/60 opacity-75"
+                    }`}
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-1 text-xs">
+                        <span className="font-bold text-slate-100">
+                          {ph.phaseNumber}. {ph.title}
+                        </span>
+                        {isDone ? (
+                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                        ) : isRunning ? (
+                          <Activity className="h-3.5 w-3.5 shrink-0 text-cyan-400 animate-spin" />
+                        ) : isFailed ? (
+                          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-rose-400" />
+                        ) : (
+                          <Clock className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+                        )}
+                      </div>
+                      <p className="mt-1.5 text-[11px] font-medium text-slate-200 leading-snug">
+                        {ph.primaryMetric}
+                      </p>
+                      {ph.secondaryDetail && (
+                        <p className={`mt-1 text-[10px] leading-snug ${isFailed ? "text-rose-300" : "text-slate-400"}`}>
+                          {ph.secondaryDetail}
+                        </p>
+                      )}
+                    </div>
+                    <div className="mt-2.5 border-t border-white/[0.06] pt-1.5 flex items-center justify-between text-[10px]">
+                      <span
+                        className={`font-bold ${
+                          isRunning
+                            ? "text-cyan-300"
+                            : isDone
+                            ? "text-emerald-300"
+                            : isFailed
+                            ? "text-rose-300"
+                            : isCancelled
+                            ? "text-slate-400"
+                            : "text-slate-500"
+                        }`}
+                      >
+                        {ph.statusLabel}
+                      </span>
+                      {typeof ph.progressPct === "number" && isRunning && ph.progressPct > 0 && (
+                        <span className="font-mono text-cyan-200">{Math.round(ph.progressPct)}%</span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        ) : activeJob ? (
           <div className="rounded-2xl border border-cyan-500/30 bg-gradient-to-r from-cyan-950/40 via-[#0a1e2d] to-teal-950/30 p-4 shadow-[0_8px_30px_rgba(6,182,212,0.1)] space-y-3">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-bold uppercase tracking-wider text-cyan-300 flex items-center gap-2">
@@ -385,14 +473,15 @@ export function GreenhouseFertigationDetail({
                 Tahapan Peracikan Nyata Sedang Berlangsung di ESP32
               </span>
               <span className="text-xs font-bold text-white font-mono">
-                Formula: {activeJob.recipeName} • Target: {activeJob.targetWaterL} L
+                Formula: {activeJob.recipeName} • Target: {activeJob.targetWaterL > 0 ? `${activeJob.targetWaterL} L` : "Data belum tersedia"}
               </span>
             </div>
 
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-              {activeJob.steps.slice(0, 3).map((st) => {
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+              {activeJob.steps.map((st) => {
                 const isRunning = st.status === "RUNNING";
                 const isDone = st.status === "COMPLETED";
+                const isFailed = st.status === "FAILED";
                 return (
                   <div
                     key={st.stepNumber}
@@ -401,6 +490,8 @@ export function GreenhouseFertigationDetail({
                         ? "border-cyan-400/60 bg-cyan-500/15 shadow-[0_0_15px_rgba(6,182,212,0.25)]"
                         : isDone
                         ? "border-emerald-500/40 bg-emerald-500/10"
+                        : isFailed
+                        ? "border-rose-500/45 bg-rose-500/15"
                         : "border-slate-800/80 bg-slate-900/60 opacity-60"
                     }`}
                   >
@@ -412,17 +503,19 @@ export function GreenhouseFertigationDetail({
                         <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
                       ) : isRunning ? (
                         <Activity className="h-3.5 w-3.5 text-cyan-400 animate-spin" />
+                      ) : isFailed ? (
+                        <AlertTriangle className="h-3.5 w-3.5 text-rose-400" />
                       ) : (
                         <Clock className="h-3.5 w-3.5 text-slate-500" />
                       )}
                     </div>
-                    <p className="mt-1 text-[11px] text-slate-400 truncate">{st.description}</p>
+                    <p className="mt-1 text-[11px] text-slate-400">{st.description}</p>
                   </div>
                 );
               })}
             </div>
           </div>
-        )}
+        ) : null}
 
         {/* ---------------- 3. Asymmetrical Bento Dashboard (3 Main Operational Pillars) ---------------- */}
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">

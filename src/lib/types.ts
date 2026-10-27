@@ -251,7 +251,18 @@ export type RepeatMode =
   | "Tue, Thu"
   | "Once";
 
-export type ScheduleStatus = "completed" | "running" | "scheduled" | "missed" | "failed" | "disabled" | "blocked" | "draft" | "invalid";
+export type ScheduleStatus =
+  | "completed"
+  | "running"
+  | "waiting"
+  | "scheduled"
+  | "missed"
+  | "failed"
+  | "cancelled"
+  | "disabled"
+  | "blocked"
+  | "draft"
+  | "invalid";
 export type ScheduleActivationState = "DRAFT" | "VALIDATING" | "ACTIVE" | "BLOCKED" | "DISABLED" | "INVALID";
 
 export interface ScheduleBlockedReason {

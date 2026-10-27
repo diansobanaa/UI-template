@@ -63,6 +63,7 @@ export interface FertigationTransferTableProps {
   className?: string;
   todaySchedule?: any[];
   activeJob?: any;
+  activeDeliveries?: any[];
 }
 
 interface ScheduleRow {
@@ -84,6 +85,7 @@ interface ScheduleRow {
   nextMixRun?: string;
   enabled: boolean;
   status: FertigationSchedule["status"];
+  statusReason?: string;
   activationState?: ScheduleActivationState;
   blockedReasons?: ScheduleBlockedReason[];
   type: "fertigation" | "water-transfer";
@@ -108,6 +110,7 @@ export function FertigationTransferTable({
   className = "",
   todaySchedule,
   activeJob,
+  activeDeliveries,
 }: FertigationTransferTableProps) {
   const clock = useDeviceClock();
   const currentMinutes = Math.floor(clock.secondsSinceMidnight / 60);
@@ -185,14 +188,20 @@ export function FertigationTransferTable({
   }, [schedules, selectedGhFilter, optimisticDeletedIds]);
 
   // Build combined schedule rows (Fertigation + Water Transfer)
+  const runtimeSnapshot = scheduleService.getLatestFertigationRuntimeSnapshot();
+  const effectiveTodaySchedule = todaySchedule ?? runtimeSnapshot.todaySchedule;
+  const effectiveActiveJob = activeJob ?? runtimeSnapshot.activeJob;
+  const effectiveActiveDeliveries = activeDeliveries ?? runtimeSnapshot.activeDeliveries;
+
   const rows: ScheduleRow[] = useMemo(() => {
     const fertRows = buildFertigationPairedRows(
       filteredSchedules,
       greenhouses,
       currentMinutes,
       clock.date,
-      todaySchedule,
-      activeJob
+      effectiveTodaySchedule,
+      effectiveActiveJob,
+      effectiveActiveDeliveries
     ) as ScheduleRow[];
 
     const activeTransfers =
@@ -218,7 +227,7 @@ export function FertigationTransferTable({
     }));
 
     return [...fertRows, ...transferRows];
-  }, [filteredSchedules, transferSchedules, greenhouses, currentMinutes, clock.date, effectiveComplexId, todaySchedule, activeJob]);
+  }, [filteredSchedules, transferSchedules, greenhouses, currentMinutes, clock.date, effectiveComplexId, effectiveTodaySchedule, effectiveActiveJob, effectiveActiveDeliveries]);
 
   // Apply Search Query and Status Filter
   const filteredRows = useMemo(() => {
@@ -637,7 +646,14 @@ export function FertigationTransferTable({
                           )}
                         </td>
                         <td className="px-4 py-3.5">
-                          <StatusPill status={r.status === "running" && (!r.nextRun || !r.nextRun.includes("Running")) ? "scheduled" : r.status} />
+                          <div className="flex flex-col items-start gap-1">
+                            <StatusPill status={r.status === "running" && (!r.nextRun || !r.nextRun.includes("Running")) ? "scheduled" : r.status} />
+                            {r.statusReason && (r.status === "waiting" || r.status === "failed" || r.status === "cancelled" || r.status === "missed") && (
+                              <span className="max-w-[210px] text-[10px] leading-snug text-slate-400">
+                                {r.statusReason}
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className="px-4 py-3.5">
                           <ScheduleToggle
@@ -753,8 +769,10 @@ function StatusPill({ status }: { status: FertigationSchedule["status"] }) {
     completed: "border-emerald-400/20 bg-emerald-500/10 text-emerald-300",
     scheduled: "border-blue-400/20 bg-blue-500/10 text-blue-300",
     running: "border-cyan-400/25 bg-cyan-500/10 text-cyan-300",
+    waiting: "border-amber-400/30 bg-amber-500/12 text-amber-200",
     missed: "border-red-400/20 bg-red-500/10 text-red-300",
-    failed: "border-rose-400/20 bg-rose-500/10 text-rose-300",
+    failed: "border-rose-400/25 bg-rose-500/15 text-rose-300",
+    cancelled: "border-slate-500/30 bg-slate-700/35 text-slate-300",
     disabled: "border-slate-700 bg-slate-800/50 text-slate-500",
     blocked: "border-amber-400/30 bg-amber-500/15 text-amber-300",
     draft: "border-slate-600/30 bg-slate-700/20 text-slate-400",
@@ -764,8 +782,10 @@ function StatusPill({ status }: { status: FertigationSchedule["status"] }) {
     completed: "Completed",
     scheduled: "Scheduled",
     running: "Running",
+    waiting: "Waiting for Fertigate",
     missed: "Missed",
     failed: "Failed",
+    cancelled: "Cancelled",
     disabled: "Disabled",
     blocked: "Blocked (No Hardware)",
     draft: "Draft",
@@ -774,9 +794,11 @@ function StatusPill({ status }: { status: FertigationSchedule["status"] }) {
   const dot: Record<FertigationSchedule["status"], string> = {
     completed: "bg-emerald-400",
     scheduled: "bg-blue-400",
-    running: "bg-cyan-300",
+    running: "bg-cyan-300 animate-pulse",
+    waiting: "bg-amber-300 animate-pulse",
     missed: "bg-red-400",
     failed: "bg-rose-400",
+    cancelled: "bg-slate-400",
     disabled: "bg-slate-500",
     blocked: "bg-amber-400 animate-pulse",
     draft: "bg-slate-400",

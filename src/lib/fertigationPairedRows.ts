@@ -22,10 +22,14 @@ export interface FertigationPairedRow {
   intervalHours?: number;
   repeat: string;
   detail: string;
+  targetWaterL?: number | null;
+  dosingAml?: number;
+  dosingBml?: number;
   lastRun: string | null;
   nextRun: string | null;
   enabled: boolean;
   status: FertigationSchedule["status"];
+  statusReason?: string;
   activationState?: ScheduleActivationState;
   blockedReasons?: ScheduleBlockedReason[];
   type: "fertigation";
@@ -35,6 +39,10 @@ export interface FertigationPairedRow {
   mixingLeadTimeMinutes?: number;
   nextMixRun?: string;
   realOccurrenceState?: string;
+  mixingCompleted?: boolean;
+  fertigationCompleted?: boolean;
+  mixingOccurrenceId?: string;
+  fertigationOccurrenceId?: string;
   sortKey: string;
   pairedRowRole: "fertigation" | "mixing";
   rawSchedule?: FertigationSchedule;
@@ -91,28 +99,159 @@ function toIsoDate(d: Date): string {
   return `${y}-${m}-${day}`;
 }
 
+function isSameDayRunLabel(lastRun: string | null | undefined, todayIso: string): boolean {
+  if (!lastRun) return false;
+  return (
+    lastRun.includes("Today") ||
+    lastRun.includes("Hari ini") ||
+    lastRun.startsWith(todayIso)
+  );
+}
+
+export function humanizeScheduleErrorCode(errorCode?: string | null, isMixingStage = false): string {
+  const code = String(errorCode || "").trim().toUpperCase();
+  if (!code) {
+    return isMixingStage
+      ? "Kegagalan pada tahap peracikan nutrisi (mixing)"
+      : "Kegagalan eksekusi penyaluran fertigasi";
+  }
+  switch (code) {
+    case "SCHEDULE_MISSED_SUPERSEDED":
+      return "Dilewati: digantikan oleh jadwal siklus yang lebih baru";
+    case "SKIPPED_BY_OPERATOR":
+      return "Dilewati oleh operator saat pemulihan";
+    case "CANCELLED_BY_OPERATOR":
+    case "DISCARDED_BY_OPERATOR":
+      return "Dibatalkan / batch dibuang oleh operator";
+    case "DISABLED_BY_OPERATOR":
+      return "Jadwal dinonaktifkan oleh operator";
+    case "SCHEDULE_MISSED_STALE":
+      return "Melewati batas jendela waktu eksekusi (cutoff)";
+    case "MISSED_AWAITING_DECISION":
+      return "Terlewat saat pemadaman — menunggu keputusan operator";
+    case "NO_READY_BATCH_AT_DEADLINE":
+      return "Tidak ada batch larutan siap kirim hingga batas waktu fertigasi";
+    case "RAW_WATER_ZERO_FLOW":
+    case "RAW_WATER_TIMEOUT":
+    case "RAW_WATER_NO_FLOW":
+      return "Aliran air baku tidak terdeteksi / timeout pengisian";
+    case "DOSING_PUMP_FAULT":
+    case "DOSING_TIMEOUT":
+      return "Gangguan pompa dosing nutrisi";
+    case "TANK_EMPTY_DRY_RUN":
+    case "FERTIGATION_ABORTED_DRY":
+      return "Proteksi dry-run aktif (level tangki habis / kosong)";
+    case "FERTIGATION_ACTUATOR_FAULT":
+      return "Gangguan aktuator pompa/valve distribusi fertigasi";
+    case "FERTIGATION_TIMEOUT":
+      return "Penyaluran fertigasi melebihi batas durasi maksimum";
+    case "SAFETY_INTERLOCK_ACTIVE":
+      return "Dihentikan oleh safety interlock sistem";
+    case "WATCHDOG_TIMEOUT":
+      return "Terputus akibat reset / watchdog pengaman";
+    default:
+      return isMixingStage ? `Gagal mixing (${code})` : `Gagal fertigasi (${code})`;
+  }
+}
+
+function classifyOccurrenceFailure(
+  occ: any,
+  isMixingStage: boolean
+): { status: "missed" | "failed" | "cancelled"; reason: string } | null {
+  if (!occ) return null;
+  const st = String(occ.status || occ.state || "").toUpperCase();
+  const errCode = String(occ.errorCode || occ.error_code || "").trim().toUpperCase();
+
+  if (st === "AWAITING_DECISION" || errCode === "MISSED_AWAITING_DECISION") {
+    return {
+      status: "missed",
+      reason: humanizeScheduleErrorCode("MISSED_AWAITING_DECISION", isMixingStage),
+    };
+  }
+
+  if (st === "CANCELLED" || st === "SKIPPED") {
+    return {
+      status: "cancelled",
+      reason: humanizeScheduleErrorCode(errCode || "CANCELLED_BY_OPERATOR", isMixingStage),
+    };
+  }
+
+  if (st !== "FAILED" && st !== "MISSED") return null;
+
+  if (
+    errCode === "SCHEDULE_MISSED_SUPERSEDED" ||
+    errCode === "SKIPPED_BY_OPERATOR" ||
+    errCode === "CANCELLED_BY_OPERATOR" ||
+    errCode === "DISCARDED_BY_OPERATOR" ||
+    errCode === "DISABLED_BY_OPERATOR"
+  ) {
+    return {
+      status: "cancelled",
+      reason: humanizeScheduleErrorCode(errCode, isMixingStage),
+    };
+  }
+
+  if (st === "MISSED" || errCode === "SCHEDULE_MISSED_STALE") {
+    return {
+      status: "missed",
+      reason: humanizeScheduleErrorCode(errCode || "SCHEDULE_MISSED_STALE", isMixingStage),
+    };
+  }
+
+  return {
+    status: "failed",
+    reason: humanizeScheduleErrorCode(errCode, isMixingStage),
+  };
+}
+
 export interface ScheduleNextRunResult {
   nextRun: string;
   isPast: boolean;
   status: FertigationSchedule["status"];
+  statusReason?: string;
   isEnabled: boolean;
   nextExecutionMinutes?: number;
   mixingLeadTimeMinutes?: number;
   mixingTime?: string;
   nextMixRun?: string;
-  phase?: "mixing" | "distribution" | "idle";
+  phase?: "mixing" | "waiting" | "distribution" | "idle";
   realOccurrenceState?: string;
   realCompletedTimestamp?: string;
+  mixingCompleted?: boolean;
+  fertigationCompleted?: boolean;
+  mixingOccurrenceId?: string;
+  fertigationOccurrenceId?: string;
+}
+
+function getOccMinutes(o: any): number | null {
+  if (typeof o?.scheduledTimestamp === "number" && o.scheduledTimestamp > 0) {
+    const d = new Date(o.scheduledTimestamp * 1000);
+    return d.getHours() * 60 + d.getMinutes();
+  }
+  if (typeof o?.time === "string" && o.time.includes(":")) {
+    return parseTimeToMinutes(o.time);
+  }
+  return null;
+}
+
+function formatOccTime(o: any, fallbackTime: string): string {
+  if (typeof o?.scheduledTimestamp === "number" && o.scheduledTimestamp > 0) {
+    const d = new Date(o.scheduledTimestamp * 1000);
+    return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  }
+  if (typeof o?.time === "string" && o.time.includes(":")) {
+    return o.time;
+  }
+  return fallbackTime;
 }
 
 /**
  * Calculates authoritative, trigger-aware next run timing & status for any fertigation schedule.
- * Accurately honors all 4 trigger types from AddFertigationDrawer:
- * 1. "specific-time": Daily, Weekdays, Weekends, Once.
- * 2. "days-of-week": Specific days (e.g. Mon, Wed, Fri).
- * 3. "interval": Every N hours starting from startTime within endTime window.
- * 4. "specific-date": Calendar date (YYYY-MM-DD) single execution.
- * Plus real controller execution state (todaySchedule & activeJob) and JIT mixing lead time.
+ * Strictly separates MIXING vs FERTIGATION occurrence states so:
+ * - Completed schedules NEVER revert to MISSED on subsequent re-evaluations.
+ * - Mixing completion NEVER masquerades as Fertigation completion (shows WAITING until transfer completes).
+ * - Actively executing processes (including catch-up runs >60m after target) NEVER become MISSED.
+ * - MISSED, FAILED, CANCELLED (including superseded cycles), COMPLETED, RUNNING, and WAITING remain distinct.
  */
 export function calculateScheduleNextRun(
   schedule: FertigationSchedule,
@@ -120,177 +259,337 @@ export function calculateScheduleNextRun(
   currentMinutes?: number,
   partnerSchedule?: FertigationSchedule,
   todaySchedule?: any[],
-  activeJob?: any
+  activeJob?: any,
+  activeDeliveries?: any[]
 ): ScheduleNextRunResult {
   const isEnabled = schedule.enabled;
   if (!isEnabled) {
     return { nextRun: "–", isPast: false, status: "disabled", isEnabled: false };
   }
 
-  const timeStr = schedule.time || partnerSchedule?.time || "06:00";
+  const scheduleIsMixing =
+    schedule.kind === "mixing" ||
+    schedule.action === "MIXING" ||
+    schedule.name?.toLowerCase().includes("[mixing]");
+  const partnerIsMixing =
+    partnerSchedule &&
+    (partnerSchedule.kind === "mixing" ||
+      partnerSchedule.action === "MIXING" ||
+      partnerSchedule.name?.toLowerCase().includes("[mixing]"));
+
+  const fertSched = scheduleIsMixing ? partnerSchedule : schedule;
+  const mixSched = scheduleIsMixing ? schedule : partnerIsMixing ? partnerSchedule : undefined;
+
+  const fertSchedId = fertSched?.id || (!scheduleIsMixing ? schedule.id : schedule.linkedScheduleId);
+  const mixSchedId = mixSched?.id || (scheduleIsMixing ? schedule.id : schedule.linkedScheduleId);
+
+  const timeStr = fertSched?.time || schedule.targetFertigationTime || schedule.time || partnerSchedule?.time || "06:00";
   const leadMinutes = schedule.mixingLeadTimeMinutes || partnerSchedule?.mixingLeadTimeMinutes || 15;
-  const mixTime = subtractMinutes(timeStr, leadMinutes);
+  const mixTime = mixSched?.time || subtractMinutes(timeStr, leadMinutes);
   const schedMins = parseTimeToMinutes(timeStr);
-  const mixMins = Math.max(0, schedMins - leadMinutes);
+  const mixMins = parseTimeToMinutes(mixTime);
   const curMins =
     typeof currentMinutes === "number"
       ? currentMinutes
       : currentDate.getHours() * 60 + currentDate.getMinutes();
 
-  // Match live controller occurrence from ESP32 todaySchedule if provided
-  const matchedOcc = Array.isArray(todaySchedule)
-    ? todaySchedule.find((o) => {
-        if (!o) return false;
-        // 1. Direct Schedule ID match (if timestamp present, must correspond to this schedule within 15 min)
-        if (
-          (o.scheduleId && (o.scheduleId === schedule.id || (partnerSchedule && o.scheduleId === partnerSchedule.id) || (schedule.linkedScheduleId && o.scheduleId === schedule.linkedScheduleId))) ||
-          (o.schedule_id && (o.schedule_id === schedule.id || (partnerSchedule && o.schedule_id === partnerSchedule.id) || (schedule.linkedScheduleId && o.schedule_id === schedule.linkedScheduleId)))
-        ) {
-          if (typeof o.scheduledTimestamp === "number" && o.scheduledTimestamp > 0) {
-            const occDate = new Date(o.scheduledTimestamp * 1000);
-            const occMinutes = occDate.getHours() * 60 + occDate.getMinutes();
-            if (Math.abs(occMinutes - schedMins) > 15) {
-              return false;
-            }
-          }
-          return true;
-        }
-        // 2. Greenhouse ID + specific scheduled time match within 5 minutes
-        if (
-          o.ghId &&
-          schedule.ghId &&
-          o.ghId.toLowerCase() === schedule.ghId.toLowerCase() &&
-          typeof o.scheduledTimestamp === "number" &&
-          o.scheduledTimestamp > 0
-        ) {
-          const occDate = new Date(o.scheduledTimestamp * 1000);
-          const occMinutes = occDate.getHours() * 60 + occDate.getMinutes();
-          return Math.abs(occMinutes - schedMins) < 5;
-        }
-        return false;
-      })
-    : undefined;
+  const todayIso = toIsoDate(currentDate);
+  const tomorrowDate = new Date(currentDate.getTime() + 86400000);
+  const tomorrowIso = toIsoDate(tomorrowDate);
+  const curDayOfWeek = currentDate.getDay();
 
-  const occState = (matchedOcc?.status || matchedOcc?.state || "").toUpperCase();
+  const ghIdNorm = (schedule.ghId || partnerSchedule?.ghId || "").toLowerCase();
+  const trigger = schedule.trigger || partnerSchedule?.trigger || "specific-time";
 
-  // Physical execution window guards:
-  // - Distribution cannot physically run before its scheduled minute (with 2m early trigger tolerance), or >60m after.
-  // - Mixing cannot physically run before its JIT lead-time window, or after distribution window starts.
-  const isWithinDistributionWindow = curMins >= schedMins - 2 && curMins <= schedMins + 60;
-  const isWithinMixingWindow = curMins >= mixMins - 5 && curMins <= schedMins + 15;
+  // Separate FERTIGATION occurrences vs MIXING occurrences on ESP32 todaySchedule
+  const occList = Array.isArray(todaySchedule) ? todaySchedule.filter(Boolean) : [];
 
-  // 1. Live Running Status on Physical Actuators
-  // Actuators are running ONLY if:
-  // a) activeJob is actively executing and specifically matches this schedule within its valid physical time window
-  // b) Or controller occurrence state is actively distributing/mixing within its valid physical time window
-  // A schedule scheduled in the future (e.g. 15:14 when current time is 01:46) CANNOT be 'Running now'!
+  const matchingFertOccs = occList.filter((o) => {
+    const oSchedId = o.scheduleId || o.schedule_id;
+    const oAction = String(o.action || "").toUpperCase();
+    if (oAction === "MIXING") return false;
+    if (fertSchedId && oSchedId === fertSchedId) return true;
+    const oGh = String(o.ghId || o.gh_id || "").toLowerCase();
+    if (ghIdNorm && oGh === ghIdNorm && (!oAction || oAction === "FERTIGATION")) {
+      const om = getOccMinutes(o);
+      if (om !== null && Math.abs(om - schedMins) <= 10) return true;
+    }
+    return false;
+  });
+
+  const matchingMixOccs = occList.filter((o) => {
+    const oSchedId = o.scheduleId || o.schedule_id;
+    const oAction = String(o.action || "").toUpperCase();
+    if (mixSchedId && oSchedId === mixSchedId) return true;
+    const oGh = String(o.ghId || o.gh_id || "").toLowerCase();
+    if (ghIdNorm && oGh === ghIdNorm && oAction === "MIXING") {
+      const om = getOccMinutes(o);
+      if (om !== null && Math.abs(om - mixMins) <= Math.max(15, leadMinutes)) return true;
+    }
+    return false;
+  });
+
+  // For single-shot daily/weekly/date schedules there is 0 or 1 occurrence; for interval schedules,
+  // prefer an actively running/waiting occurrence first, otherwise the latest occurrence <= curMins + 2 or earliest upcoming.
+  const pickPrimaryOcc = (candidates: any[], refMins: number) => {
+    if (candidates.length === 0) return undefined;
+    if (candidates.length === 1) return candidates[0];
+    const active = candidates.find((o) => {
+      const st = String(o.status || o.state || "").toUpperCase();
+      return st === "DISTRIBUTING" || st === "PREPARING" || st === "MIXING" || st === "READY_TO_SEND" || st === "AWAITING_DECISION";
+    });
+    if (active) return active;
+    if (trigger === "interval") {
+      const pastOrNow = candidates
+        .filter((o) => {
+          const om = getOccMinutes(o);
+          return om !== null && om <= curMins + 2;
+        })
+        .sort((a, b) => (getOccMinutes(b) ?? 0) - (getOccMinutes(a) ?? 0));
+      if (pastOrNow.length > 0) return pastOrNow[0];
+    }
+    return candidates
+      .slice()
+      .sort((a, b) => Math.abs((getOccMinutes(a) ?? refMins) - refMins) - Math.abs((getOccMinutes(b) ?? refMins) - refMins))[0];
+  };
+
+  const fertOcc = pickPrimaryOcc(matchingFertOccs, schedMins);
+  const mixOcc = pickPrimaryOcc(matchingMixOccs, mixMins);
+
+  const fertOccState = String(fertOcc?.status || fertOcc?.state || "").toUpperCase();
+  const mixOccState = String(mixOcc?.status || mixOcc?.state || "").toUpperCase();
+  const fertOccId = fertOcc?.occurrenceId || fertOcc?.occurrence_id;
+  const mixOccId = mixOcc?.occurrenceId || mixOcc?.occurrence_id;
+
+  // Match active/completed delivery slot from fertigation_mgr (/api/v1/fertigation/status -> activeDeliveries)
+  const deliveries = Array.isArray(activeDeliveries) ? activeDeliveries.filter(Boolean) : [];
+  const matchedDelivery = deliveries.find((d) => {
+    if (fertOccId && (d.occurrenceId === fertOccId || d.occurrence_id === fertOccId)) return true;
+    if (fertOcc?.batchId && (d.batchId === fertOcc.batchId || d.batch_id === fertOcc.batchId)) return true;
+    const dSchedId = d.scheduleId || d.schedule_id;
+    if (fertSchedId && dSchedId === fertSchedId) return true;
+    if (mixSchedId && dSchedId === mixSchedId) return true;
+    const dGh = String(d.ghId || d.gh_id || "").toLowerCase();
+    if (ghIdNorm && dGh === ghIdNorm) {
+      if (typeof d.scheduledFertigationTs === "number" && d.scheduledFertigationTs > 0) {
+        const dm = getOccMinutes({ scheduledTimestamp: d.scheduledFertigationTs });
+        if (dm !== null && Math.abs(dm - schedMins) <= 15) return true;
+      }
+      if (trigger !== "interval" && deliveries.filter((x) => String(x.ghId || x.gh_id || "").toLowerCase() === ghIdNorm).length === 1) {
+        return true;
+      }
+    }
+    return false;
+  });
+
+  const deliveryState = String(matchedDelivery?.state || matchedDelivery?.status || "").toUpperCase();
+  const transferActive = Boolean(matchedDelivery?.transferActive);
+
+  // Match live activeJob
   const isMatchingActiveJob = Boolean(
     activeJob &&
-      (activeJob.status === "ACTIVE" || activeJob.status === "RUNNING" || activeJob.phase === "DISTRIBUTING" || activeJob.phase === "MIXING") &&
+      (activeJob.status === "ACTIVE" ||
+        activeJob.status === "RUNNING" ||
+        activeJob.phase === "DISTRIBUTING" ||
+        activeJob.phase === "MIXING" ||
+        activeJob.phase === "PREPARING") &&
       activeJob.status !== "READY" &&
       activeJob.phase !== "READY" &&
       activeJob.statusLabel !== "Siap Disalurkan" &&
-      ((activeJob.scheduleId &&
-        (activeJob.scheduleId === schedule.id ||
-          (partnerSchedule && activeJob.scheduleId === partnerSchedule.id) ||
-          (schedule.linkedScheduleId && activeJob.scheduleId === schedule.linkedScheduleId))) ||
+      ((activeJob.occurrenceId && (activeJob.occurrenceId === fertOccId || activeJob.occurrenceId === mixOccId)) ||
+        (activeJob.scheduleId &&
+          (activeJob.scheduleId === schedule.id ||
+            (fertSchedId && activeJob.scheduleId === fertSchedId) ||
+            (mixSchedId && activeJob.scheduleId === mixSchedId))) ||
         (activeJob.ghId &&
-          schedule.ghId &&
-          activeJob.ghId.toLowerCase() === schedule.ghId.toLowerCase() &&
-          activeJob.scheduledTimeStr &&
+          ghIdNorm &&
+          String(activeJob.ghId).toLowerCase() === ghIdNorm &&
           activeJob.scheduledTimeStr === timeStr))
   );
 
+  // 1. Live Running Status — never mark an actively running mixing or catch-up transfer as MISSED!
   const isDistributingActive = Boolean(
-    ((isMatchingActiveJob && (activeJob?.phase === "DISTRIBUTING" || activeJob?.status === "DISTRIBUTING")) ||
-     occState === "DISTRIBUTING") &&
-    isWithinDistributionWindow
+    deliveryState === "DELIVERING" ||
+      transferActive ||
+      (fertOccState === "DISTRIBUTING" && curMins >= schedMins - 2) ||
+      (isMatchingActiveJob &&
+        (activeJob?.phase === "DISTRIBUTING" || activeJob?.status === "DISTRIBUTING") &&
+        curMins >= schedMins - 2)
   );
 
   const isMixingActive = Boolean(
-    ((isMatchingActiveJob && (activeJob?.phase === "MIXING" || activeJob?.status === "MIXING")) ||
-     occState === "MIXING") &&
-    isWithinMixingWindow &&
-    !isDistributingActive
+    !isDistributingActive &&
+      (mixOccState === "PREPARING" ||
+        mixOccState === "MIXING" ||
+        fertOccState === "PREPARING" ||
+        fertOccState === "MIXING" ||
+        (isMatchingActiveJob &&
+          (activeJob?.phase === "MIXING" ||
+            activeJob?.phase === "PREPARING" ||
+            activeJob?.status === "MIXING")))
   );
 
-  const isRunning = isDistributingActive || isMixingActive;
-
-  if (isRunning) {
+  if (isDistributingActive || isMixingActive) {
+    const activePhase = isDistributingActive ? "distribution" : "mixing";
     return {
       nextRun: "Running now",
       isPast: false,
       status: "running",
+      statusReason: isDistributingActive
+        ? "Sedang menyalurkan larutan fertigasi ke GH"
+        : "Sedang meracik nutrisi (Mixing)",
       isEnabled: true,
       mixingLeadTimeMinutes: leadMinutes,
       mixingTime: mixTime,
-      nextMixRun: "Running now",
-      phase: isDistributingActive ? "distribution" : "mixing",
-      realOccurrenceState: occState || "RUNNING",
+      nextMixRun: isMixingActive ? "Running now" : `Today ${mixTime}`,
+      phase: activePhase,
+      realOccurrenceState: isDistributingActive
+        ? fertOccState || "DISTRIBUTING"
+        : mixOccState || fertOccState || "PREPARING",
+      mixingCompleted: isDistributingActive,
+      fertigationCompleted: false,
+      mixingOccurrenceId: mixOccId,
+      fertigationOccurrenceId: fertOccId,
     };
   }
 
-  // 2. Awaiting Operator Decision (Blackout / Recovery Interlock)
-  if (occState === "AWAITING_DECISION") {
+  // 2. Authoritative completion flags — strictly separated between MIXING and FERTIGATION!
+  const fertigationCompleted = scheduleIsMixing && !fertSched
+    ? false
+    : Boolean(
+        fertOccState === "COMPLETED" ||
+          deliveryState === "COMPLETED" ||
+          (fertSched?.status === "completed" && fertOccState !== "PENDING" && fertOccState !== "READY_TO_SEND") ||
+          isSameDayRunLabel(fertSched?.lastRun, todayIso)
+      );
+
+  const mixingCompleted = Boolean(
+    fertigationCompleted ||
+      mixOccState === "COMPLETED" ||
+      fertOccState === "READY_TO_SEND" ||
+      Boolean(fertOcc?.batchId) ||
+      deliveryState === "READY" ||
+      deliveryState === "READY_TO_SEND" ||
+      deliveryState === "QUEUED" ||
+      (mixSched?.status === "completed" && mixOccState !== "PENDING") ||
+      isSameDayRunLabel(mixSched?.lastRun, todayIso)
+  );
+
+  let realCompletedTimestamp: string | undefined = undefined;
+  if (fertigationCompleted) {
+    if (fertOcc) {
+      realCompletedTimestamp = `Today ${formatOccTime(fertOcc, timeStr)}`;
+    } else if (fertSched?.lastRun && isSameDayRunLabel(fertSched.lastRun, todayIso)) {
+      realCompletedTimestamp = fertSched.lastRun;
+    } else {
+      realCompletedTimestamp = `Today ${timeStr}`;
+    }
+  } else if (scheduleIsMixing && !fertSched && mixingCompleted) {
+    realCompletedTimestamp = `Today ${formatOccTime(mixOcc, mixTime)}`;
+  }
+
+  // 3. Explicit terminal failure / cancellation / recovery decision on today's occurrence
+  const fertFailure = !fertigationCompleted ? classifyOccurrenceFailure(fertOcc, false) : null;
+  const mixFailure = !mixingCompleted && !fertigationCompleted ? classifyOccurrenceFailure(mixOcc, true) : null;
+  const activeFailure = fertFailure || mixFailure;
+
+  if (fertOccState === "AWAITING_DECISION" || mixOccState === "AWAITING_DECISION") {
     return {
       nextRun: "Menunggu Keputusan",
       isPast: true,
       status: "missed",
+      statusReason: humanizeScheduleErrorCode("MISSED_AWAITING_DECISION", mixOccState === "AWAITING_DECISION"),
       isEnabled: true,
       mixingLeadTimeMinutes: leadMinutes,
       mixingTime: mixTime,
       realOccurrenceState: "AWAITING_DECISION",
+      mixingCompleted,
+      fertigationCompleted: false,
+      mixingOccurrenceId: mixOccId,
+      fertigationOccurrenceId: fertOccId,
     };
   }
 
-  // 3. Pending Occurrence queued on ESP32 today (Even if clock is past scheduled minute)
-  // If occState is DISTRIBUTING but distribution window hasn't arrived yet (e.g. 15:14 premixed ready in tank),
-  // treat honestly as READY_TO_SEND waiting in tank!
-  const isPremixReady = occState === "READY_TO_SEND" || (occState === "DISTRIBUTING" && schedMins > curMins);
-  const isPendingToday = Boolean(
-    matchedOcc &&
-    (occState === "PENDING" ||
-     occState === "QUEUED" ||
-     occState === "PREPARING" ||
-     occState === "WAITING_BATCH" ||
-     isPremixReady) &&
-    occState !== "COMPLETED" &&
-    occState !== "FAILED"
+  // 4. Waiting for Fertigate (Phase 3): Mixing succeeded & batch is ready, waiting for fertigation transfer!
+  const hasReadyBatchWaiting = Boolean(
+    !fertigationCompleted &&
+      !fertFailure &&
+      (fertOccState === "READY_TO_SEND" ||
+        (fertOccState === "DISTRIBUTING" && curMins < schedMins - 2) ||
+        deliveryState === "READY" ||
+        deliveryState === "READY_TO_SEND" ||
+        deliveryState === "QUEUED" ||
+        (mixingCompleted &&
+          (!fertOcc || fertOccState === "PENDING" || fertOccState === "QUEUED" || fertOccState === "WAITING_BATCH") &&
+          curMins <= schedMins + Math.max(60, (schedule.recoveryWindowH || 2) * 60)))
   );
 
-  let realCompletedTimestamp: string | undefined = undefined;
-  if (matchedOcc && occState === "COMPLETED") {
-    if (matchedOcc.scheduledTimestamp) {
-      const d = new Date(matchedOcc.scheduledTimestamp * 1000);
-      const h = String(d.getHours()).padStart(2, "0");
-      const m = String(d.getMinutes()).padStart(2, "0");
-      realCompletedTimestamp = `Today ${h}:${m}`;
-    } else {
-      realCompletedTimestamp = `Today ${timeStr}`;
-    }
+  if (hasReadyBatchWaiting && !(scheduleIsMixing && !fertSched)) {
+    const suffix = curMins >= schedMins ? " (Siap Kirim)" : "";
+    return {
+      nextRun: `Today ${timeStr}${suffix}`,
+      nextMixRun: `Selesai (${mixTime})`,
+      isPast: false,
+      status: "waiting",
+      statusReason:
+        curMins >= schedMins
+          ? `Batch siap di tangki • Menunggu giliran kirim (${timeStr})`
+          : `Mixing selesai • Menunggu jadwal fertigasi ${timeStr}`,
+      isEnabled: true,
+      nextExecutionMinutes: schedMins,
+      mixingLeadTimeMinutes: leadMinutes,
+      mixingTime: mixTime,
+      phase: "waiting",
+      realOccurrenceState: fertOccState || deliveryState || "READY_TO_SEND",
+      mixingCompleted: true,
+      fertigationCompleted: false,
+      mixingOccurrenceId: mixOccId,
+      fertigationOccurrenceId: fertOccId,
+    };
   }
 
-  const isCompleted = Boolean(
-    (matchedOcc && occState === "COMPLETED") ||
-    (schedule.lastRun && (schedule.lastRun.includes("Today") || schedule.lastRun.includes("Hari ini"))) ||
-    (partnerSchedule?.lastRun && (partnerSchedule.lastRun.includes("Today") || partnerSchedule.lastRun.includes("Hari ini"))) ||
-    schedule.status === "completed" ||
-    partnerSchedule?.status === "completed"
+  // 5. Pending Occurrence queued on ESP32 today (not yet mixed, not failed/cancelled)
+  const isPendingToday = Boolean(
+    !fertigationCompleted &&
+      !activeFailure &&
+      ((fertOcc && (fertOccState === "PENDING" || fertOccState === "QUEUED" || fertOccState === "WAITING_BATCH")) ||
+        (mixOcc && (mixOccState === "PENDING" || mixOccState === "QUEUED")))
   );
 
-  const trigger = schedule.trigger || partnerSchedule?.trigger || "specific-time";
+  const isEffectiveCompleted = scheduleIsMixing && !fertSched ? mixingCompleted : fertigationCompleted;
+
+  // Helper to resolve past-cycle terminal status without EVER turning COMPLETED into MISSED
+  const resolvePastTerminalStatus = (): {
+    status: FertigationSchedule["status"];
+    reason?: string;
+  } => {
+    if (isEffectiveCompleted) {
+      return { status: "completed" };
+    }
+    if (activeFailure) {
+      return { status: activeFailure.status, reason: activeFailure.reason };
+    }
+    if (schedule.status === "cancelled" || partnerSchedule?.status === "cancelled") {
+      return { status: "cancelled", reason: "Jadwal dibatalkan" };
+    }
+    if (schedule.status === "failed" || (!fertSched && mixSched?.status === "failed")) {
+      return { status: "failed", reason: "Eksekusi jadwal gagal" };
+    }
+    return {
+      status: "missed",
+      reason: mixingCompleted
+        ? "Mixing selesai, tetapi penyaluran fertigasi melewati batas waktu eksekusi"
+        : "Melewati waktu terjadwal tanpa eksekusi",
+    };
+  };
+
   const repeat = schedule.repeat || partnerSchedule?.repeat || "Every Day";
   const isOnlyToday = Boolean(
     schedule.onlyToday ||
-    partnerSchedule?.onlyToday ||
-    repeat === "Once" ||
-    (repeat as any) === "Hari Ini Saja"
+      partnerSchedule?.onlyToday ||
+      repeat === "Once" ||
+      (repeat as any) === "Hari Ini Saja"
   );
-
-  const todayIso = toIsoDate(currentDate);
-  const tomorrowDate = new Date(currentDate.getTime() + 86400000);
-  const tomorrowIso = toIsoDate(tomorrowDate);
-  const curDayOfWeek = currentDate.getDay(); // 0 = Sun ... 6 = Sat
 
   // -------------------------------------------------------------
   // 1. TRIGGER: INTERVAL (e.g. Every N hours / minutes from startTime)
@@ -299,12 +598,11 @@ export function calculateScheduleNextRun(
     const stepMin = Math.max(
       1,
       schedule.intervalMin ??
-      (schedule.intervalHours ? Math.round(schedule.intervalHours * 60) : (
-        partnerSchedule?.intervalMin ??
-        (partnerSchedule?.intervalHours ? Math.round(partnerSchedule.intervalHours * 60) : 240)
-      ))
+        (schedule.intervalHours
+          ? Math.round(schedule.intervalHours * 60)
+          : partnerSchedule?.intervalMin ??
+            (partnerSchedule?.intervalHours ? Math.round(partnerSchedule.intervalHours * 60) : 240))
     );
-    const intervalH = stepMin / 60;
     const startMin = schedMins;
     const endMin = schedule.endTime ? parseTimeToMinutes(schedule.endTime) : 1439;
 
@@ -313,19 +611,25 @@ export function calculateScheduleNextRun(
       slots.push(m);
     }
 
-    // If pending on controller today, honor current slot even if time passed
     if (isPendingToday) {
-      const activeSlot = slots.find((s) => Math.abs(s - schedMins) < stepMin) || schedMins;
+      const occMin = getOccMinutes(fertOcc) ?? schedMins;
+      const activeSlot = slots.find((s) => Math.abs(s - occMin) < stepMin) ?? occMin;
+      const slotStr = formatMinutesToTime(activeSlot);
+      const slotMixStr = subtractMinutes(slotStr, leadMinutes);
       return {
-        nextRun: curMins > activeSlot ? `Today ${formatMinutesToTime(activeSlot)} (Antre)` : `Today ${formatMinutesToTime(activeSlot)}`,
-        nextMixRun: `Today ${subtractMinutes(formatMinutesToTime(activeSlot), leadMinutes)}`,
+        nextRun: curMins > activeSlot ? `Today ${slotStr} (Antre)` : `Today ${slotStr}`,
+        nextMixRun: `Today ${slotMixStr}`,
         isPast: false,
         status: "scheduled",
         isEnabled: true,
         nextExecutionMinutes: activeSlot,
         mixingLeadTimeMinutes: leadMinutes,
-        mixingTime: subtractMinutes(formatMinutesToTime(activeSlot), leadMinutes),
-        realOccurrenceState: occState,
+        mixingTime: slotMixStr,
+        realOccurrenceState: fertOccState || mixOccState,
+        mixingCompleted,
+        fertigationCompleted,
+        mixingOccurrenceId: mixOccId,
+        fertigationOccurrenceId: fertOccId,
       };
     }
 
@@ -333,33 +637,52 @@ export function calculateScheduleNextRun(
     if (nextSlot != null) {
       const slotTimeStr = formatMinutesToTime(nextSlot);
       const slotMixStr = subtractMinutes(slotTimeStr, leadMinutes);
+      // If an earlier slot today failed/missed/completed, preserve its timestamp/status context when appropriate
+      const latestPastSlot = [...slots].reverse().find((s) => s <= curMins);
+      let intervalStatus: FertigationSchedule["status"] = "scheduled";
+      let intervalReason: string | undefined = undefined;
+      if (latestPastSlot !== undefined && activeFailure) {
+        intervalStatus = activeFailure.status;
+        intervalReason = activeFailure.reason;
+      }
       return {
         nextRun: `Today ${slotTimeStr}`,
         nextMixRun: `Today ${slotMixStr}`,
         isPast: false,
-        status: "scheduled",
+        status: intervalStatus,
+        statusReason: intervalReason,
         isEnabled: true,
         nextExecutionMinutes: nextSlot,
         mixingLeadTimeMinutes: leadMinutes,
         mixingTime: slotMixStr,
-        realOccurrenceState: occState,
+        realOccurrenceState: fertOccState,
         realCompletedTimestamp,
+        mixingCompleted,
+        fertigationCompleted,
+        mixingOccurrenceId: mixOccId,
+        fertigationOccurrenceId: fertOccId,
       };
     }
 
     // All today's interval slots have passed -> Wrap to tomorrow's first slot
     const tomorrowStartStr = formatMinutesToTime(startMin);
     const tomorrowMixStr = subtractMinutes(tomorrowStartStr, leadMinutes);
+    const pastOutcome = resolvePastTerminalStatus();
     return {
       nextRun: `Tomorrow ${tomorrowStartStr}`,
       nextMixRun: `Tomorrow ${tomorrowMixStr}`,
       isPast: true,
-      status: isCompleted ? "completed" : "missed",
+      status: pastOutcome.status,
+      statusReason: pastOutcome.reason,
       isEnabled: true,
       mixingLeadTimeMinutes: leadMinutes,
       mixingTime: tomorrowMixStr,
-      realOccurrenceState: occState,
+      realOccurrenceState: fertOccState,
       realCompletedTimestamp,
+      mixingCompleted,
+      fertigationCompleted,
+      mixingOccurrenceId: mixOccId,
+      fertigationOccurrenceId: fertOccId,
     };
   }
 
@@ -370,7 +693,7 @@ export function calculateScheduleNextRun(
     const targetDate = schedule.date || partnerSchedule?.date || todayIso;
     if (targetDate === todayIso) {
       if (isPendingToday) {
-        const queueSuffix = isPremixReady ? " (Siap Kirim)" : curMins > schedMins ? " (Antre)" : "";
+        const queueSuffix = curMins > schedMins ? " (Antre)" : "";
         return {
           nextRun: `Today ${timeStr}${queueSuffix}`,
           nextMixRun: `Today ${mixTime}`,
@@ -380,10 +703,14 @@ export function calculateScheduleNextRun(
           nextExecutionMinutes: schedMins,
           mixingLeadTimeMinutes: leadMinutes,
           mixingTime: mixTime,
-          realOccurrenceState: occState,
+          realOccurrenceState: fertOccState || mixOccState,
+          mixingCompleted,
+          fertigationCompleted,
+          mixingOccurrenceId: mixOccId,
+          fertigationOccurrenceId: fertOccId,
         };
       }
-      if (schedMins > curMins) {
+      if (schedMins > curMins && !isEffectiveCompleted && !activeFailure) {
         return {
           nextRun: `Today ${timeStr}`,
           nextMixRun: `Today ${mixTime}`,
@@ -393,18 +720,28 @@ export function calculateScheduleNextRun(
           nextExecutionMinutes: schedMins,
           mixingLeadTimeMinutes: leadMinutes,
           mixingTime: mixTime,
-          realOccurrenceState: occState,
+          realOccurrenceState: fertOccState,
+          mixingCompleted,
+          fertigationCompleted,
+          mixingOccurrenceId: mixOccId,
+          fertigationOccurrenceId: fertOccId,
         };
       }
+      const pastOutcome = resolvePastTerminalStatus();
       return {
-        nextRun: isCompleted ? "Completed" : "–",
+        nextRun: pastOutcome.status === "completed" ? "Completed" : "–",
         isPast: true,
-        status: isCompleted ? "completed" : "missed",
+        status: pastOutcome.status,
+        statusReason: pastOutcome.reason,
         isEnabled: true,
         mixingLeadTimeMinutes: leadMinutes,
         mixingTime: mixTime,
-        realOccurrenceState: occState,
+        realOccurrenceState: fertOccState,
         realCompletedTimestamp,
+        mixingCompleted,
+        fertigationCompleted,
+        mixingOccurrenceId: mixOccId,
+        fertigationOccurrenceId: fertOccId,
       };
     } else if (targetDate === tomorrowIso) {
       return {
@@ -413,6 +750,7 @@ export function calculateScheduleNextRun(
         isPast: false,
         status: "scheduled",
         isEnabled: true,
+        nextExecutionMinutes: schedMins,
         mixingLeadTimeMinutes: leadMinutes,
         mixingTime: mixTime,
       };
@@ -423,19 +761,24 @@ export function calculateScheduleNextRun(
         isPast: false,
         status: "scheduled",
         isEnabled: true,
+        nextExecutionMinutes: schedMins,
         mixingLeadTimeMinutes: leadMinutes,
         mixingTime: mixTime,
       };
     } else {
-      // Past date
+      const wasCompletedOnTargetDate = Boolean(
+        schedule.status === "completed" ||
+          (fertSched?.lastRun && fertSched.lastRun.length > 0)
+      );
       return {
-        nextRun: isCompleted ? "Completed" : "–",
+        nextRun: wasCompletedOnTargetDate ? "Completed" : "–",
         isPast: true,
-        status: isCompleted ? "completed" : "missed",
+        status: wasCompletedOnTargetDate ? "completed" : "missed",
+        statusReason: wasCompletedOnTargetDate ? undefined : "Tanggal eksekusi telah lewat tanpa penyelesaian",
         isEnabled: true,
         mixingLeadTimeMinutes: leadMinutes,
         mixingTime: mixTime,
-        realOccurrenceState: occState,
+        realOccurrenceState: fertOccState,
         realCompletedTimestamp,
       };
     }
@@ -448,8 +791,8 @@ export function calculateScheduleNextRun(
     const rawTokens = repeatStr.toLowerCase().split(/[,/ ]+/).map((t) => t.trim()).filter(Boolean);
     const daysFound: number[] = [];
     for (const t of rawTokens) {
-      if (DAY_MAP[t] !== undefined) {
-        if (!daysFound.includes(DAY_MAP[t])) daysFound.push(DAY_MAP[t]);
+      if (DAY_MAP[t] !== undefined && !daysFound.includes(DAY_MAP[t])) {
+        daysFound.push(DAY_MAP[t]);
       }
     }
     return daysFound;
@@ -460,14 +803,14 @@ export function calculateScheduleNextRun(
   const hasCustomDays = customDays.length > 0;
 
   if (isDaysOfWeekTrigger || hasCustomDays) {
-    const targetDays = hasCustomDays ? customDays : [1, 3, 5]; // Default Mon, Wed, Fri
+    const targetDays = hasCustomDays ? customDays : [1, 3, 5];
 
     for (let offset = 0; offset <= 6; offset++) {
       const checkDay = (curDayOfWeek + offset) % 7;
       if (targetDays.includes(checkDay)) {
         if (offset === 0) {
           if (isPendingToday) {
-            const queueSuffix = isPremixReady ? " (Siap Kirim)" : curMins > schedMins ? " (Antre)" : "";
+            const queueSuffix = curMins > schedMins ? " (Antre)" : "";
             return {
               nextRun: `Today ${timeStr}${queueSuffix}`,
               nextMixRun: `Today ${mixTime}`,
@@ -477,10 +820,14 @@ export function calculateScheduleNextRun(
               nextExecutionMinutes: schedMins,
               mixingLeadTimeMinutes: leadMinutes,
               mixingTime: mixTime,
-              realOccurrenceState: occState,
+              realOccurrenceState: fertOccState || mixOccState,
+              mixingCompleted,
+              fertigationCompleted,
+              mixingOccurrenceId: mixOccId,
+              fertigationOccurrenceId: fertOccId,
             };
           }
-          if (schedMins > curMins) {
+          if (schedMins > curMins && !isEffectiveCompleted && !activeFailure) {
             return {
               nextRun: `Today ${timeStr}`,
               nextMixRun: `Today ${mixTime}`,
@@ -490,34 +837,32 @@ export function calculateScheduleNextRun(
               nextExecutionMinutes: schedMins,
               mixingLeadTimeMinutes: leadMinutes,
               mixingTime: mixTime,
-              realOccurrenceState: occState,
+              realOccurrenceState: fertOccState,
+              mixingCompleted,
+              fertigationCompleted,
+              mixingOccurrenceId: mixOccId,
+              fertigationOccurrenceId: fertOccId,
             };
           }
-        } else if (offset === 1) {
-          const wasPastToday = targetDays.includes(curDayOfWeek) && schedMins <= curMins;
-          return {
-            nextRun: `Tomorrow ${timeStr}`,
-            nextMixRun: `Tomorrow ${mixTime}`,
-            isPast: wasPastToday,
-            status: wasPastToday ? (isCompleted ? "completed" : "missed") : "scheduled",
-            isEnabled: true,
-            mixingLeadTimeMinutes: leadMinutes,
-            mixingTime: mixTime,
-            realOccurrenceState: occState,
-            realCompletedTimestamp,
-          };
         } else {
-          const wasPastToday = targetDays.includes(curDayOfWeek) && schedMins <= curMins;
+          const wasPastToday = targetDays.includes(curDayOfWeek) && (schedMins <= curMins || isEffectiveCompleted || Boolean(activeFailure));
+          const pastOutcome = wasPastToday ? resolvePastTerminalStatus() : { status: "scheduled" as const, reason: undefined };
+          const dayLabel = offset === 1 ? "Tomorrow" : DAY_NAMES_SHORT[checkDay];
           return {
-            nextRun: `${DAY_NAMES_SHORT[checkDay]} ${timeStr}`,
-            nextMixRun: `${DAY_NAMES_SHORT[checkDay]} ${mixTime}`,
+            nextRun: `${dayLabel} ${timeStr}`,
+            nextMixRun: `${dayLabel} ${mixTime}`,
             isPast: wasPastToday,
-            status: wasPastToday ? (isCompleted ? "completed" : "missed") : "scheduled",
+            status: pastOutcome.status,
+            statusReason: pastOutcome.reason,
             isEnabled: true,
             mixingLeadTimeMinutes: leadMinutes,
             mixingTime: mixTime,
-            realOccurrenceState: occState,
+            realOccurrenceState: fertOccState,
             realCompletedTimestamp,
+            mixingCompleted,
+            fertigationCompleted,
+            mixingOccurrenceId: mixOccId,
+            fertigationOccurrenceId: fertOccId,
           };
         }
       }
@@ -531,7 +876,7 @@ export function calculateScheduleNextRun(
       isEnabled: true,
       mixingLeadTimeMinutes: leadMinutes,
       mixingTime: mixTime,
-      realOccurrenceState: occState,
+      realOccurrenceState: fertOccState,
       realCompletedTimestamp,
     };
   }
@@ -539,10 +884,10 @@ export function calculateScheduleNextRun(
   // -------------------------------------------------------------
   // 4. TRIGGER: SPECIFIC TIME (Daily, Weekdays, Weekends, Once)
   // -------------------------------------------------------------
-  const isPast = schedMins <= curMins;
+  const isPast = schedMins <= curMins || isEffectiveCompleted || Boolean(activeFailure);
 
   if (isPendingToday) {
-    const queueSuffix = isPremixReady ? " (Siap Kirim)" : curMins > schedMins ? " (Antre)" : "";
+    const queueSuffix = curMins > schedMins ? " (Antre)" : "";
     return {
       nextRun: `Today ${timeStr}${queueSuffix}`,
       nextMixRun: `Today ${mixTime}`,
@@ -552,7 +897,11 @@ export function calculateScheduleNextRun(
       nextExecutionMinutes: schedMins,
       mixingLeadTimeMinutes: leadMinutes,
       mixingTime: mixTime,
-      realOccurrenceState: occState,
+      realOccurrenceState: fertOccState || mixOccState,
+      mixingCompleted,
+      fertigationCompleted,
+      mixingOccurrenceId: mixOccId,
+      fertigationOccurrenceId: fertOccId,
     };
   }
 
@@ -567,18 +916,24 @@ export function calculateScheduleNextRun(
         nextExecutionMinutes: schedMins,
         mixingLeadTimeMinutes: leadMinutes,
         mixingTime: mixTime,
-        realOccurrenceState: occState,
+        realOccurrenceState: fertOccState,
       };
     }
+    const pastOutcome = resolvePastTerminalStatus();
     return {
-      nextRun: isCompleted ? "Completed" : "–",
+      nextRun: pastOutcome.status === "completed" ? "Completed" : "–",
       isPast: true,
-      status: isCompleted ? "completed" : "missed",
+      status: pastOutcome.status,
+      statusReason: pastOutcome.reason,
       isEnabled: true,
       mixingLeadTimeMinutes: leadMinutes,
       mixingTime: mixTime,
-      realOccurrenceState: occState,
+      realOccurrenceState: fertOccState,
       realCompletedTimestamp,
+      mixingCompleted,
+      fertigationCompleted,
+      mixingOccurrenceId: mixOccId,
+      fertigationOccurrenceId: fertOccId,
     };
   }
 
@@ -595,39 +950,32 @@ export function calculateScheduleNextRun(
           nextExecutionMinutes: schedMins,
           mixingLeadTimeMinutes: leadMinutes,
           mixingTime: mixTime,
-          realOccurrenceState: occState,
+          realOccurrenceState: fertOccState,
         };
       }
-      if (curDayOfWeek === 5) {
-        // Friday past -> Next Monday
-        return {
-          nextRun: `Mon ${timeStr}`,
-          nextMixRun: `Mon ${mixTime}`,
-          isPast: true,
-          status: isCompleted ? "completed" : "missed",
-          isEnabled: true,
-          mixingLeadTimeMinutes: leadMinutes,
-          mixingTime: mixTime,
-          realOccurrenceState: occState,
-          realCompletedTimestamp,
-        };
-      }
+      const pastOutcome = resolvePastTerminalStatus();
+      const nextLabel = curDayOfWeek === 5 ? "Mon" : "Tomorrow";
       return {
-        nextRun: `Tomorrow ${timeStr}`,
-        nextMixRun: `Tomorrow ${mixTime}`,
+        nextRun: `${nextLabel} ${timeStr}`,
+        nextMixRun: `${nextLabel} ${mixTime}`,
         isPast: true,
-        status: isCompleted ? "completed" : "missed",
+        status: pastOutcome.status,
+        statusReason: pastOutcome.reason,
         isEnabled: true,
         mixingLeadTimeMinutes: leadMinutes,
         mixingTime: mixTime,
-        realOccurrenceState: occState,
+        realOccurrenceState: fertOccState,
         realCompletedTimestamp,
+        mixingCompleted,
+        fertigationCompleted,
+        mixingOccurrenceId: mixOccId,
+        fertigationOccurrenceId: fertOccId,
       };
     } else {
-      // Saturday or Sunday
+      const nextLabel = curDayOfWeek === 0 ? "Tomorrow" : "Mon";
       return {
-        nextRun: curDayOfWeek === 0 ? `Tomorrow ${timeStr}` : `Mon ${timeStr}`,
-        nextMixRun: curDayOfWeek === 0 ? `Tomorrow ${mixTime}` : `Mon ${mixTime}`,
+        nextRun: `${nextLabel} ${timeStr}`,
+        nextMixRun: `${nextLabel} ${mixTime}`,
         isPast: false,
         status: "scheduled",
         isEnabled: true,
@@ -650,40 +998,32 @@ export function calculateScheduleNextRun(
           nextExecutionMinutes: schedMins,
           mixingLeadTimeMinutes: leadMinutes,
           mixingTime: mixTime,
-          realOccurrenceState: occState,
+          realOccurrenceState: fertOccState,
         };
       }
-      if (curDayOfWeek === 6) {
-        // Saturday past -> Sunday
-        return {
-          nextRun: `Tomorrow ${timeStr}`,
-          nextMixRun: `Tomorrow ${mixTime}`,
-          isPast: true,
-          status: isCompleted ? "completed" : "missed",
-          isEnabled: true,
-          mixingLeadTimeMinutes: leadMinutes,
-          mixingTime: mixTime,
-          realOccurrenceState: occState,
-          realCompletedTimestamp,
-        };
-      }
-      // Sunday past -> Next Saturday
+      const pastOutcome = resolvePastTerminalStatus();
+      const nextLabel = curDayOfWeek === 6 ? "Tomorrow" : "Sat";
       return {
-        nextRun: `Sat ${timeStr}`,
-        nextMixRun: `Sat ${mixTime}`,
+        nextRun: `${nextLabel} ${timeStr}`,
+        nextMixRun: `${nextLabel} ${mixTime}`,
         isPast: true,
-        status: isCompleted ? "completed" : "missed",
+        status: pastOutcome.status,
+        statusReason: pastOutcome.reason,
         isEnabled: true,
         mixingLeadTimeMinutes: leadMinutes,
         mixingTime: mixTime,
-        realOccurrenceState: occState,
+        realOccurrenceState: fertOccState,
         realCompletedTimestamp,
+        mixingCompleted,
+        fertigationCompleted,
+        mixingOccurrenceId: mixOccId,
+        fertigationOccurrenceId: fertOccId,
       };
     } else {
-      // Weekdays (Mon-Fri)
+      const nextLabel = curDayOfWeek === 5 ? "Tomorrow" : "Sat";
       return {
-        nextRun: curDayOfWeek === 5 ? `Tomorrow ${timeStr}` : `Sat ${timeStr}`,
-        nextMixRun: curDayOfWeek === 5 ? `Tomorrow ${mixTime}` : `Sat ${mixTime}`,
+        nextRun: `${nextLabel} ${timeStr}`,
+        nextMixRun: `${nextLabel} ${mixTime}`,
         isPast: false,
         status: "scheduled",
         isEnabled: true,
@@ -704,20 +1044,26 @@ export function calculateScheduleNextRun(
       nextExecutionMinutes: schedMins,
       mixingLeadTimeMinutes: leadMinutes,
       mixingTime: mixTime,
-      realOccurrenceState: occState,
+      realOccurrenceState: fertOccState,
     };
   }
 
+  const pastOutcome = resolvePastTerminalStatus();
   return {
     nextRun: `Tomorrow ${timeStr}`,
     nextMixRun: `Tomorrow ${mixTime}`,
     isPast: true,
-    status: isCompleted ? "completed" : "missed",
+    status: pastOutcome.status,
+    statusReason: pastOutcome.reason,
     isEnabled: true,
     mixingLeadTimeMinutes: leadMinutes,
     mixingTime: mixTime,
-    realOccurrenceState: occState,
+    realOccurrenceState: fertOccState,
     realCompletedTimestamp,
+    mixingCompleted,
+    fertigationCompleted,
+    mixingOccurrenceId: mixOccId,
+    fertigationOccurrenceId: fertOccId,
   };
 }
 
@@ -761,15 +1107,17 @@ export function getUpcomingSchedule(
 
   for (const s of enabledSchedules) {
     const res = calculateScheduleNextRun(s, currentDate, curMins);
-    if (res.nextRun.startsWith("Today")) {
-      const timePart = res.nextRun.replace("Today", "").trim();
+    if (res.nextRun === "Running now") {
+      candidates.push({ sched: s, nextMin: curMins - 1 });
+    } else if (res.nextRun.startsWith("Today")) {
+      const timePart = res.nextRun.replace("Today", "").replace(/\(.*\)/, "").trim();
       const m = parseTimeToMinutes(timePart);
       candidates.push({ sched: s, nextMin: m });
     } else if (res.nextRun.startsWith("Tomorrow")) {
       const timePart = res.nextRun.replace("Tomorrow", "").trim();
       const m = parseTimeToMinutes(timePart) + 1440;
       candidates.push({ sched: s, nextMin: m });
-    } else if (res.nextRun !== "–") {
+    } else if (res.nextRun !== "–" && res.nextRun !== "Completed" && res.nextRun !== "Menunggu Keputusan") {
       const timePart = res.nextRun.split(" ").slice(-1)[0];
       const m = parseTimeToMinutes(timePart) + 2880;
       candidates.push({ sched: s, nextMin: m });
@@ -793,8 +1141,9 @@ export function extractNextScheduleDisplayTime(nextRunStr?: string | null): stri
 
 /**
  * Builds unified fertigation rows for the schedule table.
- * Each fertigation schedule is represented by exactly 1 row (fertigasi sebagai kesatuan dengan mixing),
- * capturing distribution time, nutrient formula, and JIT Central Dosing preparation info.
+ * Each fertigation schedule is represented by 1 cohesive paired row,
+ * while strictly separating mixing vs fertigation completion, active waiting state,
+ * and terminal outcomes (COMPLETED, WAITING, RUNNING, MISSED, FAILED, CANCELLED).
  */
 export function buildFertigationPairedRows(
   schedules: FertigationSchedule[],
@@ -802,7 +1151,8 @@ export function buildFertigationPairedRows(
   currentMinutes: number,
   currentDate: Date = new Date(),
   todaySchedule?: any[],
-  activeJob?: any
+  activeJob?: any,
+  activeDeliveries?: any[]
 ): FertigationPairedRow[] {
   if (!schedules || schedules.length === 0) return [];
 
@@ -812,7 +1162,6 @@ export function buildFertigationPairedRows(
   for (const s of schedules) {
     if (visited.has(s.id)) continue;
 
-    // Check if there is an explicit partner in the array
     let partner: FertigationSchedule | undefined;
     if (s.linkedScheduleId) {
       partner = schedules.find((p) => p.id === s.linkedScheduleId);
@@ -867,7 +1216,6 @@ export function buildFertigationPairedRows(
     const rawCleanName = stripPrefixes(primarySched.name) || "Jadwal Fertigasi";
     const leadMinutes = primarySched.mixingLeadTimeMinutes || mixSched?.mixingLeadTimeMinutes || 15;
 
-    // Resolve exact times
     let fertTime = fertSched?.time;
     if (!fertTime) {
       fertTime = mixSched?.targetFertigationTime || (mixSched?.time ? addMinutes(mixSched.time, leadMinutes) : "06:00");
@@ -878,12 +1226,10 @@ export function buildFertigationPairedRows(
       mixTime = subtractMinutes(fertTime, leadMinutes);
     }
 
-    // Greenhouse naming
     const ghObj = greenhouses.find((g) => g.id === primarySched.ghId);
     const ghIdx = greenhouses.findIndex((g) => g.id === primarySched.ghId);
     const ghName = formatGreenhouseName(ghObj, ghIdx >= 0 ? ghIdx : 0);
 
-    // Timing & status calculations via authoritative trigger-aware calculateScheduleNextRun
     const partnerSched = fertSched === primarySched ? mixSched : fertSched;
     const schedForCalc: FertigationSchedule = {
       ...primarySched,
@@ -897,17 +1243,31 @@ export function buildFertigationPairedRows(
       currentMinutes,
       partnerSched,
       todaySchedule,
-      activeJob
+      activeJob,
+      activeDeliveries
     );
 
-    const targetWater = primarySched.targetWaterL || 80;
-    const dosingA = primarySched.dosingAml || primarySched.dosingChannels?.[0]?.requestedMl || 0;
-    const dosingB = primarySched.dosingBml || primarySched.dosingChannels?.[1]?.requestedMl || 0;
-    const formulaDetail = `${targetWater} L • A ${dosingA}ml / B ${dosingB}ml`;
+    const rawTargetWater = Number(
+      fertSched?.targetWaterL || mixSched?.targetWaterL || primarySched.targetWaterL || 0
+    );
+    const waterLabel = rawTargetWater > 0 ? `${rawTargetWater} L` : "Target belum diatur";
+    const dosingA =
+      fertSched?.dosingAml ||
+      mixSched?.dosingAml ||
+      primarySched.dosingAml ||
+      primarySched.dosingChannels?.[0]?.requestedMl ||
+      0;
+    const dosingB =
+      fertSched?.dosingBml ||
+      mixSched?.dosingBml ||
+      primarySched.dosingBml ||
+      primarySched.dosingChannels?.[1]?.requestedMl ||
+      0;
+    const formulaDetail = `${waterLabel} • A ${dosingA} mL / B ${dosingB} mL`;
 
-    // Resolve real lastRun timestamp if completed on ESP32 today
-    let lastRunDisplay = fertSched?.lastRun || primarySched.lastRun || null;
-    if (fertRun.realOccurrenceState === "COMPLETED" || fertRun.status === "completed") {
+    // Resolve real lastRun timestamp ONLY when fertigation itself completed (or standalone mixing completed)
+    let lastRunDisplay = fertSched ? fertSched.lastRun : primarySched.lastRun;
+    if (fertRun.status === "completed" || fertRun.fertigationCompleted) {
       if (fertRun.realCompletedTimestamp) {
         lastRunDisplay = fertRun.realCompletedTimestamp;
       } else if (!lastRunDisplay || (!lastRunDisplay.includes("Today") && !lastRunDisplay.includes("Hari ini"))) {
@@ -915,8 +1275,21 @@ export function buildFertigationPairedRows(
       }
     }
 
-    // Unified Fertigation Row (Kesatuan Fertigasi & Mixing)
-    // Only 1 row in the table representing Fertigasi as a cohesive unit with its JIT mixing lead time
+    const isBlocked =
+      fertSched?.status === "blocked" ||
+      primarySched.status === "blocked" ||
+      fertSched?.activationState === "BLOCKED" ||
+      primarySched.activationState === "BLOCKED";
+
+    const resolvedStatus: FertigationSchedule["status"] =
+      fertRun.status === "running" && (fertRun.nextRun === "Running now" || fertRun.nextRun?.includes("Running"))
+        ? "running"
+        : isBlocked && fertRun.status !== "completed"
+        ? "blocked"
+        : fertRun.status === "running"
+        ? "scheduled"
+        : fertRun.status;
+
     const fertRow: FertigationPairedRow = {
       id: fertSched?.id || primarySched.id,
       scheduleId: fertSched?.id || primarySched.id,
@@ -930,26 +1303,28 @@ export function buildFertigationPairedRows(
       date: primarySched.date,
       intervalMin: primarySched.intervalMin,
       intervalHours: primarySched.intervalHours,
-      repeat: primarySched.trigger === "interval"
-        ? (() => {
-            const mins = primarySched.intervalMin ?? (primarySched.intervalHours ? Math.round(primarySched.intervalHours * 60) : 240);
-            const h = Math.floor(mins / 60);
-            const m = mins % 60;
-            const parts = [h > 0 ? `${h} Jam` : "", m > 0 ? `${m} Menit` : ""].filter(Boolean);
-            return `Tiap ${parts.join(" ") || `${mins} Menit`}`;
-          })()
-        : (primarySched.repeat || "Every Day"),
+      repeat:
+        primarySched.trigger === "interval"
+          ? (() => {
+              const mins =
+                primarySched.intervalMin ??
+                (primarySched.intervalHours ? Math.round(primarySched.intervalHours * 60) : 240);
+              const h = Math.floor(mins / 60);
+              const m = mins % 60;
+              const parts = [h > 0 ? `${h} Jam` : "", m > 0 ? `${m} Menit` : ""].filter(Boolean);
+              return `Tiap ${parts.join(" ") || `${mins} Menit`}`;
+            })()
+          : primarySched.repeat || "Every Day",
       detail: `Distribusi Nutrisi • ${formulaDetail}`,
-      lastRun: lastRunDisplay,
+      targetWaterL: rawTargetWater > 0 ? rawTargetWater : null,
+      dosingAml: dosingA,
+      dosingBml: dosingB,
+      lastRun: lastRunDisplay || null,
       nextRun: fertRun.nextRun,
       nextMixRun: fertRun.nextMixRun,
       enabled: fertRun.isEnabled,
-      status:
-        fertRun.status === "running" && (fertRun.nextRun === "Running now" || fertRun.nextRun?.includes("Running"))
-          ? "running"
-          : (fertSched?.status === "blocked" || primarySched.status === "blocked" || fertSched?.activationState === "BLOCKED" || primarySched.activationState === "BLOCKED")
-          ? "blocked"
-          : (fertRun.status === "running" ? "scheduled" : fertRun.status),
+      status: resolvedStatus,
+      statusReason: fertRun.statusReason,
       activationState: fertSched?.activationState || primarySched.activationState,
       blockedReasons: fertSched?.blockedReasons || primarySched.blockedReasons,
       type: "fertigation",
@@ -961,12 +1336,14 @@ export function buildFertigationPairedRows(
       pairedRowRole: "fertigation",
       rawSchedule: fertSched || primarySched,
       realOccurrenceState: fertRun.realOccurrenceState,
+      mixingCompleted: fertRun.mixingCompleted,
+      fertigationCompleted: fertRun.fertigationCompleted,
+      mixingOccurrenceId: fertRun.mixingOccurrenceId,
+      fertigationOccurrenceId: fertRun.fertigationOccurrenceId,
     };
 
-    // Single unified row per schedule
     rows.push(fertRow);
   }
 
-  // Sort by time / sortKey
   return rows.sort((a, b) => a.sortKey.localeCompare(b.sortKey));
 }
