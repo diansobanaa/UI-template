@@ -64,20 +64,21 @@ export function FertigationScheduleManager({
     }
 
     // 1. Ready to fertigate: Batch tank has finished dosing (MIX_READY, READY_TO_SEND, or DISTRIBUTING)
-    const activeDeliveries: any[] = Array.isArray(liveStatus?.activeDeliveries) ? liveStatus.activeDeliveries : [];
-    const isDelivering = activeDeliveries.some(
-      (d) => (d.ghId || d.gh_id || "").toLowerCase() === s.ghId.toLowerCase() &&
-             (d.status === "READY_TO_SEND" || d.status === "DISTRIBUTING")
-    );
-
     const todayOccurrences: any[] = Array.isArray(liveStatus?.todaySchedule) ? liveStatus.todaySchedule : [];
     const occForSched = todayOccurrences.find(
-      (o) => (o.scheduleId === s.id || o.schedule_id === s.id) ||
-             ((o.ghId || o.gh_id || "").toLowerCase() === s.ghId.toLowerCase() &&
-              (o.state === "READY_TO_SEND" || o.state === 3 || o.status === "READY_TO_SEND" || o.state === "DISTRIBUTING" || o.status === "DISTRIBUTING"))
+      (o) => o.scheduleId === s.id || o.schedule_id === s.id || (s.linkedScheduleId && (o.scheduleId === s.linkedScheduleId || o.schedule_id === s.linkedScheduleId))
     );
 
-    const isReadyToSend = isDelivering || (occForSched && (
+    const activeDeliveries: any[] = Array.isArray(liveStatus?.activeDeliveries) ? liveStatus.activeDeliveries : [];
+    const isDelivering = activeDeliveries.some((d) => {
+      const dSchedId = d.scheduleId || d.schedule_id;
+      const isIdMatch = dSchedId === s.id || (s.linkedScheduleId && dSchedId === s.linkedScheduleId);
+      const isOccMatch = Boolean(occForSched?.occurrenceId && (d.occurrenceId === occForSched.occurrenceId || d.occurrence_id === occForSched.occurrenceId));
+      const isStateActive = d.status === "READY_TO_SEND" || d.status === "DISTRIBUTING" || d.state === "DELIVERING" || Boolean(d.transferActive);
+      return (isIdMatch || isOccMatch) && isStateActive;
+    });
+
+    const isReadyToSend = isDelivering || Boolean(occForSched && (
       occForSched.state === "READY_TO_SEND" ||
       occForSched.state === 3 ||
       occForSched.status === "READY_TO_SEND" ||
@@ -94,28 +95,34 @@ export function FertigationScheduleManager({
     }
 
     // 2. On queue dosing: Actively mixing in Central Dosing or waiting in FIFO dosing queue
-    const isActiveDosing =
-      (activeJob?.scheduleId === s.id) ||
-      (activeJob?.ghId && activeJob.ghId.toLowerCase() === s.ghId.toLowerCase());
+    const isActiveDosing = Boolean(
+      activeJob &&
+      (activeJob.scheduleId === s.id ||
+       (s.linkedScheduleId && activeJob.scheduleId === s.linkedScheduleId) ||
+       (occForSched?.occurrenceId && activeJob.occurrenceId === occForSched.occurrenceId))
+    );
 
     const isInQueuedJobs =
       Array.isArray(queuedJobs) &&
       queuedJobs.some(
         (q) => q.scheduleId === s.id ||
-               (q.ghId && q.ghId.toLowerCase() === s.ghId.toLowerCase())
+               (s.linkedScheduleId && q.scheduleId === s.linkedScheduleId) ||
+               (occForSched?.occurrenceId && q.occurrenceId === occForSched.occurrenceId)
       );
 
     const isInLiveQueue =
       Array.isArray(liveQueue) &&
       liveQueue.some(
         (q) => ((q.scheduleId || q.schedule_id) === s.id ||
-                ((q.ghId || q.gh_id || "").toLowerCase() === s.ghId.toLowerCase())) &&
+                (s.linkedScheduleId && (q.scheduleId === s.linkedScheduleId || q.schedule_id === s.linkedScheduleId)) ||
+                (occForSched?.occurrenceId && (q.occurrenceId === occForSched.occurrenceId || q.occurrence_id === occForSched.occurrenceId))) &&
                (q.status === "PENDING" || q.status === "DISPATCHED" || q.status === "ACTIVE" || q.state === 0 || q.state === 1)
       );
 
-    const isOccInDosingPrep =
+    const isOccInDosingPrep = Boolean(
       occForSched &&
-      (occForSched.state === "PREPARING" || occForSched.state === "WAITING_BATCH" || occForSched.status === "PREPARING" || occForSched.status === "WAITING_BATCH");
+      (occForSched.state === "PREPARING" || occForSched.state === "WAITING_BATCH" || occForSched.status === "PREPARING" || occForSched.status === "WAITING_BATCH")
+    );
 
     if (isActiveDosing || isInQueuedJobs || isInLiveQueue || isOccInDosingPrep) {
       return {

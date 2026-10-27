@@ -309,8 +309,7 @@ export function calculateScheduleNextRun(
     const oAction = String(o.action || "").toUpperCase();
     if (oAction === "MIXING") return false;
     if (fertSchedId && oSchedId === fertSchedId) return true;
-    const oGh = String(o.ghId || o.gh_id || "").toLowerCase();
-    if (ghIdNorm && oGh === ghIdNorm && (!oAction || oAction === "FERTIGATION")) {
+    if (!oSchedId && ghIdNorm && String(o.ghId || o.gh_id || "").toLowerCase() === ghIdNorm && (!oAction || oAction === "FERTIGATION")) {
       const om = getOccMinutes(o);
       if (om !== null && Math.abs(om - schedMins) <= 10) return true;
     }
@@ -321,8 +320,7 @@ export function calculateScheduleNextRun(
     const oSchedId = o.scheduleId || o.schedule_id;
     const oAction = String(o.action || "").toUpperCase();
     if (mixSchedId && oSchedId === mixSchedId) return true;
-    const oGh = String(o.ghId || o.gh_id || "").toLowerCase();
-    if (ghIdNorm && oGh === ghIdNorm && oAction === "MIXING") {
+    if (!oSchedId && ghIdNorm && String(o.ghId || o.gh_id || "").toLowerCase() === ghIdNorm && oAction === "MIXING") {
       const om = getOccMinutes(o);
       if (om !== null && Math.abs(om - mixMins) <= Math.max(15, leadMinutes)) return true;
     }
@@ -362,6 +360,7 @@ export function calculateScheduleNextRun(
   const mixOccId = mixOcc?.occurrenceId || mixOcc?.occurrence_id;
 
   // Match active/completed delivery slot from fertigation_mgr (/api/v1/fertigation/status -> activeDeliveries)
+  // Authoritative match: occurrenceId, batchId, or scheduleId. Never wildcard-match by GH ID alone.
   const deliveries = Array.isArray(activeDeliveries) ? activeDeliveries.filter(Boolean) : [];
   const matchedDelivery = deliveries.find((d) => {
     if (fertOccId && (d.occurrenceId === fertOccId || d.occurrence_id === fertOccId)) return true;
@@ -369,14 +368,14 @@ export function calculateScheduleNextRun(
     const dSchedId = d.scheduleId || d.schedule_id;
     if (fertSchedId && dSchedId === fertSchedId) return true;
     if (mixSchedId && dSchedId === mixSchedId) return true;
-    const dGh = String(d.ghId || d.gh_id || "").toLowerCase();
-    if (ghIdNorm && dGh === ghIdNorm) {
-      if (typeof d.scheduledFertigationTs === "number" && d.scheduledFertigationTs > 0) {
-        const dm = getOccMinutes({ scheduledTimestamp: d.scheduledFertigationTs });
-        if (dm !== null && Math.abs(dm - schedMins) <= 15) return true;
-      }
-      if (trigger !== "interval" && deliveries.filter((x) => String(x.ghId || x.gh_id || "").toLowerCase() === ghIdNorm).length === 1) {
-        return true;
+    // Strictly ONLY match by GH timestamp if delivery slot has NO scheduleId and NO occurrenceId assigned
+    if (!dSchedId && !d.occurrenceId && !d.occurrence_id) {
+      const dGh = String(d.ghId || d.gh_id || "").toLowerCase();
+      if (ghIdNorm && dGh === ghIdNorm) {
+        if (typeof d.scheduledFertigationTs === "number" && d.scheduledFertigationTs > 0) {
+          const dm = getOccMinutes({ scheduledTimestamp: d.scheduledFertigationTs });
+          if (dm !== null && Math.abs(dm - schedMins) <= 15) return true;
+        }
       }
     }
     return false;
@@ -385,7 +384,7 @@ export function calculateScheduleNextRun(
   const deliveryState = String(matchedDelivery?.state || matchedDelivery?.status || "").toUpperCase();
   const transferActive = Boolean(matchedDelivery?.transferActive);
 
-  // Match live activeJob
+  // Match live activeJob strictly
   const isMatchingActiveJob = Boolean(
     activeJob &&
       (activeJob.status === "ACTIVE" ||
@@ -401,32 +400,35 @@ export function calculateScheduleNextRun(
           (activeJob.scheduleId === schedule.id ||
             (fertSchedId && activeJob.scheduleId === fertSchedId) ||
             (mixSchedId && activeJob.scheduleId === mixSchedId))) ||
-        (activeJob.ghId &&
+        (!activeJob.scheduleId &&
+          !activeJob.occurrenceId &&
+          activeJob.ghId &&
           ghIdNorm &&
           String(activeJob.ghId).toLowerCase() === ghIdNorm &&
           activeJob.scheduledTimeStr === timeStr))
   );
 
+  const isWithinDistributionWindow =
+    curMins >= schedMins - 2 && curMins <= schedMins + Math.max(60, (schedule.recoveryWindowH || 2) * 60);
+  const isWithinMixingWindow =
+    curMins >= mixMins - 2 && curMins <= schedMins + Math.max(60, (schedule.recoveryWindowH || 2) * 60);
+
   // 1. Live Running Status — never mark an actively running mixing or catch-up transfer as MISSED!
   const isDistributingActive = Boolean(
-    deliveryState === "DELIVERING" ||
-      transferActive ||
-      (fertOccState === "DISTRIBUTING" && curMins >= schedMins - 2) ||
+    ((matchedDelivery && (deliveryState === "DELIVERING" || transferActive)) ||
+      fertOccState === "DISTRIBUTING" ||
       (isMatchingActiveJob &&
-        (activeJob?.phase === "DISTRIBUTING" || activeJob?.status === "DISTRIBUTING") &&
-        curMins >= schedMins - 2)
+        (activeJob?.phase === "DISTRIBUTING" || activeJob?.status === "DISTRIBUTING"))) &&
+      isWithinDistributionWindow
   );
 
   const isMixingActive = Boolean(
     !isDistributingActive &&
-      (mixOccState === "PREPARING" ||
-        mixOccState === "MIXING" ||
-        fertOccState === "PREPARING" ||
+      ((mixOccState === "MIXING" ||
         fertOccState === "MIXING" ||
         (isMatchingActiveJob &&
-          (activeJob?.phase === "MIXING" ||
-            activeJob?.phase === "PREPARING" ||
-            activeJob?.status === "MIXING")))
+          (activeJob?.phase === "MIXING" || activeJob?.status === "MIXING"))) &&
+        isWithinMixingWindow)
   );
 
   if (isDistributingActive || isMixingActive) {
@@ -520,17 +522,18 @@ export function calculateScheduleNextRun(
         deliveryState === "READY_TO_SEND" ||
         deliveryState === "QUEUED" ||
         (mixingCompleted &&
-          (!fertOcc || fertOccState === "PENDING" || fertOccState === "QUEUED" || fertOccState === "WAITING_BATCH") &&
+          (!fertOcc || fertOccState === "PENDING" || fertOccState === "QUEUED" || fertOccState === "WAITING_BATCH" || fertOccState === "PREPARING") &&
           curMins <= schedMins + Math.max(60, (schedule.recoveryWindowH || 2) * 60)))
   );
 
   if (hasReadyBatchWaiting && !(scheduleIsMixing && !fertSched)) {
-    const suffix = curMins >= schedMins ? " (Siap Kirim)" : "";
+    const isReadyEarly = fertOccState === "DISTRIBUTING" || fertOccState === "READY_TO_SEND" || deliveryState === "READY_TO_SEND";
+    const suffix = isReadyEarly || curMins >= schedMins ? " (Siap Kirim)" : "";
     return {
       nextRun: `Today ${timeStr}${suffix}`,
       nextMixRun: `Selesai (${mixTime})`,
       isPast: false,
-      status: "waiting",
+      status: "scheduled",
       statusReason:
         curMins >= schedMins
           ? `Batch siap di tangki • Menunggu giliran kirim (${timeStr})`
@@ -552,8 +555,8 @@ export function calculateScheduleNextRun(
   const isPendingToday = Boolean(
     !fertigationCompleted &&
       !activeFailure &&
-      ((fertOcc && (fertOccState === "PENDING" || fertOccState === "QUEUED" || fertOccState === "WAITING_BATCH")) ||
-        (mixOcc && (mixOccState === "PENDING" || mixOccState === "QUEUED")))
+      ((fertOcc && (fertOccState === "PENDING" || fertOccState === "QUEUED" || fertOccState === "WAITING_BATCH" || fertOccState === "PREPARING")) ||
+        (mixOcc && (mixOccState === "PENDING" || mixOccState === "QUEUED" || mixOccState === "PREPARING")))
   );
 
   const isEffectiveCompleted = scheduleIsMixing && !fertSched ? mixingCompleted : fertigationCompleted;

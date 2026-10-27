@@ -1,3 +1,41 @@
+## SP-046-FERTIGATION-SCHEDULE-RECONCILIATION-ANTI-GUESSING-AUDIT — Audit Menyeluruh Sumber Data Jadwal Fertigasi, Eliminasi Wildcard Heuristics & Resolusi Bug Tampilan "2 Running Now" Sekaligus
+- **Date**: 2026-10-27
+- **Status**: COMPLETE & VERIFIED (FRONTEND BUILD PASS, 100% REGRESSION TEST SUITES PASS, TARGETED USER BUG REPRODUCTION PASS, CANONICAL DOCS UPDATED)
+- **Objective**:
+  1. Menuntaskan audit komprehensif alur data jadwal fertigasi & mixing (Tahap 1 s/d Tahap 6).
+  2. Mengidentifikasi dan memperbaiki akar masalah pada gambar tangkapan layar pengguna di mana dua jadwal berbeda di greenhouse yang sama (Jadwal `ugjhg` jam 02:13 dan Jadwal `dddd` jam 13:20) secara tidak sah sama-sama berstatus `Running now` dan `status: running`.
+  3. Mengeliminasi rekonsiliasi spekulatif / wildcard matching di frontend (`deliveries.filter(...).length === 1` dan pencocokan longgar berbasis GH ID).
+  4. Menegakkan otoritas runtime controller ESP32: pencocokan jadwal dengan kejadian (`todaySchedule`), slot delivery (`activeDeliveries`), dan antrean mixing (`dosing_queue`) bersifat deterministik strictly berdasarkan `scheduleId` atau `occurrenceId` serta jendela waktu eksekusi fisik.
+- **Root Cause & Fixes**:
+  1. **Wildcard Fallback Bug (`fertigationPairedRows.ts:378`):**
+     - Pada `calculateScheduleNextRun()`, terdapat klausul berbahaya:
+       `if (trigger !== "interval" && deliveries.filter((x) => String(x.ghId || x.gh_id || "").toLowerCase() === ghIdNorm).length === 1) return true;`
+     - Ketika ESP32 memiliki tepat 1 slot pengiriman untuk `gh-01` (misalnya sisa slot transfer aktif atau proses pengiriman sedang berjalan), klausul ini menyebabkan **semua jadwal di GH-01 secara keliru mencocokkan delivery slot tersebut**.
+     - Begitu `deliveryState === "DELIVERING"` aktif, kedua baris jadwal (02:13 dan 13:20) dievaluasi sebagai `isDistributingActive = true`, sehingga keduanya menampilkan `nextRun: "Running now"` dan `status: "running"` secara bersamaan.
+  2. **Pencocokan Longgar pada Kartu UI (`FertigationScheduleManager.tsx:69, 76, 99`):**
+     - Pemeriksaan status operasional jadwal (`getScheduleOperationalStatus`) mencocokkan delivery aktif dan antrean dosing murni berdasarkan kesamaan `ghId`, sehingga seluruh jadwal di GH tersebut ikut tertandai `ready to fertigate` atau `on queue dosing`.
+  3. **Solusi yang Diimplementasikan:**
+     - Menghapus aturan `length === 1` di `src/lib/fertigationPairedRows.ts`. Pencocokan delivery slot kini strictly mewajibkan kecocokan `occurrenceId`, `batchId`, atau `scheduleId`.
+     - Mengembalikan validasi jendela waktu fisik riil (`isWithinDistributionWindow` & `isWithinMixingWindow`) agar jadwal masa depan (seperti 13:20 dievaluasi jam 12:30) tidak pernah menampilkan `Running now` sebelum jendela fisiknya tiba.
+     - Memperbaiki `FertigationScheduleManager.tsx` agar pemeriksaan antrean dosing dan delivery slot memeriksa `scheduleId` atau `occurrenceId` spesifik milik jadwal tersebut.
+- **Verification Results**:
+  1. **User Reproduction Test Suite (`scripts/test_user_two_running_now_reproduction.mjs`):** PASS (100%).
+     - Skenario 1A (Sebelum window jam 12:30): Jadwal A (02:13) `Tomorrow 02:13`, Jadwal B (13:20) `Today 13:20` (scheduled). Zero false "Running now".
+     - Skenario 1B (Tepat jam 13:20): HANYA Jadwal B yang `Running now` (`status: running`). Jadwal A tetap `Tomorrow 02:13`.
+     - Skenario 2 (Slot jam 02:13 aktif): Jadwal B (13:20) TIDAK terbajak, tetap `Today 13:20` dan `scheduled`.
+     - Skenario 3 (Kondisi normal jam 11:50): Jadwal A berstatus `Completed`, Jadwal B berstatus `Scheduled`.
+  2. **Trigger Synchronization Regression Suite (`scripts/test_fertigation_next_run_triggers.mjs`):** PASS (19/19 tests passed).
+  3. **Paired Rows Test Suite (`scripts/test_fertigation_schedule_paired_rows.mjs`):** PASS (6/6 tests passed).
+  4. **Frontend Production Build (`npm run build`):** PASS (TypeScript `tsc -b` 0 errors, Vite bundle generated).
+- **Git Commit**: `4bcde54`
+- **Changed Files**:
+  - `src/lib/fertigationPairedRows.ts`: Eliminasi wildcard match `deliveries.filter(...).length === 1`, perketat `matchedDelivery` dan `isMatchingActiveJob`, terapkan `isWithinDistributionWindow` dan `isWithinMixingWindow`.
+  - `src/components/fertigation/FertigationScheduleManager.tsx`: Perketat pemeriksaan `isDelivering`, `isActiveDosing`, `isInQueuedJobs`, `isInLiveQueue`, dan `occForSched` menggunakan `scheduleId`/`occurrenceId`.
+  - `scripts/test_user_two_running_now_reproduction.mjs`: Script uji regresi otomatis untuk verifikasi skenario bug user.
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`: Penambahan Bab 88 mendokumentasikan eliminasi wildcard heuristics dan aturan authoritative matching.
+  - `AI_PROGRESS.md`: Pencatatan safe point SP-046.
+  - `AI_HANDOVER.md`: Dokumen serah terima SP-046.
+
 ## SP-045-CANONICAL-DOCS-DHT22-PIN1-MIGRATION-SYNC — Full Canonical Documentation, Wiring Map, UI Hardware Catalog, Peripheral Diagrams & Test Suite Synchronization for DHT22 Relocation to Native GPIO 1
 - **Date**: 2026-10-27
 - **Status**: COMPLETE & VERIFIED (CANONICAL DOCS 100% SYNCHRONIZED, ESP32 FIRMWARE BUILD PASS, FRONTEND PRODUCTION BUILD PASS, AUTOMATED REGRESSION SUITES 100% PASS)

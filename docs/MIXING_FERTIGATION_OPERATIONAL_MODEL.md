@@ -4002,3 +4002,56 @@ Sesuai prinsip perbaikan stack (tidak sekadar memperbesar stack, tetapi memangka
 3. **Pengukuran Real-Time Stack High Water Mark:**
    - Memanggil uxTaskGetStackHighWaterMark(NULL) sebelum task dihapus (vTaskDelete(NULL)), mencatat sisa ruang tumpukan (watermark headroom) ke serial log.
    - Dengan estimasi konsumsi puncak ~6.5 - 7.3 KB setelah optimasi, kapasitas 14 KB menyediakan margin aman **> 7 KB** (cushion > 50%).
+
+
+---
+
+# 88. Eliminasi Bug Multi-Running Now pada Jadwal Fertigasi & Penguatan Rekonsiliasi Authoritative Occurrence (SP-098)
+
+## 88.1 Latar Belakang & Identifikasi Insiden (Dua "Running Now" Bersamaan)
+Pada tampilan Web UI *Jadwal Fertigasi & Mixing*, ditemukan anomali di mana **dua jadwal berbeda di greenhouse yang sama (contoh: Jadwal `ugjhg` jam 02:13 dan Jadwal `dddd` jam 13:20) keduanya menampilkan status `Running now` dan `status: running` secara bersamaan pada siang hari (jam 11:xx/12:xx)**.
+
+Secara fisik dan agronomi, kondisi ini mustahil karena sistem AgroTech hanya memiliki 1 jalur aktuator distribusi ke masing-masing greenhouse, dan dua jadwal yang berjarak 11 jam tidak boleh berjalan secara bersamaan.
+
+## 88.2 Analisis Kode & Akar Masalah
+1. **Wildcard Fallback Pencocokan Delivery Slot (`fertigationPairedRows.ts`):**
+   - Pada `calculateScheduleNextRun()`, pencocokan slot pengiriman aktif (`matchedDelivery`) dari `activeDeliveries` memiliki klausul:
+     ```typescript
+     if (trigger !== "interval" && deliveries.filter((x) => String(x.ghId || x.gh_id || "").toLowerCase() === ghIdNorm).length === 1) {
+       return true;
+     }
+     ```
+   - Ketika ESP32 melaporkan 1 entri slot delivery untuk `gh-01` (misalnya sisa slot distribusi aktif atau proses transfer berlangsung), klausul di atas menyebabkan **SEMUA jadwal milik GH-01** mencocokkan delivery slot yang sama.
+   - Akibatnya, `deliveryState === "DELIVERING"` bernilai `true` untuk Jadwal A (02:13) DAN Jadwal B (13:20), sehingga keduanya menimpa `nextRun: "Running now"` dan `status: "running"`.
+
+2. **Pencocokan Bebas Berbasis GH ID pada Kartu Manajemen (`FertigationScheduleManager.tsx`):**
+   - Di `getScheduleOperationalStatus()`, deteksi status operasional jadwal memeriksa `d.ghId === s.ghId` dan `activeJob?.ghId === s.ghId` tanpa mencocokkan `scheduleId` atau `occurrenceId`.
+   - Ini menyebabkan status "on queue dosing" atau "ready to fertigate" menular ke seluruh jadwal di greenhouse yang sama.
+
+3. **Ketiadaan Pembatasan Jendela Waktu Fisik (`isWithinDistributionWindow` & `isWithinMixingWindow`):**
+   - State `PREPARING` dari scheduler occurrence harian (yang merupakan status antre di awal hari) sempat diperlakukan sebagai aktif meracik (`isMixingActive`), menyebabkan jadwal masa depan tertandai running sebelum waktunya.
+
+## 88.3 Implementasi Solusi & Refaktor Determinisme
+1. **Eliminasi Total Wildcard Match pada `fertigationPairedRows.ts`:**
+   - Menghapus aturan `deliveries.filter(...).length === 1`.
+   - Pencocokan delivery slot dan occurrence kini bersifat otoritatif:
+     - `d.occurrenceId === fertOccId` ATAU `d.batchId === fertOcc.batchId` ATAU `d.scheduleId === fertSchedId`
+     - Fallback berbasis timestamp hanya diizinkan bila slot tidak memiliki `scheduleId` maupun `occurrenceId`, dan timestamp harus cocok dalam batas toleransi ketat (+/- 15 menit).
+2. **Pencocokan Ketat Berbasis ID pada `FertigationScheduleManager.tsx`:**
+   - Memastikan evaluasi `isDelivering`, `isReadyToSend`, `isActiveDosing`, `isInQueuedJobs`, dan `isInLiveQueue` selalu memverifikasi `scheduleId` atau `occurrenceId` spesifik jadwal tersebut.
+3. **Pemberlakuan Jendela Waktu Fisik Riil:**
+   - `isDistributingActive` dan `isMixingActive` mewajibkan verifikasi jendela waktu eksekusi:
+     - `isWithinDistributionWindow = curMins >= schedMins - 2 && curMins <= schedMins + maxRecovery`
+     - `isWithinMixingWindow = curMins >= mixMins - 2 && curMins <= schedMins + maxRecovery`
+   - Kejadian yang berstatus `PREPARING` atau `WAITING_BATCH` di luar jendela fisik diklasifikasikan secara jujur sebagai antrean harian (`isPendingToday`), menampilkan status `scheduled` dengan label `Today HH:MM` atau `Today HH:MM (Antre)`.
+
+## 88.4 Hasil Uji & Verifikasi
+- Dibuat suite pengujian regresi deterministik di `scripts/test_user_two_running_now_reproduction.mjs`:
+  - **Skenario 1A (Sebelum window jam 12:30):** Jadwal A (02:13) berstatus `Tomorrow 02:13` (missed/completed), Jadwal B (13:20) berstatus `Today 13:20` (scheduled). Zero false "Running now".
+  - **Skenario 1B (Tepat jam 13:20):** HANYA Jadwal B yang berstatus `Running now` (`status: running`). Jadwal A tetap `Tomorrow 02:13`.
+  - **Skenario 2 (Slot jam 02:13 aktif):** Jadwal B (13:20) TIDAK terbajak, tetap `Today 13:20` dan `scheduled`.
+  - **Skenario 3 (Kondisi normal jam 11:50):** Jadwal A berstatus `Completed`, Jadwal B berstatus `Scheduled`.
+- Pengujian lengkap:
+  - `npx tsx scripts/test_user_two_running_now_reproduction.mjs`: PASS (100%).
+  - `npx tsx scripts/test_fertigation_next_run_triggers.mjs`: PASS (19/19 tests passed).
+  - `npm run build` (`tsc -b && vite build`): PASS (0 type errors, singlefile bundle generated).

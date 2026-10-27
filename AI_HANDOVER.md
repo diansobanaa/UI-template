@@ -1,4 +1,49 @@
-# AI HANDOVER - SP-045-CANONICAL-DOCS-DHT22-PIN1-MIGRATION-SYNC (latest)
+# AI HANDOVER - SP-046-FERTIGATION-SCHEDULE-RECONCILIATION-ANTI-GUESSING-AUDIT (latest)
+
+## Status
+COMPLETE & VERIFIED (AUDIT TAHAP 1-6 TUNTAS, ROOT CAUSE BUG USER IDENTIFIED & FIXED, FRONTEND PRODUCTION BUILD PASS, 100% REGRESSION SUITES PASS, TARGETED REPRODUCTION SUITE 100% PASS).
+
+### 1. Ringkasan Masalah yang Diselesaikan:
+1. **Audit Menyeluruh Sumber Data Jadwal Fertigasi (Tahap 1 s/d Tahap 6):**
+   - Menelusuri seluruh perjalanan data dari penyimpanan ESP32 (SPIFFS `/spiffs/sched_intents.json` untuk konfigurasi master, PSRAM `s_today_occurrences[32]` untuk jadwal hari ini, RAM `s_delivery_slots[4]` untuk slot distribusi, dan RAM `s_dosing_queue[16]` untuk antrean peracikan) hingga ke render tabel Web UI.
+   - Mengidentifikasi titik lemah di mana frontend melakukan rekonsiliasi spekulatif (*heuristic guessing*) dan wildcard fallback yang merusak determinisme status jadwal.
+2. **Eliminasi Bug Dua "Running Now" Bersamaan (Bukti Tangkapan Layar Pengguna):**
+   - Pengguna menyematkan gambar tabel di mana Jadwal `ugjhg` (02:13) dan Jadwal `dddd` (13:20) sama-sama berstatus `Running now` dan `status: running` pada siang hari (11:xx/12:xx).
+   - Ditemukan akar masalah fatal pada baris 378 di [src/lib/fertigationPairedRows.ts](file:///d:/agrochatgpt/src/lib/fertigationPairedRows.ts):
+     `if (trigger !== "interval" && deliveries.filter((x) => String(x.ghId || x.gh_id || "").toLowerCase() === ghIdNorm).length === 1) return true;`
+   - Klausul tersebut menganggap bila di ESP32 ada 1 slot delivery aktif untuk `gh-01`, maka SEMUA jadwal di GH-01 dianggap mencocokkan delivery slot tersebut. Begitu slot delivery aktif, semua jadwal di GH tersebut serentak berubah status menjadi `Running now`.
+   - Hal serupa terjadi pada [src/components/fertigation/FertigationScheduleManager.tsx](file:///d:/agrochatgpt/src/components/fertigation/FertigationScheduleManager.tsx) di mana `isDelivering` dan `isActiveDosing` mencocokkan murni berdasarkan kesamaan `ghId` tanpa memeriksa `scheduleId`.
+
+### 2. Modifikasi yang Dilakukan:
+1. **`src/lib/fertigationPairedRows.ts`:**
+   - Menghapus aturan wildcard fallback `deliveries.filter(...).length === 1`.
+   - Menegakkan pencocokan otoritatif: delivery slot HANYA cocok jika `d.occurrenceId === fertOccId`, `d.batchId === fertOcc.batchId`, atau `d.scheduleId === fertSchedId`.
+   - Menegakkan pencocokan aktifitas live `isMatchingActiveJob` agar memprioritaskan kecocokan ID jadwal dan ID kejadian.
+   - Memberlakukan kembali jendela waktu fisik riil:
+     - `isWithinDistributionWindow = curMins >= schedMins - 2 && curMins <= schedMins + maxRecovery`
+     - `isWithinMixingWindow = curMins >= mixMins - 2 && curMins <= schedMins + maxRecovery`
+   - Status `PREPARING` atau `WAITING_BATCH` di awal hari diklasifikasikan secara benar sebagai antrean harian (`isPendingToday`), menampilkan status `scheduled` dengan label `Today HH:MM` atau `Today HH:MM (Antre)`.
+2. **`src/components/fertigation/FertigationScheduleManager.tsx`:**
+   - Memperbaiki helper `getScheduleOperationalStatus` agar evaluasi `isDelivering`, `isReadyToSend`, `isActiveDosing`, `isInQueuedJobs`, dan `isInLiveQueue` selalu memverifikasi `scheduleId` atau `occurrenceId` spesifik milik jadwal tersebut, menghilangkan penularan status lintas jadwal di greenhouse yang sama.
+3. **`docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`:**
+   - Menambahkan Bab 88 yang mendokumentasikan secara rinci arsitektur resolusi bug multi-running now, eliminasi wildcard fallback, dan aturan pencocokan deterministik.
+4. **`scripts/test_user_two_running_now_reproduction.mjs`:**
+   - Membuat script pengujian otomatis untuk memvalidasi kasus pengguna: dua jadwal di GH-01 (02:13 dan 13:20) diuji pada kondisi sebelum waktu jadwal (12:30), tepat waktu jadwal (13:20), saat ada slot 02:13 lama, dan kondisi normal harian (11:50).
+
+### 3. Hasil Pengujian dan Verifikasi:
+- **Pengujian Kasus Pengguna (`scripts/test_user_two_running_now_reproduction.mjs`):**
+  - PASS: Skenario 1A (Pada 12:30): Jadwal A (02:13) `Tomorrow 02:13`, Jadwal B (13:20) `Today 13:20` (scheduled). Zero false "Running now".
+  - PASS: Skenario 1B (Tepat 13:20): HANYA Jadwal B yang `Running now` (`status: running`). Jadwal A tetap `Tomorrow 02:13`.
+  - PASS: Skenario 2 (Slot lama jam 02:13): Jadwal B (13:20) tidak terbajak, tetap `Today 13:20` dan `scheduled`.
+  - PASS: Skenario 3 (Kondisi jam 11:50): Jadwal A berstatus `Completed`, Jadwal B berstatus `Scheduled`.
+- **Trigger Synchronization Regression Suite (`scripts/test_fertigation_next_run_triggers.mjs`):** 19/19 PASSED.
+- **Paired Rows Test Suite (`scripts/test_fertigation_schedule_paired_rows.mjs`):** 6/6 PASSED.
+- **Build Frontend Production (`npm run build`):** PASS (TypeScript `tsc -b` 0 errors, Vite bundle singlefile generated).
+- **Git Commit:** `4bcde54`
+
+---
+
+# AI HANDOVER - SP-045-CANONICAL-DOCS-DHT22-PIN1-MIGRATION-SYNC (previous)
 
 ## Status
 COMPLETE & VERIFIED (CANONICAL DOCS 100% SYNCHRONIZED, ESP32 FIRMWARE BUILD PASS, FRONTEND PRODUCTION BUILD PASS, AUTOMATED REGRESSION SUITES 100% PASS).
