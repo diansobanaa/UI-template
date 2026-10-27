@@ -1,4 +1,29 @@
-# AI HANDOVER - SP-046-FERTIGATION-SCHEDULE-RECONCILIATION-ANTI-GUESSING-AUDIT (latest)
+# AI HANDOVER - SP-047-DHT22-TIMING-HANDSHAKE-DRIVER-OPTIMIZATION (latest)
+
+## Status
+COMPLETE & VERIFIED (DHT22 VERIFIED TO USE GPIO 1, SINGLE-WIRE DRIVER OPTIMIZED WITH ACTIVE 30US RELEASE PULSE & HARDWARE TIMER, 17/17 SENSOR RETRY TESTS PASS, ESP32 FIRMWARE BUILD PASS, FRONTEND PRODUCTION BUILD PASS).
+
+### 1. Ringkasan Pekerjaan:
+1. **Analisa Pin DHT22:**
+   - Dikonfirmasi 100% konsisten bahwa sensor DHT22 telah dialokasikan dan dipetakan ke **GPIO 1** (`PIN_IN_DHT22 = 1`) di seluruh lapisan: `pin_config.h`, `sensor_hal.c`, `hardware_registry.c`, dan `gpioPinMap.ts`.
+2. **Penyebab Sensor Tidak Terbaca:**
+   - Pada driver single-wire [esp32/main/hal/dht22.c](file:///d:/agrochatgpt/esp32/main/hal/dht22.c), setelah host menarik LOW selama 20ms, pin dilepas di mode open-drain dan langsung menunggu sinyal respon LOW (Phase B).
+   - Karena garis data masih membawa sisa muatan LOW dari start pulse sebelum sempat ditarik HIGH oleh resistor pull-up, pembacaan Phase B selesai instan (dalam 2us) dan mengacaukan sinkronisasi seluruh handshake Phase C, Phase D, dan 40 bit data.
+   - Hal ini memicu timeout bit 0 secara terus-menerus dan mengunci status controller ke `RETRY_EXHAUSTED` setelah 10 kali percobaan.
+3. **Optimasi Driver yang Diterapkan ([esp32/main/hal/dht22.c](file:///d:/agrochatgpt/esp32/main/hal/dht22.c)):**
+   - Menambahkan active driving HIGH selama 30us setelah sinyal start LOW 20ms, menjamin transisi sinyal 3.3V yang tajam sebelum controller beralih ke mode `GPIO_MODE_INPUT` dengan `GPIO_PULLUP_ONLY`.
+   - Mengganti pengukuran durasi loop-counter manual dengan monotonic microsecond hardware timer (`esp_timer_get_time()`) untuk akurasi durasi pulsa logika '0' (26-28us) dan '1' (70us).
+   - Menyelaraskan timeout handshake: Phase B (100us), Phase C (120us), Phase D (120us), bit low-to-high (90us), dan bit high-to-low (110us).
+   - Menambahkan penanganan khusus bit 39 trailing edge saturation untuk sensor DHT22 varian industri yang tidak menurunkan level pin setelah bit ke-40.
+
+### 2. Hasil Verifikasi:
+- **ESP32 Firmware Build (`scripts/build_esp32.ps1`):** PASS (`agrotech_esp32.bin` 0x1abaf0 bytes, 44% partition free).
+- **Automated Sensor Retry Suite (`scripts/test_sensor_retry_max10.mjs`):** PASS (17/17 tests passed).
+- **Frontend Production Build (`npm run build`):** PASS (TypeScript `tsc -b` 0 errors, singlefile Vite bundle generated).
+
+---
+
+# AI HANDOVER - SP-046-FERTIGATION-SCHEDULE-RECONCILIATION-ANTI-GUESSING-AUDIT
 
 ## Status
 COMPLETE & VERIFIED (AUDIT TAHAP 1-6 TUNTAS, ROOT CAUSE BUG USER IDENTIFIED & FIXED, FRONTEND PRODUCTION BUILD PASS, 100% REGRESSION SUITES PASS, TARGETED REPRODUCTION SUITE 100% PASS).

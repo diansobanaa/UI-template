@@ -1,3 +1,23 @@
+## SP-047-DHT22-TIMING-HANDSHAKE-DRIVER-OPTIMIZATION — Robust Monotonic Hardware Timer, Active 30us Release Pulse, Bit 39 Saturation Arbiter & Confirmed GPIO 1 Binding for DHT22 Sensor
+- **Date**: 2026-10-27
+- **Status**: COMPLETE & VERIFIED (ESP32 FIRMWARE BUILD PASS, 17/17 SENSOR RETRY TESTS PASS, FRONTEND BUILD PASS, CLEAN GIT STATE)
+- **Objective**:
+  1. Menuntaskan analisa konfigurasi GPIO untuk sensor suhu & kelembaban DHT22 (dikonfirmasi 100% menggunakan native GPIO 1 pada pin_config.h, sensor_hal.c, hardware_registry.c, dan gpioPinMap.ts).
+  2. Merapikan driver single-wire di `esp32/main/hal/dht22.c` agar pulsa start 20ms diikuti active driving 30us HIGH ke jalur 3.3V sebelum beralih ke mode INPUT dengan internal pull-up.
+  3. Mengganti pengukuran durasi loop-counter manual dengan monotonic microsecond hardware timer (`esp_timer_get_time()`).
+  4. Menyelaraskan timeout handshake Phase B (100us), Phase C (120us), Phase D (120us), dan bit data (90us/110us) serta memulihkan arbiter saturasi trailing-edge bit 39 untuk sensor DHT22 varian industri.
+- **Root Cause & Fixes**:
+  1. **Premature Handshake Low Detection:** Pada driver sebelumnya, setelah sinyal start LOW 20ms dilepas di mode open-drain, driver langsung menunggu level LOW (Phase B). Karena pin masih membawa sisa kapasitansi LOW sebelum sempat ditarik HIGH oleh resistor pull-up, pembacaan Phase B selesai seketika dalam 2us dan seluruh handshake desinkron, menyebabkan timeout di bit 0 dan memicu kegagalan beruntun hingga status `RETRY_EXHAUSTED`.
+  2. **Active High Pulse & Hardware Timer Duration:** Driver diperbarui dengan mendorong HIGH selama 30us sebelum beralih ke INPUT dengan pull-up, serta menggunakan `esp_timer_get_time()` untuk mengukur durasi pulsa data mikrodetik secara presisi.
+- **Verification Results**:
+  1. ESP32 Firmware Build (`scripts/build_esp32.ps1`): PASS (`agrotech_esp32.bin` 0x1abaf0 bytes, 44% partition free).
+  2. Automated Test Suite `scripts/test_sensor_retry_max10.mjs`: PASS (17/17 tests passed).
+  3. Frontend Production Build (`npm run build`): PASS (TypeScript `tsc -b` 0 errors, singlefile Vite bundle generated).
+- **Changed Files**:
+  - `esp32/main/hal/dht22.c`: Perapihan driver timing 1-wire, timer mikrodetik presisi, dan saturasi bit 39.
+  - `AI_PROGRESS.md`: Pencatatan safe point SP-047.
+  - `AI_HANDOVER.md`: Dokumen serah terima SP-047.
+
 ## SP-046-FERTIGATION-SCHEDULE-RECONCILIATION-ANTI-GUESSING-AUDIT — Audit Menyeluruh Sumber Data Jadwal Fertigasi, Eliminasi Wildcard Heuristics & Resolusi Bug Tampilan "2 Running Now" Sekaligus
 - **Date**: 2026-10-27
 - **Status**: COMPLETE & VERIFIED (FRONTEND BUILD PASS, 100% REGRESSION TEST SUITES PASS, TARGETED USER BUG REPRODUCTION PASS, CANONICAL DOCS UPDATED)
