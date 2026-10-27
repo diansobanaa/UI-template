@@ -1,4 +1,50 @@
-# AI HANDOVER - SP-054-ESTOP-RESUME-LIFECYCLE-AND-OFF-SPAM-ELIMINATION (latest)
+# AI HANDOVER - SP-055-WEB-UI-MANUAL-WELL-PUMP-CONFIGURABLE-DURATION (latest)
+
+## Status
+COMPLETE & VERIFIED (WEB UI MANUAL WELL PUMP CONFIGURABLE DURATION IMPLEMENTED; DEFAULT 15-MINUTE DURATION ENFORCED; PRESETS 5M, 10M, 15M, 20M, 30M & STEPPER INTEGRATED; IMMEDIATE STOP & AUTO-RESET TO 15M ON OFF VERIFIED; HARDWARE REST ROUNDTRIP ON ESP32 192.168.0.141 VERIFIED 100%; FIRMWARE WELL_PUMP_MON RUNS ON INTERNAL RAM 4096B STACK SAFETY; ZERO SCHEDULE BEHAVIOR MODIFIED; ZERO PHYSICAL BUTTON BEHAVIOR MODIFIED; ALL 23 CONFIGURABLE DURATION TESTS PASS; ALL 12 SAFETY TESTS PASS; CANONICAL DOCS UPDATED).
+**Safe Point**: `SP-055`
+**Git Commit**: `5fff46c`
+
+### 1. Ringkasan Investigasi, Arsitektur & Solusi
+1. **Akar Kebutuhan & Ruang Lingkup:**
+   - Permintaan pengguna: Menambahkan pengaturan durasi operasi pada aktivasi manual Well Pump via Web UI dengan nilai default 15 menit (900 detik).
+   - Batasan ketat: HANYA untuk manual Web UI. Tidak boleh mengubah parameter/aturan jadwal otomatis Well Pump. Tidak boleh mengubah perilaku atau durasi tombol manual fisik pada box ESP32.
+2. **Implementasi Firmware ESP32-S3 (`well_pump_mgr.c`, `well_pump_mgr.h`, `api_device_handlers.c`):**
+   - Mendefinisikan `WELL_PUMP_DEFAULT_WEB_MANUAL_RUNTIME_SEC 900U` (15 menit) dan mempertahankan `WELL_PUMP_MAX_MANUAL_RUNTIME_SEC 1800U` (30 menit) serta `WELL_PUMP_MAX_SCHEDULE_RUNTIME_SEC 1800U`.
+   - Menambahkan enum `well_pump_source_t` (`WELL_PUMP_SOURCE_NONE`, `WELL_PUMP_SOURCE_WEB_UI`, `WELL_PUMP_SOURCE_PHYSICAL_BTN`, `WELL_PUMP_SOURCE_SCHEDULE`).
+   - `well_pump_manual_start(uint32_t duration_sec)`: jika `duration_sec == 0` gunakan default 900s; jika `> 1800s` clamp ke 1800s. Menambahkan guard `if (actuator_hal_get_state(ACTUATOR_WELL_PUMP))` agar perintah ON dari Web UI tidak membajak (*session hijack*) atau mereset deadline pompa jika sedang berjalan di bawah kendali jadwal atau tombol fisik. Menandai sumber `WELL_PUMP_SOURCE_WEB_UI`.
+   - `well_pump_manual_stop(reason)`: mematikan relai, membatalkan timer, menandai sumber `NONE`, dan mereset `s_max_runtime_sec` kembali ke default 900s.
+   - `well_pump_toggle_physical()`: menandai sumber `WELL_PUMP_SOURCE_PHYSICAL_BTN` dan tetap menggunakan plafon 30 menit asli (`WELL_PUMP_MAX_MANUAL_RUNTIME_SEC`).
+   - `well_pump_reconcile_schedule()`: menandai sumber `WELL_PUMP_SOURCE_SCHEDULE` dan tetap mempertahankan aturan jadwal asli dan 30-min schedule cap.
+   - Stack Safety Task Pengawas: `well_pump_mon` dipindahkan dari alokasi PSRAM (3072 B) ke memori internal DRAM (4096 B) menggunakan `xTaskCreatePinnedToCore`. Ini mencegah risiko cache disable crash saat pemanggilan `event_mgr_log` pada momen timeout shutoff.
+   - REST API Handlers: `POST /api/v1/well-pump` mem-parsing `durationSeconds` (fallback default 900s). `GET /api/v1/well-pump` mengembalikan relai status, `maxRuntimeSec`, `remainingSec`, `source`, dan `stopReason`.
+3. **Implementasi Frontend Web UI & Kontrak API:**
+   - `contracts/UI_ESP32_OPENAPI.yaml`: Menambahkan method POST pada `/api/v1/well-pump`, enum `source` pada `WellPumpDetails`.
+   - `src/lib/api/contracts.ts`, `esp32-client.ts`, `services.ts`: Menambahkan properti `source`, parameter `durationSeconds = 900` dengan fallback aman.
+   - `src/components/WellPumpControlCard.tsx`: Menambahkan state `durationMinutes` (default 15), tombol preset (5m, 10m, 15m, 20m, 30m), stepper (- / +) terbatas 1–30 min, badge identifikasi sumber (`Manual Web UI`, `Tombol Box ESP32`, `Jadwal Otomatis`), timer countdown waktu nyata yang sinkron dengan firmware, auto-reset ke default 15m setelah pompa mati, dan notifikasi peringatan otomatis saat batas waktu tercapai.
+   - `src/app/dashboard/page.tsx` & `src/app/greenhouse/[ghId]/page.tsx`: Tombol aksi cepat diperbarui memasok default 900s.
+
+### 2. Hasil Verifikasi Lapangan & Otomasi
+- **Live ESP32 Hardware REST Test Suite (`scripts/test_live_well_pump_hardware.py` on `192.168.0.141`):** PASS 100% (Semua 7 skenario lulus):
+  - 1. Boot awal: Pompa OFF, maxRuntimeSec = 900, source = NONE.
+  - 2. Manual ON (600s): Pompa ON, maxRuntimeSec = 600, source = WEB_UI, countdown berjalan akurat.
+  - 3. Duplicate ON: Deadline 600s tetap terjaga dan tidak diperpanjang/dibajak.
+  - 4. Manual OFF: Pompa berhenti seketika, stopReason = OPERATOR_OFF, durasi ter-reset ke 900s.
+  - 5. Default ON (tanpa parameter durasi): Otomatis aktif dengan default 900s (15 menit).
+  - 6. Automatic Timeout Shutoff (durasi 4 detik): Pompa otomatis mati oleh firmware ESP32, stopReason = MANUAL_RUNTIME_LIMIT_REACHED, reset ke 900s, ESP32 stabil tanpa reboot.
+  - 7. Plafon Keselamatan Maksimal: Permintaan 7200s secara ketat di-clamp ke 1800s (30 menit).
+- **Unit & Contract Tests (`scripts/test_well_pump_configurable_duration.mjs`):** PASS (23/23 assertions).
+- **Safety Lifecycle Tests (`scripts/test_estop_resume_lifecycle.mjs`):** PASS (12/12 assertions).
+- **Canonical REST Contract Tests (`npm test`):** PASS (28/28 endpoints, 26/26 C handlers registered, mock E2E contract test passed).
+- **TypeScript Check (`npx tsc --noEmit`):** PASS (0 error).
+- **Frontend Production Single-File Build (`npm run build`):** PASS (`dist/index.html` 1,737.50 kB inlined HTML).
+- **ESP32 Firmware Compilation (`scripts/build_esp32.ps1`):** PASS (`agrotech_esp32.bin` 0x1ac620 bytes, 44% app headroom).
+- **Physical Hardware Flash on COM3 (`scripts/flash_esp32.ps1`):** PASS (1,754,656 bytes flashed @ 460800 baud, hard reset via RTS).
+- **Canonical Documentation Synchronized:** `docs/POWER_MAP.md` (§8.2) dan `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md` (§94).
+
+---
+
+# AI HANDOVER - SP-054-ESTOP-RESUME-LIFECYCLE-AND-OFF-SPAM-ELIMINATION
 
 ## Status
 COMPLETE & VERIFIED (EMERGENCY STOP & RESUME LIFECYCLE AUDITED & REPAIRED; CIRCULAR LOCK BETWEEN LOWER FLOAT AND GLOBAL RESUME ELIMINATED; COMPONENT-LEVEL DRY-RUN INTERLOCK PRESERVED; DIRECT ALARM RESOLUTION WHILE LATCHED GUARDED; 1-SECOND RELAY OFF DISPATCH & I2C WRITE SPAM 100% ELIMINATED; FIRMWARE BUILD 0 ERRORS; FLASH TO COM3 VERIFIED; LIVE HARDWARE REST E-STOP/RESUME ROUNDTRIP VERIFIED; ALL 12 SAFETY TESTS PASS; CANONICAL CONTRACT TESTS PASS; CANONICAL DOCS UPDATED).

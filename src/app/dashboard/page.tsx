@@ -350,8 +350,8 @@ function ComplexDashboardContent() {
     if (!complex) return;
     setPumpBusy(true);
     try {
-      await fertigationService.setWellPump(complex.id, on);
-      toast(on ? "Well pump ON — radar reports Dalam Pengisian" : "Well pump OFF", on ? "success" : "info");
+      await fertigationService.setWellPump(complex.id, on, 900);
+      toast(on ? "Well pump ON (15m) — radar reports Dalam Pengisian" : "Well pump OFF", on ? "success" : "info");
     } catch (e) {
       toast(errorMessage(e), "error");
     } finally {

@@ -172,10 +172,15 @@ The Deep Well Pump (4-Channel Relay Ch 1 via PCF8574 P0) incorporates an indepen
 - **Firmware Authority:** The ESP32 does not monitor the radar switch state directly as electrical telemetry. Commanded ON state indicates that the relay contact is closed; physical motor rotation depends on the radar circuit remaining closed.
 - **No flow-meter dependency:** Deep Well Pump (`pump_well`, Relay Ch 1 / PCF8574 P0) does not require a water-flow sensor for manual start, schedule start, or runtime watchdog. `FLOW_TIMEOUT` protection applies to flow-feedback pumps such as raw submersible, distribution/delivery, and fertigation pumps.
 
-### 8.2. Firmware 60-Minute Hard Manual Safety Clamp
+### 8.2. Firmware Well Pump Manual Duration & Safety Ceilings
 To prevent well motor overheating or dry-cavitation during unmonitored manual overrides:
-- Both physical manual button presses (Button A / GPIO 39) and Web UI manual toggle commands are clamped by ESP32 firmware to a strict **maximum runtime of 60 minutes (3600 seconds)** (`well_pump_mgr.c` and `command_mgr.c`).
-- When the 3600s timeout expires, the ESP32 automatically releases the relay and halts well pump operation.
+- **Web UI Manual Well Pump Duration:** The operator can configure the operating duration before starting the pump from the Web UI. The default initial duration is **15 minutes (900 seconds)** (`WELL_PUMP_DEFAULT_WEB_MANUAL_RUNTIME_SEC`). Presets (5m, 10m, 15m, 20m, 30m) or stepper adjustments (1–30 min) can be selected.
+- **Authoritative Firmware Watchdog:** The deadline is enforced strictly by ESP32 firmware (`well_pump_mon` task). Even if the browser is closed, refreshed, or network connection is lost, the pump automatically de-energizes when the countdown reaches 0 and latches `stopReason: MANUAL_RUNTIME_LIMIT_REACHED`.
+- **Global 30-Minute Safety Ceiling:** All manual sessions are strictly clamped to a maximum safety ceiling of **30 minutes (1800 seconds)** (`WELL_PUMP_MAX_MANUAL_RUNTIME_SEC`).
+- **Physical Button Isolation:** Physical manual panel toggle presses (Button A / GPIO 39) retain their fixed 30-minute ceiling (1800s) and are not altered by Web UI duration settings.
+- **Schedule Isolation:** Scheduled runs follow their scheduler configuration and 30-minute schedule cap (`WELL_PUMP_MAX_SCHEDULE_RUNTIME_SEC`) independently of manual Web UI duration.
+- **Source Segregation:** Firmware tracks `source` (`WEB_UI`, `PHYSICAL_BTN`, `SCHEDULE`, `NONE`). Web UI manual commands cannot hijack, override deadlines, or alter sessions running under physical button or schedule control. Duplicate ON requests are idempotent and do not reset or extend deadlines.
+- **Immediate Manual OFF:** Pressing OFF at any time immediately stops the pump, cancels the deadline timer, de-energizes the relay, and resets the duration setting back to 15 minutes for the next session.
 
 ---
 

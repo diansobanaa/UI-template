@@ -1000,6 +1000,7 @@ esp_err_t handler_get_well_pump(httpd_req_t *req) {
   cJSON_AddNumberToObject(data, "remainingSec", st.remaining_sec);
   cJSON_AddStringToObject(data, "stopReason", st.stop_reason);
   cJSON_AddStringToObject(data, "activeScheduleId", st.active_schedule_id);
+  cJSON_AddStringToObject(data, "source", st.source);
 
   char next_buf[16] = {0};
   time_t now_clk;
@@ -1035,9 +1036,20 @@ esp_err_t handler_post_well_pump(httpd_req_t *req) {
   if (on_item && cJSON_IsBool(on_item)) {
     if (cJSON_IsTrue(on_item)) {
       cJSON *dur_item = cJSON_GetObjectItem(target, "durationSeconds");
-      uint32_t dur = (dur_item && cJSON_IsNumber(dur_item))
-                         ? (uint32_t)dur_item->valuedouble
-                         : 3600;
+      if (!dur_item) {
+        dur_item = cJSON_GetObjectItem(target, "duration_seconds");
+      }
+      if (!dur_item) {
+        dur_item = cJSON_GetObjectItem(target, "durationMinutes");
+      }
+      uint32_t dur = WELL_PUMP_DEFAULT_WEB_MANUAL_RUNTIME_SEC;
+      if (dur_item && cJSON_IsNumber(dur_item)) {
+        if (dur_item->string && strcmp(dur_item->string, "durationMinutes") == 0) {
+          dur = (uint32_t)(dur_item->valuedouble * 60.0);
+        } else {
+          dur = (uint32_t)dur_item->valuedouble;
+        }
+      }
       well_pump_manual_start(dur);
     } else {
       well_pump_manual_stop("OPERATOR_OFF");
@@ -1045,7 +1057,22 @@ esp_err_t handler_post_well_pump(httpd_req_t *req) {
   } else if (action_str) {
     if (strcasecmp(action_str, "START") == 0 ||
         strcasecmp(action_str, "ON") == 0) {
-      well_pump_manual_start(3600);
+      cJSON *dur_item = cJSON_GetObjectItem(target, "durationSeconds");
+      if (!dur_item) {
+        dur_item = cJSON_GetObjectItem(target, "duration_seconds");
+      }
+      if (!dur_item) {
+        dur_item = cJSON_GetObjectItem(target, "durationMinutes");
+      }
+      uint32_t dur = WELL_PUMP_DEFAULT_WEB_MANUAL_RUNTIME_SEC;
+      if (dur_item && cJSON_IsNumber(dur_item)) {
+        if (dur_item->string && strcmp(dur_item->string, "durationMinutes") == 0) {
+          dur = (uint32_t)(dur_item->valuedouble * 60.0);
+        } else {
+          dur = (uint32_t)dur_item->valuedouble;
+        }
+      }
+      well_pump_manual_start(dur);
     } else if (strcasecmp(action_str, "STOP") == 0 ||
                strcasecmp(action_str, "OFF") == 0) {
       well_pump_manual_stop("OPERATOR_OFF");

@@ -3673,8 +3673,8 @@ export const fertigationService = {
     return null;
   },
 
-  /** Manual Well Pump operation with 15-minute runtime ceiling. Physical 220V radar protection is independent. */
-  async setWellPump(complexId: string, on: boolean): Promise<void> {
+  /** Manual Well Pump operation with configurable duration (default 15 minutes / 900s). Physical 220V radar protection is independent. */
+  async setWellPump(complexId: string, on: boolean, durationSeconds = 900): Promise<void> {
     const complex = complexService.get(complexId) ?? complexService.list()[0];
     if (on && complex?.emergencyStopped) {
       throw new ServiceError("CONFLICT", "System is in EMERGENCY STOP — resume the system before turning the well pump ON.");
@@ -3682,7 +3682,7 @@ export const fertigationService = {
     const effectiveComplexId = complex?.id || (complexId && complexId !== "c1" ? complexId : "complex-01");
     if (isDirectEsp32Enabled()) {
       try {
-        await esp32Client.setWellPump(on, 1800, { targetComplexId: effectiveComplexId });
+        await esp32Client.setWellPump(on, durationSeconds, { targetComplexId: effectiveComplexId });
       } catch (err: unknown) {
         const errorObj = err as { message?: string };
         throw new ServiceError("VALIDATION_FAILED", errorObj?.message || "Failed to toggle well pump on ESP32.");
@@ -3705,7 +3705,7 @@ export const fertigationService = {
           resourceId: wellPump?.resourceId,
           configurationVersion: undefined,
           source: "MANUAL",
-          durationSeconds: on ? 3600 : 0,
+          durationSeconds: on ? durationSeconds : 0,
         });
       } catch (err: unknown) {
         const errorObj = err as { message?: string };

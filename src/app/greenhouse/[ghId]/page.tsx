@@ -1354,13 +1354,13 @@ function GreenhouseContent() {
     const target = !isWellPumpOn;
     setPumpBusy(true);
     try {
-      await fertigationService.setWellPump(effectiveComplexId, target);
+      await fertigationService.setWellPump(effectiveComplexId, target, 900);
       updateComplexRuntime(effectiveComplexId, {
         actuators: { wellPump: target },
       });
       toast(
         target
-          ? "Well Pump ON — Pompa sumur dinyalakan (radar aktif)"
+          ? "Well Pump ON (15m) — Pompa sumur dinyalakan (radar aktif)"
           : "Well Pump OFF — Pompa sumur dimatikan",
         target ? "success" : "info"
       );

@@ -1340,6 +1340,7 @@ export interface WellPumpDetails {
   stopReason: string;
   activeScheduleId?: string | null;
   nextSchedule?: string | null;
+  source?: "WEB_UI" | "PHYSICAL_BTN" | "SCHEDULE" | "NONE";
 }
 
 export interface WellPumpStatusResponse {

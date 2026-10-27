@@ -1,3 +1,42 @@
+## SP-055-WEB-UI-MANUAL-WELL-PUMP-CONFIGURABLE-DURATION — Web UI Manual Well Pump Configurable Duration, Authoritative ESP32 Firmware Watchdog & Source Isolation
+- **Date**: 2026-10-28
+- **Git Commit**: `5fff46c`
+- **Status**: COMPLETE & VERIFIED (ESP32 FIRMWARE BUILD PASS 0 ERRORS, COM3 HARDWARE FLASHED & RTS RESET PASS, 7/7 LIVE HARDWARE REST SCENARIOS PASS 100%, 23/23 UNIT & CONTRACT ASSERTIONS PASS, ZERO SCHEDULE/PHYSICAL BUTTON TAMPERING, CANONICAL DOCS UPDATED)
+- **Objective**:
+  1. Menambahkan pengaturan durasi operasi pada aktivasi manual **Well Pump (`pump_well`) melalui Web UI** dengan nilai default **15 menit (900 detik)**.
+  2. Mempertahankan batasan ketat: **HANYA** fitur manual Well Pump di Web UI; **TIDAK MENGUBAH** perilaku jadwal otomatis Well Pump (schedule window & cap 30 menit tetap utuh); **TIDAK MENGUBAH** perilaku tombol manual fisik pada box ESP32 (Button A / GPIO 39 tetap dengan batas 30 menit).
+  3. Menerapkan pengawasan waktu otoritatif di sisi controller/firmware ESP32 (`well_pump_mon` task) yang tetap berjalan dan mematikan relai saat durasi habis meskipun browser ditutup, di-refresh, atau offline (tidak mengandalkan timer browser semata).
+  4. Menerapkan pemisahan sumber perintah (`source`: `WEB_UI`, `PHYSICAL_BTN`, `SCHEDULE`, `NONE`) untuk mencegah pembajakan sesi (*session hijacking*) saat pompa sedang dijalankan oleh jadwal atau tombol fisik, serta memastikan idempotensi pada pengiriman ON berulang.
+  5. Menjamin tombol OFF dapat ditekan kapan saja untuk mematikan relai seketika dan membatalkan timer aktif, serta mereset durasi kembali ke default 15 menit untuk aktivasi berikutnya.
+- **Verification Results**:
+  1. Live ESP32 Hardware REST Test Suite (`scripts/test_live_well_pump_hardware.py` on `192.168.0.141`): PASS 100% (7/7 scenarios).
+     - Test 1: Status awal boot bersih: `on: false, maxRuntimeSec: 900, source: "NONE"`.
+     - Test 2: Manual ON durasi khusus 600s: relai aktif, `maxRuntimeSec: 600, source: "WEB_UI"`, countdown sinkron.
+     - Test 3: Pengiriman ON duplikat (1800s): diabaikan, deadline 600s tetap terjaga tanpa ter-reset atau diperpanjang.
+     - Test 4: Manual OFF: relai nonaktif seketika, `stopReason: "OPERATOR_OFF"`, durasi ter-reset kembali ke 900s.
+     - Test 5: Default ON tanpa parameter durasi: otomatis menggunakan default 900s (15 menit).
+     - Test 6: Timeout shutoff otomatis (durasi 4 detik): pompa mati otomatis oleh firmware ESP32, `stopReason: "MANUAL_RUNTIME_LIMIT_REACHED"`, durasi ter-reset ke 900s untuk sesi berikutnya, ESP32 stabil tanpa reboot.
+     - Test 7: Plafon keselamatan maksimal (uji 7200s): di-clamp secara ketat ke 1800s (30 menit).
+  2. Configurable Duration Unit & Contract Suite (`scripts/test_well_pump_configurable_duration.mjs`): PASS (23/23 assertions passed).
+  3. Safety Lifecycle Regression Suite (`scripts/test_estop_resume_lifecycle.mjs`): PASS (12/12 assertions passed).
+  4. E2E REST Contract Verification (`npm test`): PASS (28/28 endpoints in OpenAPI, 26/26 C handlers registered, mock E2E contract test passed).
+  5. Frontend TypeScript Check (`npx tsc --noEmit`): PASS (0 errors).
+  6. Frontend Production Single-File Build (`npm run build`): PASS (`dist/index.html` 1,737.50 kB built in 12s).
+  7. ESP32 Firmware Compilation (`scripts/build_esp32.ps1`): PASS (`agrotech_esp32.bin` 0x1ac620 bytes, 44% app partition headroom).
+  8. Physical Hardware Flash on COM3 (`scripts/flash_esp32.ps1`): PASS (1,754,656 bytes written at 460800 baud, hard reset via RTS pin successful).
+  9. Canonical Documentation Synchronized: `contracts/UI_ESP32_OPENAPI.yaml`, `docs/POWER_MAP.md` (§8.2), and `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md` (§94).
+- **Changed Files**:
+  - `esp32/main/services/well_pump_mgr.h`: Konstanta `WELL_PUMP_DEFAULT_WEB_MANUAL_RUNTIME_SEC 900U`, enum `well_pump_source_t`, field `source[20]` pada status.
+  - `esp32/main/services/well_pump_mgr.c`: Tracking `s_session_source`, validasi `duration_sec`, guard anti-hijacking pada `well_pump_manual_start`, alokasi `well_pump_mon` pada internal DRAM (4096 B) untuk stack safety, preservasi durasi 30 menit fisik/jadwal.
+  - `esp32/main/http/api_device_handlers.c`: Parsing `durationSeconds`/`duration_seconds`/`durationMinutes` dengan fallback default 900s, serialisasi `source` pada `handler_get_well_pump`.
+  - `contracts/UI_ESP32_OPENAPI.yaml`: Definisi method POST `/api/v1/well-pump`, enum `source` pada `WellPumpDetails`.
+  - `src/lib/api/contracts.ts`: Properti `source` pada interface `WellPumpDetails`.
+  - `src/lib/api/esp32-client.ts` & `src/lib/services.ts`: Parameter `durationSeconds = 900` pada `setWellPump`.
+  - `src/components/WellPumpControlCard.tsx`: State `durationMinutes` (default 15), tombol preset (5m, 10m, 15m, 20m, 30m), stepper (- / +), auto-reset ke default 15m saat OFF, badge sumber aktivasi, countdown waktu nyata, dan notifikasi limit shutoff.
+  - `src/app/dashboard/page.tsx` & `src/app/greenhouse/[ghId]/page.tsx`: Quick action buttons diperbarui mengirim default 900s.
+  - `docs/POWER_MAP.md` & `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`: Pembaruan dokumentasi kanonik.
+  - `scripts/test_well_pump_configurable_duration.mjs` & `scripts/test_live_well_pump_hardware.py`: Test suites otomatis.
+
 ## SP-054-ESTOP-RESUME-LIFECYCLE-AND-OFF-SPAM-ELIMINATION — Emergency Stop & Resume Lifecycle Hardening, Interlock Isolation & Safe OFF Event Suppression
 - **Date**: 2026-10-27
 - **Git Commit**: `dcdb97f`

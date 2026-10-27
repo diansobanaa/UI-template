@@ -861,15 +861,16 @@ export class Esp32Client {
         on: isPumpOn,
         state: isPumpOn ? "RUNNING" : "STOPPED",
         manualActive: isPumpOn,
-        maxRuntimeSec: 3600,
+        maxRuntimeSec: 900,
         elapsedSec: 0,
-        remainingSec: isPumpOn ? 3600 : 0,
+        remainingSec: isPumpOn ? 900 : 0,
         stopReason: "NONE",
+        source: isPumpOn ? "WEB_UI" : "NONE",
       };
     }
   }
 
-  async setWellPump(on: boolean, durationSeconds = 1800, options?: { targetComplexId?: string }): Promise<WellPumpDetails> {
+  async setWellPump(on: boolean, durationSeconds = 900, options?: { targetComplexId?: string }): Promise<WellPumpDetails> {
     try {
       return await this.postEnveloped<WellPumpDetails>("/api/v1/well-pump", {
         on,

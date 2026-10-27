@@ -11,6 +11,14 @@ extern "C" {
 
 #define WELL_PUMP_MAX_MANUAL_RUNTIME_SEC 1800U /* 30 minutes hard ceiling per spec (P2.5) */
 #define WELL_PUMP_MAX_SCHEDULE_RUNTIME_SEC 1800U /* 30 minutes hard ceiling for schedule-driven runs (P2.5) */
+#define WELL_PUMP_DEFAULT_WEB_MANUAL_RUNTIME_SEC 900U /* 15 minutes default for Web UI manual activation */
+
+typedef enum {
+    WELL_PUMP_SOURCE_NONE = 0,
+    WELL_PUMP_SOURCE_WEB_UI,
+    WELL_PUMP_SOURCE_PHYSICAL_BTN,
+    WELL_PUMP_SOURCE_SCHEDULE
+} well_pump_source_t;
 
 typedef struct {
     bool on;
@@ -20,6 +28,7 @@ typedef struct {
     uint32_t remaining_sec;
     char stop_reason[48];      /* e.g. "MANUAL_RUNTIME_LIMIT_REACHED", "OPERATOR_OFF", "SAFETY_ESTOP", "SCHEDULE_STOP" */
     char active_schedule_id[40];
+    char source[20];           /* "WEB_UI", "PHYSICAL_BTN", "SCHEDULE", "NONE" */
 } well_pump_status_t;
 
 /**

@@ -213,6 +213,30 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/WellPumpStatusResponse"
+    post:
+      tags: [Device]
+      operationId: setWellPump
+      summary: Set Well Pump operational state with configurable manual duration
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                on:
+                  type: boolean
+                  description: "Desired relay state"
+                durationSeconds:
+                  type: integer
+                  description: "Manual run duration in seconds (default: 900, max: 1800)"
+      responses:
+        "200":
+          description: Updated Well Pump status details
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WellPumpStatusResponse"
 
   /api/v1/status:
     get:
@@ -3979,7 +4003,7 @@ components:
           description: "Whether a bounded 60-minute manual run session is actively ticking"
         maxRuntimeSec:
           type: integer
-          description: "Mandatory maximum continuous manual runtime ceiling (3600 seconds / 60 minutes)"
+          description: "Configurable manual runtime duration (default: 900 seconds / 15 minutes, maximum ceiling: 1800 seconds / 30 minutes)"
         elapsedSec:
           type: integer
           description: "Elapsed seconds since accepted manual start command"
@@ -3997,3 +4021,7 @@ components:
           type: string
           nullable: true
           description: "Next scheduled start time today (HH:MM)"
+        source:
+          type: string
+          enum: [WEB_UI, PHYSICAL_BTN, SCHEDULE, NONE]
+          description: "Session activation source"

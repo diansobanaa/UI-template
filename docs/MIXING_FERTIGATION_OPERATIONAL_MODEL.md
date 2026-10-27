@@ -4374,3 +4374,38 @@ Tiga anomali kritis teridentifikasi:
    - Tabel alarm pada `/api/v1/alarms` menampilkan `activeAlarms: []` dan `alm-1` tercatat `resolvedAt`.
    - Roundtrip pengujian: Trigger E-stop via REST $\to$ status `EMERGENCY_STOP` $\to$ kirim `RESUME_SYSTEM` $\to$ status kembali `RUNNING` dan `HEALTHY`.
    - Verifikasi eliminasi spam: Monitor live event sequence selama 5 detik menunjukkan kenaikan `0` event (Sequence tetap konstan pada 2685458), membuktikan penghapusan total spam penulisan relay OFF.
+
+---
+
+## 94. Durasi Operasi Well Pump Manual Web UI yang Dapat Diatur (Configurable Duration & Authoritative ESP32 Watchdog)
+
+### 94.1 Latar Belakang & Tujuan
+Fitur ini menambahkan kemampuan konfigurasi durasi sebelum operator menyalakan Pompa Sumur Dalam (*Well Pump*, `pump_well`, Relai Channel 1 / PCF8574 P0) secara manual melalui Web UI.
+Nilai default durasi awal ditetapkan **15 menit (900 detik)**.
+Operator dapat memilih preset cepat (5m, 10m, 15m, 20m, 30m) atau menyesuaikan durasi menggunakan stepper sebelum menekan tombol ON.
+
+### 94.2 Batasan Kritis & Isolasi Sumber Aktivasi
+1. **Khusus Manual Web UI:** Pengaturan durasi ini strictly hanya berlaku untuk aktivasi manual yang diinisiasi dari Web UI (`source: "WEB_UI"`).
+2. **Jadwal Well Pump Tidak Berubah:** Logika rekonsiliasi jadwal (`well_pump_reconcile_schedule()`), batasan jendela kalender, dan plafon keselamatan jadwal 30 menit (`WELL_PUMP_MAX_SCHEDULE_RUNTIME_SEC = 1800U`) tetap 100% utuh tanpa terpengaruh durasi Web UI.
+3. **Tombol Fisik Box ESP32 Tidak Berubah:** Tombol manual fisik pada box controller (Button A / GPIO 39, `well_pump_toggle_physical()`) tetap beroperasi dengan plafon keselamatan hardwired 30 menit (`WELL_PUMP_MAX_MANUAL_RUNTIME_SEC = 1800U`) dan ditandai dengan sumber `PHYSICAL_BTN`.
+4. **Pencegahan Pembajakan Sesi (*Session Hijacking Guard*):** Firmware memeriksa `actuator_hal_get_state(ACTUATOR_WELL_PUMP)`. Jika pompa sudah aktif karena jadwal atau tombol fisik, perintah Web UI ON ditolak/diabaikan secara aman tanpa membajak timer atau kepemilikan sesi.
+5. **Idempotensi Perintah Duplikat:** Pengiriman ON berulang kali dari Web UI saat sesi manual Web UI sedang berjalan tidak mereset waktu awal atau memperpanjang deadline yang sudah berjalan.
+6. **Watchdog Otoritatif di ESP32:** Deadline eksekusi dikelola oleh monotonic timer pada task pengawas firmware (`well_pump_mon` di `esp32/main/services/well_pump_mgr.c`). Timer berjalan independen di sisi perangkat sehingga pompa dijamin otomatis mati tepat waktu meskipun browser ditutup, di-refresh, atau sambungan jaringan terputus.
+7. **Plafon Keselamatan Maksimal 30 Menit:** Nilai durasi yang diminta dibatasi secara ketat di sisi firmware (`clamp <= 1800 detik`).
+8. **Penghentian Segera & Reset Otomatis:** Menekan tombol OFF kapan saja langsung memutus relai, membatalkan deadline sesi, menandai `stopReason: "OPERATOR_OFF"`, dan mereset nilai durasi UI/firmware kembali ke default 15 menit untuk sesi berikutnya.
+
+### 94.3 Struktur Data & Endpoint REST
+- **OpenAPI & REST Contracts:**
+  - `GET /api/v1/well-pump`: Menampilkan status relai (`on`), durasi batas maksimal aktif (`maxRuntimeSec`), sisa waktu berjalan (`remainingSec`), sumber aktivasi (`source`: `"WEB_UI" | "PHYSICAL_BTN" | "SCHEDULE" | "NONE"`), dan alasan berhenti terakhir (`stopReason`).
+  - `POST /api/v1/well-pump`: Menerima `{ "on": true, "durationSeconds": 900 }` atau `{ "on": false }`. Jika `durationSeconds` tidak dikirim, otomatis menggunakan default 900 detik (15 menit).
+- **Stack Safety Firmware:**
+  - Task pengawas `well_pump_mon` dialokasikan pada memori internal DRAM sebesar 4096 B menggunakan `xTaskCreatePinnedToCore`, menggantikan alokasi PSRAM guna mengeliminasi risiko crash akibat PSRAM cache disable saat penulisan flash event logger (`event_mgr_log`) pada momen timeout.
+
+### 94.4 Hasil Verifikasi
+1. **Unit & Contract Tests (`scripts/test_well_pump_configurable_duration.mjs`):** 23/23 assertions PASS.
+2. **Live Hardware REST Tests on ESP32-S3 (`scripts/test_live_well_pump_hardware.py`):** 7/7 skenario live PASS 100% pada alamat `192.168.0.141`.
+3. **E-Stop & Resume Lifecycle Tests (`scripts/test_estop_resume_lifecycle.mjs`):** 12/12 assertions PASS.
+4. **E2E REST Contract Verification (`npm test`):** 28/28 endpoints & 26/26 C handlers PASS.
+5. **Frontend Single-File Production Build (`npm run build`):** PASS (0 error, inlined HTML 1,737.50 kB).
+6. **Firmware Compilation & Flashing (`scripts/build_esp32.ps1` & `flash_esp32.ps1`):** PASS pada port COM3.
+
