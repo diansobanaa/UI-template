@@ -1234,6 +1234,10 @@ static void mixing_test_worker_task(void *pvParameters)
                  mixing_status_to_string(res.status), res.message);
     }
 
+    UBaseType_t hwm = uxTaskGetStackHighWaterMark(NULL);
+    ESP_LOGI(TAG, "Mixing hardware test task finished (Stack HWM: %u bytes free).",
+             (unsigned)(hwm * sizeof(StackType_t)));
+
     vTaskDelete(NULL);
 }
 

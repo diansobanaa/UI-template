@@ -52,6 +52,7 @@ static mixing_protocol_config_t s_active_mixing_cfg = {0};
 static volatile bool s_scheduled_mixing_abort_requested = false;
 static volatile bool s_scheduled_mixing_pause_requested = false;
 
+#define SCHEDULER_MIXING_WORKER_STACK_SIZE 14336
 #define MAX_COMPILED_SCHEDULES 32
 #define MAX_RUNTIME_COMPONENTS 16
 #define MAX_RUNTIME_RESOURCES 16
@@ -7123,6 +7124,10 @@ static void scheduled_mixing_worker_task(void *pvParameters) {
     (void)event_mgr_log(LOG_LEVEL_ERROR, "MIXING", "MIXING_FAILED", fail_msg, cfg->gh_id);
   }
 
+  UBaseType_t hwm = uxTaskGetStackHighWaterMark(NULL);
+  ESP_LOGI(TAG, "Scheduled mixing worker task finished for '%s' (Stack HWM: %u bytes free)",
+           mix_name, (unsigned)(hwm * sizeof(StackType_t)));
+
   free(cfg);
   s_mixing_running = false;
   s_mixing_start_time_us = 0;
@@ -7189,7 +7194,7 @@ esp_err_t scheduler_resume_mixing_from_pool(const mixing_pool_t *pool) {
   s_mixing_running = true;
   BaseType_t ret = xTaskCreatePinnedToCore(
       scheduled_mixing_worker_task, "sched_mix_res",
-      12288, cfg, 5,
+      SCHEDULER_MIXING_WORKER_STACK_SIZE, cfg, 5,
       &s_mixing_task_handle, 1);
   if (ret != pdPASS) {
     s_mixing_running = false;
@@ -7357,7 +7362,8 @@ esp_err_t scheduler_start_mixing_from_payload(const char *json_payload) {
   s_scheduled_mixing_abort_requested = false;
   s_mixing_running = true;
   BaseType_t ret = xTaskCreatePinnedToCore(
-      scheduled_mixing_worker_task, "sched_mix", 8192, cfg, 5,
+      scheduled_mixing_worker_task, "sched_mix",
+      SCHEDULER_MIXING_WORKER_STACK_SIZE, cfg, 5,
       &s_mixing_task_handle, 1);
   if (ret != pdPASS) {
     ESP_LOGE(TAG, "Failed to spawn scheduled mixing worker task from payload");
@@ -8129,7 +8135,8 @@ esp_err_t scheduler_reconcile_mixing_schedule(time_t now) {
             s_scheduled_mixing_abort_requested = false;
             s_mixing_running = true;
             BaseType_t ret = xTaskCreatePinnedToCore(
-                scheduled_mixing_worker_task, "sched_mix", 8192, cfg, 5,
+                scheduled_mixing_worker_task, "sched_mix",
+                SCHEDULER_MIXING_WORKER_STACK_SIZE, cfg, 5,
                 &s_mixing_task_handle, 1);
             if (ret != pdPASS) {
               ESP_LOGE(TAG, "Failed to spawn scheduled mixing worker task");

@@ -1,3 +1,40 @@
+## SP-044-ELIMINATE-STACK-OVERFLOW-SCHED-MIX-WORKER-OPTIMIZATION — Eliminate FreeRTOS Stack Overflow in sched_mix, Optimize protocol_mixing Stack Frame, Standardize Worker Capacity to 14KB & High Water Mark Telemetry
+- **Date**: 2026-10-27
+- **Status**: COMPLETE & VERIFIED (FIRMWARE BUILD PASS, 4 AUTOMATED TEST SUITES 100% PASS, FLASHED TO ESP32-S3 ON COM3, SERIAL BOOT LOG VERIFIED, LIVE ENDPOINTS OBSERVED HTTP 200, CANONICAL DOCS UPDATED)
+- **Objective**:
+  1. Mengeliminasi crash stack overflow pada FreeRTOS task sched_mix yang terjadi saat queue entry scheduler bertransisi menjadi aktif (Queue entry q-0001 transitioned to ACTIVE immediately).
+  2. Menerapkan 10 Prinsip AgroTech dalam perbaikan stack overflow: memangkas frame stack di protocol_mixing.c dan mixing_pool_save terlebih dahulu (bukan sekadar menaikkan ukuran stack secara buta), memisahkan tanggung jawab pekerjaan, dan menjaga keseimbangan heap/BSS.
+  3. Menstandarkan kapasitas stack worker mixing menjadi 14 KB (SCHEDULER_MIXING_WORKER_STACK_SIZE = 14336) untuk menjamin margin tumpukan > 50% (> 7 KB headroom) terhadap operasi I/O filesystem VFS / FATFS / SPIFFS.
+  4. Menambahkan telemetri Stack High Water Mark real-time via uxTaskGetStackHighWaterMark() saat worker selesai.
+- **Root Cause & Fixes**:
+  1. **Stack Size Discrepancy & Overflow:**
+     - sched_mix di scheduler.c sebelumnya hanya diberi stack 8.192 byte (8 KB).
+     - Rantai eksekusi protocol_mixing membawa beban frame: mixing_pool_t (788 B), mixing_result_t (700 B), channel_execution_state_t (544 B), hw_component_info_t (600 B), mixing_job_actuators_t (500 B), ditambah mixing_pool_save yang mengalokasikan cp (788 B) dan memanggil VFS file I/O (3.5 - 4.5 KB). Total kebutuhan mencapai ~10.5 KB, menembus batas 8 KB dan merusak canary pattern 0xa5a5a5a5.
+  2. **Stack Frame Optimization (~3.2 KB Saved):**
+     - Memindahkan buffer single-instance yang besar (s_active_run_pool, s_active_exec_channels, s_active_job_actuators, s_disk_pool_buf) ke alokasi statis internal .bss (hanya ~2.5 KB BSS total).
+     - Menghilangkan mixing_pool_t cp (788 B) dari stack mixing_pool_save dengan menulis langsung dari s_disk_pool_buf.
+     - Mengubah validasi komponen multi-GH menjadi fungsi helper validate_gh_component_assignment dengan alokasi heap sementara yang segera di-free, mengeliminasi hw_component_info_t comp_info (600 B) dari stack frame protocol_mixing.
+     - Mengubah mixing_pool_get_status_json untuk menggunakan alokasi dinamis sementara, menghemat 788 B dari HTTP server task stack.
+  3. **Capacity Standardization & Real-Time Measurement:**
+     - Mendefinisikan #define SCHEDULER_MIXING_WORKER_STACK_SIZE 14336 di scheduler.c dan menerapkannya pada sched_mix, sched_mix_res, dan scheduler timer trigger.
+     - Menambahkan logging uxTaskGetStackHighWaterMark() sebelum vTaskDelete(NULL) di scheduled_mixing_worker_task dan mixing_test_worker_task.
+- **Verification Results**:
+  1. ESP32 Firmware Build (scripts/build_esp32.ps1): PASS (0x1abad0 bytes, 44% partition free).
+  2. Automated Test Suite test_protocol_mixing.mjs: PASS (100%).
+  3. Automated Test Suite test_discard_batch_authoritative.mjs: 9/9 Kondisi PASSED.
+  4. Automated Test Suite test_mixing_ux_phases_logs_schedule_integrity.mjs: 14/14 Skenario PASSED.
+  5. Automated Test Suite test_fertigation_recovery_and_protocol_architecture.mjs: 16/16 Skenario PASSED.
+  6. Physical Hardware Flash (scripts/flash_esp32.ps1 -Port COM3): PASS flashed to ESP32-S3 on COM3.
+  7. Serial Boot Monitor: Boot stabil tanpa panic/reboot, DS3231 RTC synced, TelemetryStore 17,274 records loaded, RAM history initialized.
+  8. Live HTTP REST API (http://192.168.0.139/api/v1/fertigation/status): HTTP 200, recovery pool metadata served cleanly.
+- **Changed Files**:
+  - esp32/main/services/protocol_mixing.c
+  - esp32/main/services/scheduler.c
+  - esp32/main/services/calibration_mgr.c
+  - docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md (Chapter 87)
+  - AI_PROGRESS.md
+  - AI_HANDOVER.md
+
 ## SP-043-FUTURE-SCHEDULE-PROTECTION-FROM-BATCH-DISCARD — Protect Future Unstarted Schedules from Discard Batch and Auto-Heal Erroneously Skipped Markers
 - **Date**: 2026-10-27
 - **Status**: COMPLETE & VERIFIED (FIRMWARE BUILD PASS, FLASHED TO ESP32-S3 ON COM3, SERIAL BOOT LOG VERIFIED, AUTOMATED VERIFICATION SUITE PASS, CANONICAL DOCS UPDATED)

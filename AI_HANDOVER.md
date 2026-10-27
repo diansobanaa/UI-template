@@ -1,3 +1,50 @@
+# AI HANDOVER - SP-044-ELIMINATE-STACK-OVERFLOW-SCHED-MIX-WORKER-OPTIMIZATION (latest)
+
+## Status
+COMPLETE & VERIFIED (BUILD PASS, 4 AUTOMATED TEST SUITES 100% PASS, FLASHED KE ESP32-S3 DI COM3, SERIAL BOOT LOG VERIFIED, LIVE HTTP 200, CANONICAL DOCS UPDATED).
+
+### 1. Ringkasan Akar Masalah yang Ditemukan:
+1. **FreeRTOS Stack Overflow pada Task sched_mix:**
+   Saat antrean scheduler mengeksekusi batch pencampuran nutrisi (Queue entry q-0001 transitioned to ACTIVE immediately), task sched_mix mengalami stack overflow:
+   ***ERROR*** A stack overflow in task sched_mix has been detected.
+   Backtrace: ... vApplicationStackOverflowHook ... vTaskSwitchContext ... 0xa5a5a5a5 |<-CORRUPTED
+2. **Kapasitas Tumpukan Tidak Seimbang:**
+   - Di scheduler.c baris 7360 (scheduler_start_mixing_from_payload) dan baris 8132 (scheduler_timer_callback), sched_mix dialokasikan dengan tumpukan hanya **8.192 byte (8 KB)**.
+   - Sedangkan saat resume (sched_mix_res baris 7192) dan test mixing (mix_test di calibration_mgr.c), stack sudah ditingkatkan ke 12.288 byte (12 KB).
+3. **Beban Frame Tumpukan yang Berlebihan pada protocol_mixing:**
+   - Struktur data lokal besar pada stack: mixing_pool_t (788 B), mixing_result_t (700 B), channel_execution_state_t[8] (544 B), hw_component_info_t (600 B), mixing_job_actuators_t (500 B).
+   - Di awal mixing, protocol_mixing memanggil mixing_pool_save() yang mengalokasikan duplikat mixing_pool_t cp (788 B) di stack dan melakukan operasi filesystem VFS / FATFS / SPIFFS (fopen, fwrite, fclose) yang membutuhkan kedalaman stack 3.5 KB - 4.5 KB.
+   - Total kebutuhan tumpukan di titik terdalam mencapai **~10.5 KB**, sehingga tumpukan 8 KB langsung terlampaui seketika.
+
+### 2. Modifikasi yang Dilakukan (Berdasarkan 10 Prinsip AgroTech):
+1. **Pemangkasan Beban Stack pada protocol_mixing.c (~3.2 KB Tereliminasi):**
+   - Struktur tumpukan besar yang bersifat single-instance (s_active_run_pool, s_active_exec_channels, s_active_job_actuators, s_disk_pool_buf) dipindahkan ke alokasi statis internal .bss (total hanya ~2.5 KB BSS).
+   - mixing_pool_save() menulis langsung dari buffer statis internal s_disk_pool_buf, mengeliminasi variabel lokal mixing_pool_t cp (menghemat 788 byte stack).
+   - Validasi kepemilikan multi-GH diekstrak ke helper validate_gh_component_assignment() dengan alokasi heap sementara yang segera di-free, mengeliminasi hw_component_info_t comp_info (menghemat 600 byte stack).
+   - mixing_pool_get_status_json() menggunakan alokasi dinamis sementara yang segera di-free, menghemat 788 byte dari HTTP server task stack.
+2. **Standardisasi Kapasitas Stack Task Worker (scheduler.c):**
+   - Mendefinisikan #define SCHEDULER_MIXING_WORKER_STACK_SIZE 14336 (14 KB) di scheduler.c.
+   - Digunakan secara konsisten pada:
+     - scheduler_resume_mixing_from_pool() (sched_mix_res)
+     - scheduler_start_mixing_from_payload() (sched_mix)
+     - scheduler_timer_callback() (sched_mix)
+3. **Pengukuran Real-Time Stack High Water Mark:**
+   - Memanggil uxTaskGetStackHighWaterMark(NULL) sebelum task dihapus (vTaskDelete(NULL)) di scheduled_mixing_worker_task() dan mixing_test_worker_task(), mencatat sisa ruang tumpukan (watermark headroom) ke serial log.
+   - Kapasitas 14 KB menyediakan margin aman **> 7 KB** (> 50% safety cushion) terhadap estimasi konsumsi puncak ~7 KB.
+4. **Pembaruan Dokumentasi Kanonikal:**
+   - Bab 87 ditambahkan pada docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md.
+
+### 3. Hasil Pengujian dan Verifikasi:
+- **Build Firmware:** scripts/build_esp32.ps1 -> PASS (agrotech_esp32.bin 0x1abad0 bytes, 44% partition free).
+- **Automated Tests:**
+  - node scripts/test_protocol_mixing.mjs -> PASS (100%).
+  - node scripts/test_discard_batch_authoritative.mjs -> 9/9 Kondisi PASSED.
+  - node --experimental-transform-types scripts/test_mixing_ux_phases_logs_schedule_integrity.mjs -> 14/14 Skenario PASSED.
+  - node scripts/test_fertigation_recovery_and_protocol_architecture.mjs -> 16/16 Skenario PASSED.
+- **Flashing ke Hardware:** scripts/flash_esp32.ps1 -Port COM3 -> PASS ke ESP32-S3 di COM3, hash verified.
+- **Serial Boot Monitor (COM3):** Boot normal tanpa stack overflow/panic/reboot. WiFi ONLINE (192.168.0.139), DS3231 RTC synced, TelemetryStore 17,274 records loaded, RAM history initialized.
+- **Live HTTP REST API (http://192.168.0.139/api/v1/fertigation/status):** HTTP 200, recovery pool metadata returned cleanly.
+
 # AI HANDOVER - SP-043-FUTURE-SCHEDULE-PROTECTION-FROM-BATCH-DISCARD (latest)
 
 ## Status

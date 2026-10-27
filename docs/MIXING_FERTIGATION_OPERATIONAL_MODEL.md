@@ -3967,3 +3967,38 @@ Tindakan *Tolak & Buang Batch* beroperasi eksklusif pada volume cairan/batch fis
      - Jika sebuah occurrence berstatus `OCC_STATE_FAILED` namun waktu jadwalnya masih di masa depan (`(int64_t)now < occ->scheduled_timestamp`) dan jadwal induknya valid (tidak dimatikan permanen oleh toggle `DISABLED_BY_OPERATOR`), firmware secara otomatis merekonsiliasi occurrence tersebut kembali ke `OCC_STATE_PENDING`.
      - `batch_id`, `queue_id`, dan `error_code` dibersihkan.
      - Marker jadwal `rs->marker_state` yang sebelumnya tertandai `MARKER_SKIPPED` dikembalikan ke `MARKER_EMPTY` (`marker_update(rs, MARKER_EMPTY, 0, 0, NULL)`), memulihkan tampilan jadwal di Web UI dari status "Dibatalkan" menjadi status aktif/terjadwal normal.
+
+
+# 87. Eliminasi Stack Overflow pada Worker Mixing (sched_mix) & Optimasi Memori Tumpukan (protocol_mixing)
+
+## 87.1 Latar Belakang & Identifikasi Insiden
+Saat antrean scheduler mengeksekusi batch pencampuran nutrisi (Queue entry transitioned to ACTIVE immediately), firmware mengalami panic seketika dengan pesan:
+\***ERROR*** A stack overflow in task sched_mix has been detected.
+Backtrace: ... vApplicationStackOverflowHook ... vTaskSwitchContext ... 0xa5a5a5a5 |<-CORRUPTED
+\FreeRTOS mendeteksi kerusakan canary watermark (0xa5a5a5a5) pada batas akhir buffer stack task sched_mix, yang memicu restart software (RTC_SW_CPU_RST).
+
+## 87.2 Analisis Kebutuhan Stack & Akar Masalah
+1. **Alokasi Tumpukan Sebelumnya:**
+   - Di scheduler.c baris 7360 (scheduler_start_mixing_from_payload) dan baris 8132 (scheduler_timer_callback), task sched_mix di-create dengan alokasi tumpukan hanya **8.192 byte (8 KB)**.
+2. **Beban Frame Tumpukan pada Call-Tree protocol_mixing:**
+   - scheduled_mixing_worker_task frame: ~1.5 KB (mem_msg[320], res 700 B return-by-value, occurrence pointers).
+   - protocol_mixing frame: ~4.2 KB (struktur lokal mixing_result_t 700 B, mixing_pool_t 788 B, channel_execution_state_t 544 B, hw_component_info_t 600 B, mixing_job_actuators_t 500 B, sensor_readings_t 152 B).
+   - mixing_pool_save frame: mixing_pool_t cp 788 B + panggilan filesystem VFS / FATFS / SPIFFS (fopen, fwrite, fclose) yang membutuhkan kedalaman tumpukan 3.5 KB - 4.5 KB.
+   - Total kebutuhan tumpukan di titik terdalam mencapai **~10.5 KB**, melampaui kapasitas 8.192 byte.
+
+## 87.3 Implementasi Solusi Berdasarkan 10 Prinsip AgroTech
+Sesuai prinsip perbaikan stack (tidak sekadar memperbesar stack, tetapi memangkas struktur tumpukan terlebih dahulu):
+1. **Penghematan Memori Stack pada protocol_mixing.c (~3.2 KB Tereliminasi):**
+   - Struktur tumpukan besar yang bersifat single-instance (s_active_run_pool, s_active_exec_channels, s_active_job_actuators, s_disk_pool_buf) dipindahkan ke alokasi statis internal .bss.
+   - mixing_pool_save() menulis langsung dari buffer statis s_disk_pool_buf di internal DRAM, mengeliminasi variabel lokal mixing_pool_t cp (menghemat 788 byte stack).
+   - Validasi kepemilikan multi-GH (validate_gh_component_assignment()) menggunakan alokasi heap sementara yang langsung dibebaskan, mengeliminasi hw_component_info_t comp_info (menghemat 600 byte stack).
+   - mixing_pool_get_status_json() menggunakan alokasi dinamis sementara, menghemat 788 byte dari stack HTTP handler.
+2. **Standardisasi Kapasitas Stack Task Worker (SCHEDULER_MIXING_WORKER_STACK_SIZE):**
+   - Didefinisikan konstanta kanonikal #define SCHEDULER_MIXING_WORKER_STACK_SIZE 14336 (14 KB) di scheduler.c.
+   - Digunakan secara konsisten pada:
+     - scheduler_resume_mixing_from_pool() (sched_mix_res)
+     - scheduler_start_mixing_from_payload() (sched_mix)
+     - scheduler_timer_callback() (sched_mix)
+3. **Pengukuran Real-Time Stack High Water Mark:**
+   - Memanggil uxTaskGetStackHighWaterMark(NULL) sebelum task dihapus (vTaskDelete(NULL)), mencatat sisa ruang tumpukan (watermark headroom) ke serial log.
+   - Dengan estimasi konsumsi puncak ~6.5 - 7.3 KB setelah optimasi, kapasitas 14 KB menyediakan margin aman **> 7 KB** (cushion > 50%).

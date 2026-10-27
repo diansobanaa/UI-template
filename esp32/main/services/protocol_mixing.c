@@ -22,6 +22,7 @@ static const char *TAG = "MIXING_CORE";
 
 static portMUX_TYPE s_pool_spinlock = portMUX_INITIALIZER_UNLOCKED;
 static EXT_RAM_BSS_ATTR mixing_pool_t s_cached_pool;
+static mixing_pool_t s_disk_pool_buf;
 static bool s_pool_cache_initialized = false;
 static bool s_pool_has_valid_active = false;
 static bool s_pool_storage_corrupted = false;
@@ -69,6 +70,13 @@ typedef struct {
     scoped_actuator_t dosing[MAX_MIXING_DOSING_CHANNELS];
     uint32_t channel_count;
 } mixing_job_actuators_t;
+
+/* Preallocated static buffers for protocol_mixing to eliminate ~2.5 KB of stack
+ * overhead on the worker task stack. Only one mixing session runs at any given
+ * time across the entire firmware. */
+static mixing_pool_t s_active_run_pool;
+static channel_execution_state_t s_active_exec_channels[MAX_MIXING_DOSING_CHANNELS];
+static mixing_job_actuators_t s_active_job_actuators;
 
 const char *mixing_status_to_string(mixing_status_code_t status)
 {
@@ -393,26 +401,26 @@ bool mixing_pool_is_corrupted(void)
 esp_err_t mixing_pool_save(const mixing_pool_t *pool)
 {
     if (!pool) return ESP_ERR_INVALID_ARG;
-    mixing_pool_t cp = *pool;
-    cp.crc32 = esp_rom_crc32_le(0, (const uint8_t *)&cp, offsetof(mixing_pool_t, crc32));
 
     uint8_t prev_phase = 0xFF;
     portENTER_CRITICAL(&s_pool_spinlock);
     if (s_pool_has_valid_active) {
         prev_phase = s_cached_pool.current_phase;
     }
-    s_cached_pool = cp;
-    s_pool_has_valid_active = cp.is_active;
+    s_cached_pool = *pool;
+    s_cached_pool.crc32 = esp_rom_crc32_le(0, (const uint8_t *)&s_cached_pool, offsetof(mixing_pool_t, crc32));
+    s_pool_has_valid_active = s_cached_pool.is_active;
     s_pool_storage_corrupted = false;
     s_pool_cache_initialized = true;
+    s_disk_pool_buf = s_cached_pool;
     portEXIT_CRITICAL(&s_pool_spinlock);
 
     if (microsd_hal_is_mounted()) {
         FILE *f = fopen(MIXING_POOL_FILE, "wb");
         if (f) {
-            size_t written = fwrite(&cp, 1, sizeof(cp), f);
+            size_t written = fwrite(&s_disk_pool_buf, 1, sizeof(s_disk_pool_buf), f);
             fclose(f);
-            if (written == sizeof(cp)) {
+            if (written == sizeof(s_disk_pool_buf)) {
                 portENTER_CRITICAL(&s_pool_spinlock);
                 s_pool_storage_has_file = true;
                 portEXIT_CRITICAL(&s_pool_spinlock);
@@ -422,10 +430,10 @@ esp_err_t mixing_pool_save(const mixing_pool_t *pool)
     }
 
     int64_t now_ms = esp_timer_get_time() / 1000LL;
-    bool force_spiffs_flush = (cp.sequence <= 1) ||
-                              (cp.current_phase != prev_phase) ||
-                              (cp.current_phase == (uint8_t)MIXING_PHASE_PAUSED) ||
-                              (cp.current_phase == (uint8_t)MIXING_PHASE_ERROR) ||
+    bool force_spiffs_flush = (s_disk_pool_buf.sequence <= 1) ||
+                              (s_disk_pool_buf.current_phase != prev_phase) ||
+                              (s_disk_pool_buf.current_phase == (uint8_t)MIXING_PHASE_PAUSED) ||
+                              (s_disk_pool_buf.current_phase == (uint8_t)MIXING_PHASE_ERROR) ||
                               ((now_ms - s_last_spiffs_pool_write_ms) >= 5000LL);
     if (!force_spiffs_flush) {
         return ESP_OK;
@@ -433,9 +441,9 @@ esp_err_t mixing_pool_save(const mixing_pool_t *pool)
 
     FILE *f = fopen(MIXING_POOL_FALLBACK_FILE, "wb");
     if (f) {
-        size_t written = fwrite(&cp, 1, sizeof(cp), f);
+        size_t written = fwrite(&s_disk_pool_buf, 1, sizeof(s_disk_pool_buf), f);
         fclose(f);
-        if (written == sizeof(cp)) {
+        if (written == sizeof(s_disk_pool_buf)) {
             s_last_spiffs_pool_write_ms = now_ms;
             portENTER_CRITICAL(&s_pool_spinlock);
             s_pool_storage_has_file = true;
@@ -516,52 +524,78 @@ esp_err_t mixing_pool_get_status_json(cJSON **out_json)
     if (!out_json) return ESP_ERR_INVALID_ARG;
     *out_json = NULL;
 
-    mixing_pool_t pool;
-    if (mixing_pool_load(&pool) != ESP_OK) {
+    mixing_pool_t *pool = (mixing_pool_t *)malloc(sizeof(mixing_pool_t));
+    if (!pool) return ESP_ERR_NO_MEM;
+
+    if (mixing_pool_load(pool) != ESP_OK) {
+        free(pool);
         return ESP_ERR_NOT_FOUND;
     }
 
     cJSON *root = cJSON_CreateObject();
-    if (!root) return ESP_ERR_NO_MEM;
+    if (!root) {
+        free(pool);
+        return ESP_ERR_NO_MEM;
+    }
 
-    cJSON_AddBoolToObject(root, "isTest", pool.is_test);
-    cJSON_AddBoolToObject(root, "isActive", pool.is_active);
-    cJSON_AddNumberToObject(root, "sequence", pool.sequence);
-    cJSON_AddNumberToObject(root, "timestampMs", (double)pool.timestamp_ms);
-    cJSON_AddStringToObject(root, "batchId", pool.batch_id);
-    cJSON_AddStringToObject(root, "complexId", pool.complex_id);
-    cJSON_AddStringToObject(root, "ghId", pool.gh_id);
-    cJSON_AddStringToObject(root, "recipeId", pool.recipe_id);
-    cJSON_AddNumberToObject(root, "targetRawWaterMl", pool.target_raw_water_ml);
-    cJSON_AddNumberToObject(root, "actualRawWaterMl", pool.actual_raw_water_ml);
-    uint32_t rem_water = pool.target_raw_water_ml > pool.actual_raw_water_ml
-                         ? (pool.target_raw_water_ml - pool.actual_raw_water_ml) : 0;
+    cJSON_AddBoolToObject(root, "isTest", pool->is_test);
+    cJSON_AddBoolToObject(root, "isActive", pool->is_active);
+    cJSON_AddNumberToObject(root, "sequence", pool->sequence);
+    cJSON_AddNumberToObject(root, "timestampMs", (double)pool->timestamp_ms);
+    cJSON_AddStringToObject(root, "batchId", pool->batch_id);
+    cJSON_AddStringToObject(root, "complexId", pool->complex_id);
+    cJSON_AddStringToObject(root, "ghId", pool->gh_id);
+    cJSON_AddStringToObject(root, "recipeId", pool->recipe_id);
+    cJSON_AddNumberToObject(root, "targetRawWaterMl", pool->target_raw_water_ml);
+    cJSON_AddNumberToObject(root, "actualRawWaterMl", pool->actual_raw_water_ml);
+    uint32_t rem_water = pool->target_raw_water_ml > pool->actual_raw_water_ml
+                         ? (pool->target_raw_water_ml - pool->actual_raw_water_ml) : 0;
     cJSON_AddNumberToObject(root, "remainingRawWaterMl", rem_water);
-    cJSON_AddNumberToObject(root, "thresholdPercent", pool.threshold_percent);
-    cJSON_AddBoolToObject(root, "thresholdReached", pool.threshold_reached);
-    cJSON_AddBoolToObject(root, "rawWaterCompleted", pool.raw_water_completed);
-    cJSON_AddStringToObject(root, "currentPhase", mixing_phase_to_string((mixing_phase_t)pool.current_phase));
+    cJSON_AddNumberToObject(root, "thresholdPercent", pool->threshold_percent);
+    cJSON_AddBoolToObject(root, "thresholdReached", pool->threshold_reached);
+    cJSON_AddBoolToObject(root, "rawWaterCompleted", pool->raw_water_completed);
+    cJSON_AddStringToObject(root, "currentPhase", mixing_phase_to_string((mixing_phase_t)pool->current_phase));
 
     cJSON *ch_arr = cJSON_AddArrayToObject(root, "channels");
-    for (uint32_t i = 0; i < pool.channel_count && i < MAX_MIXING_DOSING_CHANNELS; ++i) {
+    for (uint32_t i = 0; i < pool->channel_count && i < MAX_MIXING_DOSING_CHANNELS; ++i) {
         cJSON *ch = cJSON_CreateObject();
-        cJSON_AddStringToObject(ch, "componentId", pool.channels[i].component_id);
-        cJSON_AddNumberToObject(ch, "targetVolumeMl", pool.channels[i].target_volume_ml);
-        cJSON_AddNumberToObject(ch, "expectedRuntimeMs", pool.channels[i].expected_runtime_ms);
-        cJSON_AddNumberToObject(ch, "observedRuntimeMs", pool.channels[i].observed_runtime_ms);
-        uint32_t rem_ms = pool.channels[i].expected_runtime_ms > pool.channels[i].observed_runtime_ms
-                          ? (pool.channels[i].expected_runtime_ms - pool.channels[i].observed_runtime_ms) : 0;
+        cJSON_AddStringToObject(ch, "componentId", pool->channels[i].component_id);
+        cJSON_AddNumberToObject(ch, "targetVolumeMl", pool->channels[i].target_volume_ml);
+        cJSON_AddNumberToObject(ch, "expectedRuntimeMs", pool->channels[i].expected_runtime_ms);
+        cJSON_AddNumberToObject(ch, "observedRuntimeMs", pool->channels[i].observed_runtime_ms);
+        uint32_t rem_ms = pool->channels[i].expected_runtime_ms > pool->channels[i].observed_runtime_ms
+                          ? (pool->channels[i].expected_runtime_ms - pool->channels[i].observed_runtime_ms) : 0;
         cJSON_AddNumberToObject(ch, "remainingRuntimeMs", rem_ms);
-        cJSON_AddBoolToObject(ch, "completed", pool.channels[i].completed);
+        cJSON_AddBoolToObject(ch, "completed", pool->channels[i].completed);
         cJSON_AddItemToArray(ch_arr, ch);
     }
 
-    cJSON_AddNumberToObject(root, "postMixDurationSec", pool.post_mix_duration_sec);
-    cJSON_AddNumberToObject(root, "postMixElapsedMs", pool.post_mix_elapsed_ms);
-    cJSON_AddBoolToObject(root, "postMixCompleted", pool.post_mix_completed);
+    cJSON_AddNumberToObject(root, "postMixDurationSec", pool->post_mix_duration_sec);
+    cJSON_AddNumberToObject(root, "postMixElapsedMs", pool->post_mix_elapsed_ms);
+    cJSON_AddBoolToObject(root, "postMixCompleted", pool->post_mix_completed);
 
+    free(pool);
     *out_json = root;
     return ESP_OK;
+}
+
+static bool validate_gh_component_assignment(const char *gh_id, const char *component_id, const char *role_desc, char *err_msg, size_t err_len)
+{
+    if (!gh_id || !gh_id[0] || !component_id || !component_id[0]) return true;
+    hw_component_info_t *comp_info = (hw_component_info_t *)malloc(sizeof(hw_component_info_t));
+    if (!comp_info) return true;
+    bool ok = true;
+    if (hardware_registry_find_by_id(component_id, comp_info) == ESP_OK &&
+        comp_info->assignment.gh_id[0] != '\0' &&
+        strcasecmp(comp_info->assignment.gh_id, gh_id) != 0) {
+        if (err_msg && err_len > 0) {
+            snprintf(err_msg, err_len, "%s '%.20s' belongs to GH '%.16s', not target GH '%.16s'.",
+                     role_desc, component_id, comp_info->assignment.gh_id, gh_id);
+        }
+        ok = false;
+    }
+    free(comp_info);
+    return ok;
 }
 
 mixing_result_t protocol_mixing(const mixing_protocol_config_t *config)
@@ -683,10 +717,10 @@ mixing_result_t protocol_mixing(const mixing_protocol_config_t *config)
     /* -------------------------------------------------------------
      * 5. PRECHECK - DOSING CHANNELS CALIBRATION AUDIT & RESUME RESTORATION
      * ------------------------------------------------------------- */
-    channel_execution_state_t exec_channels[MAX_MIXING_DOSING_CHANNELS];
-    memset(exec_channels, 0, sizeof(exec_channels));
+    #define exec_channels s_active_exec_channels
+    memset(exec_channels, 0, sizeof(s_active_exec_channels));
 
-    mixing_pool_t pool;
+    #define pool s_active_run_pool
     memset(&pool, 0, sizeof(pool));
     bool is_resuming = config->resume_from_pool;
     if (is_resuming) {
@@ -758,35 +792,25 @@ mixing_result_t protocol_mixing(const mixing_protocol_config_t *config)
 
     /* Multi-GH ownership guard: ensure mixing tank / mixing pump is not explicitly assigned to a different GH */
     if (config->gh_id[0] != '\0') {
-        hw_component_info_t comp_info;
-        if (config->mixing_tank_id[0] != '\0' &&
-            hardware_registry_find_by_id(config->mixing_tank_id, &comp_info) == ESP_OK &&
-            comp_info.assignment.gh_id[0] != '\0' &&
-            strcasecmp(comp_info.assignment.gh_id, config->gh_id) != 0) {
+        if (!validate_gh_component_assignment(config->gh_id, config->mixing_tank_id, "Mixing tank",
+                                              result.message, sizeof(result.message))) {
             result.status = MIXING_RESULT_INVALID_CONFIG;
             result.error_code = mixing_status_to_string(result.status);
             result.current_phase = MIXING_PHASE_ERROR;
             result.final_phase = MIXING_PHASE_ERROR;
-            snprintf(result.message, sizeof(result.message),
-                     "Mixing tank '%.20s' belongs to GH '%.16s', not target GH '%.16s'.",
-                     config->mixing_tank_id, comp_info.assignment.gh_id, config->gh_id);
             return result;
         }
-        if (hardware_registry_find_by_id(mixing_pump_id, &comp_info) == ESP_OK &&
-            comp_info.assignment.gh_id[0] != '\0' &&
-            strcasecmp(comp_info.assignment.gh_id, config->gh_id) != 0) {
+        if (!validate_gh_component_assignment(config->gh_id, mixing_pump_id, "Mixing pump",
+                                              result.message, sizeof(result.message))) {
             result.status = MIXING_RESULT_INVALID_CONFIG;
             result.error_code = mixing_status_to_string(result.status);
             result.current_phase = MIXING_PHASE_ERROR;
             result.final_phase = MIXING_PHASE_ERROR;
-            snprintf(result.message, sizeof(result.message),
-                     "Mixing pump '%.20s' belongs to GH '%.16s', not target GH '%.16s'.",
-                     mixing_pump_id, comp_info.assignment.gh_id, config->gh_id);
             return result;
         }
     }
 
-    mixing_job_actuators_t job_actuators;
+    #define job_actuators s_active_job_actuators
     memset(&job_actuators, 0, sizeof(job_actuators));
     job_actuators.channel_count = config->channel_count;
 
@@ -1499,5 +1523,8 @@ mixing_result_t protocol_mixing(const mixing_protocol_config_t *config)
         result.final_phase = MIXING_PHASE_ERROR;
     }
     sync_live_result(config, &result);
+    #undef job_actuators
+    #undef pool
+    #undef exec_channels
     return result;
 }
