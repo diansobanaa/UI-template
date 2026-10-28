@@ -1,4 +1,5 @@
 #include "services/well_pump_mgr.h"
+#include "services/well_pump_logger.h"
 #include "services/scheduler.h"
 #include "services/safety_monitor.h"
 #include "services/event_mgr.h"
@@ -50,6 +51,9 @@ static esp_err_t well_pump_apply_relay(bool on, actuator_owner_t owner)
             err = actuator_hal_request(ACTUATOR_WELL_PUMP, false, ACTUATOR_SOURCE_SAFETY, "well_pump_off_legacy");
         }
         (void)actuator_hal_release_component("pump_well", owner);
+        if (err == ESP_OK) {
+            well_pump_logger_stop_cycle(true);
+        }
     }
     return err;
 }
@@ -176,6 +180,7 @@ esp_err_t well_pump_mgr_init(void)
      * during event_mgr_log persistence / flash writes and provide generous headroom for actuator callbacks. */
     xTaskCreatePinnedToCore(well_pump_monitor_task, "well_pump_mon", 4096, NULL, 5, NULL, 1);
     s_initialized = true;
+    (void)well_pump_logger_init();
     ESP_LOGI(TAG, "Well Pump Manager initialized (Safe OFF).");
     return ESP_OK;
 }
@@ -223,6 +228,7 @@ esp_err_t well_pump_manual_start(uint32_t duration_sec)
         s_max_runtime_sec = duration_sec;
         s_stop_reason[0] = '\0';
         strncpy(s_active_schedule_id, schedule_active ? schedule_id : "", sizeof(s_active_schedule_id) - 1);
+        well_pump_logger_start_cycle(WELL_PUMP_SOURCE_WEB_UI);
         ESP_LOGI(TAG, "Manual Well Pump turned ON via Web UI for up to %u seconds (source=WEB_UI).", (unsigned)duration_sec);
         telemetry_mgr_trigger_transition("WELL_PUMP_MANUAL_ON");
     } else {
@@ -290,6 +296,7 @@ void well_pump_toggle_physical(void)
             s_max_runtime_sec = WELL_PUMP_MAX_MANUAL_RUNTIME_SEC; /* Physical button remains 30-min ceiling */
             s_stop_reason[0] = '\0';
             strncpy(s_active_schedule_id, schedule_active ? schedule_id : "", sizeof(s_active_schedule_id) - 1);
+            well_pump_logger_start_cycle(WELL_PUMP_SOURCE_PHYSICAL_BTN);
             ESP_LOGI(TAG, "Physical Toggle -> ON: Started 30-minute manual session (source=PHYSICAL_BTN).");
             telemetry_mgr_trigger_transition("WELL_PUMP_PHYSICAL_ON");
         }
@@ -372,6 +379,7 @@ esp_err_t well_pump_reconcile_schedule(time_t now)
             well_pump_apply_relay(true, ACTUATOR_OWNER_SCHEDULER);
             s_schedule_start_us = esp_timer_get_time();
             s_session_source = WELL_PUMP_SOURCE_SCHEDULE;
+            well_pump_logger_start_cycle(WELL_PUMP_SOURCE_SCHEDULE);
             ESP_LOGI(TAG, "Schedule activated: '%s' ON (%u s remaining).", sched_id, (unsigned)rem_sec);
             telemetry_mgr_trigger_transition("WELL_PUMP_AUTO_ON");
         }

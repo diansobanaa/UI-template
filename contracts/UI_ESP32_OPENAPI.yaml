@@ -238,6 +238,35 @@ paths:
               schema:
                 $ref: "#/components/schemas/WellPumpStatusResponse"
 
+  /api/v1/well-pump/logs:
+    get:
+      tags: [Device]
+      operationId: getWellPumpLogs
+      summary: Get paginated historical Well Pump operation logs (lazy loaded, max 30 per batch)
+      parameters:
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 0
+          description: Log offset to skip in reverse chronological order
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 30
+            maximum: 30
+          description: Maximum number of log entries to retrieve (max 30)
+      responses:
+        "200":
+          description: Paginated Well Pump log items
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WellPumpLogsResponse"
+
   /api/v1/status:
     get:
       tags: [Device]
@@ -4025,3 +4054,46 @@ components:
           type: string
           enum: [WEB_UI, PHYSICAL_BTN, SCHEDULE, NONE]
           description: "Session activation source"
+
+    WellPumpLogsResponse:
+      allOf:
+        - $ref: "#/components/schemas/EnvelopeBase"
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [items, total, hasMore]
+              properties:
+                items:
+                  type: array
+                  items:
+                    $ref: "#/components/schemas/WellPumpLogItem"
+                total:
+                  type: integer
+                hasMore:
+                  type: boolean
+                nextCursor:
+                  type: integer
+                  nullable: true
+
+    WellPumpLogItem:
+      type: object
+      required: [timestamp, duration, source, status, raw]
+      properties:
+        timestamp:
+          type: string
+          description: "Completion timestamp (DD-MM-YYYY HH:MM:SS)"
+        duration:
+          type: string
+          description: "Duration formatted as HH jam MM menit SS detik"
+        source:
+          type: string
+          enum: [schedule, manual web ui, manual tombol fisik]
+          description: "Initial activation source"
+        status:
+          type: string
+          description: "Completion status (sukses)"
+        raw:
+          type: string
+          description: "Raw formatted line in persistent storage"
+

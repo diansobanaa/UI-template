@@ -43,6 +43,7 @@ import type {
   AlarmSummary,
   AlarmItem,
   WellPumpDetails,
+  WellPumpLogsData,
 } from "./contracts";
 import { apiDelete, apiGet, apiPatch, apiPost, apiPut, defaultConfig } from "./backend-client";
 import { getActiveBootstrapIp } from "../bootstrap-address";
@@ -866,6 +867,20 @@ export class Esp32Client {
         remainingSec: isPumpOn ? 900 : 0,
         stopReason: "NONE",
         source: isPumpOn ? "WEB_UI" : "NONE",
+      };
+    }
+  }
+
+  async getWellPumpLogs(cursor = 0, limit = 30): Promise<WellPumpLogsData> {
+    const clampedLimit = Math.max(1, Math.min(30, limit));
+    try {
+      return await this.getEnveloped<WellPumpLogsData>(`/api/v1/well-pump/logs?cursor=${cursor}&limit=${clampedLimit}`);
+    } catch {
+      return {
+        items: [],
+        total: 0,
+        hasMore: false,
+        nextCursor: null,
       };
     }
   }

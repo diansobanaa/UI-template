@@ -660,6 +660,7 @@ Emergency stop state is device-owned.
 ```http
 GET  /api/v1/well-pump
 POST /api/v1/well-pump
+GET  /api/v1/well-pump/logs
 POST /api/v1/commands (with type WELL_PUMP_START, WELL_PUMP_STOP, or ACTUATOR_SET)
 ```
 
@@ -695,6 +696,39 @@ Direct manual action:
 Accepts flat or enveloped (`payload: { ... }`) payloads. If `on: true`, starts a bounded manual run with a 60-minute runtime ceiling. Repeated ON commands during an active manual session do not reset or extend the deadline. If `on: false`, de-energizes the relay immediately; while a schedule window is active, that manual OFF suppresses schedule reactivation until the window ends. A manual run already active when a schedule begins stops at the schedule end rather than its earlier manual timeout. Schedules otherwise execute autonomously without an operating-mode switch.
 - **Emergency Stop:** E-Stop trips force relay OFF immediately and lock out commands.
 - **220V Radar:** Physical radar cutoff remains independent of ESP32 software.
+
+### 3. GET /api/v1/well-pump/logs
+Returns paginated Well Pump operational history logs stored in persistent flash/microSD.
+Supports lazy loading up to 30 logs per request with cursor offset. Entries are sorted in reverse chronological order (latest first).
+
+Query Parameters:
+- `cursor` (integer, optional, default: 0): Offset of log entries to skip in reverse chronological order.
+- `limit` (integer, optional, default: 30, maximum: 30): Maximum number of log entries to retrieve.
+
+Response:
+```json
+{
+  "success": true,
+  "data": {
+    "items": [
+      {
+        "timestamp": "28-10-2026 21:15:30",
+        "duration": "00 jam 12 menit 35 detik",
+        "source": "schedule",
+        "status": "sukses",
+        "raw": "28-10-2026 21:15:30 | Well Pump nyala selama 00 jam 12 menit 35 detik | sumber: schedule | sukses"
+      }
+    ],
+    "total": 1,
+    "hasMore": false,
+    "nextCursor": null
+  }
+}
+```
+
+Format Entri Log:
+`{DD-MM-YYYY HH:MM:SS} | Well Pump nyala selama {HH} jam {MM} menit {SS} detik | sumber: {SUMBER} | sukses`
+Nilai sumber didukung: `schedule`, `manual web ui`, `manual tombol fisik`.
 
 ---
 

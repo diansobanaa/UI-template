@@ -14,7 +14,7 @@ import type {
 import { esp32Client } from "./api/esp32-client";
 import { isDirectEsp32Enabled, isPythonBackendEnabled, ESP32_API_BASE, apiGet, apiPost, getActiveEsp32Endpoint, setActiveEsp32Endpoint } from "./api/backend-client";
 import { PythonClient } from "./api/python-client";
-import type { CalibrationRates, CalibrationStatus, CompiledSchedule, ConfigurationPayload, CurrentCropCycleResponse, TelemetryHistoryResponse, TelemetrySnapshot, ComplexDeletionPreview, DeletionJob, SystemTopologyPool, TopologyMutationRequest, TopologyMutationResponse, InstalledComponent, WellPumpDetails, MixingTestRequest, MixingTestStatus } from "./api/contracts";
+import type { CalibrationRates, CalibrationStatus, CompiledSchedule, ConfigurationPayload, CurrentCropCycleResponse, TelemetryHistoryResponse, TelemetrySnapshot, ComplexDeletionPreview, DeletionJob, SystemTopologyPool, TopologyMutationRequest, TopologyMutationResponse, InstalledComponent, WellPumpDetails, WellPumpLogsData, WellPumpLogItem, MixingTestRequest, MixingTestStatus } from "./api/contracts";
 import { compileScheduleSet } from "./runtime/schedule-compiler.js";
 import { generateFertigationExecutionPlan } from "./runtime/execution-plan-generator.js";
 import { getOperationalSnapshot, replaceComplex, replaceGreenhouse, removeGreenhouse, removeComplex, operationalPythonClient, getOperationalTopologyMetadata, updateComplexRuntime } from "./operational-state";
@@ -3671,6 +3671,18 @@ export const fertigationService = {
       }
     }
     return null;
+  },
+
+  /** Retrieve paginated Well Pump operational logs from ESP32 with lazy loading support (max 30 per batch). */
+  async getWellPumpLogs(cursor = 0, limit = 30): Promise<WellPumpLogsData> {
+    if (isDirectEsp32Enabled()) {
+      try {
+        return await esp32Client.getWellPumpLogs(cursor, limit);
+      } catch {
+        return { items: [], total: 0, hasMore: false, nextCursor: null };
+      }
+    }
+    return { items: [], total: 0, hasMore: false, nextCursor: null };
   },
 
   /** Manual Well Pump operation with configurable duration (default 15 minutes / 900s). Physical 220V radar protection is independent. */

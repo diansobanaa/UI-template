@@ -1,9 +1,60 @@
-# AI HANDOVER - SP-059-FERTIGATION-LOG-LAZY-LOADING (latest)
+# AI HANDOVER - SP-060-WELL-PUMP-LOGGER-AND-UI-HISTORY (latest)
 
 ## Status
-COMPLETE & VERIFIED (TYPESCRIPT 0 ERRORS, VITE PRODUCTION BUILD PASS 1,731.61 kB, STRICTLY 1 FILE MODIFIED WITHOUT SIDE EFFECTS).
-**Safe Point**: `SP-059`
-**Git Commit**: `eb95f29`
+COMPLETE & VERIFIED (BUILD PASS 0 ERRORS, TARGETED TEST SUITE 13/13 PASS, 24 WELL PUMP SCENARIOS PASS, 23 CONFIGURABLE DURATION ASSERTIONS PASS, TYPESCRIPT 0 ERRORS, VITE PRODUCTION BUILD PASS 1,740.83 kB, CANONICAL DOCUMENTATION SYNCHRONIZED).
+**Safe Point**: `SP-060`
+**Git Commit**: `PENDING`
+
+### 1. Ringkasan Investigasi, Solusi & Desain Arsitektur
+1. **Latar Belakang & Mandate Utama:**
+   - Sistem Well Pump (Pompa Sumur GPIO 1 / Relay 1) saat ini telah berjalan sukses. Perintah tugas secara tegas menetapkan: *DILARANG MENGUBAH, MENULIS ULANG, ATAU MEREFACTOR LOGIKA OPERASIONAL WELL PUMP YANG SUDAH ADA.*
+   - Prioritas tugas adalah menambahkan pencatatan riwayat siklus operasi secara pasif (*observer pattern*) dan menyajikannya pada Web UI dengan lazy loading (maksimal 30 log per batch).
+2. **Penyelesaian & Implementasi Solusi Firmware:**
+   - **Modul Logger Terpisah (`well_pump_logger.c` & `well_pump_logger.h`):**
+     - Mengimplementasikan `well_pump_logger_init()`, `well_pump_logger_start_cycle(source)`, `well_pump_logger_stop_cycle(success)`, dan `well_pump_logger_get_logs_json(cursor, limit)`.
+     - Format log kanonikal:
+       `{DD-MM-YYYY HH:MM:SS} | Well Pump nyala selama {HH} jam {MM} menit {SS} detik | sumber: {SUMBER} | sukses`
+       Contoh: `28-10-2026 21:15:30 | Well Pump nyala selama 00 jam 12 menit 35 detik | sumber: schedule | sukses`
+     - Sumber didukung: `schedule`, `manual web ui`, `manual tombol fisik`.
+     - Preservasi sumber aktivasi awal (*Initial Source Invariance*): Sumber aktivasi awal dicatat saat siklus dimulai (`start_cycle`). Bila pompa dimatikan melalui Web UI padahal awalnya dinyalakan scheduler, log tetap merekam sumber `schedule`. Demikian pula untuk tombol fisik.
+     - Perhitungan durasi menggunakan timer monotonik (`esp_timer_get_time()`), kebal terhadap perubahan RTC atau jam sistem.
+     - Idempotensi & proteksi: Perintah ON saat pompa sudah ON diabaikan tanpa membuat siklus baru. Perintah OFF saat pompa sudah OFF diabaikan tanpa membuat entri log baru.
+     - Boot/Reboot safety: Tidak pernah membuat entri sukses palsu saat ESP32 restart.
+   - **Penyimpanan Persisten & Ketahanan Sistem:**
+     - Menggunakan file `/sdcard/well_pump.log` jika MicroSD terpasang (dibatasi 256 KB), dengan fallback otomatis ke `/spiffs/well_pump.log` (dibatasi 64 KB).
+     - Proteksi mutex SPI bus MicroSD (`microsd_hal_lock()` / `unlock()`).
+     - Proteksi memori internal: jika heap internal < 8KB, operasi penulisan dilewati dengan aman untuk mencegah crash sistem.
+     - File I/O hanya terjadi saat siklus pompa selesai (de-energize) dan saat pembacaan dipanggil via HTTP.
+   - **REST API Endpoint (`GET /api/v1/well-pump/logs`):**
+     - Menerima query parameter `cursor` (offset) dan `limit` (maksimal 30).
+     - Menghitung offset baris secara instan dan mengembalikan data dalam urutan terbaru ke terlama (*latest first*).
+     - Response enveloped: `{ items: [...], total: N, hasMore: boolean, nextCursor: number | null }`.
+3. **Penyelesaian & Implementasi Solusi Web UI:**
+   - Komponen modular `src/components/WellPumpHistoryLog.tsx` diintegrasikan di bawah `WellPumpControlCard.tsx`.
+   - Lazy loading batch 30 log: Saat dibuka, hanya memuat 30 entri terbaru.
+   - Tombol teks interaktif: `[↓ Muat 30 log lebih lama]` untuk memuat batch berikutnya secara bertahap tanpa lag DOM.
+   - Deduplikasi otomatis saat penggabungan entri baru ke daftar yang sudah ada.
+   - Pencegahan race condition klik ganda (`inFlightRef`).
+   - Penanganan error jaringan/penyimpanan dengan tombol "Coba Lagi" (*Retry*).
+
+### 2. Hasil Verifikasi Lapangan & Otomasi
+- **Targeted Logger Test Suite (`scripts/test_well_pump_logger.mjs`):** PASS 100% (13/13 tests passed, covering canonical formatting, source invariance, storage fallback, REST registration, and 65-item pagination simulation).
+- **Well Pump Scenarios Regression Suite (`scripts/test_well_pump_scenarios.mjs`):** PASS (24/24 scenarios passed).
+- **Well Pump Configurable Duration Regression Suite (`scripts/test_well_pump_configurable_duration.mjs`):** PASS (23/23 assertions passed).
+- **Add Well Pump Drawer Cleanliness Suite (`scripts/test_add_well_pump_drawer.mjs`):** PASS 100%.
+- **Canonical REST Contract Tests (`npm test`):** PASS (28/28 OpenAPI endpoints, 26/26 C handlers registered, mock E2E contract test passed).
+- **ESP32 Firmware Build (`scripts/build_esp32.ps1`):** PASS (Exit code 0, binary size 0x1add20 bytes, 44% free app partition).
+- **TypeScript Compilation (`npx tsc --noEmit`):** PASS (0 error).
+- **Frontend Single-File Production Build (`npm run build`):** PASS (`dist/index.html` 1,740.83 kB inlined bundle).
+- **Canonical Documentation Synchronized:**
+  - `docs/ESP32_LOGGER_CONSTITUTION.md`
+  - `contracts/UI_ESP32_OPENAPI.yaml`
+  - `UI_ESP32_COMMUNICATION_SPEC.md`
+
+---
+
+# AI HANDOVER - SP-059-FERTIGATION-LOG-LAZY-LOADING
+
 
 ### 1. Ringkasan Investigasi, Akar Masalah & Solusi
 1. **Latar Belakang & Gejala:**

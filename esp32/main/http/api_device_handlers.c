@@ -19,6 +19,7 @@
 #include "services/topology_capability.h"
 #include "services/topology_pool.h"
 #include "services/well_pump_mgr.h"
+#include "services/well_pump_logger.h"
 #include "storage/storage_mgr.h"
 #include <string.h>
 #include <sys/time.h>
@@ -1081,6 +1082,31 @@ esp_err_t handler_post_well_pump(httpd_req_t *req) {
 
   cJSON_Delete(body);
   return handler_get_well_pump(req);
+}
+
+esp_err_t handler_get_well_pump_logs(httpd_req_t *req) {
+  if (http_check_auth(req) != ESP_OK)
+    return ESP_OK;
+
+  int cursor = 0;
+  int limit = WELL_PUMP_LOG_MAX_BATCH_LIMIT;
+
+  size_t qlen = httpd_req_get_url_query_len(req);
+  if (qlen > 0 && qlen < 256) {
+    char qbuf[256];
+    if (httpd_req_get_url_query_str(req, qbuf, sizeof(qbuf)) == ESP_OK) {
+      char val[32];
+      if (httpd_query_key_value(qbuf, "cursor", val, sizeof(val)) == ESP_OK) {
+        cursor = atoi(val);
+      }
+      if (httpd_query_key_value(qbuf, "limit", val, sizeof(val)) == ESP_OK) {
+        limit = atoi(val);
+      }
+    }
+  }
+
+  cJSON *data = well_pump_logger_get_logs_json(cursor, limit);
+  return http_send_enveloped_response(req, 200, NULL, data);
 }
 
 esp_err_t handler_post_sensor_retry(httpd_req_t *req) {

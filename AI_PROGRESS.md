@@ -1,3 +1,49 @@
+## SP-060-WELL-PUMP-LOGGER-AND-UI-HISTORY — Pencatatan Riwayat Operasi Well Pump pada Firmware ESP32 & Lazy Loading Log Web UI (Max 30)
+- **Date**: 2026-10-28
+- **Git Commit**: `PENDING`
+- **Status**: COMPLETE & VERIFIED (BUILD PASS 0 ERRORS, TARGETED TEST SUITE 13/13 PASS, 24 WELL PUMP SCENARIOS PASS, 23 CONFIGURABLE DURATION ASSERTIONS PASS, TYPESCRIPT 0 ERRORS, VITE PRODUCTION BUILD PASS 1,740.83 kB, CANONICAL DOCUMENTATION SYNCHRONIZED).
+- **Objective**:
+  1. Menambahkan modul logger khusus Well Pump (`well_pump_logger.c` & `well_pump_logger.h`) pada firmware ESP32 untuk mencatat setiap siklus operasi pompa sumur yang berhasil diselesaikan tanpa mengubah, menulis ulang, atau merefaktor logika operasional Well Pump yang sudah berjalan sukses.
+  2. Menerapkan format log kanonikal: `{DD-MM-YYYY HH:MM:SS} | Well Pump nyala selama {HH} jam {MM} menit {SS} detik | sumber: {SUMBER} | sukses`, mendukung sumber `schedule`, `manual web ui`, dan `manual tombol fisik`.
+  3. Menjamin preservasi sumber aktivasi awal (*initial source invariance*): jika pompa dinyalakan oleh scheduler kemudian dimatikan manual via Web UI atau tombol fisik, sumber log tetap tercatat `schedule`. Demikian pula untuk aktivasi manual.
+  4. Menghitung durasi operasi menggunakan timer monotonik (`esp_timer_get_time()`) yang kebal terhadap perubahan RTC atau sinkronisasi jam sistem.
+  5. Menyediakan penyimpanan persisten berotasi pada MicroSD (`/sdcard/well_pump.log`, 256 KB) dengan fallback SPIFFS flash (`/spiffs/well_pump.log`, 64 KB), heap internal guard (<8KB), serta perlindungan mutex bus SD.
+  6. Menyediakan endpoint REST `GET /api/v1/well-pump/logs` dengan pagination berbasis cursor (maksimal 30 entri per permintaan, disajikan terbaru ke terlama / *latest first*).
+  7. Menampilkan riwayat log Well Pump di Web UI melalui komponen modular `WellPumpHistoryLog.tsx` pada `WellPumpControlCard.tsx`, dilengkapi pemuatan lazy loading maksimal 30 entri per batch, tombol `[↓ Muat 30 log lebih lama]`, pencegahan klik ganda in-flight, deduplikasi entri, dan penanganan kegagalan dengan tombol coba lagi.
+- **Verification Results**:
+  1. Targeted Logger Test Suite (`scripts/test_well_pump_logger.mjs`): PASS 100% (13/13 tests passed, covering canonical formatting, source invariance, storage fallback, REST registration, and 65-item pagination simulation).
+  2. Well Pump Scenarios Regression Suite (`scripts/test_well_pump_scenarios.mjs`): PASS (24/24 scenarios passed).
+  3. Well Pump Configurable Duration Regression Suite (`scripts/test_well_pump_configurable_duration.mjs`): PASS (23/23 assertions passed).
+  4. Add Well Pump Drawer Cleanliness Suite (`scripts/test_add_well_pump_drawer.mjs`): PASS 100%.
+  5. Canonical REST Contract Tests (`npm test`): PASS (28/28 OpenAPI endpoints, 26/26 C handlers registered, mock E2E contract test passed).
+  6. ESP32 Firmware Build (`scripts/build_esp32.ps1`): PASS (Exit code 0, binary size 0x1add20 bytes, 44% free app partition).
+  7. TypeScript Compilation (`npx tsc --noEmit`): PASS (0 error).
+  8. Frontend Single-File Production Build (`npm run build`): PASS (`dist/index.html` 1,740.83 kB inlined bundle).
+  9. Canonical Technical Documentation:
+     - `docs/ESP32_LOGGER_CONSTITUTION.md`: Dokumen arsitektur lengkap konstitusi logger Well Pump.
+     - `contracts/UI_ESP32_OPENAPI.yaml`: Endpoint `GET /api/v1/well-pump/logs` dan skema `WellPumpLogsResponse`.
+     - `UI_ESP32_COMMUNICATION_SPEC.md`: Spesifikasi protokol endpoint log Well Pump.
+- **Changed Files**:
+  - `esp32/main/services/well_pump_logger.h`: Deklarasi modul logger Well Pump, batas batch (30), dan fungsi siklus.
+  - `esp32/main/services/well_pump_logger.c`: Implementasi logger Well Pump, format string, rotasi file, dan query terpaginasi.
+  - `esp32/main/services/well_pump_mgr.c`: Hook siklus start/stop tanpa mengubah logika relay atau timer yang ada.
+  - `esp32/main/CMakeLists.txt`: Registrasi `services/well_pump_logger.c`.
+  - `esp32/main/http/api_device_handlers.h`: Deklarasi `handler_get_well_pump_logs`.
+  - `esp32/main/http/api_device_handlers.c`: Implementasi `handler_get_well_pump_logs` dengan query parameter `cursor` dan `limit`.
+  - `esp32/main/http/http_server.c`: Registrasi route HTTP `GET /api/v1/well-pump/logs`.
+  - `contracts/UI_ESP32_OPENAPI.yaml`: Definisi kontrak OpenAPI untuk log Well Pump.
+  - `UI_ESP32_COMMUNICATION_SPEC.md`: Dokumentasi spesifikasi komunikasi endpoint log.
+  - `docs/ESP32_LOGGER_CONSTITUTION.md`: Dokumen konstitusi logger dan batas tanggung jawab.
+  - `src/lib/api/contracts.ts`: Interface TypeScript `WellPumpLogItem`, `WellPumpLogsData`, `WellPumpLogsResponse`.
+  - `src/lib/api/esp32-client.ts`: Method `getWellPumpLogs(cursor, limit)`.
+  - `src/lib/services.ts`: Method `getWellPumpLogs(cursor, limit)` pada `fertigationService`.
+  - `src/components/WellPumpHistoryLog.tsx`: Komponen Web UI riwayat Well Pump dengan lazy loading 30 entri.
+  - `src/components/WellPumpControlCard.tsx`: Integrasi komponen `WellPumpHistoryLog` di bawah kontroler Well Pump.
+  - `scripts/test_well_pump_logger.mjs`: Test suite verifikasi otomatis untuk seluruh aspek logger dan UI.
+- **Known Issues**: None.
+- **Next Safe Point / Next Action**:
+  - Lakukan commit Git untuk safe point `SP-060-WELL-PUMP-LOGGER-AND-UI-HISTORY`.
+
 ## SP-059-FERTIGATION-LOG-LAZY-LOADING — Incremental Delta Sequence Fetching & Clickable 10-Pair Lazy Loading pada Log Mixing & Fertigasi
 - **Date**: 2026-10-28
 - **Git Commit**: `eb95f29`

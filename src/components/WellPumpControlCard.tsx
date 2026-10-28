@@ -4,6 +4,7 @@ import { useEffect, useState, useRef, useCallback } from "react";
 import { Waves, Power, Clock, AlertTriangle, CheckCircle2, ShieldAlert, WifiOff } from "lucide-react";
 import { fertigationService, complexService } from "@/lib/services";
 import type { WellPumpDetails } from "@/lib/api/contracts";
+import { WellPumpHistoryLog } from "@/components/WellPumpHistoryLog";
 
 interface WellPumpControlCardProps {
   complexId?: string;
@@ -403,6 +404,9 @@ export function WellPumpControlCard({
             <span>{error}</span>
           </div>
         )}
+
+        {/* Well Pump Operational History Logs (Lazy loaded, max 30 per batch) */}
+        <WellPumpHistoryLog dark={dark} />
       </div>
     </div>
   );

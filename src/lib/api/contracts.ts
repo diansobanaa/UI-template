@@ -1347,3 +1347,24 @@ export interface WellPumpStatusResponse {
   success: boolean;
   data: WellPumpDetails;
 }
+
+export interface WellPumpLogItem {
+  timestamp: string;
+  duration: string;
+  source: string;
+  status: string;
+  raw: string;
+}
+
+export interface WellPumpLogsData {
+  items: WellPumpLogItem[];
+  total: number;
+  hasMore: boolean;
+  nextCursor: number | null;
+}
+
+export interface WellPumpLogsResponse {
+  success: boolean;
+  data: WellPumpLogsData;
+}
+

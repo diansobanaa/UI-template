@@ -575,6 +575,12 @@ esp_err_t http_server_start(void) {
                              .user_ctx = NULL};
   httpd_register_uri_handler(s_server, &uri_wp_post);
 
+  httpd_uri_t uri_wp_logs = {.uri = "/api/v1/well-pump/logs",
+                             .method = HTTP_GET,
+                             .handler = handler_get_well_pump_logs,
+                             .user_ctx = NULL};
+  httpd_register_uri_handler(s_server, &uri_wp_logs);
+
   /* Configuration */
   httpd_uri_t uri_cfg_get = {.uri = "/api/v1/configuration",
                              .method = HTTP_GET,
