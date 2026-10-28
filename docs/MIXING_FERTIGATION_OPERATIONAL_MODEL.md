@@ -4409,3 +4409,93 @@ Operator dapat memilih preset cepat (5m, 10m, 15m, 20m, 30m) atau menyesuaikan d
 5. **Frontend Single-File Production Build (`npm run build`):** PASS (0 error, inlined HTML 1,737.50 kB).
 6. **Firmware Compilation & Flashing (`scripts/build_esp32.ps1` & `flash_esp32.ps1`):** PASS pada port COM3.
 
+---
+
+## 95. Eliminasi False "Batch Ready" Status pada Container Tank Greenhouse & Complex Dashboard
+
+### 95.1 Latar Belakang & Akar Masalah
+Terjadi anomali status visual pada Web UI AgroTech di mana dua container tangki pencampur:
+1. **Container Tangki pada Halaman Greenhouse (GH)** (`GreenhouseFertigationDetail.tsx`), dan
+2. **Container Tangki pada Halaman Complex Dashboard** (`FertigationQueueDashboard.tsx` & `GreenhouseMixingTanks.tsx`),
+menampilkan status palsu bahwa larutan batch telah siap untuk jadwal berikutnya (contoh: pukul 13:24), padahal waktu eksekusi jadwal belum tiba, proses mixing untuk jadwal tersebut belum dilakukan, dan tangki pencampur fisik sebenarnya dalam keadaan kosong (*empty/dry* setelah jadwal pukul 08:00 tuntas).
+
+**Akar Masalah yang Dikonfirmasi melalui Audit Kode:**
+1. **Pewarisan Blind Fallback Occurrence di Frontend (`mixingLifecyclePhases.ts`):**
+   Pada saat mengevaluasi jadwal masa depan (`sched-1324`), fungsi `deriveFourMixingFertigationPhases` menggunakan seleksi `activeMixOcc` dengan fallback `.at(-1)` pada daftar occurrence yang sudah selesai (`COMPLETED`). Akibatnya, occurrence mixing pukul 08:00 yang telah tuntas diambil kembali sebagai konteks aktif jadwal 13:24. Logika cabang kemudian mengevaluasi `else if (mixStatus === "COMPLETED")` dan langsung mengaktifkan Fase 3 (`ACTIVE`) dengan deskripsi `"Batch siap • Menunggu jadwal fertigasi pukul 13:24"`.
+2. **Ketiadaan Validasi Identitas Siklus pada Delivery Slots (`mixingLifecyclePhases.ts`):**
+   Pencarian `readySlot` dan `completedSlot` hanya mencocokkan `ghId` tanpa memeriksa kesesuaian `scheduleId`, `linkedScheduleId`, atau `occurrenceId`. Akibatnya slot selesai dari siklus 08:00 mencemari siklus 13:24.
+3. **Pengecekan Enum Salah di Complex Dashboard (`FertigationQueueDashboard.tsx`):**
+   Pada `ghDeliveryReadySlot`, filter menyertakan kondisi `d.state === 0`. Dalam firmware ESP32 C (`fertigation_mgr.h`), nilai enum 0 adalah `DELIVERY_SLOT_FREE` (slot kosong tak terpakai), bukan slot yang siap! Hal ini menyebabkan slot kosong dianggap sebagai slot pengiriman yang siap.
+4. **Fabrikasi Volume Siap Kirim Tanpa Verifikasi Sensor Kering (`FertigationQueueDashboard.tsx`):**
+   Ketika status `"Ready for fertigation"` tercapai, kode mengasumsikan `readyL = targetWaterL` (20 L) dan menampilkan teks `"20 L siap kirim"`, mengabaikan telemetri riil sensor pelampung (`isDry: true` / `floatLowerOk: false`).
+5. **Container GH Mengabaikan Status Fisik (`GreenhouseFertigationDetail.tsx`):**
+   Nilai boolean `isTankReady` dihitung hanya berdasarkan `status === "READY"` tanpa memverifikasi apakah `mixingTank.isDry` bernilai true atau `floatLowerOk` false.
+
+---
+
+### 95.2 Tiga Pilar Pemisahan Semantik (Three-Tier Semantic Separation)
+Untuk mengeliminasi total kesalahan representasi status ini, sistem menetapkan pemisahan mutlak atas 3 konsep operasional:
+
+```text
+┌────────────────────────────────────────────────────────────────────────┐
+│                   THREE-TIER SEMANTIC SEPARATION                       │
+├────────────────────────────────┬───────────────────────────────────────┤
+│ A. TANK CONDITION              │ Kondisi fisik tangki riil dari sensor │
+│    (Kondisi Fisik Tangki)      │ ESP32 (isDry, floatLowerOk, volumeL). │
+│                                │ Jika kering, state wajib EMPTY dan    │
+│                                │ volume 0.0 L (Dasar Kering).          │
+├────────────────────────────────┼───────────────────────────────────────┤
+│ B. BATCH READINESS             │ Kesiapan peracikan larutan. Batch     │
+│    (Kesiapan Larutan Batch)    │ hanya berstatus READY jika Fase 1-2   │
+│                                │ selesai, volume terukur > 0, dan      │
+│                                │ pelampung dasar terendam (tidak dry). │
+├────────────────────────────────┼───────────────────────────────────────┤
+│ C. CYCLE IDENTITY BINDING      │ Ikatan identitas siklus yang ketat    │
+│    (Keterikatan Jadwal & Batch)│ (scheduleId, occurrenceId, batchId).  │
+│                                │ Jadwal masa depan yang belum di-mix   │
+│                                │ WAJIB WAITING (semua fase standby).   │
+└────────────────────────────────┴───────────────────────────────────────┘
+```
+
+1. **Kondisi Fisik Tangki (Tank Condition):**
+   - Otoritas fisik absolut berasal dari ESP32 (`isDry: true` atau `floatLowerOk: false`).
+   - Jika tangki terdeteksi kering, maka `mixingTankState` secara mutlak menjadi `"EMPTY"`.
+   - Tampilan volume tidak boleh menampilkan `"X L siap kirim"`, melainkan menampilkan `"0.0 L (Dasar Kering) • Target: X L"`.
+2. **Kesiapan Batch (Batch Readiness):**
+   - Batch hanya dinyatakan siap (`READY_TO_FERTIGATE`) apabila pencampuran air baku dan injeksi pupuk untuk siklus terkait telah tuntas, volume terisi terukur secara sah melalui sensor pulsa ZJ-B1, dan pelampung dasar tidak dalam status kering.
+3. **Keterikatan Siklus (Cycle Identity):**
+   - Setiap slot pengiriman (`deliverySlot`) dan occurrence (`mixOcc` / `fertOcc`) dipetakan secara eksklusif menggunakan helper `slotMatchesCycle`.
+   - Suatu siklus jadwal yang berada di masa depan dan belum melewati tahapan mixing tidak boleh mengambil atau mewarisi status dari occurrence atau slot siklus terdahulu yang telah selesai.
+
+---
+
+### 95.3 Penyelarasan Penuh GH Page & Complex Dashboard
+Kedua container kini merekonsiliasi state menggunakan aturan yang identik:
+- **Greenhouse Page (`GreenhouseFertigationDetail.tsx`):**
+  ```typescript
+  const isTankReady =
+    (mixingTank.mixingTankState === "READY_TO_FERTIGATE" || status === "READY") &&
+    !mixingTank.isDry &&
+    mixingTank.floatLowerOk !== false;
+  ```
+- **Complex Dashboard (`FertigationQueueDashboard.tsx`):**
+  - Pemfilteran `ghDeliveryReadySlot` dan `ghOccReady` mewajibkan `!isTankPhysicallyDry` dan pencocokan ketat terhadap `nextSched.id` atau `nextSched.linkedScheduleId`.
+  - Eliminasi filter cacat `d.state === 0` (yang merupakan `DELIVERY_SLOT_FREE`).
+  - Penentuan `mixingTankState` langsung mengunci `"EMPTY"` bila `isTankPhysicallyDry` bernilai true.
+
+---
+
+### 95.4 Hasil Verifikasi & Uji Regresi
+1. **Automated Reconciliation Test Suite (`scripts/test_false_batch_ready_reconciliation.mjs`):**
+   - **Test 1 (Skenario Reproduksi):** Jadwal 08:00 selesai, waktu 09:00, jadwal 13:24 belum mixing $\to$ Target `sched-1324`, Phase 1-4 `WAITING`, `activePhaseIndex: null` $\to$ **PASS**.
+   - **Test 2 (Pre-Mix Sahih):** Jadwal 13:24 telah di-mixing sebelumnya dan larutan siap di tangki $\to$ `WAITING_FOR_FERTIGATE`, Phase 3 `ACTIVE`, `activePhaseIndex: 3` $\to$ **PASS**.
+   - **Test 3 (Air Residu Tanpa Batch):** Tangki memiliki air/pelampung terendam tanpa batch mixing untuk jadwal 13:24 $\to$ Status tetap `WAITING`, tidak mengklaim Phase 3 `ACTIVE` $\to$ **PASS**.
+   - **Test 4 (Isolasi Multi-GH):** GH-01 memiliki batch siap, GH-02 belum mixing $\to$ GH-02 tetap `WAITING` tanpa mewarisi status GH-01 $\to$ **PASS**.
+   - **Test 5 (Idempotensi Polling):** Polling berkala menghasilkan output deterministik konstan tanpa flip-flop state $\to$ **PASS**.
+   - **Test 6 (Penambahan Jadwal Dinamis):** Penambahan jadwal baru di antara jadwal aktif mewarisi state bersih `WAITING` $\to$ **PASS**.
+   - **Test 7 (Slot Free/Completed ESP32):** Slot bernilai 0 (`DELIVERY_SLOT_FREE`) atau `COMPLETE` dari ESP32 tidak mengontaminasi siklus berikutnya $\to$ **PASS**.
+2. **Uji Sumber Data Mixing Tank Card (`scripts/test_mixing_tank_card_source.mjs`):** Semua skenario A–F **PASS**.
+3. **E2E Contract & REST Handlers (`npm test`):** 28 endpoint OpenAPI dan 26 C handlers **PASS**.
+4. **Production Build (`npm run build`):** Sukses membangun bundle `dist/index.html` (1,731.83 kB) tanpa error TypeScript.
+
+

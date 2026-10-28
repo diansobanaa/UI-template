@@ -30,14 +30,14 @@ import { formatGreenhouseName } from "@/lib/format";
 export interface GreenhouseFertigationDetailProps {
   gh: Greenhouse;
   status:
-    | "READY"
-    | "MIXING"
-    | "DISTRIBUTING"
-    | "QUEUED"
-    | "WAITING_SCHEDULE"
-    | "STANDBY"
-    | "COMPLETED"
-    | "ERROR";
+  | "READY"
+  | "MIXING"
+  | "DISTRIBUTING"
+  | "QUEUED"
+  | "WAITING_SCHEDULE"
+  | "STANDBY"
+  | "COMPLETED"
+  | "ERROR";
   statusLabel: string;
   statusTone: "emerald" | "cyan" | "purple" | "amber" | "slate" | "rose";
   statusDesc: string;
@@ -107,7 +107,10 @@ export function GreenhouseFertigationDetail({
   const displayName = formatGreenhouseName(gh);
   const ghCode = displayName;
 
-  const isTankReady = mixingTank.mixingTankState === "READY_TO_FERTIGATE" || status === "READY";
+  const isTankReady =
+    (mixingTank.mixingTankState === "READY_TO_FERTIGATE" || status === "READY") &&
+    !mixingTank.isDry &&
+    mixingTank.floatLowerOk !== false;
   const isTankFillingOrMixing =
     mixingTank.mixingTankState === "FILLING" || status === "MIXING" || Boolean(activeJob);
   const canTriggerPreMix =
@@ -144,7 +147,7 @@ export function GreenhouseFertigationDetail({
 
       {/* Inner Core Container (Double-Bezel Architecture) */}
       <div className="relative rounded-[calc(2.25rem-0.5rem)] bg-[#071424]/90 p-3.5 sm:p-6 backdrop-blur-2xl border border-white/[0.08] shadow-[inset_0_1px_1px_rgba(255,255,255,0.12)] space-y-6">
-        
+
         {/* ---------------- 1. Top Executive Control Deck ---------------- */}
         <div className="flex flex-wrap items-start justify-between gap-4 border-b border-white/[0.08] pb-5">
           <div className="space-y-2">
@@ -163,34 +166,32 @@ export function GreenhouseFertigationDetail({
                 </span>
               ) : (
                 <span
-                  className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold shadow-sm ${
-                    statusTone === "emerald"
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold shadow-sm ${statusTone === "emerald"
                       ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
                       : statusTone === "cyan"
-                      ? "border-cyan-500/40 bg-cyan-500/15 text-cyan-300"
-                      : statusTone === "purple"
-                      ? "border-purple-500/40 bg-purple-500/15 text-purple-300"
-                      : statusTone === "amber"
-                      ? "border-amber-500/40 bg-amber-500/15 text-amber-300"
-                      : statusTone === "rose"
-                      ? "border-rose-500/40 bg-rose-500/15 text-rose-300"
-                      : "border-slate-700 bg-slate-800 text-slate-300"
-                  }`}
+                        ? "border-cyan-500/40 bg-cyan-500/15 text-cyan-300"
+                        : statusTone === "purple"
+                          ? "border-purple-500/40 bg-purple-500/15 text-purple-300"
+                          : statusTone === "amber"
+                            ? "border-amber-500/40 bg-amber-500/15 text-amber-300"
+                            : statusTone === "rose"
+                              ? "border-rose-500/40 bg-rose-500/15 text-rose-300"
+                              : "border-slate-700 bg-slate-800 text-slate-300"
+                    }`}
                 >
                   <span
-                    className={`h-1.5 w-1.5 rounded-full ${
-                      statusTone === "emerald"
+                    className={`h-1.5 w-1.5 rounded-full ${statusTone === "emerald"
                         ? "bg-emerald-400"
                         : statusTone === "cyan"
-                        ? "bg-cyan-400 animate-ping"
-                        : statusTone === "purple"
-                        ? "bg-purple-400 animate-ping"
-                        : statusTone === "amber"
-                        ? "bg-amber-400"
-                        : statusTone === "rose"
-                        ? "bg-rose-400"
-                        : "bg-slate-500"
-                    }`}
+                          ? "bg-cyan-400 animate-ping"
+                          : statusTone === "purple"
+                            ? "bg-purple-400 animate-ping"
+                            : statusTone === "amber"
+                              ? "bg-amber-400"
+                              : statusTone === "rose"
+                                ? "bg-rose-400"
+                                : "bg-slate-500"
+                      }`}
                   />
                   {statusLabel}
                 </span>
@@ -217,21 +218,6 @@ export function GreenhouseFertigationDetail({
 
           {/* Action Island (Button-in-Button Architecture) */}
           <div className="flex flex-wrap items-center gap-2.5 pt-1">
-            {/* 1. Pre-Mix Trigger (Racik Nutrisi Sekarang) */}
-            {canTriggerPreMix && (
-              <button
-                type="button"
-                onClick={onPreMix}
-                disabled={isActionLoading}
-                className="group inline-flex items-center gap-2 rounded-full border border-cyan-400/50 bg-gradient-to-r from-cyan-600 via-teal-600 to-emerald-600 pl-4 pr-2 py-1.5 text-xs font-bold text-white shadow-lg shadow-cyan-950/60 transition-all duration-300 hover:brightness-110 active:scale-[0.98] disabled:opacity-50"
-                title="Mulai proses peracikan air dan dosing nutrisi ke tangki mixing sekarang"
-              >
-                <span>Racik Nutrisi Sekarang</span>
-                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-white/20 text-white transition-transform duration-300 group-hover:scale-110">
-                  <Beaker className="h-3 w-3" />
-                </span>
-              </button>
-            )}
 
             {/* 2. Deliver Trigger (Siram ke Tanaman Sekarang) */}
             {mixingTank.canDeliverNow && onDeliver && (
@@ -404,17 +390,16 @@ export function GreenhouseFertigationDetail({
                 return (
                   <div
                     key={ph.id}
-                    className={`flex flex-col justify-between rounded-xl border p-3 transition-all ${
-                      isRunning
+                    className={`flex flex-col justify-between rounded-xl border p-3 transition-all ${isRunning
                         ? "border-cyan-400/60 bg-cyan-500/15 shadow-[0_0_15px_rgba(6,182,212,0.22)] ring-1 ring-cyan-400/25"
                         : isDone
-                        ? "border-emerald-500/40 bg-emerald-500/10"
-                        : isFailed
-                        ? "border-rose-500/45 bg-rose-500/15"
-                        : isCancelled
-                        ? "border-slate-600/45 bg-slate-900/65 opacity-75"
-                        : "border-slate-800/80 bg-slate-900/60 opacity-75"
-                    }`}
+                          ? "border-emerald-500/40 bg-emerald-500/10"
+                          : isFailed
+                            ? "border-rose-500/45 bg-rose-500/15"
+                            : isCancelled
+                              ? "border-slate-600/45 bg-slate-900/65 opacity-75"
+                              : "border-slate-800/80 bg-slate-900/60 opacity-75"
+                      }`}
                   >
                     <div>
                       <div className="flex items-center justify-between gap-1 text-xs">
@@ -442,17 +427,16 @@ export function GreenhouseFertigationDetail({
                     </div>
                     <div className="mt-2.5 border-t border-white/[0.06] pt-1.5 flex items-center justify-between text-[10px]">
                       <span
-                        className={`font-bold ${
-                          isRunning
+                        className={`font-bold ${isRunning
                             ? "text-cyan-300"
                             : isDone
-                            ? "text-emerald-300"
-                            : isFailed
-                            ? "text-rose-300"
-                            : isCancelled
-                            ? "text-slate-400"
-                            : "text-slate-500"
-                        }`}
+                              ? "text-emerald-300"
+                              : isFailed
+                                ? "text-rose-300"
+                                : isCancelled
+                                  ? "text-slate-400"
+                                  : "text-slate-500"
+                          }`}
                       >
                         {ph.statusLabel}
                       </span>
@@ -485,15 +469,14 @@ export function GreenhouseFertigationDetail({
                 return (
                   <div
                     key={st.stepNumber}
-                    className={`rounded-xl border p-2.5 transition-all ${
-                      isRunning
+                    className={`rounded-xl border p-2.5 transition-all ${isRunning
                         ? "border-cyan-400/60 bg-cyan-500/15 shadow-[0_0_15px_rgba(6,182,212,0.25)]"
                         : isDone
-                        ? "border-emerald-500/40 bg-emerald-500/10"
-                        : isFailed
-                        ? "border-rose-500/45 bg-rose-500/15"
-                        : "border-slate-800/80 bg-slate-900/60 opacity-60"
-                    }`}
+                          ? "border-emerald-500/40 bg-emerald-500/10"
+                          : isFailed
+                            ? "border-rose-500/45 bg-rose-500/15"
+                            : "border-slate-800/80 bg-slate-900/60 opacity-60"
+                      }`}
                   >
                     <div className="flex items-center justify-between text-xs">
                       <span className="font-bold text-slate-200">
@@ -519,7 +502,7 @@ export function GreenhouseFertigationDetail({
 
         {/* ---------------- 3. Asymmetrical Bento Dashboard (3 Main Operational Pillars) ---------------- */}
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-          
+
           {/* Bento Card 1: Physical Tank Reactor (Tangki Pencampur GH) */}
           <div className="rounded-2xl border border-white/[0.08] bg-gradient-to-b from-[#0c2333]/90 via-[#081824] to-[#05101a] p-5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.08)] flex flex-col justify-between space-y-4">
             <div>
@@ -568,8 +551,8 @@ export function GreenhouseFertigationDetail({
                           isTankReady
                             ? "#10b981"
                             : isTankFillingOrMixing
-                            ? "#06b6d4"
-                            : "#3b82f6"
+                              ? "#06b6d4"
+                              : "#3b82f6"
                         }
                         strokeWidth={6}
                         strokeDasharray={`${(Math.min(100, Math.max(0, mixingTank.levelPct)) / 100) * (2 * Math.PI * 30)} ${2 * Math.PI * 30}`}
@@ -597,21 +580,20 @@ export function GreenhouseFertigationDetail({
                       {isTankReady
                         ? "Larutan Siap Didistribusikan"
                         : isTankFillingOrMixing
-                        ? "Sedang Proses Peracikan (Sensor Pulsa ZJ-B1)"
-                        : "Volume Terukur Sensor"}
+                          ? "Sedang Proses Peracikan (Sensor Pulsa ZJ-B1)"
+                          : "Volume Terukur Sensor"}
                     </div>
                   </div>
                 </div>
 
                 <div className="text-right shrink-0">
                   <span
-                    className={`text-lg font-bold font-mono px-2.5 py-0.5 rounded-lg border ${
-                      isTankReady
+                    className={`text-lg font-bold font-mono px-2.5 py-0.5 rounded-lg border ${isTankReady
                         ? "border-emerald-500/40 bg-emerald-500/20 text-emerald-300"
                         : isTankFillingOrMixing
-                        ? "border-cyan-500/40 bg-cyan-500/20 text-cyan-300 animate-pulse"
-                        : "border-slate-700 bg-slate-800/80 text-slate-300"
-                    }`}
+                          ? "border-cyan-500/40 bg-cyan-500/20 text-cyan-300 animate-pulse"
+                          : "border-slate-700 bg-slate-800/80 text-slate-300"
+                      }`}
                   >
                     {Math.round(mixingTank.levelPct)}%
                   </span>
@@ -621,13 +603,12 @@ export function GreenhouseFertigationDetail({
               {/* Physical Fluid Depth Gauge */}
               <div className="mt-4 h-3 w-full overflow-hidden rounded-full bg-slate-900/90 border border-slate-700/60 p-0.5">
                 <div
-                  className={`h-full rounded-full transition-all duration-700 ease-[cubic-bezier(0.32,0.72,0,1)] ${
-                    isTankReady
+                  className={`h-full rounded-full transition-all duration-700 ease-[cubic-bezier(0.32,0.72,0,1)] ${isTankReady
                       ? "bg-gradient-to-r from-emerald-500 to-teal-400 shadow-[0_0_15px_rgba(52,211,153,0.5)]"
                       : isTankFillingOrMixing
-                      ? "bg-gradient-to-r from-cyan-500 to-blue-500 shadow-[0_0_15px_rgba(6,182,212,0.5)] animate-pulse"
-                      : "bg-gradient-to-r from-slate-600 to-blue-600/70"
-                  }`}
+                        ? "bg-gradient-to-r from-cyan-500 to-blue-500 shadow-[0_0_15px_rgba(6,182,212,0.5)] animate-pulse"
+                        : "bg-gradient-to-r from-slate-600 to-blue-600/70"
+                    }`}
                   style={{ width: `${Math.min(100, Math.max(0, mixingTank.levelPct))}%` }}
                 />
               </div>
@@ -643,10 +624,10 @@ export function GreenhouseFertigationDetail({
                 {mixingTank.targetScheduleTime
                   ? `Pukul ${mixingTank.targetScheduleTime}`
                   : nextScheduleTime
-                  ? `Pukul ${nextScheduleTime}`
-                  : totalCyclesToday === 0
-                  ? "Jadwal Nonaktif"
-                  : "Menunggu Jadwal"}
+                    ? `Pukul ${nextScheduleTime}`
+                    : totalCyclesToday === 0
+                      ? "Jadwal Nonaktif"
+                      : "Menunggu Jadwal"}
               </span>
             </div>
           </div>
@@ -660,13 +641,12 @@ export function GreenhouseFertigationDetail({
                   Cadence Fertigasi Hari Ini
                 </span>
                 <span
-                  className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
-                    dailyProgressPct === 100
+                  className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${dailyProgressPct === 100
                       ? "text-emerald-300 bg-emerald-500/20 border-emerald-500/40"
                       : failedCount > 0
-                      ? "text-amber-300 bg-amber-500/15 border-amber-500/30"
-                      : "text-emerald-400/90 bg-emerald-500/10 border-emerald-500/20"
-                  }`}
+                        ? "text-amber-300 bg-amber-500/15 border-amber-500/30"
+                        : "text-emerald-400/90 bg-emerald-500/10 border-emerald-500/20"
+                    }`}
                 >
                   {dailyProgressPct}% Selesai
                 </span>
@@ -685,10 +665,10 @@ export function GreenhouseFertigationDetail({
                     {totalCyclesToday === 0
                       ? "Jadwal Nonaktif"
                       : cyclesCompletedToday === 1
-                      ? "1 Siklus Selesai"
-                      : cyclesCompletedToday > 1
-                      ? `${cyclesCompletedToday} Siklus Selesai`
-                      : "0 Siklus Selesai"}
+                        ? "1 Siklus Selesai"
+                        : cyclesCompletedToday > 1
+                          ? `${cyclesCompletedToday} Siklus Selesai`
+                          : "0 Siklus Selesai"}
                   </span>
                 </div>
 
@@ -814,8 +794,8 @@ export function GreenhouseFertigationDetail({
                   {totalCyclesToday === 0
                     ? "Semua jadwal fertigasi dinonaktifkan"
                     : nextRecipeName
-                    ? `Resep: ${nextRecipeName}`
-                    : "Siaga Jadwal Berikutnya"}
+                      ? `Resep: ${nextRecipeName}`
+                      : "Siaga Jadwal Berikutnya"}
                 </div>
               </div>
 
@@ -844,12 +824,12 @@ export function GreenhouseFertigationDetail({
                 {totalCyclesToday === 0
                   ? "Siaga (Jadwal Nonaktif)"
                   : status === "WAITING_SCHEDULE"
-                  ? "Standby Terjadwal"
-                  : status === "READY"
-                  ? "Siap Distribusi"
-                  : status === "MIXING"
-                  ? "Peracikan Aktif"
-                  : "Otomasi Normal"}
+                    ? "Standby Terjadwal"
+                    : status === "READY"
+                      ? "Siap Distribusi"
+                      : status === "MIXING"
+                        ? "Peracikan Aktif"
+                        : "Otomasi Normal"}
               </span>
             </div>
           </div>

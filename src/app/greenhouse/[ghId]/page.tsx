@@ -271,12 +271,12 @@ export function CropCycleTimeline({
       })),
       maintenance: Array.isArray(saved.maintenance)
         ? saved.maintenance.map((item) => ({
-            ...item,
-            hst: Number(item.hst),
-            name: String(item.name ?? ""),
-            category: String(item.category ?? "Lainnya"),
-            note: String(item.note ?? ""),
-          })).filter((item) => item.name.trim() && Number.isFinite(item.hst))
+          ...item,
+          hst: Number(item.hst),
+          name: String(item.name ?? ""),
+          category: String(item.category ?? "Lainnya"),
+          note: String(item.note ?? ""),
+        })).filter((item) => item.name.trim() && Number.isFinite(item.hst))
         : defaultMaintenancePoints(),
     });
   }, [gh]);
@@ -521,367 +521,366 @@ export function CropCycleTimeline({
         <div>
           {display !== "timeline" && (
             <>
-          {/* ── Header row ── */}
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#0b2027]/10 text-emerald-300 ring-1 ring-white/15">
-                <Sprout className="h-5 w-5" />
-              </div>
-              <div>
+              {/* ── Header row ── */}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#0b2027]/10 text-emerald-300 ring-1 ring-white/15">
+                    <Sprout className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-bold text-white">{gh.code.toLowerCase()}</span>
+                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                      <span className="rounded-full bg-[#0b2027] px-2.5 py-0.5 text-[11px] font-extrabold text-emerald-800 shadow-sm">
+                        Siklus Aktif
+                      </span>
+                    </div>
+                    <div className="mt-0.5 text-xs text-emerald-100/65">
+                      {gh.crop} • {n(gh.plants.total)} plants
+                    </div>
+                  </div>
+                </div>
                 <div className="flex items-center gap-2">
-                  <span className="text-sm font-bold text-white">{gh.code.toLowerCase()}</span>
-                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                  <span className="rounded-full bg-[#0b2027] px-2.5 py-0.5 text-[11px] font-extrabold text-emerald-800 shadow-sm">
-                    Siklus Aktif
-                  </span>
-                </div>
-                <div className="mt-0.5 text-xs text-emerald-100/65">
-                  {gh.crop} • {n(gh.plants.total)} plants
+                  <button
+                    id="btn-kelola-siklus"
+                    type="button"
+                    onClick={() => setManageOpen(true)}
+                    className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-white/20 bg-[#0b2027]/10 px-3.5 py-2 text-xs font-semibold text-white backdrop-blur transition hover:bg-[#0b2027]/20 active:scale-[0.98]"
+                  >
+                    <Settings className="h-3.5 w-3.5" />
+                    Kelola Siklus
+                  </button>
+                  <button
+                    id="btn-hari-panen"
+                    type="button"
+                    onClick={() => setHarvestOpen(true)}
+                    className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-amber-400/40 bg-amber-400/100/20 px-3.5 py-2 text-xs font-bold text-amber-300 backdrop-blur transition hover:bg-amber-400/100/30 active:scale-[0.98]"
+                  >
+                    <Wheat className="h-3.5 w-3.5" />
+                    Hari Panen
+                  </button>
                 </div>
               </div>
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                id="btn-kelola-siklus"
-                type="button"
-                onClick={() => setManageOpen(true)}
-                className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-white/20 bg-[#0b2027]/10 px-3.5 py-2 text-xs font-semibold text-white backdrop-blur transition hover:bg-[#0b2027]/20 active:scale-[0.98]"
-              >
-                <Settings className="h-3.5 w-3.5" />
-                Kelola Siklus
-              </button>
-              <button
-                id="btn-hari-panen"
-                type="button"
-                onClick={() => setHarvestOpen(true)}
-                className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-amber-400/40 bg-amber-400/100/20 px-3.5 py-2 text-xs font-bold text-amber-300 backdrop-blur transition hover:bg-amber-400/100/30 active:scale-[0.98]"
-              >
-                <Wheat className="h-3.5 w-3.5" />
-                Hari Panen
-              </button>
-            </div>
-          </div>
 
-          {/* ── 3 Compact info cards ── */}
-          <div className="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-            {/* TANAM */}
-            <div className="relative overflow-hidden rounded-xl border border-emerald-500/25 bg-emerald-900/40 p-3.5 backdrop-blur-sm">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-extrabold tracking-wide text-emerald-300">
-                  🌱 TANAM
-                </span>
-                <span className="rounded-full bg-emerald-400/100/25 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
-                  HST {hst} hari
-                </span>
-              </div>
-              <div className="mt-2 text-base font-bold text-white">
-                {formatIndoDate(cycle.tanggalTanam)}
-              </div>
-              <div className="mt-1 flex items-center gap-1 text-[10px] font-semibold text-emerald-400">
-                <span>↓</span> Umur tanaman aktif
-              </div>
-            </div>
+              {/* ── 3 Compact info cards ── */}
+              <div className="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                {/* TANAM */}
+                <div className="relative overflow-hidden rounded-xl border border-emerald-500/25 bg-emerald-900/40 p-3.5 backdrop-blur-sm">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-extrabold tracking-wide text-emerald-300">
+                      🌱 TANAM
+                    </span>
+                    <span className="rounded-full bg-emerald-400/100/25 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+                      HST {hst} hari
+                    </span>
+                  </div>
+                  <div className="mt-2 text-base font-bold text-white">
+                    {formatIndoDate(cycle.tanggalTanam)}
+                  </div>
+                  <div className="mt-1 flex items-center gap-1 text-[10px] font-semibold text-emerald-400">
+                    <span>↓</span> Umur tanaman aktif
+                  </div>
+                </div>
 
-            {/* POLINASI */}
-            {cycle.tanggalPolinasi ? (
-              <div className="relative overflow-hidden rounded-xl border border-violet-500/25 bg-violet-900/40 p-3.5 backdrop-blur-sm">
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-extrabold tracking-wide text-violet-300">
-                    🌼 POLINASI
-                  </span>
-                  <span className="rounded-full bg-violet-400/100/25 px-2 py-0.5 text-[10px] font-bold text-violet-300">
-                    HSP {hsp} hari
-                  </span>
-                </div>
-                <div className="mt-2 text-base font-bold text-white">
-                  {formatIndoDate(cycle.tanggalPolinasi)}
-                </div>
-                <div className="mt-1 flex items-center gap-1 text-[10px] font-semibold text-violet-400">
-                  <span>↓</span> Fase pembuahan
-                </div>
-              </div>
-            ) : (
-              <div className="relative flex flex-col justify-between overflow-hidden rounded-xl border border-dashed border-violet-500/25 bg-violet-900/20 p-3.5 backdrop-blur-sm">
-                <span className="text-[11px] font-extrabold tracking-wide text-violet-300/70">
-                  🌼 POLINASI
-                </span>
-                <p className="mt-2 text-[11px] leading-relaxed text-violet-200/60">
-                  Belum dicatat. Catat untuk mengaktifkan HSP.
-                </p>
-                <button
-                  id="btn-catat-polinasi"
-                  type="button"
-                  onClick={() => setPolinasiOpen(true)}
-                  className="mt-2 flex w-full cursor-pointer items-center justify-center gap-1 rounded-lg border border-violet-400/30 bg-[#0b2027]/5 py-1 text-[11px] font-bold text-violet-300 transition hover:bg-violet-400/100/15 active:scale-[0.98]"
-                >
-                  <Plus className="h-3 w-3" /> Catat Polinasi
-                </button>
-              </div>
-            )}
+                {/* POLINASI */}
+                {cycle.tanggalPolinasi ? (
+                  <div className="relative overflow-hidden rounded-xl border border-violet-500/25 bg-violet-900/40 p-3.5 backdrop-blur-sm">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-extrabold tracking-wide text-violet-300">
+                        🌼 POLINASI
+                      </span>
+                      <span className="rounded-full bg-violet-400/100/25 px-2 py-0.5 text-[10px] font-bold text-violet-300">
+                        HSP {hsp} hari
+                      </span>
+                    </div>
+                    <div className="mt-2 text-base font-bold text-white">
+                      {formatIndoDate(cycle.tanggalPolinasi)}
+                    </div>
+                    <div className="mt-1 flex items-center gap-1 text-[10px] font-semibold text-violet-400">
+                      <span>↓</span> Fase pembuahan
+                    </div>
+                  </div>
+                ) : (
+                  <div className="relative flex flex-col justify-between overflow-hidden rounded-xl border border-dashed border-violet-500/25 bg-violet-900/20 p-3.5 backdrop-blur-sm">
+                    <span className="text-[11px] font-extrabold tracking-wide text-violet-300/70">
+                      🌼 POLINASI
+                    </span>
+                    <p className="mt-2 text-[11px] leading-relaxed text-violet-200/60">
+                      Belum dicatat. Catat untuk mengaktifkan HSP.
+                    </p>
+                    <button
+                      id="btn-catat-polinasi"
+                      type="button"
+                      onClick={() => setPolinasiOpen(true)}
+                      className="mt-2 flex w-full cursor-pointer items-center justify-center gap-1 rounded-lg border border-violet-400/30 bg-[#0b2027]/5 py-1 text-[11px] font-bold text-violet-300 transition hover:bg-violet-400/100/15 active:scale-[0.98]"
+                    >
+                      <Plus className="h-3 w-3" /> Catat Polinasi
+                    </button>
+                  </div>
+                )}
 
-            {/* HARI PANEN */}
-            <div className="relative overflow-hidden rounded-xl border border-amber-500/25 bg-amber-900/35 p-3.5 backdrop-blur-sm">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-extrabold tracking-wide text-amber-300">
-                  🌾 HARI PANEN
-                </span>
-                <span className="rounded-full bg-amber-400/25 px-2 py-0.5 text-[10px] font-bold text-amber-300">
-                  {metrics.harvestBadgeLabel}
-                </span>
+                {/* HARI PANEN */}
+                <div className="relative overflow-hidden rounded-xl border border-amber-500/25 bg-amber-900/35 p-3.5 backdrop-blur-sm">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-extrabold tracking-wide text-amber-300">
+                      🌾 HARI PANEN
+                    </span>
+                    <span className="rounded-full bg-amber-400/25 px-2 py-0.5 text-[10px] font-bold text-amber-300">
+                      {metrics.harvestBadgeLabel}
+                    </span>
+                  </div>
+                  <div className="mt-2 text-base font-bold text-white">
+                    {hariLagi === null ? "Timeline belum dikonfigurasi" : hariLagi > 0 ? `${hariLagi} hari lagi` : "Siap Panen!"}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setHarvestOpen(true)}
+                    className="mt-1 flex items-center gap-1 text-[10px] font-semibold text-amber-400 transition hover:text-amber-300 cursor-pointer"
+                  >
+                    <span>↓</span> Tandai hari panen
+                  </button>
+                </div>
               </div>
-              <div className="mt-2 text-base font-bold text-white">
-                {hariLagi === null ? "Timeline belum dikonfigurasi" : hariLagi > 0 ? `${hariLagi} hari lagi` : "Siap Panen!"}
-              </div>
-              <button
-                type="button"
-                onClick={() => setHarvestOpen(true)}
-                className="mt-1 flex items-center gap-1 text-[10px] font-semibold text-amber-400 transition hover:text-amber-300 cursor-pointer"
-              >
-                <span>↓</span> Tandai hari panen
-              </button>
-            </div>
-          </div>
             </>
           )}
 
           {/* ── TIMELINE DENGAN TEKNIK LEVITASI ANTARA PROJECTION & REAL ── */}
           {display !== "cards" && (
-          <div className="bg-[#0a251a] border border-emerald-900/50 p-6 shadow-xl pb-0">
-            {/* Header + Interactive Tooltip Icon */}
-            <div className="flex items-center justify-between mb-4">
-              <div className="flex items-center gap-2">
-                <h2 className="text-base font-bold text-white">
-                  Timeline Masa Tanam — {gh.crop}
-                </h2>
-                <div className="group relative z-[100]">
-                  <button
-                    type="button"
-                    className="flex items-center justify-center w-5 h-5 rounded-full bg-emerald-400/100/20 text-emerald-400 hover:bg-emerald-400/100/30 transition-colors cursor-pointer"
-                  >
-                    <Info className="w-3.5 h-3.5" />
-                  </button>
-                  {/* Tooltip Cara Membaca & Legend */}
-                  <div className="pointer-events-none absolute left-0 top-8 z-[99999] hidden w-[340px] rounded-2xl border border-emerald-500/40 bg-[#072018]/95 p-4 shadow-2xl backdrop-blur-md group-hover:block group-focus-within:block">
-                    <div className="flex items-center gap-2 text-emerald-400 font-bold text-xs mb-3">
-                      <Info className="w-4 h-4" /> Cara membaca timeline
+            <div className="bg-[#0a251a] border border-emerald-900/50 p-6 shadow-xl pb-0">
+              {/* Header + Interactive Tooltip Icon */}
+              <div className="flex items-center justify-between mb-4">
+                <div className="flex items-center gap-2">
+                  <h2 className="text-base font-bold text-white">
+                    Timeline Masa Tanam — {gh.crop}
+                  </h2>
+                  <div className="group relative z-[100]">
+                    <button
+                      type="button"
+                      className="flex items-center justify-center w-5 h-5 rounded-full bg-emerald-400/100/20 text-emerald-400 hover:bg-emerald-400/100/30 transition-colors cursor-pointer"
+                    >
+                      <Info className="w-3.5 h-3.5" />
+                    </button>
+                    {/* Tooltip Cara Membaca & Legend */}
+                    <div className="pointer-events-none absolute left-0 top-8 z-[99999] hidden w-[340px] rounded-2xl border border-emerald-500/40 bg-[#072018]/95 p-4 shadow-2xl backdrop-blur-md group-hover:block group-focus-within:block">
+                      <div className="flex items-center gap-2 text-emerald-400 font-bold text-xs mb-3">
+                        <Info className="w-4 h-4" /> Cara membaca timeline
+                      </div>
+                      <ul className="text-[11px] text-emerald-100/80 space-y-2 leading-relaxed list-disc pl-4">
+                        <li>
+                          Titik berwarna solid dengan glow berada di posisi{" "}
+                          <b>levitasi atas (REAL)</b>.
+                        </li>
+                        <li>
+                          Titik proyeksi berada di posisi normal di atas/bawah garis
+                          timeline.
+                        </li>
+                        <li>
+                          Garis hijau menunjukkan progres aktual, garis putus-putus
+                          menunjukkan rencana ke depan.
+                        </li>
+                        <li>
+                          Arah timeline dari kiri ke kanan mengikuti urutan waktu (HST dan
+                          tanggal).
+                        </li>
+                      </ul>
                     </div>
-                    <ul className="text-[11px] text-emerald-100/80 space-y-2 leading-relaxed list-disc pl-4">
-                      <li>
-                        Titik berwarna solid dengan glow berada di posisi{" "}
-                        <b>levitasi atas (REAL)</b>.
-                      </li>
-                      <li>
-                        Titik proyeksi berada di posisi normal di atas/bawah garis
-                        timeline.
-                      </li>
-                      <li>
-                        Garis hijau menunjukkan progres aktual, garis putus-putus
-                        menunjukkan rencana ke depan.
-                      </li>
-                      <li>
-                        Arah timeline dari kiri ke kanan mengikuti urutan waktu (HST dan
-                        tanggal).
-                      </li>
-                    </ul>
                   </div>
                 </div>
+                <p className="text-[11px] text-emerald-100/60 hidden sm:block">
+                  Arahkan kursor ke titik / nama fase untuk detail
+                </p>
               </div>
-              <p className="text-[11px] text-emerald-100/60 hidden sm:block">
-                Arahkan kursor ke titik / nama fase untuk detail
-              </p>
-            </div>
 
-            {/* Timeline Container - No negative top bounding issues */}
-            <div className="relative w-full max-w-full min-w-0 rounded-xl border border-white/5 bg-[#06171f]/50">
-              <div className="overflow-x-auto custom-scrollbar">
-                {/* Kontainer Utama Ditinggikan agar elemen di atas garis tidak terpotong */}
-                <div className="relative min-w-[1100px] px-[80px]" style={{ height: `${timelineHeight}px` }}>
-                  
-                  {/* BASE TRACK (Garis Putus-Putus Rencana) - Posisinya diturunkan ke 160px */}
-                  <div className="absolute top-[160px] left-[80px] right-[80px] h-[3px] bg-[#0b2027]/20 border-t-2 border-dashed border-white/30" />
-                  
-                  {/* WRAPPER KONTEN (Mengikuti batas kiri-kanan track) */}
-                  <div className="absolute top-0 bottom-0 left-[80px] right-[80px]">
-                    
-                    {/* PROGRESS TRACK (Garis Hijau Aktual) */}
-                    <div
-                      className="absolute top-[160px] left-0 h-[3px] bg-emerald-400 shadow-[0_0_12px_rgba(52,211,153,0.9)] z-10"
-                      style={{ width: `${realPos}%` }}
-                    />
+              {/* Timeline Container - No negative top bounding issues */}
+              <div className="relative w-full max-w-full min-w-0 rounded-xl border border-white/5 bg-[#06171f]/50">
+                <div className="overflow-x-auto custom-scrollbar">
+                  {/* Kontainer Utama Ditinggikan agar elemen di atas garis tidak terpotong */}
+                  <div className="relative min-w-[1100px] px-[80px]" style={{ height: `${timelineHeight}px` }}>
 
-                    {/* PHASE INTERVAL LABELS (Balok Fase di bawah Garis) */}
-                    <div className="absolute top-[172px] left-0 right-0 flex h-[32px] z-0">
-                      {phases.map((p) => {
-                        const pStartPos = (p.startHst / totalHst) * 100;
-                        const pEndHst = Math.min(p.endHst, totalHst);
-                        const pEndPos = (pEndHst / totalHst) * 100;
-                        const width = pEndPos - pStartPos;
-                        if (width <= 0) return null;
-                        const vis = getVisuals(p.id);
+                    {/* BASE TRACK (Garis Putus-Putus Rencana) - Posisinya diturunkan ke 160px */}
+                    <div className="absolute top-[160px] left-[80px] right-[80px] h-[3px] bg-[#0b2027]/20 border-t-2 border-dashed border-white/30" />
+
+                    {/* WRAPPER KONTEN (Mengikuti batas kiri-kanan track) */}
+                    <div className="absolute top-0 bottom-0 left-[80px] right-[80px]">
+
+                      {/* PROGRESS TRACK (Garis Hijau Aktual) */}
+                      <div
+                        className="absolute top-[160px] left-0 h-[3px] bg-emerald-400 shadow-[0_0_12px_rgba(52,211,153,0.9)] z-10"
+                        style={{ width: `${realPos}%` }}
+                      />
+
+                      {/* PHASE INTERVAL LABELS (Balok Fase di bawah Garis) */}
+                      <div className="absolute top-[172px] left-0 right-0 flex h-[32px] z-0">
+                        {phases.map((p) => {
+                          const pStartPos = (p.startHst / totalHst) * 100;
+                          const pEndHst = Math.min(p.endHst, totalHst);
+                          const pEndPos = (pEndHst / totalHst) * 100;
+                          const width = pEndPos - pStartPos;
+                          if (width <= 0) return null;
+                          const vis = getVisuals(p.id);
+
+                          return (
+                            <div
+                              key={`bar-${p.id}`}
+                              className="absolute top-0 bottom-0 px-[1px] z-10 hover:z-[9999]"
+                              style={{ left: `${pStartPos}%`, width: `${width}%` }}
+                            >
+                              <div className="w-full h-full relative bg-[#081f2a]/90 flex flex-col items-center justify-center rounded-md border border-white/5 hover:border-white/20 transition-colors group cursor-pointer">
+                                <div className={`absolute top-0 left-0 right-0 h-[2px] ${vis.bg}`} />
+                                <div className="text-[10px] font-semibold text-white truncate px-1 max-w-full">
+                                  {p.name}
+                                </div>
+                                <div className="text-[9px] text-white/50 leading-none truncate">
+                                  {p.startHst} – {p.endHst}
+                                </div>
+
+                                <div
+                                  onMouseEnter={(e) => {
+                                    const rect = e.currentTarget.getBoundingClientRect();
+                                    showTimelineTooltip({ kind: "phase", rect, phase: p, visual: vis });
+                                  }}
+                                  onMouseLeave={hideTimelineTooltip}
+                                  className="absolute inset-0 z-[60]"
+                                  aria-hidden="true"
+                                />
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {/* PROJECTIONS (Titik & Label Proyeksi Normal) */}
+                      {renderPoints.map((pt, i) => {
+                        const pos = (pt.hst / totalHst) * 100;
+                        const vis = getVisuals(pt.id, pt.isEnd);
+                        const dateStr = timelineDateAtHst(cycle.tanggalTanam, pt.hst)
+                          ? formatIndoDate(timelineDateAtHst(cycle.tanggalTanam, pt.hst))
+                          : "--";
+                        const isTanam = pt.hst === 0;
+
+                        // Auto-hide label proyeksi bila HST-nya sangat dekat dengan REAL untuk mencegah tumpukan
+                        const isOverlapWithReal = Math.abs(pt.hst - hst) < 2;
 
                         return (
-                          <div
-                            key={`bar-${p.id}`}
-                            className="absolute top-0 bottom-0 px-[1px] z-10 hover:z-[9999]"
-                            style={{ left: `${pStartPos}%`, width: `${width}%` }}
-                          >
-                            <div className="w-full h-full relative bg-[#081f2a]/90 flex flex-col items-center justify-center rounded-md border border-white/5 hover:border-white/20 transition-colors group cursor-pointer">
-                              <div className={`absolute top-0 left-0 right-0 h-[2px] ${vis.bg}`} />
-                              <div className="text-[10px] font-semibold text-white truncate px-1 max-w-full">
-                                {p.name}
-                              </div>
-                              <div className="text-[9px] text-white/50 leading-none truncate">
-                                {p.startHst} – {p.endHst}
-                              </div>
+                          <div key={`pt-${i}`} className="absolute top-0 bottom-0 z-20 hover:z-[9999]" style={{ left: `${pos}%` }}>
 
+                            {/* Label PROJECTION */}
+                            <div
+                              ref={(el) => { projectionLabelRefs.current[i] = el; }}
+                              className={`absolute -translate-x-1/2 flex flex-col items-center whitespace-nowrap transition-opacity duration-200 ${isOverlapWithReal ? "opacity-0 pointer-events-none" : "opacity-100"
+                                }`}
+                              style={{
+                                // Mulai dari atas garis (160px), dikurangi jarak yang aman
+                                top: `calc(140px - 36px - ${projectionLabelLanes[i] ?? 0} * ${projectionLabelLaneStep}px)`,
+                              }}
+                            >
+                              <div className={`flex items-center gap-1 text-[10px] font-bold ${vis.color}`}>
+                                <vis.icon className="w-3 h-3" />
+                                {pt.name}
+                              </div>
+                              <div className="text-[9.5px] font-medium text-white">{dateStr}</div>
+                              <div className="text-[8.5px] text-white/40">HST {pt.hst}</div>
+                            </div>
+
+                            {/* Marker Dot Proyeksi (Y=156px) - Sentris dengan Garis */}
+                            <div className="absolute top-[156px] -translate-x-1/2 group cursor-pointer">
+                              <div className={`w-[11px] h-[11px] rounded-full border-[2.5px] ${vis.border} bg-[#06171f] transition-transform group-hover:scale-150`} />
                               <div
                                 onMouseEnter={(e) => {
                                   const rect = e.currentTarget.getBoundingClientRect();
-                                  showTimelineTooltip({ kind: "phase", rect, phase: p, visual: vis });
+                                  showTimelineTooltip({ kind: "projection", rect, point: pt, dateStr, visual: vis, isTanam });
                                 }}
                                 onMouseLeave={hideTimelineTooltip}
-                                className="absolute inset-0 z-[60]"
+                                className="absolute -inset-2 z-[60] rounded-full"
                                 aria-hidden="true"
                               />
                             </div>
                           </div>
                         );
                       })}
-                    </div>
 
-                    {/* PROJECTIONS (Titik & Label Proyeksi Normal) */}
-                    {renderPoints.map((pt, i) => {
-                      const pos = (pt.hst / totalHst) * 100;
-                      const vis = getVisuals(pt.id, pt.isEnd);
-                      const dateStr = timelineDateAtHst(cycle.tanggalTanam, pt.hst)
-                        ? formatIndoDate(timelineDateAtHst(cycle.tanggalTanam, pt.hst))
-                        : "--";
-                      const isTanam = pt.hst === 0;
+                      {/* MAINTENANCE / PERAWATAN */}
+                      {maintenancePoints.map((item, index) => {
+                        const pos = (item.hst / totalHst) * 100;
+                        const date = timelineDateAtHst(cycle.tanggalTanam, item.hst);
+                        const dateStr = date ? formatIndoDate(date) : "--";
+                        const maintenanceVisual = getVisuals(`maintenance:${item.id}`);
+                        return (
+                          <div key={`maintenance-${item.id}`} className="absolute top-0 bottom-0 z-30 hover:z-[9999]" style={{ left: `${pos}%` }}>
+                            <div
+                              ref={(el) => { maintenanceLabelRefs.current[index] = el; }}
+                              className="absolute -translate-x-1/2 flex flex-col items-center whitespace-nowrap"
+                              style={{ top: `${214 + (maintenanceLabelLanes[index] ?? 0) * maintenanceLabelLaneStep}px` }}
+                            >
+                              <div className="flex items-center gap-1 text-[9.5px] font-bold text-amber-300">
+                                <Wrench className="h-3 w-3" />
+                                {item.name}
+                              </div>
+                              <div className="text-[8.5px] font-medium text-white/75">HST {item.hst} · {item.category}</div>
+                            </div>
+                            <div className="absolute top-[210px] -translate-x-1/2 group cursor-pointer">
+                              <div className="flex h-4 w-4 rotate-45 items-center justify-center rounded-[4px] border-2 border-amber-300 bg-[#3a2410] shadow-[0_0_12px_rgba(251,191,36,0.45)] transition-transform group-hover:scale-125">
+                                <span className="h-1.5 w-1.5 rounded-full bg-amber-200" />
+                              </div>
+                              <div
+                                onMouseEnter={(e) => {
+                                  const rect = e.currentTarget.getBoundingClientRect();
+                                  showTimelineTooltip({ kind: "maintenance", rect, dateStr, visual: maintenanceVisual, point: { id: item.id, name: item.name, hst: item.hst, isEnd: false, note: item.note } });
+                                }}
+                                onMouseLeave={hideTimelineTooltip}
+                                className="absolute -inset-2 z-[60] rounded-full"
+                                aria-label={`${item.name}, HST ${item.hst}`}
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
 
-                      // Auto-hide label proyeksi bila HST-nya sangat dekat dengan REAL untuk mencegah tumpukan
-                      const isOverlapWithReal = Math.abs(pt.hst - hst) < 2;
+                      {/* REAL (AKTUAL) - MELAYANG LEBIH TINGGI */}
+                      <div className="absolute top-0 bottom-0 z-40 hover:z-[9999]" style={{ left: `${realPos}%` }}>
+                        {/* Marker Dot Real (Y=153px) - Sentris dengan Garis */}
+                        <div className="absolute top-[153px] -translate-x-1/2 group cursor-pointer">
 
-                      return (
-                        <div key={`pt-${i}`} className="absolute top-0 bottom-0 z-20 hover:z-[9999]" style={{ left: `${pos}%` }}>
-                          
-                          {/* Label PROJECTION */}
+                          {/* LABEL REAL - Mengambang tinggi aman di dalam scroll container */}
+                          <div className="absolute bottom-full mb-3 left-1/2 -translate-x-1/2 flex flex-col items-center pointer-events-none">
+                            <div className="flex items-center gap-1 text-[11px] font-bold text-emerald-300 bg-[#072018]/95 px-2.5 py-0.5 rounded-md border border-emerald-500/40 whitespace-nowrap shadow-md backdrop-blur-md">
+                              <Apple className="w-3.5 h-3.5 text-emerald-400" />
+                              {currentPhase?.name || "Aktual"}
+                            </div>
+                            <div className="text-[10px] font-medium text-white whitespace-nowrap mt-0.5">
+                              {realDateStr}
+                            </div>
+
+                            {/* Pill Status Mengambang / Levitasi */}
+                            <div className="mt-1 bg-[#09352c] border border-emerald-400 px-3 py-0.5 rounded-full text-[9.5px] font-extrabold text-emerald-300 shadow-[0_4px_15px_rgba(16,185,129,0.4)] whitespace-nowrap">
+                              REAL · HST {hst}
+                            </div>
+
+                            {/* Garis Indikator Penunjuk Ke Titik Timeline */}
+                            <div className="w-[1.5px] h-6 bg-gradient-to-b from-emerald-400 to-transparent mt-1" />
+                          </div>
+
+                          {/* Elevated Glowing Marker Dot */}
+                          <div className="w-[16px] h-[16px] rounded-full border-[3px] border-white bg-emerald-400 shadow-[0_0_0_5px_rgba(52,211,153,0.2),0_0_20px_rgba(52,211,153,1)] transition-transform group-hover:scale-125 -ml-[2.5px] -mt-[2.5px]" />
+
                           <div
-                            ref={(el) => { projectionLabelRefs.current[i] = el; }}
-                            className={`absolute -translate-x-1/2 flex flex-col items-center whitespace-nowrap transition-opacity duration-200 ${
-                              isOverlapWithReal ? "opacity-0 pointer-events-none" : "opacity-100"
-                            }`}
-                            style={{
-                              // Mulai dari atas garis (160px), dikurangi jarak yang aman
-                              top: `calc(140px - 36px - ${projectionLabelLanes[i] ?? 0} * ${projectionLabelLaneStep}px)`,
+                            onMouseEnter={(e) => {
+                              const rect = e.currentTarget.getBoundingClientRect();
+                              showTimelineTooltip({ kind: "real", rect, dateStr: realDateStr });
                             }}
-                          >
-                            <div className={`flex items-center gap-1 text-[10px] font-bold ${vis.color}`}>
-                              <vis.icon className="w-3 h-3" />
-                              {pt.name}
-                            </div>
-                            <div className="text-[9.5px] font-medium text-white">{dateStr}</div>
-                            <div className="text-[8.5px] text-white/40">HST {pt.hst}</div>
-                          </div>
-
-                          {/* Marker Dot Proyeksi (Y=156px) - Sentris dengan Garis */}
-                          <div className="absolute top-[156px] -translate-x-1/2 group cursor-pointer">
-                            <div className={`w-[11px] h-[11px] rounded-full border-[2.5px] ${vis.border} bg-[#06171f] transition-transform group-hover:scale-150`} />
-                            <div
-                              onMouseEnter={(e) => {
-                                const rect = e.currentTarget.getBoundingClientRect();
-                                showTimelineTooltip({ kind: "projection", rect, point: pt, dateStr, visual: vis, isTanam });
-                              }}
-                              onMouseLeave={hideTimelineTooltip}
-                              className="absolute -inset-2 z-[60] rounded-full"
-                              aria-hidden="true"
-                            />
-                          </div>
+                            onMouseLeave={hideTimelineTooltip}
+                            className="absolute -inset-3 z-[60] rounded-full"
+                            aria-hidden="true"
+                          />
                         </div>
-                      );
-                    })}
-
-                    {/* MAINTENANCE / PERAWATAN */}
-                    {maintenancePoints.map((item, index) => {
-                      const pos = (item.hst / totalHst) * 100;
-                      const date = timelineDateAtHst(cycle.tanggalTanam, item.hst);
-                      const dateStr = date ? formatIndoDate(date) : "--";
-                      const maintenanceVisual = getVisuals(`maintenance:${item.id}`);
-                      return (
-                        <div key={`maintenance-${item.id}`} className="absolute top-0 bottom-0 z-30 hover:z-[9999]" style={{ left: `${pos}%` }}>
-                          <div
-                            ref={(el) => { maintenanceLabelRefs.current[index] = el; }}
-                            className="absolute -translate-x-1/2 flex flex-col items-center whitespace-nowrap"
-                            style={{ top: `${214 + (maintenanceLabelLanes[index] ?? 0) * maintenanceLabelLaneStep}px` }}
-                          >
-                            <div className="flex items-center gap-1 text-[9.5px] font-bold text-amber-300">
-                              <Wrench className="h-3 w-3" />
-                              {item.name}
-                            </div>
-                            <div className="text-[8.5px] font-medium text-white/75">HST {item.hst} · {item.category}</div>
-                          </div>
-                          <div className="absolute top-[210px] -translate-x-1/2 group cursor-pointer">
-                            <div className="flex h-4 w-4 rotate-45 items-center justify-center rounded-[4px] border-2 border-amber-300 bg-[#3a2410] shadow-[0_0_12px_rgba(251,191,36,0.45)] transition-transform group-hover:scale-125">
-                              <span className="h-1.5 w-1.5 rounded-full bg-amber-200" />
-                            </div>
-                            <div
-                              onMouseEnter={(e) => {
-                                const rect = e.currentTarget.getBoundingClientRect();
-                                showTimelineTooltip({ kind: "maintenance", rect, dateStr, visual: maintenanceVisual, point: { id: item.id, name: item.name, hst: item.hst, isEnd: false, note: item.note } });
-                              }}
-                              onMouseLeave={hideTimelineTooltip}
-                              className="absolute -inset-2 z-[60] rounded-full"
-                              aria-label={`${item.name}, HST ${item.hst}`}
-                            />
-                          </div>
-                        </div>
-                      );
-                    })}
-
-                    {/* REAL (AKTUAL) - MELAYANG LEBIH TINGGI */}
-                    <div className="absolute top-0 bottom-0 z-40 hover:z-[9999]" style={{ left: `${realPos}%` }}>
-                      {/* Marker Dot Real (Y=153px) - Sentris dengan Garis */}
-                      <div className="absolute top-[153px] -translate-x-1/2 group cursor-pointer">
-                        
-                        {/* LABEL REAL - Mengambang tinggi aman di dalam scroll container */}
-                        <div className="absolute bottom-full mb-3 left-1/2 -translate-x-1/2 flex flex-col items-center pointer-events-none">
-                          <div className="flex items-center gap-1 text-[11px] font-bold text-emerald-300 bg-[#072018]/95 px-2.5 py-0.5 rounded-md border border-emerald-500/40 whitespace-nowrap shadow-md backdrop-blur-md">
-                            <Apple className="w-3.5 h-3.5 text-emerald-400" />
-                            {currentPhase?.name || "Aktual"}
-                          </div>
-                          <div className="text-[10px] font-medium text-white whitespace-nowrap mt-0.5">
-                            {realDateStr}
-                          </div>
-                          
-                          {/* Pill Status Mengambang / Levitasi */}
-                          <div className="mt-1 bg-[#09352c] border border-emerald-400 px-3 py-0.5 rounded-full text-[9.5px] font-extrabold text-emerald-300 shadow-[0_4px_15px_rgba(16,185,129,0.4)] whitespace-nowrap">
-                            REAL · HST {hst}
-                          </div>
-
-                          {/* Garis Indikator Penunjuk Ke Titik Timeline */}
-                          <div className="w-[1.5px] h-6 bg-gradient-to-b from-emerald-400 to-transparent mt-1" />
-                        </div>
-
-                        {/* Elevated Glowing Marker Dot */}
-                        <div className="w-[16px] h-[16px] rounded-full border-[3px] border-white bg-emerald-400 shadow-[0_0_0_5px_rgba(52,211,153,0.2),0_0_20px_rgba(52,211,153,1)] transition-transform group-hover:scale-125 -ml-[2.5px] -mt-[2.5px]" />
-
-                        <div
-                          onMouseEnter={(e) => {
-                            const rect = e.currentTarget.getBoundingClientRect();
-                            showTimelineTooltip({ kind: "real", rect, dateStr: realDateStr });
-                          }}
-                          onMouseLeave={hideTimelineTooltip}
-                          className="absolute -inset-3 z-[60] rounded-full"
-                          aria-hidden="true"
-                        />
                       </div>
-                    </div>
 
+                    </div>
                   </div>
                 </div>
               </div>
             </div>
-          </div>
-        )}
+          )}
 
           {activeTimelineTooltip &&
             typeof document !== "undefined" &&
@@ -1591,7 +1590,7 @@ function GreenhouseContent() {
   return (
     <AppShell complexId={complex.id}>
       <div className="gh-dark-scope min-w-0 w-full max-w-full overflow-x-hidden">
-      <style>{`
+        <style>{`
         .gh-dark-scope {
           --gh-bg: #06141b;
           --gh-panel: #0a1c23;
@@ -1684,1503 +1683,1388 @@ function GreenhouseContent() {
           box-shadow: 0 8px 24px rgba(15, 23, 42, 0.035);
         }
       `}</style>
-      {/* ---------------- Hero + Environmental — unified edge-to-edge block ---------------- */}
-      <div className="w-full max-w-full -mt-1.5 overflow-hidden">
-      {/* ---------------- Hero ---------------- */}
-      <div className={`relative min-h-[340px] overflow-hidden rounded-t-2xl rounded-b-none border bg-[#173b2e] shadow-[0_12px_34px_rgba(15,23,42,0.12)] ${ghRealtimeState === "live" ? "border-emerald-900/10" : "border-red-300 ring-2 ring-red-100"}`}>
-        <div className="absolute inset-0">
-          <GreenhouseArt crop={gh.crop} variant="landscape" className="h-full w-full" />
-          <div className="absolute inset-0 bg-gradient-to-r from-[#173b2e] via-[#173b2e]/92 from-0% via-45% to-[#173b2e]/25" />
-          <div className="absolute inset-0 bg-gradient-to-t from-[#173b2e]/70 via-transparent to-[#173b2e]/15" />
-        </div>
-        <div className="relative z-10 flex min-h-[340px] flex-col justify-between gap-5 p-4 sm:p-6 lg:flex-row lg:items-center lg:gap-8">
-          <div className="min-w-0 w-full text-white lg:max-w-[48%]">
-            <div className="flex items-center gap-2.5">
-              <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-[#0b2027]/15 backdrop-blur">
-                <Sprout className="h-6 w-6 text-emerald-300" />
-              </span>
-              <div>
-                <div className="text-[11px] font-semibold uppercase tracking-[0.16em] text-emerald-200/90">{complex.code} / {gh.crop}</div>
+        {/* ---------------- Hero + Environmental — unified edge-to-edge block ---------------- */}
+        <div className="w-full max-w-full -mt-1.5 overflow-hidden">
+          {/* ---------------- Hero ---------------- */}
+          <div className={`relative min-h-[340px] overflow-hidden rounded-t-2xl rounded-b-none border bg-[#173b2e] shadow-[0_12px_34px_rgba(15,23,42,0.12)] ${ghRealtimeState === "live" ? "border-emerald-900/10" : "border-red-300 ring-2 ring-red-100"}`}>
+            <div className="absolute inset-0">
+              <GreenhouseArt crop={gh.crop} variant="landscape" className="h-full w-full" />
+              <div className="absolute inset-0 bg-gradient-to-r from-[#173b2e] via-[#173b2e]/92 from-0% via-45% to-[#173b2e]/25" />
+              <div className="absolute inset-0 bg-gradient-to-t from-[#173b2e]/70 via-transparent to-[#173b2e]/15" />
+            </div>
+            <div className="relative z-10 flex min-h-[340px] flex-col justify-between gap-5 p-4 sm:p-6 lg:flex-row lg:items-center lg:gap-8">
+              <div className="min-w-0 w-full text-white lg:max-w-[48%]">
                 <div className="flex items-center gap-2.5">
-                  <h1 className="text-3xl font-bold leading-tight tracking-tight">{gh.code}</h1>
+                  <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-[#0b2027]/15 backdrop-blur">
+                    <Sprout className="h-6 w-6 text-emerald-300" />
+                  </span>
+                  <div>
+                    <div className="text-[11px] font-semibold uppercase tracking-[0.16em] text-emerald-200/90">{complex.code} / {gh.crop}</div>
+                    <div className="flex items-center gap-2.5">
+                      <h1 className="text-3xl font-bold leading-tight tracking-tight">{gh.code}</h1>
+                      {gh.cropCycle?.status === "ACTIVE" && (
+                        <span className="rounded-full bg-emerald-400/100 px-2.5 py-0.5 text-[11px] font-extrabold text-white shadow-md shadow-emerald-900/40">
+                          Active
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+                <div className="mt-4 max-w-md border-l border-lime-300/70 pl-3 text-xs leading-relaxed text-emerald-50/80">
+                  {gh.cropCycle?.status === "ACTIVE"
+                    ? <>Active crop cycle for <span className="font-semibold text-white">{n(gh.plants.total)} {gh.crop.toLowerCase()} plants</span>. Harvest readiness is the next operator checkpoint.</>
+                    : gh.cropCycle?.status === "HARVESTED"
+                      ? <>Siklus panen selesai. Greenhouse siap memulai siklus tanam berikutnya.</>
+                      : <>Greenhouse belum memiliki siklus tanam aktif. Mulai siklus untuk mengaktifkan monitoring.</>}
+                </div>
+                <div className="mt-4 grid max-w-md grid-cols-3 border-y border-white/15 py-3">
+                  <div className="border-r border-white/15 pr-3"><div className="text-[10px] uppercase tracking-[0.14em] text-emerald-200/60">HST</div><div className="mt-1 text-lg font-bold">{gh.telemetry.hstDays} <span className="text-[10px] font-medium text-emerald-100/60">days</span></div></div>
+                  <div className="border-r border-white/15 px-3"><div className="text-[10px] uppercase tracking-[0.14em] text-emerald-200/60">HSP</div><div className="mt-1 text-lg font-bold">{gh.telemetry.hspDays ?? "--"} <span className="text-[10px] font-medium text-emerald-100/60">days</span></div></div>
+                  <div className="pl-3"><div className="text-[10px] uppercase tracking-[0.14em] text-emerald-200/60">Tank</div><div className="mt-1 text-lg font-bold">{gh.telemetry.tankPct}<span className="text-[10px] font-medium text-emerald-100/60">%</span></div></div>
+                </div>
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <Badge tone="green" pulse>● {gh.online ? "ONLINE" : "OFFLINE"}</Badge>
+                  <Badge tone="green">● {gh.health}</Badge>
+                  <LiveStatus state={ghRealtimeState} label={`${gh.code} realtime state`} />
+                  <span className="text-xs text-slate-200/80">{gh.plants.latestObservation}</span>
+                </div>
+              </div>
+
+              <div className="flex w-full min-w-0 flex-col gap-4 sm:gap-5 lg:ml-auto lg:max-w-[48%]">
+                <div className="flex flex-wrap items-center justify-start sm:justify-end gap-2 sm:gap-2.5">
                   {gh.cropCycle?.status === "ACTIVE" && (
-                    <span className="rounded-full bg-emerald-400/100 px-2.5 py-0.5 text-[11px] font-extrabold text-white shadow-md shadow-emerald-900/40">
-                      Active
-                    </span>
-                  )}
-                </div>
-              </div>
-            </div>
-            <div className="mt-4 max-w-md border-l border-lime-300/70 pl-3 text-xs leading-relaxed text-emerald-50/80">
-              {gh.cropCycle?.status === "ACTIVE"
-                ? <>Active crop cycle for <span className="font-semibold text-white">{n(gh.plants.total)} {gh.crop.toLowerCase()} plants</span>. Harvest readiness is the next operator checkpoint.</>
-                : gh.cropCycle?.status === "HARVESTED"
-                ? <>Siklus panen selesai. Greenhouse siap memulai siklus tanam berikutnya.</>
-                : <>Greenhouse belum memiliki siklus tanam aktif. Mulai siklus untuk mengaktifkan monitoring.</>}
-            </div>
-            <div className="mt-4 grid max-w-md grid-cols-3 border-y border-white/15 py-3">
-              <div className="border-r border-white/15 pr-3"><div className="text-[10px] uppercase tracking-[0.14em] text-emerald-200/60">HST</div><div className="mt-1 text-lg font-bold">{gh.telemetry.hstDays} <span className="text-[10px] font-medium text-emerald-100/60">days</span></div></div>
-              <div className="border-r border-white/15 px-3"><div className="text-[10px] uppercase tracking-[0.14em] text-emerald-200/60">HSP</div><div className="mt-1 text-lg font-bold">{gh.telemetry.hspDays ?? "--"} <span className="text-[10px] font-medium text-emerald-100/60">days</span></div></div>
-              <div className="pl-3"><div className="text-[10px] uppercase tracking-[0.14em] text-emerald-200/60">Tank</div><div className="mt-1 text-lg font-bold">{gh.telemetry.tankPct}<span className="text-[10px] font-medium text-emerald-100/60">%</span></div></div>
-            </div>
-            <div className="mt-3 flex flex-wrap items-center gap-2">
-              <Badge tone="green" pulse>● {gh.online ? "ONLINE" : "OFFLINE"}</Badge>
-              <Badge tone="green">● {gh.health}</Badge>
-              <LiveStatus state={ghRealtimeState} label={`${gh.code} realtime state`} />
-              <span className="text-xs text-slate-200/80">{gh.plants.latestObservation}</span>
-            </div>
-          </div>
-
-          <div className="flex w-full min-w-0 flex-col gap-4 sm:gap-5 lg:ml-auto lg:max-w-[48%]">
-            <div className="flex flex-wrap items-center justify-start sm:justify-end gap-2 sm:gap-2.5">
-              {gh.cropCycle?.status === "ACTIVE" && (
-                <Button
-                  variant="secondary"
-                  type="button"
-                  onClick={() => window.dispatchEvent(new CustomEvent("crop-cycle-open-manage", { detail: { ghId: gh.id } }))}
-                  title="Buka Kelola Siklus"
-                >
-                  <Clock className="h-4 w-4" /> Kelola Siklus
-                </Button>
-              )}
-              <Button variant="secondary" onClick={() => router(`/schedule?complex=${complex.id}&gh=${gh.id}`)}>
-                <CalendarClock className="h-4 w-4" /> Schedule
-              </Button>
-              <Button variant="secondary" onClick={() => router(`/fertigation?complex=${complex.id}`)}>
-                <Droplets className="h-4 w-4" /> Fertigation
-              </Button>
-              {/* Tombol Akses Cepat Hero: Well Pump */}
-              <Button
-                id="hero-well-pump-toggle"
-                variant="secondary"
-                onClick={handleWellPumpToggle}
-                disabled={pumpBusy || (complex?.emergencyStopped ?? false)}
-                className={
-                  isWellPumpOn
-                    ? "border-sky-400/50 bg-sky-500/25 text-sky-200 hover:bg-rose-500/20 hover:border-rose-400/50 hover:text-rose-200 shadow-[0_0_15px_rgba(56,189,248,0.25)] font-semibold"
-                    : "border-sky-500/30 bg-sky-950/40 text-sky-200 hover:bg-sky-500/20"
-                }
-                title={isWellPumpOn ? "Klik untuk mematikan pompa sumur" : "Klik untuk menyalakan pompa sumur"}
-              >
-                {pumpBusy ? (
-                  <RefreshCw className="h-4 w-4 animate-spin text-sky-400" />
-                ) : (
-                  <Waves className={`h-4 w-4 ${isWellPumpOn ? "text-sky-300 animate-pulse" : "text-sky-400"}`} />
-                )}
-                <span>{pumpBusy ? "Memproses…" : isWellPumpOn ? "Matikan Well Pump" : "Nyalakan Well Pump"}</span>
-              </Button>
-              {/* Tombol Akses Cepat Hero: Lampu */}
-              <Button
-                id="hero-lighting-toggle"
-                variant="secondary"
-                onClick={handleLightingToggle}
-                disabled={lightingPending || (complex?.emergencyStopped ?? false)}
-                className={
-                  lampReportedState === "ON"
-                    ? "border-amber-400/50 bg-amber-500/25 text-amber-200 hover:bg-rose-500/20 hover:border-rose-400/50 hover:text-rose-200 shadow-[0_0_15px_rgba(251,191,36,0.25)] font-semibold"
-                    : "border-amber-500/30 bg-amber-950/40 text-amber-200 hover:bg-amber-500/20"
-                }
-                title={lampReportedState === "ON" ? "Klik untuk mematikan lampu greenhouse" : "Klik untuk menyalakan lampu greenhouse"}
-              >
-                {lightingPending ? (
-                  <RefreshCw className="h-4 w-4 animate-spin text-amber-400" />
-                ) : (
-                  <Lightbulb className={`h-4 w-4 ${lampReportedState === "ON" ? "text-amber-300 fill-amber-300 animate-pulse" : "text-amber-400"}`} />
-                )}
-                <span>
-                  {lightingPending
-                    ? "Sinkronisasi…"
-                    : lampReportedState === "ON"
-                    ? "Matikan Lampu"
-                    : "Nyalakan Lampu"}
-                </span>
-              </Button>
-              {complex.emergencyStopped ? (
-                <Button className="bg-emerald-600 text-white hover:bg-emerald-700" onClick={() => setResumeOpen(true)}>
-                  Resume System
-                </Button>
-              ) : (
-                <Button variant="danger" onClick={() => setEstopOpen(true)}>
-                  Emergency Stop
-                </Button>
-              )}
-              <Button
-                variant="danger"
-                onClick={() => setDeleteGhOpen(true)}
-                title="Delete Greenhouse"
-                className="bg-red-500/20 text-red-300 border border-red-500/30 hover:bg-red-500/30"
-              >
-                <Trash2 className="h-4 w-4" /> Delete GH
-              </Button>
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => prevGh && go(prevGh.id)}
-                  aria-label="Previous greenhouse"
-                  className="flex h-10 w-9 cursor-pointer items-center justify-center rounded-lg border border-white/25 bg-[#0b2027]/10 text-white backdrop-blur transition hover:bg-[#0b2027]/20"
-                >
-                  <ChevronLeft className="h-4 w-4" />
-                </button>
-                <span className="rounded-lg bg-[#0b2027]/15 px-3.5 py-2 text-sm font-bold text-white backdrop-blur">
-                  {gh.code} of {String(ghs.length).padStart(2, "0")}
-                </span>
-                <button
-                  onClick={() => nextGh && go(nextGh.id)}
-                  aria-label="Next greenhouse"
-                  className="flex h-10 w-9 cursor-pointer items-center justify-center rounded-lg border border-white/25 bg-[#0b2027]/10 text-white backdrop-blur transition hover:bg-[#0b2027]/20"
-                >
-                  <ChevronRight className="h-4 w-4" />
-                </button>
-              </div>
-            </div>
-
-            {/* Crop lifecycle cards */}
-            <div className="w-full">
-              <CropCycleTimeline gh={gh} display="cards" className="mb-0" onRefresh={() => cropCycleService.syncCycleFromEsp32(gh.id)} />
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* ---------------- Akses Cepat Aktuator (Quick Actuator Controls Panel) ---------------- */}
-      <div className="my-3 rounded-2xl border border-white/10 bg-[#0a1c23] p-4 shadow-lg">
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-500/15 text-amber-400 border border-amber-500/25">
-              <Zap className="h-5 w-5" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h3 className="text-sm font-bold text-white">Akses Cepat Aktuator</h3>
-                <span className="rounded-full bg-white/5 border border-white/10 px-2 py-0.5 text-[10px] text-slate-300 font-mono">
-                  {gh.code}
-                </span>
-              </div>
-              <p className="text-xs text-slate-400">
-                Kontrol manual cepat untuk Pompa Sumur (Well Pump) dan Lampu Greenhouse
-              </p>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full lg:w-auto">
-            {/* Control Tile: Well Pump */}
-            <div className="flex items-center justify-between gap-4 rounded-xl border border-white/10 bg-[#06141b]/80 px-4 py-2.5 min-w-[240px]">
-              <div className="flex items-center gap-2.5">
-                <div className={`grid h-8 w-8 place-items-center rounded-lg border ${
-                  isWellPumpOn ? "bg-sky-500/20 border-sky-400/40 text-sky-300 shadow-[0_0_10px_rgba(56,189,248,0.3)]" : "bg-white/5 border-white/10 text-slate-400"
-                }`}>
-                  <Waves className={`h-4 w-4 ${isWellPumpOn ? "animate-pulse" : ""}`} />
-                </div>
-                <div>
-                  <div className="text-xs font-semibold text-white">Well Pump</div>
-                  <div className="flex items-center gap-1.5 text-[11px]">
-                    <span className="text-slate-400">Status:</span>
-                    {isWellPumpOn ? (
-                      <span className="font-bold text-sky-300 flex items-center gap-1">
-                        <span className="h-1.5 w-1.5 rounded-full bg-sky-400 animate-ping" />
-                        MENYALA (ON)
-                      </span>
-                    ) : (
-                      <span className="text-slate-400 font-medium">MATI (STANDBY)</span>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                id="btn-quick-well-pump"
-                onClick={handleWellPumpToggle}
-                disabled={pumpBusy || (complex?.emergencyStopped ?? false)}
-                className={`cursor-pointer rounded-lg px-3 py-1.5 text-xs font-bold transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
-                  isWellPumpOn
-                    ? "bg-rose-500/20 text-rose-300 border border-rose-500/40 hover:bg-rose-500/30"
-                    : "bg-sky-500/20 text-sky-300 border border-sky-400/40 hover:bg-sky-500/30"
-                }`}
-              >
-                {pumpBusy ? "Memproses…" : isWellPumpOn ? "Matikan" : "Nyalakan"}
-              </button>
-            </div>
-
-            {/* Control Tile: Lampu */}
-            <div className="flex items-center justify-between gap-4 rounded-xl border border-white/10 bg-[#06141b]/80 px-4 py-2.5 min-w-[240px]">
-              <div className="flex items-center gap-2.5">
-                <div className={`grid h-8 w-8 place-items-center rounded-lg border ${
-                  lampReportedState === "ON" ? "bg-amber-500/20 border-amber-400/40 text-amber-300 shadow-[0_0_10px_rgba(251,191,36,0.3)]" : "bg-white/5 border-white/10 text-slate-400"
-                }`}>
-                  <Lightbulb className={`h-4 w-4 ${lampReportedState === "ON" ? "fill-amber-300" : ""}`} />
-                </div>
-                <div>
-                  <div className="text-xs font-semibold text-white">Lampu Greenhouse</div>
-                  <div className="flex items-center gap-1.5 text-[11px]">
-                    <span className="text-slate-400">Status:</span>
-                    {lampReportedState === "ON" ? (
-                      <span className="font-bold text-amber-300 flex items-center gap-1">
-                        <span className="h-1.5 w-1.5 rounded-full bg-amber-400 animate-ping" />
-                        MENYALA (ON)
-                      </span>
-                    ) : lightingPending ? (
-                      <span className="text-sky-300 font-medium">SINKRONISASI...</span>
-                    ) : (
-                      <span className="text-slate-400 font-medium">MATI (STANDBY)</span>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                id="btn-quick-lighting"
-                onClick={handleLightingToggle}
-                disabled={lightingPending || (complex?.emergencyStopped ?? false)}
-                className={`cursor-pointer rounded-lg px-3 py-1.5 text-xs font-bold transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
-                  lampReportedState === "ON"
-                    ? "bg-rose-500/20 text-rose-300 border border-rose-500/40 hover:bg-rose-500/30"
-                    : "bg-amber-500/20 text-amber-300 border border-amber-400/40 hover:bg-amber-500/30"
-                }`}
-              >
-                {lightingPending ? "Sinkronisasi…" : lampReportedState === "ON" ? "Matikan" : "Nyalakan"}
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* ---------------- Crop lifecycle timeline — standalone ---------------- */}
-      <GreenhouseTabs active={activeTab} onChange={setActiveTab} />
-
-      {activeTab === "tanaman" && (
-      <div className="w-full mt-0">
-        {!timelineExpanded ? (
-          <button
-            type="button"
-            onClick={() => setTimelineExpanded(true)}
-            className="w-full cursor-pointer rounded-2xl border border-white/10 bg-[#0b2027] p-5 text-left transition hover:border-white/20"
-          >
-            <div className="flex items-center justify-between">
-              <div>
-                <div className="font-semibold text-white">Timeline Siklus Tanam</div>
-                <div className="mt-1 text-sm text-slate-400">HST {gh.telemetry.hstDays} hari • Ketuk untuk lihat detail lengkap</div>
-              </div>
-              <span className="text-sm font-semibold text-emerald-300">Lihat →</span>
-            </div>
-          </button>
-        ) : (
-          <>
-            <button
-              type="button"
-              onClick={() => setTimelineExpanded(false)}
-              className="mb-3 cursor-pointer rounded-lg border border-white/10 bg-white/5 px-4 py-2 text-sm font-semibold text-slate-300 transition hover:bg-white/10"
-            >
-              ← Sembunyikan timeline
-            </button>
-        <CropCycleTimeline gh={gh} display="timeline" onRefresh={() => cropCycleService.syncCycleFromEsp32(gh.id)} />
-          </>
-        )}
-      </div>
-      )}
-
-      {/* ---------------- Unified Fertigation Monitoring & Schedules ---------------- */}
-      {activeTab === "fertigasi" && (
-        <div className="w-full space-y-8">
-          <FertigationAlerts alerts={fertigationAlerts} />
-          <FertigationQueueDashboard
-            complexId={gh.complexId}
-            selectedGhId={gh.id}
-            onOpenCreate={() => router(`/schedule?complex=${gh.complexId}&gh=${gh.id}`)}
-          />
-
-          {/* ---------------- Other Schedules (Kipas, Lampu, Pompa Transfer, Hardware, Semua) ---------------- */}
-          <div className="space-y-3 pt-6 border-t border-slate-800/80">
-            <div className="flex items-center justify-between">
-              <div>
-                <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[10px] font-semibold tracking-[0.18em] uppercase text-cyan-400 bg-cyan-500/10 border border-cyan-500/20">
-                  Jadwal Otomasi Terpadu
-                </span>
-                <h3 className="mt-1 text-base font-bold text-white">
-                  Jadwal Fertigasi, Kipas, Lampu &amp; Pompa — {gh.code}
-                </h3>
-              </div>
-            </div>
-
-            <ScheduleContent
-              embedded
-              selectedComplexId={complex.id}
-              selectedGreenhouseId={gh.id}
-              hideFertigationTab={false}
-              defaultTab="fertigation"
-            />
-          </div>
-        </div>
-      )}
-
-      {/* ---------------- Charts + plant data ---------------- */}
-      {activeTab === "lingkungan" && (
-      <div>
-        <SectionCard
-          title="Environmental Conditions"
-          icon={Activity}
-          iconTone="green"
-          subtitle={`Real-time monitoring • Measured telemetry from ${gh.code}`}
-          className="gh-surface overflow-hidden !rounded-b-2xl !rounded-t-none !border-x !border-b !border-t-0 !border-emerald-400/30 !bg-[#071c25] !shadow-[0_18px_55px_rgba(2,6,23,0.40)] text-slate-100"
-          action={
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="flex overflow-hidden rounded-xl border border-white/10 bg-black/10 p-0.5">
-                {RANGE_OPTIONS.map((r) => (
-                  <button
-                    key={r.id}
-                    onClick={() => void handleRangeChange(r.id)}
-                    className={`cursor-pointer rounded-lg px-3.5 py-2 text-[11px] font-semibold transition ${
-                      range === r.id && !selectedDate
-                        ? "bg-emerald-400/100 text-white shadow-[0_4px_16px_rgba(16,185,129,.32)]"
-                        : "text-slate-300 hover:bg-[#0b2027]/5 hover:text-white"
-                    }`}
-                  >
-                    {r.label}
-                  </button>
-                ))}
-              </div>
-              <div className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-black/20 px-2 py-1">
-                <input
-                  type="date"
-                  value={selectedDate}
-                  max={new Date().toISOString().slice(0, 10)}
-                  onChange={(e) => void handleDateChange(e.target.value)}
-                  title="Pilih Hari Lain (Past Date)"
-                  className="bg-transparent text-[10px] text-slate-300 outline-none cursor-pointer"
-                />
-                {selectedDate && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedDate("");
-                      void handleRangeChange("24H");
-                    }}
-                    className="text-[10px] font-bold text-amber-400 hover:underline cursor-pointer"
-                    title="Kembali ke Hari Ini"
-                  >
-                    ✕
-                  </button>
-                )}
-              </div>
-            </div>
-          }
-        >
-          {/* Top environmental metric cards — exact reference labels and hierarchy */}
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
-            {metrics.map((item) => {
-              const itemPoints = (item as unknown as { ranges: Record<RangeId, typeof item.points> }).ranges[range];
-              const itemCurrent = item.current ?? null;
-              const isWaterTemp = item.id === "waterTemperature";
-              const isFertigation = item.id === "fertigation";
-              const isTank = item.id === "tank";
-              const deltaValue =
-                item.id === "temperature"
-                  ? gh.telemetry.tempDeltaC
-                  : item.id === "humidity"
-                    ? gh.telemetry.humidityDeltaPct
-                    : null;
-              const iconClass =
-                item.id === "temperature"
-                  ? "bg-red-400/100/20 text-red-300 ring-1 ring-red-400/15"
-                  : item.id === "waterTemperature"
-                    ? "bg-cyan-500/20 text-cyan-300 ring-1 ring-cyan-400/15"
-                    : item.id === "humidity"
-                      ? "bg-blue-400/100/20 text-blue-300 ring-1 ring-blue-400/15"
-                      : item.id === "light"
-                        ? "bg-amber-400/100/20 text-amber-300 ring-1 ring-amber-400/15"
-                        : item.id === "tank"
-                          ? "bg-violet-400/100/20 text-violet-300 ring-1 ring-violet-400/15"
-                          : "bg-emerald-400/100/20 text-emerald-300 ring-1 ring-emerald-400/15";
-
-              const Icon = item.id === "temperature" || item.id === "waterTemperature" ? Thermometer : item.id === "humidity" ? Droplets : item.id === "light" ? Sun : isTank ? Waves : Wind;
-              const displayValue =
-                item.id === "waterTemperature"
-                  ? formatMetricValue(item.current ?? gh.telemetry.waterTemperatureC, "waterTemperature")
-                  : item.id === "temperature"
-                    ? formatMetricValue(item.current ?? (gh.telemetry.temperatureC !== gh.telemetry.waterTemperatureC ? gh.telemetry.temperatureC : null), "temperature")
-                    : item.id === "humidity"
-                      ? formatMetricValue(item.current ?? gh.telemetry.humidityPct, "humidity")
-                      : item.id === "light"
-                        ? formatMetricValue(item.current ?? gh.telemetry.lightLux, "light")
-                        : item.id === "tank"
-                          ? gh.telemetry.tankL !== null ? `${n(gh.telemetry.tankL)}` : "–"
-                          : "";
-              const displayUnit =
-                item.id === "temperature" || item.id === "waterTemperature" ? "°C" : item.id === "humidity" ? "%" : item.id === "light" ? "lux" : item.id === "tank" ? "L" : "";
-
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => selectMetric(item.id as (typeof METRIC_TABS)[number]["id"])}
-                  className={`group relative min-w-0 overflow-hidden rounded-xl border bg-[#0b222c] px-3.5 py-3 text-left transition ${
-                    item.id === metric
-                      ? "border-white/15 shadow-[0_8px_24px_rgba(0,0,0,.18)]"
-                      : "border-white/10 hover:border-white/15 hover:bg-[#0d2732]"
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex min-w-0 items-center gap-3">
-                      <span className={`grid h-11 w-11 shrink-0 place-items-center rounded-xl ${iconClass}`}>
-                        <Icon className="h-6 w-6" />
-                      </span>
-                      <div className="min-w-0">
-                        <div className="truncate text-[11px] font-medium text-slate-300">
-                          {item.id === "tank" ? "Tank Level" : item.label}
-                        </div>
-                        <div className="mt-1 flex items-baseline gap-1.5">
-                          {isFertigation ? (
-                            <span className="text-[11px] font-semibold text-emerald-300">Next run {nextSchedule?.time ?? "–"}</span>
-                          ) : (
-                            <>
-                              <span className="text-[22px] font-bold tracking-tight text-white">{displayValue}</span>
-                              <span className="text-[11px] font-medium text-slate-400">{displayUnit}</span>
-                            </>
-                          )}
-                        </div>
-                        {item.id === "tank" && <div className="mt-0.5 text-[10px] text-slate-500">Today</div>}
-                        {deltaValue !== null && (
-                          <div className={`mt-2 flex items-center gap-1 text-[10px] font-semibold ${deltaValue >= 0 ? "text-emerald-400" : "text-blue-300"}`}>
-                            {deltaValue >= 0 ? <TrendingUp className="h-3.5 w-3.5" /> : <TrendingDown className="h-3.5 w-3.5" />}
-                            {deltaValue > 0 ? "+" : ""}{deltaValue} {item.id === "temperature" ? "°C" : "%"} <span className="font-normal text-slate-500">vs avg</span>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                    {/* sensor_retry_max10 status badge & retry button */}
-                    {item.id === "temperature" && (
-                      <SensorRetryBadge
-                        sensorId="sensor_dht22"
-                        sensorLabel="DHT22 Air Temp"
-                        retryInfo={gh.telemetry.sensorRetries?.dht22 ?? (telemetrySnapshot?.values?.dht22RetryState ? { state: telemetrySnapshot.values.dht22RetryState as any, retryCount: Number(telemetrySnapshot.values.dht22RetryCount ?? 0), maxRetries: 10 } : null)}
-                        hasValue={item.current !== null}
-                        complexId={complex.id}
-                        ghId={gh.id}
-                      />
-                    )}
-                    {item.id === "humidity" && (
-                      <SensorRetryBadge
-                        sensorId="sensor_dht22"
-                        sensorLabel="DHT22 Humidity"
-                        retryInfo={gh.telemetry.sensorRetries?.dht22 ?? (telemetrySnapshot?.values?.dht22RetryState ? { state: telemetrySnapshot.values.dht22RetryState as any, retryCount: Number(telemetrySnapshot.values.dht22RetryCount ?? 0), maxRetries: 10 } : null)}
-                        hasValue={item.current !== null}
-                        complexId={complex.id}
-                        ghId={gh.id}
-                      />
-                    )}
-                    {item.id === "waterTemperature" && (
-                      <SensorRetryBadge
-                        sensorId="temp_ds18b20"
-                        sensorLabel="DS18B20 Water Temp"
-                        retryInfo={gh.telemetry.sensorRetries?.ds18b20 ?? (telemetrySnapshot?.values?.ds18b20RetryState ? { state: telemetrySnapshot.values.ds18b20RetryState as any, retryCount: Number(telemetrySnapshot.values.ds18b20RetryCount ?? 0), maxRetries: 10 } : null)}
-                        hasValue={item.current !== null}
-                        complexId={complex.id}
-                        ghId={gh.id}
-                      />
-                    )}
-                    {item.id === "light" && (
-                      <SensorRetryBadge
-                        sensorId="sensor_light"
-                        sensorLabel="Light Sensor"
-                        retryInfo={gh.telemetry.sensorRetries?.light ?? (telemetrySnapshot?.values?.lightRetryState ? { state: telemetrySnapshot.values.lightRetryState as any, retryCount: Number(telemetrySnapshot.values.lightRetryCount ?? 0), maxRetries: 10 } : null)}
-                        hasValue={item.current !== null}
-                        complexId={complex.id}
-                        ghId={gh.id}
-                      />
-                    )}
-                  </div>
-                  <div className="mt-2 h-[44px] overflow-hidden">
-                    <AreaChart points={itemPoints} color={item.color} height={44} compact={true} />
-                  </div>
-                  <div className="mt-1 text-[10px] font-medium text-slate-300 truncate">
-                    {item.min !== null && item.max !== null
-                      ? `${formatMetricValue(item.min, item.id)} – ${formatMetricValue(item.max, item.id)} ${item.id === "light" ? "klux" : item.unit}`
-                      : "–"}
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Environmental 24H */}
-          <div className="mt-5 rounded-2xl border border-white/10 bg-[#081b24] p-4 sm:p-5">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="flex min-w-0 items-center gap-3">
-                <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-emerald-400/100/15 text-emerald-400 ring-1 ring-emerald-400/10">
-                  <Activity className="h-5 w-5" />
-                </span>
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2.5">
-                    <h3 className="text-[17px] font-bold tracking-tight text-white">Environmental 24H</h3>
-                    {(metric === "temperature" || metric === "humidity") && (
-                      <SensorRetryBadge
-                        sensorId="sensor_dht22"
-                        sensorLabel="DHT22"
-                        retryInfo={gh.telemetry.sensorRetries?.dht22 ?? (telemetrySnapshot?.values?.dht22RetryState ? { state: telemetrySnapshot.values.dht22RetryState as any, retryCount: Number(telemetrySnapshot.values.dht22RetryCount ?? 0), maxRetries: 10 } : null)}
-                        hasValue={activeCurrent !== null}
-                        complexId={complex.id}
-                        ghId={gh.id}
-                      />
-                    )}
-                    {metric === "waterTemperature" && (
-                      <SensorRetryBadge
-                        sensorId="temp_ds18b20"
-                        sensorLabel="DS18B20"
-                        retryInfo={gh.telemetry.sensorRetries?.ds18b20 ?? (telemetrySnapshot?.values?.ds18b20RetryState ? { state: telemetrySnapshot.values.ds18b20RetryState as any, retryCount: Number(telemetrySnapshot.values.ds18b20RetryCount ?? 0), maxRetries: 10 } : null)}
-                        hasValue={activeCurrent !== null}
-                        complexId={complex.id}
-                        ghId={gh.id}
-                      />
-                    )}
-                    {metric === "light" && (
-                      <SensorRetryBadge
-                        sensorId="sensor_light"
-                        sensorLabel="Light"
-                        retryInfo={gh.telemetry.sensorRetries?.light ?? (telemetrySnapshot?.values?.lightRetryState ? { state: telemetrySnapshot.values.lightRetryState as any, retryCount: Number(telemetrySnapshot.values.lightRetryCount ?? 0), maxRetries: 10 } : null)}
-                        hasValue={activeCurrent !== null}
-                        complexId={complex.id}
-                        ghId={gh.id}
-                      />
-                    )}
-                  </div>
-                  <p className="mt-0.5 truncate text-[11px] text-slate-500">Temperature, Humidity, Light, Tank Level and Fertigation • {gh.code}</p>
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <div className="flex overflow-hidden rounded-lg border border-white/10 bg-black/20 p-0.5">
-                  <button
-                    type="button"
-                    onClick={() => setChartViewMode("matrix")}
-                    className={`rounded-md px-3 py-1.5 text-[10px] font-semibold transition ${
-                      chartViewMode === "matrix"
-                        ? "bg-emerald-500 text-white shadow-sm"
-                        : "text-slate-400 hover:text-white"
-                    }`}
-                  >
-                    Matrix Grid
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setChartViewMode("single")}
-                    className={`rounded-md px-3 py-1.5 text-[10px] font-semibold transition ${
-                      chartViewMode === "single"
-                        ? "bg-emerald-500 text-white shadow-sm"
-                        : "text-slate-400 hover:text-white"
-                    }`}
-                  >
-                    Single Focus
-                  </button>
-                </div>
-                {chartViewMode === "single" && (
-                  <select
-                    value={metric}
-                    onChange={(e) => selectMetric(e.target.value as (typeof METRIC_TABS)[number]["id"])}
-                    className="h-9 rounded-lg border border-emerald-400/40 bg-[#0b252f] px-3 text-[11px] font-semibold text-white outline-none focus:border-emerald-400"
-                  >
-                    {METRIC_TABS.map((tab) => <option key={tab.id} value={tab.id}>{tab.label}</option>)}
-                  </select>
-                )}
-                <div className="flex overflow-hidden rounded-lg border border-white/10 bg-black/10 p-0.5">
-                  <button type="button" className="rounded-md bg-emerald-500 px-3 py-1.5 text-[10px] font-semibold text-white">● Live</button>
-                  <button type="button" className="rounded-md px-3 py-1.5 text-[10px] font-medium text-slate-300">Daily Avg</button>
-                </div>
-              </div>
-            </div>
-
-            {chartViewMode === "matrix" ? (
-              <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-                {metrics.map((item) => {
-                  const itemPoints = (item as unknown as { ranges: Record<RangeId, typeof item.points> }).ranges[range];
-                  const itemCurrent = currentForMetric(telemetrySnapshot?.samples ?? [], item.id, telemetrySnapshot) ?? item.current ?? null;
-                  const displayVal = formatMetricValue(itemCurrent, item.id);
-                  const Icon = item.id === "temperature" || item.id === "waterTemperature" ? Thermometer : item.id === "humidity" ? Droplets : item.id === "light" ? Sun : item.id === "tank" ? Waves : Wind;
-
-                  return (
-                    <div
-                      key={`matrix-${item.id}`}
-                      className="flex flex-col justify-between rounded-xl border border-white/8 bg-[#06171f] p-3.5 transition hover:border-white/15"
+                    <Button
+                      variant="secondary"
+                      type="button"
+                      onClick={() => window.dispatchEvent(new CustomEvent("crop-cycle-open-manage", { detail: { ghId: gh.id } }))}
+                      title="Buka Kelola Siklus"
                     >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <span className={`grid h-8 w-8 place-items-center rounded-lg ring-1 ${
-                            item.id === "temperature" ? "bg-red-500/15 text-red-300 ring-red-400/20" :
-                            item.id === "waterTemperature" ? "bg-cyan-500/15 text-cyan-300 ring-cyan-400/20" :
-                            item.id === "humidity" ? "bg-blue-500/15 text-blue-300 ring-blue-400/20" :
-                            item.id === "light" ? "bg-amber-500/15 text-amber-300 ring-amber-400/20" :
-                            item.id === "tank" ? "bg-violet-500/15 text-violet-300 ring-violet-400/20" :
-                            "bg-emerald-500/15 text-emerald-300 ring-emerald-400/20"
-                          }`}>
-                            <Icon className="h-4 w-4" />
-                          </span>
-                          <div>
-                            <div className="text-xs font-bold text-white">{item.label}</div>
-                            <div className="text-[10px] text-slate-400">Unit: {item.unit}</div>
-                          </div>
-                        </div>
-                        <div className="text-right">
-                          <div className="text-lg font-extrabold text-white">
-                            {displayVal} <span className="text-xs font-medium text-slate-400">{item.unit}</span>
-                          </div>
-                          <div className="text-[9px] text-slate-400">
-                            {item.min !== null && item.max !== null
-                              ? `${formatMetricValue(item.min, item.id)} – ${formatMetricValue(item.max, item.id)}`
-                              : "–"}
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="mt-2 h-[155px]">
-                        <AreaChart
-                          points={itemPoints}
-                          color={item.color}
-                          height={155}
-                          unit={item.unit}
-                        />
-                      </div>
-
-                      <div className="mt-1 flex items-center justify-between border-t border-white/5 pt-1.5 text-[9px] text-slate-500">
-                        {range === "30D" ? (
-                          <>
-                            <span>-30d</span>
-                            <span>-20d</span>
-                            <span>-10d</span>
-                            <span>Today</span>
-                          </>
-                        ) : range === "7D" ? (
-                          <>
-                            <span>-6d</span>
-                            <span>-4d</span>
-                            <span>-2d</span>
-                            <span>Today</span>
-                          </>
-                        ) : (
-                          <>
-                            <span>00:00</span>
-                            <span>06:00</span>
-                            <span>12:00</span>
-                            <span>18:00</span>
-                            <span>23:59</span>
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,1fr)_300px]">
-                <div className="min-w-0 rounded-xl border border-white/5 bg-[#06171f] p-3">
-                  <div className="flex items-center justify-between px-1 text-[10px] text-slate-400">
-                    <span>{active.unit === "°C" ? "°C" : active.unit}</span>
-                    <span>{range === "30D" ? "30 Days (90 pts)" : range === "7D" ? "7 Days (168 pts)" : selectedDate ? `Date: ${selectedDate}` : "24 Hours"}</span>
-                  </div>
-                  <div className="mt-1 h-[245px]">
-                    <AreaChart
-                      key={`${gh.id}-${metric}-${range}-${selectedDate}`}
-                      points={activePoints}
-                      color="#22d3a1"
-                      height={245}
-                      unit={active.unit}
-                    />
-                  </div>
-                  <div className="mt-1 grid grid-cols-6 text-[9px] text-slate-500">
-                    {range === "30D"
-                      ? ['-30d', '-24d', '-18d', '-12d', '-6d', 'Today'].map((t) => <span key={t}>{t}</span>)
-                      : range === "7D"
-                      ? ['-6d', '-5d', '-4d', '-3d', '-2d', 'Today'].map((t) => <span key={t}>{t}</span>)
-                      : ['00:00','04:00','08:00','12:00','16:00','20:00'].map((t) => <span key={t}>{t}</span>)}
-                  </div>
-                </div>
-
-                <div className="relative overflow-hidden rounded-xl border border-white/10 bg-[#071a22] p-5">
-                  <div className="absolute inset-0 bg-[radial-gradient(circle_at_85%_15%,rgba(30,100,79,.22),transparent_45%),radial-gradient(circle_at_20%_85%,rgba(16,185,129,.10),transparent_42%)]" />
-                  <div className="relative z-10">
-                    <div className="flex items-center gap-2">
-                      <Sprout className="h-6 w-6 text-emerald-400" />
-                      <div>
-                        <div className="text-[17px] font-bold text-white">Live Profile</div>
-                        <div className="text-[10px] text-slate-400">Current Reading</div>
-                      </div>
-                    </div>
-
-                    <div className="mt-7 flex items-end gap-1.5">
-                      <span className="text-[46px] font-extrabold leading-none tracking-tight text-white">
-                        {formatMetricValue(activeCurrent, active.id)}
-                      </span>
-                      {activeCurrent !== null && <span className="pb-1 text-sm font-medium text-slate-300">{active.unit}</span>}
-                    </div>
-                    <div className="mt-2 flex items-center gap-2 text-[11px] font-semibold text-emerald-400">
-                      <span className="grid h-5 w-5 place-items-center rounded-full bg-emerald-500/15">✓</span>
-                      Feels stable
-                    </div>
-
-                    {activePosition !== null && (
-                      <>
-                        <div className="mt-7 h-2 rounded-full bg-slate-700/80">
-                          <div className="relative h-full rounded-full bg-emerald-400" style={{ width: `${activePosition}%` }}>
-                            <span className="absolute right-0 top-1/2 h-4 w-4 -translate-y-1/2 rounded-full border-2 border-white bg-emerald-500 shadow-[0_0_16px_rgba(52,211,153,.55)]" />
-                          </div>
-                        </div>
-                        <div className="mt-2 flex justify-between text-[10px] font-medium text-slate-400">
-                          <span>{formatMetricValue(active.min, active.id)}</span><span>{formatMetricValue(active.max, active.id)}</span>
-                        </div>
-                        <div className="mt-2 text-[12px] text-slate-300"><span className="font-bold text-white">{activePosition.toFixed(0)}%</span> through today's observed range</div>
-                      </>
-                    )}
-
-                    <div className="mb-2 text-[10px] uppercase tracking-[0.12em] text-slate-500">
-                      Telemetry {telemetrySnapshot?.source ?? "UNAVAILABLE"}{telemetrySnapshot?.stale ? " • STALE/HISTORY" : " • LIVE"}
-                    </div>
-
-                    <div className="mt-7 border-t border-white/10 pt-4">
-                      <div className="text-[11px] text-slate-400">Compared with 24H Average</div>
-                      <div className="mt-2 flex items-center gap-2">
-                        {activeVsAverage !== null ? (
-                          <>
-                            {activeVsAverage >= 0 ? <TrendingUp className="h-5 w-5 text-emerald-400" /> : <TrendingDown className="h-5 w-5 text-sky-300" />}
-                            <span className="text-[18px] font-bold text-emerald-400">{activeVsAverage >= 0 ? "+" : ""}{activeVsAverage.toFixed(active.id === "temperature" ? 1 : 0)} {active.unit}</span>
-                          </>
-                        ) : (
-                          <span className="text-sm font-semibold text-slate-300">{gh.fertigationState}</span>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Environmental 24H Overview */}
-          <div className="mt-3 rounded-2xl border border-white/10 bg-[#081b24] p-4 sm:p-5">
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <span className="grid h-10 w-10 place-items-center rounded-xl bg-emerald-400/100/15 text-emerald-400 ring-1 ring-emerald-400/10">
-                  <Activity className="h-5 w-5" />
-                </span>
-                <div>
-                  <h3 className="text-[17px] font-bold tracking-tight text-white">Environmental 24H Overview</h3>
-                  <p className="mt-0.5 text-[11px] text-slate-500">Min, average, max and current values for each parameter</p>
-                </div>
-              </div>
-              <span className="pt-1 text-[10px] font-medium text-slate-300">min – max</span>
-            </div>
-
-            <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
-              {metrics.map((item) => {
-                const current = item.current ?? null;
-                const min = Number(item.min);
-                const max = Number(item.max);
-                const avg = Number(item.avg);
-                const pos = current !== null && Number.isFinite(min) && Number.isFinite(max) && max > min ? Math.max(0, Math.min(100, ((current - min) / (max - min)) * 100)) : null;
-                const label = item.label.includes(item.unit) ? item.label : `${item.label} (${item.unit})`;
-                const barClass = item.id === "temperature" ? "bg-red-400/100" : item.id === "waterTemperature" ? "bg-cyan-500" : item.id === "humidity" ? "bg-blue-400/100" : item.id === "light" ? "bg-amber-400" : item.id === "tank" ? "bg-violet-400/100" : "bg-emerald-400";
-                return (
-                  <button
-                    key={`overview-${item.id}`}
-                    type="button"
-                    onClick={() => selectMetric(item.id as (typeof METRIC_TABS)[number]["id"])}
-                    className="min-w-0 rounded-xl border border-white/10 bg-[#0b222c] p-3 text-left transition hover:border-white/15 hover:bg-[#0e2834]"
+                      <Clock className="h-4 w-4" /> Kelola Siklus
+                    </Button>
+                  )}
+                  <Button variant="secondary" onClick={() => router(`/schedule?complex=${complex.id}&gh=${gh.id}`)}>
+                    <CalendarClock className="h-4 w-4" /> Schedule
+                  </Button>
+                  <Button variant="secondary" onClick={() => router(`/fertigation?complex=${complex.id}`)}>
+                    <Droplets className="h-4 w-4" /> Fertigation
+                  </Button>
+                  {/* Tombol Akses Cepat Hero: Well Pump */}
+                  <Button
+                    id="hero-well-pump-toggle"
+                    variant="secondary"
+                    onClick={handleWellPumpToggle}
+                    disabled={pumpBusy || (complex?.emergencyStopped ?? false)}
+                    className={
+                      isWellPumpOn
+                        ? "border-sky-400/50 bg-sky-500/25 text-sky-200 hover:bg-rose-500/20 hover:border-rose-400/50 hover:text-rose-200 shadow-[0_0_15px_rgba(56,189,248,0.25)] font-semibold"
+                        : "border-sky-500/30 bg-sky-950/40 text-sky-200 hover:bg-sky-500/20"
+                    }
+                    title={isWellPumpOn ? "Klik untuk mematikan pompa sumur" : "Klik untuk menyalakan pompa sumur"}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-[11px] font-semibold text-slate-200">{label}</span>
-                      <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-400" />
-                    </div>
-                    <div className="mt-3 grid grid-cols-4 gap-1.5">
-                      <div className="min-w-0 overflow-hidden">
-                        <div className="text-[9px] text-slate-500">Min</div>
-                        <div className="mt-0.5 truncate text-sm font-bold text-white" title={formatMetricValue(item.min, item.id)}>
-                          {formatMetricValue(item.min, item.id)}
-                        </div>
-                      </div>
-                      <div className="min-w-0 overflow-hidden">
-                        <div className="text-[9px] text-slate-500">Avg</div>
-                        <div className="mt-0.5 truncate text-sm font-bold text-white" title={formatMetricValue(item.avg, item.id)}>
-                          {formatMetricValue(item.avg, item.id)}
-                        </div>
-                      </div>
-                      <div className="min-w-0 overflow-hidden">
-                        <div className="text-[9px] text-slate-500">Max</div>
-                        <div className="mt-0.5 truncate text-sm font-bold text-white" title={formatMetricValue(item.max, item.id)}>
-                          {formatMetricValue(item.max, item.id)}
-                        </div>
-                      </div>
-                      <div className="min-w-0 overflow-hidden">
-                        <div className="text-[9px] text-slate-500">Current</div>
-                        <div className="mt-0.5 truncate text-sm font-bold text-white" title={formatMetricValue(current, item.id)}>
-                          {formatMetricValue(current, item.id)}
-                        </div>
-                      </div>
-                    </div>
-                    <div className="mt-4 h-2 rounded-full bg-slate-700/80">
-                      {pos !== null && <div className={`relative h-full rounded-full ${barClass}`} style={{ width: `${pos}%` }}><span className="absolute right-0 top-1/2 h-3 w-3 -translate-y-1/2 rounded-full border-2 border-white bg-white shadow-sm" /></div>}
-                    </div>
-                    <div className="mt-2 flex items-center justify-between text-[10px] text-slate-500">
-                      <span className="truncate">{formatMetricValue(item.min, item.id)} – {formatMetricValue(item.max, item.id)}</span>
-                      <span className="shrink-0">{item.id === "light" ? "klux" : item.unit}</span>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </SectionCard>
-      </div>
-      )}
-      </div>
-
-      {/* Plant & Fruit Data */}
-      {activeTab === "tanaman" && (
-      <div className="mt-5">
-        <SectionCard className="gh-surface !border-0 !shadow-none bg-[#0b2027]"
-          title="Plant & Fruit Data"
-          icon={Leaf}
-          iconTone="green"
-          action={
-            <Button size="sm" variant="outline" onClick={() => setObsOpen(true)}>
-              <Plus className="h-3.5 w-3.5" /> Add Observation
-            </Button>
-          }
-        >
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="rounded-xl border border-[--color-line] bg-[#0b2027]/70 p-4">
-              <div className="flex items-center gap-2 text-xs font-medium text-slate-500">
-                <Sprout className="h-4 w-4 text-emerald-500" /> Plants
-              </div>
-              <div className="mt-2 flex items-end gap-2">
-                <span className="text-3xl font-bold text-white">{n(gh.plants.total)}</span>
-                <span className="pb-1 text-xs text-slate-500">/ {n(gh.plants.tracked)} tracked</span>
-              </div>
-              <div className="mt-2 flex gap-1.5 text-[11px]">
-                <Badge tone="green">{gh.plants.alive} alive</Badge>
-                <Badge tone="red">{gh.plants.dead} dead</Badge>
-              </div>
-            </div>
-            <div className="rounded-xl border border-[--color-line] bg-[#0b2027]/70 p-4">
-              <div className="flex items-center gap-2 text-xs font-medium text-slate-500">
-                <Apple className="h-4 w-4 text-red-400" /> Fruits
-              </div>
-              <div className="mt-2 flex items-end gap-2">
-                <span className="text-3xl font-bold text-white">{n(gh.plants.totalFruits)}</span>
-                <span className="pb-1 text-xs text-slate-500">recorded</span>
-              </div>
-              <div className="mt-2 text-[11px] text-slate-500">
-                Avg weight: <span className="font-semibold text-slate-200">{n(gh.plants.avgFruitWeightG)} g</span>
-              </div>
-            </div>
-          </div>
-          <div className="mt-3 rounded-lg bg-blue-400/10/70 px-3 py-2 text-[11px] leading-relaxed text-blue-200">
-            Last observation: <span className="font-semibold">{gh.plants.latestObservation}</span> — plant height avg {gh.plants.avgHeightCm} cm.
-          </div>
-          {observations.length > 0 && (
-            <div className="mt-3 space-y-1.5">
-              <div className="text-[11px] font-medium uppercase tracking-wide text-slate-500">Recent Observations</div>
-              {observations.slice(0, 3).map((o) => (
-                <div key={o.observationId} className="flex flex-wrap sm:flex-nowrap items-center gap-2 rounded-lg border border-white/8 bg-[#0b2027] px-2.5 py-2 text-xs">
-                  <span className="font-semibold text-slate-200 shrink-0">{o.plantId}</span>
-                  <span className="text-slate-500">{o.heightCm} cm • {o.leafCount} leaves • {o.fruitCount} fruits</span>
-                  <span className="text-slate-500 sm:ml-auto text-[11px]">{new Date(o.observedAt).toLocaleString("id-ID")}</span>
-                  <button aria-label="Delete observation" title="Delete observation" onClick={() => setObsDeleteTarget(o)} className="cursor-pointer text-slate-300 transition hover:text-red-500 ml-auto sm:ml-0">
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
+                    {pumpBusy ? (
+                      <RefreshCw className="h-4 w-4 animate-spin text-sky-400" />
+                    ) : (
+                      <Waves className={`h-4 w-4 ${isWellPumpOn ? "text-sky-300 animate-pulse" : "text-sky-400"}`} />
+                    )}
+                    <span>{pumpBusy ? "Memproses…" : isWellPumpOn ? "Matikan Well Pump" : "Nyalakan Well Pump"}</span>
+                  </Button>
+                  {/* Tombol Akses Cepat Hero: Lampu */}
+                  <Button
+                    id="hero-lighting-toggle"
+                    variant="secondary"
+                    onClick={handleLightingToggle}
+                    disabled={lightingPending || (complex?.emergencyStopped ?? false)}
+                    className={
+                      lampReportedState === "ON"
+                        ? "border-amber-400/50 bg-amber-500/25 text-amber-200 hover:bg-rose-500/20 hover:border-rose-400/50 hover:text-rose-200 shadow-[0_0_15px_rgba(251,191,36,0.25)] font-semibold"
+                        : "border-amber-500/30 bg-amber-950/40 text-amber-200 hover:bg-amber-500/20"
+                    }
+                    title={lampReportedState === "ON" ? "Klik untuk mematikan lampu greenhouse" : "Klik untuk menyalakan lampu greenhouse"}
+                  >
+                    {lightingPending ? (
+                      <RefreshCw className="h-4 w-4 animate-spin text-amber-400" />
+                    ) : (
+                      <Lightbulb className={`h-4 w-4 ${lampReportedState === "ON" ? "text-amber-300 fill-amber-300 animate-pulse" : "text-amber-400"}`} />
+                    )}
+                    <span>
+                      {lightingPending
+                        ? "Sinkronisasi…"
+                        : lampReportedState === "ON"
+                          ? "Matikan Lampu"
+                          : "Nyalakan Lampu"}
+                    </span>
+                  </Button>
+                  {complex.emergencyStopped ? (
+                    <Button className="bg-emerald-600 text-white hover:bg-emerald-700" onClick={() => setResumeOpen(true)}>
+                      Resume System
+                    </Button>
+                  ) : (
+                    <Button variant="danger" onClick={() => setEstopOpen(true)}>
+                      Emergency Stop
+                    </Button>
+                  )}
+                  <Button
+                    variant="danger"
+                    onClick={() => setDeleteGhOpen(true)}
+                    title="Delete Greenhouse"
+                    className="bg-red-500/20 text-red-300 border border-red-500/30 hover:bg-red-500/30"
+                  >
+                    <Trash2 className="h-4 w-4" /> Delete GH
+                  </Button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => prevGh && go(prevGh.id)}
+                      aria-label="Previous greenhouse"
+                      className="flex h-10 w-9 cursor-pointer items-center justify-center rounded-lg border border-white/25 bg-[#0b2027]/10 text-white backdrop-blur transition hover:bg-[#0b2027]/20"
+                    >
+                      <ChevronLeft className="h-4 w-4" />
+                    </button>
+                    <span className="rounded-lg bg-[#0b2027]/15 px-3.5 py-2 text-sm font-bold text-white backdrop-blur">
+                      {gh.code} of {String(ghs.length).padStart(2, "0")}
+                    </span>
+                    <button
+                      onClick={() => nextGh && go(nextGh.id)}
+                      aria-label="Next greenhouse"
+                      className="flex h-10 w-9 cursor-pointer items-center justify-center rounded-lg border border-white/25 bg-[#0b2027]/10 text-white backdrop-blur transition hover:bg-[#0b2027]/20"
+                    >
+                      <ChevronRight className="h-4 w-4" />
+                    </button>
+                  </div>
                 </div>
-              ))}
+
+                {/* Crop lifecycle cards */}
+                <div className="w-full">
+                  <CropCycleTimeline gh={gh} display="cards" className="mb-0" onRefresh={() => cropCycleService.syncCycleFromEsp32(gh.id)} />
+                </div>
+              </div>
+            </div>
+          </div>
+          {/* ---------------- Crop lifecycle timeline — standalone ---------------- */}
+          <GreenhouseTabs active={activeTab} onChange={setActiveTab} />
+
+          {activeTab === "tanaman" && (
+            <div className="w-full mt-0">
+              {!timelineExpanded ? (
+                <button
+                  type="button"
+                  onClick={() => setTimelineExpanded(true)}
+                  className="w-full cursor-pointer rounded-2xl border border-white/10 bg-[#0b2027] p-5 text-left transition hover:border-white/20"
+                >
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <div className="font-semibold text-white">Timeline Siklus Tanam</div>
+                      <div className="mt-1 text-sm text-slate-400">HST {gh.telemetry.hstDays} hari • Ketuk untuk lihat detail lengkap</div>
+                    </div>
+                    <span className="text-sm font-semibold text-emerald-300">Lihat →</span>
+                  </div>
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setTimelineExpanded(false)}
+                    className="mb-3 cursor-pointer rounded-lg border border-white/10 bg-white/5 px-4 py-2 text-sm font-semibold text-slate-300 transition hover:bg-white/10"
+                  >
+                    ← Sembunyikan timeline
+                  </button>
+                  <CropCycleTimeline gh={gh} display="timeline" onRefresh={() => cropCycleService.syncCycleFromEsp32(gh.id)} />
+                </>
+              )}
             </div>
           )}
-        </SectionCard>
-      </div>
-      )}
 
+          {/* ---------------- Unified Fertigation Monitoring & Schedules ---------------- */}
+          {activeTab === "fertigasi" && (
+            <div className="w-full space-y-8">
+              <FertigationAlerts alerts={fertigationAlerts} />
+              <FertigationQueueDashboard
+                complexId={gh.complexId}
+                selectedGhId={gh.id}
+                onOpenCreate={() => router(`/schedule?complex=${gh.complexId}&gh=${gh.id}`)}
+              />
 
-      {/* ---------------- Sensor row ---------------- */}
-      {activeTab === "lingkungan" && (
-      <div className="mb-5 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3 sm:gap-4">
-        <div className="group rounded-none border-0 border-l-2 border-red-400 bg-[#0b2027]/85 p-4 shadow-none transition hover:bg-red-400/[0.06]">
-          <div className="flex items-center justify-between">
-            <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-red-400/10 text-red-500">
-              <Thermometer className="h-[18px] w-[18px]" />
-            </span>
-            <span className={`flex items-center gap-1 text-xs font-semibold ${tempDeltaClass}`}>
-              <TempTrendIcon className="h-3.5 w-3.5" />
-              {delta(gh.telemetry.tempDeltaC, "°C")}
-            </span>
-          </div>
-          <div className="mt-2.5 text-xs text-slate-500">Temperature</div>
-          <div className="text-2xl font-bold text-white">
-            {gh.telemetry.temperatureC !== null ? gh.telemetry.temperatureC.toFixed(1) : "–"}<span className="text-sm font-medium text-slate-500"> °C</span>
-          </div>
-        </div>
-        <div className="group rounded-none border-0 border-l-2 border-sky-400 bg-[#0b2027]/85 p-4 shadow-none transition hover:bg-sky-400/[0.06]">
-          <div className="flex items-center justify-between">
-            <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-sky-400/10 text-sky-500">
-              <Droplets className="h-[18px] w-[18px]" />
-            </span>
-            <span className={`flex items-center gap-1 text-xs font-semibold ${(gh.telemetry.humidityDeltaPct ?? 0) >= 0 ? "text-emerald-600" : "text-red-500"}`}>
-              {(gh.telemetry.humidityDeltaPct ?? 0) >= 0 ? <TrendingUp className="h-3.5 w-3.5" /> : <TrendingDown className="h-3.5 w-3.5" />}
-              {delta(gh.telemetry.humidityDeltaPct)}
-            </span>
-          </div>
-          <div className="mt-2.5 text-xs text-slate-500">Humidity</div>
-          <div className="text-2xl font-bold text-white">
-            {gh.telemetry.humidityPct ?? "–"}<span className="text-sm font-medium text-slate-500"> %</span>
-          </div>
-        </div>
-        <div className="group rounded-none border-0 border-l-2 border-amber-400 bg-[#0b2027]/85 p-4 shadow-none transition hover:bg-amber-400/[0.06]">
-          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-amber-400/10 text-amber-500">
-            <Sun className="h-[18px] w-[18px]" />
-          </span>
-          <div className="mt-2.5 text-xs text-slate-500">Light</div>
-          <div className="text-2xl font-bold text-white">
-            {gh.telemetry.lightLux !== null ? (gh.telemetry.lightLux / 1000).toFixed(1) : "–"}<span className="text-sm font-medium text-slate-500"> klux</span>
-          </div>
-          <div className="mt-0.5 text-[11px] text-slate-500">{lux(gh.telemetry.lightLux)}</div>
-        </div>
-        <div className="group rounded-none border-0 border-l-2 border-emerald-500 bg-[#0b2027]/85 p-4 shadow-none transition hover:bg-emerald-400/[0.06]">
-          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-400/10 text-emerald-600">
-            <Sprout className="h-[18px] w-[18px]" />
-          </span>
-          <div className="mt-2.5 text-xs text-slate-500">HST <span className="text-slate-500">(Hari Setelah Tanam)</span></div>
-          <div className="text-2xl font-bold text-white">
-            {gh.cropCycle?.status === "ACTIVE" ? (
-              <>
-                {gh.telemetry.hstDays}<span className="text-sm font-medium text-slate-500"> days</span>
-              </>
-            ) : gh.cropCycle?.status === "HARVESTED" ? (
-              <span className="text-base font-bold text-amber-700">Panen</span>
-            ) : (
-              <span className="text-slate-500">–</span>
-            )}
-          </div>
-        </div>
-        <div className="group rounded-none border-0 border-l-2 border-violet-400 bg-[#0b2027]/85 p-4 shadow-none transition hover:bg-violet-400/[0.06]">
-          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-violet-400/10 text-violet-500">
-            <Apple className="h-[18px] w-[18px]" />
-          </span>
-          <div className="mt-2.5 text-xs text-slate-500">HSP <span className="text-slate-500">(Hari Setelah Polinasi)</span></div>
-          <div className="text-2xl font-bold text-white">
-            {gh.cropCycle?.status === "ACTIVE" && gh.telemetry.hspDays !== null ? (
-              <>
-                {gh.telemetry.hspDays}<span className="text-sm font-medium text-slate-500"> days</span>
-              </>
-            ) : (
-              <span className="text-slate-500">–</span>
-            )}
-          </div>
-        </div>
-        <div className="group rounded-none border-0 border-l-2 border-blue-400 bg-[#0b2027]/85 p-4 shadow-none transition hover:bg-blue-400/[0.06]">
-          <div className="flex items-center justify-between">
-            <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-blue-400/10 text-blue-500">
-              <Waves className="h-[18px] w-[18px]" />
-            </span>
-            <span className={`text-xs font-semibold ${(gh.telemetry.waterDeltaPct ?? 0) >= 0 ? "text-emerald-600" : "text-red-500"}`}>
-              {delta(gh.telemetry.waterDeltaPct)}
-            </span>
-          </div>
-          <div className="mt-2.5 text-xs text-slate-500">Water Today</div>
-          <div className="text-2xl font-bold text-white">
-            {gh.telemetry.waterTodayL !== null ? n(gh.telemetry.waterTodayL) : "–"}<span className="text-sm font-medium text-slate-500"> L</span>
-          </div>
-          <div className="mt-0.5 text-[11px] text-slate-500">
-            Yesterday: {gh.telemetry.waterYesterdayL !== null ? `${n(gh.telemetry.waterYesterdayL)} L` : "–"}
-          </div>
-        </div>
-      </div>
-      )}
-
-      {/* ---------------- Camera Monitoring ---------------- */}
-      {activeTab === "lingkungan" && (
-      <SectionCard
-        title="Camera Monitoring"
-        icon={Camera}
-        iconTone="slate"
-        subtitle={gh.online ? "3 cameras • snapshots every 15 minutes" : "Camera feeds unavailable"}
-        className="mb-5 gh-surface !border-0 !shadow-none bg-[#0b2027] ring-1 ring-slate-200/70"
-        action={
-          <div className="flex items-center gap-2 text-[11px]">
-            <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-semibold ${gh.online ? "bg-emerald-400/10 text-emerald-600" : "bg-red-400/10 text-red-600"}`}>
-              <span className={`h-1.5 w-1.5 rounded-full ${gh.online ? "bg-emerald-400/100" : "bg-red-400/100"}`} />
-              {gh.online ? "3 Online" : "Offline"}
-            </span>
-          </div>
-        }
-      >
-        <div className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,2fr)_minmax(260px,1fr)]">
-          {/* Main camera */}
-          <div className="group relative min-h-[250px] overflow-hidden rounded-xl border border-white/10 bg-[#0b2027] lg:min-h-[330px]">
-            <GreenhouseArt crop={gh.crop} variant="landscape" className="h-full w-full transition duration-500 group-hover:scale-[1.01]" />
-            <div className="absolute inset-0 bg-gradient-to-t from-slate-950/75 via-slate-950/10 to-transparent" />
-            <div className="absolute left-3 top-3 flex items-center gap-1.5 rounded-full bg-slate-950/65 px-2.5 py-1.5 text-[10px] font-semibold text-white backdrop-blur">
-              <Camera className="h-3 w-3" /> Camera 1
-            </div>
-            <span className="absolute right-3 top-3 inline-flex items-center gap-1.5 rounded-full bg-emerald-400/100/90 px-2.5 py-1.5 text-[10px] font-semibold text-white">
-              <span className="h-1.5 w-1.5 rounded-full bg-[#0b2027]" /> LIVE
-            </span>
-            <button type="button" aria-label="Open Camera 1" className="absolute right-3 bottom-14 grid h-8 w-8 place-items-center rounded-lg bg-black/45 text-white backdrop-blur transition hover:bg-black/65">
-              <Maximize2 className="h-3.5 w-3.5" />
-            </button>
-            <div className="absolute inset-x-3 bottom-3 flex items-end justify-between gap-3 text-white">
-              <div className="min-w-0">
-                <div className="text-sm font-semibold">{gh.code} · {gh.crop}</div>
-                <div className="mt-0.5 text-[10px] text-white/75">Camera 1 · greenhouse overview</div>
-              </div>
-              <div className="shrink-0 text-right text-[10px] text-white/75">15 min ago</div>
-            </div>
-          </div>
-
-          {/* Secondary cameras — intentionally split into two compact feeds */}
-          <div className="grid min-h-[250px] grid-rows-2 gap-3 lg:min-h-[330px]">
-            {[2, 3].map((camera) => (
-              <div key={camera} className="group relative min-h-0 overflow-hidden rounded-xl border border-white/10 bg-[#0b2027]">
-                <GreenhouseArt crop={gh.crop} variant="landscape" className="h-full w-full transition duration-500 group-hover:scale-[1.01]" />
-                <div className="absolute inset-0 bg-gradient-to-t from-slate-950/70 via-transparent to-transparent" />
-                <div className="absolute left-2.5 top-2.5 rounded-full bg-slate-950/65 px-2 py-1 text-[9px] font-semibold text-white backdrop-blur">
-                  Camera {camera}
-                </div>
-                <span className="absolute right-2.5 top-2.5 inline-flex items-center gap-1 rounded-full bg-black/45 px-2 py-1 text-[9px] font-medium text-white backdrop-blur">
-                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" /> 15m ago
-                </span>
-                <div className="absolute inset-x-2.5 bottom-2.5 flex items-end justify-between gap-2 text-white">
+              {/* ---------------- Other Schedules (Kipas, Lampu, Pompa Transfer, Hardware, Semua) ---------------- */}
+              <div className="space-y-3 pt-6 border-t border-slate-800/80">
+                <div className="flex items-center justify-between">
                   <div>
-                    <div className="text-[11px] font-semibold">Camera {camera}</div>
-                    <div className="text-[9px] text-white/70">Snapshot</div>
+                    <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[10px] font-semibold tracking-[0.18em] uppercase text-cyan-400 bg-cyan-500/10 border border-cyan-500/20">
+                      Jadwal Otomasi Terpadu
+                    </span>
+                    <h3 className="mt-1 text-base font-bold text-white">
+                      Jadwal Fertigasi, Kipas, Lampu &amp; Pompa — {gh.code}
+                    </h3>
                   </div>
-                  <button type="button" aria-label={`Open Camera ${camera}`} className="grid h-7 w-7 place-items-center rounded-lg bg-black/40 backdrop-blur transition hover:bg-black/65">
-                    <Maximize2 className="h-3 w-3" />
-                  </button>
                 </div>
+
+                <ScheduleContent
+                  embedded
+                  selectedComplexId={complex.id}
+                  selectedGreenhouseId={gh.id}
+                  hideFertigationTab={false}
+                  defaultTab="fertigation"
+                />
               </div>
-            ))}
-          </div>
-        </div>
-
-        {/* Card information condensed into one monitoring strip */}
-        <div className="mt-3 grid grid-cols-2 divide-x divide-white/8 overflow-hidden rounded-xl border border-white/8 bg-[#0b2027]/80 sm:grid-cols-3 lg:grid-cols-6">
-          {[
-            { label: "Temperature", value: gh.telemetry.temperatureC !== null ? `${gh.telemetry.temperatureC.toFixed(1)} °C` : "–" },
-            { label: "Humidity", value: gh.telemetry.humidityPct !== null ? `${gh.telemetry.humidityPct}%` : "–" },
-            { label: "Light", value: gh.telemetry.lightLux !== null ? `${(gh.telemetry.lightLux / 1000).toFixed(1)} klux` : "–" },
-            { label: "HST", value: gh.cropCycle?.status === "ACTIVE" ? `${gh.telemetry.hstDays} days` : gh.cropCycle?.status === "HARVESTED" ? "Panen" : "–", hint: "Hari Setelah Tanam" },
-            { label: "HSP", value: gh.cropCycle?.status === "ACTIVE" && gh.telemetry.hspDays !== null ? `${gh.telemetry.hspDays} days` : "–", hint: "Hari Setelah Polinasi" },
-            { label: "Water Today", value: gh.telemetry.waterTodayL !== null ? `${n(gh.telemetry.waterTodayL)} L` : "–" },
-          ].map((item) => (
-            <div key={item.label} className="min-w-0 px-3 py-2.5">
-              <div className="truncate text-[10px] text-slate-500" title={item.hint}>{item.label}</div>
-              <div className="mt-0.5 truncate text-sm font-bold text-slate-100">{item.value}</div>
             </div>
-          ))}
-        </div>
-      </SectionCard>
-      )}
+          )}
 
-
-
-
-
-      {/* ---------------- Plant overview + fruit development ---------------- */}
-      {activeTab === "tanaman" && (
-      <div className="mb-5 grid grid-cols-1 gap-4 xl:grid-cols-2">
-        <SectionCard className="gh-surface !border-0 !shadow-none bg-[#0b2027]" title="Plant Overview" icon={Sprout} iconTone="green">
-          <div className="flex flex-col sm:flex-row items-center gap-4 sm:gap-6">
-            <Donut
-              total={gh.plants.total}
-              label="Plants"
-              segments={[
-                { value: gh.plants.alive, color: "#10b981" },
-                { value: gh.plants.dead, color: "#ef4444" },
-              ]}
-            />
-            <div className="w-full flex-1 space-y-2.5">
-              {[
-                { label: "Alive", value: gh.plants.alive, color: "bg-emerald-400/100", pct: Math.round((gh.plants.alive / Math.max(1, gh.plants.total)) * 100) },
-                { label: "Dead", value: gh.plants.dead, color: "bg-red-400/100", pct: Math.round((gh.plants.dead / Math.max(1, gh.plants.total)) * 100) },
-                { label: "Tracked", value: gh.plants.tracked, color: "bg-blue-400/100", pct: Math.round((gh.plants.tracked / Math.max(1, gh.plants.total)) * 100) },
-              ].map((r) => (
-                <div key={r.label}>
-                  <div className="mb-1 flex items-center justify-between text-[13px]">
-                    <span className="text-slate-300">{r.label}</span>
-                    <span className="font-semibold text-slate-100">{r.value} ({r.pct}%)</span>
+          {/* ---------------- Charts + plant data ---------------- */}
+          {activeTab === "lingkungan" && (
+            <div>
+              <SectionCard
+                title="Environmental Conditions"
+                icon={Activity}
+                iconTone="green"
+                subtitle={`Real-time monitoring • Measured telemetry from ${gh.code}`}
+                className="gh-surface overflow-hidden !rounded-b-2xl !rounded-t-none !border-x !border-b !border-t-0 !border-emerald-400/30 !bg-[#071c25] !shadow-[0_18px_55px_rgba(2,6,23,0.40)] text-slate-100"
+                action={
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex overflow-hidden rounded-xl border border-white/10 bg-black/10 p-0.5">
+                      {RANGE_OPTIONS.map((r) => (
+                        <button
+                          key={r.id}
+                          onClick={() => void handleRangeChange(r.id)}
+                          className={`cursor-pointer rounded-lg px-3.5 py-2 text-[11px] font-semibold transition ${range === r.id && !selectedDate
+                              ? "bg-emerald-400/100 text-white shadow-[0_4px_16px_rgba(16,185,129,.32)]"
+                              : "text-slate-300 hover:bg-[#0b2027]/5 hover:text-white"
+                            }`}
+                        >
+                          {r.label}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-black/20 px-2 py-1">
+                      <input
+                        type="date"
+                        value={selectedDate}
+                        max={new Date().toISOString().slice(0, 10)}
+                        onChange={(e) => void handleDateChange(e.target.value)}
+                        title="Pilih Hari Lain (Past Date)"
+                        className="bg-transparent text-[10px] text-slate-300 outline-none cursor-pointer"
+                      />
+                      {selectedDate && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedDate("");
+                            void handleRangeChange("24H");
+                          }}
+                          className="text-[10px] font-bold text-amber-400 hover:underline cursor-pointer"
+                          title="Kembali ke Hari Ini"
+                        >
+                          ✕
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#0b2027]">
-                    <div className={`h-full rounded-full ${r.color}`} style={{ width: `${r.pct}%` }} />
-                  </div>
+                }
+              >
+                {/* Top environmental metric cards — exact reference labels and hierarchy */}
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+                  {metrics.map((item) => {
+                    const itemPoints = (item as unknown as { ranges: Record<RangeId, typeof item.points> }).ranges[range];
+                    const itemCurrent = item.current ?? null;
+                    const isWaterTemp = item.id === "waterTemperature";
+                    const isFertigation = item.id === "fertigation";
+                    const isTank = item.id === "tank";
+                    const deltaValue =
+                      item.id === "temperature"
+                        ? gh.telemetry.tempDeltaC
+                        : item.id === "humidity"
+                          ? gh.telemetry.humidityDeltaPct
+                          : null;
+                    const iconClass =
+                      item.id === "temperature"
+                        ? "bg-red-400/100/20 text-red-300 ring-1 ring-red-400/15"
+                        : item.id === "waterTemperature"
+                          ? "bg-cyan-500/20 text-cyan-300 ring-1 ring-cyan-400/15"
+                          : item.id === "humidity"
+                            ? "bg-blue-400/100/20 text-blue-300 ring-1 ring-blue-400/15"
+                            : item.id === "light"
+                              ? "bg-amber-400/100/20 text-amber-300 ring-1 ring-amber-400/15"
+                              : item.id === "tank"
+                                ? "bg-violet-400/100/20 text-violet-300 ring-1 ring-violet-400/15"
+                                : "bg-emerald-400/100/20 text-emerald-300 ring-1 ring-emerald-400/15";
+
+                    const Icon = item.id === "temperature" || item.id === "waterTemperature" ? Thermometer : item.id === "humidity" ? Droplets : item.id === "light" ? Sun : isTank ? Waves : Wind;
+                    const displayValue =
+                      item.id === "waterTemperature"
+                        ? formatMetricValue(item.current ?? gh.telemetry.waterTemperatureC, "waterTemperature")
+                        : item.id === "temperature"
+                          ? formatMetricValue(item.current ?? (gh.telemetry.temperatureC !== gh.telemetry.waterTemperatureC ? gh.telemetry.temperatureC : null), "temperature")
+                          : item.id === "humidity"
+                            ? formatMetricValue(item.current ?? gh.telemetry.humidityPct, "humidity")
+                            : item.id === "light"
+                              ? formatMetricValue(item.current ?? gh.telemetry.lightLux, "light")
+                              : item.id === "tank"
+                                ? gh.telemetry.tankL !== null ? `${n(gh.telemetry.tankL)}` : "–"
+                                : "";
+                    const displayUnit =
+                      item.id === "temperature" || item.id === "waterTemperature" ? "°C" : item.id === "humidity" ? "%" : item.id === "light" ? "lux" : item.id === "tank" ? "L" : "";
+
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => selectMetric(item.id as (typeof METRIC_TABS)[number]["id"])}
+                        className={`group relative min-w-0 overflow-hidden rounded-xl border bg-[#0b222c] px-3.5 py-3 text-left transition ${item.id === metric
+                            ? "border-white/15 shadow-[0_8px_24px_rgba(0,0,0,.18)]"
+                            : "border-white/10 hover:border-white/15 hover:bg-[#0d2732]"
+                          }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex min-w-0 items-center gap-3">
+                            <span className={`grid h-11 w-11 shrink-0 place-items-center rounded-xl ${iconClass}`}>
+                              <Icon className="h-6 w-6" />
+                            </span>
+                            <div className="min-w-0">
+                              <div className="truncate text-[11px] font-medium text-slate-300">
+                                {item.id === "tank" ? "Tank Level" : item.label}
+                              </div>
+                              <div className="mt-1 flex items-baseline gap-1.5">
+                                {isFertigation ? (
+                                  <span className="text-[11px] font-semibold text-emerald-300">Next run {nextSchedule?.time ?? "–"}</span>
+                                ) : (
+                                  <>
+                                    <span className="text-[22px] font-bold tracking-tight text-white">{displayValue}</span>
+                                    <span className="text-[11px] font-medium text-slate-400">{displayUnit}</span>
+                                  </>
+                                )}
+                              </div>
+                              {item.id === "tank" && <div className="mt-0.5 text-[10px] text-slate-500">Today</div>}
+                              {deltaValue !== null && (
+                                <div className={`mt-2 flex items-center gap-1 text-[10px] font-semibold ${deltaValue >= 0 ? "text-emerald-400" : "text-blue-300"}`}>
+                                  {deltaValue >= 0 ? <TrendingUp className="h-3.5 w-3.5" /> : <TrendingDown className="h-3.5 w-3.5" />}
+                                  {deltaValue > 0 ? "+" : ""}{deltaValue} {item.id === "temperature" ? "°C" : "%"} <span className="font-normal text-slate-500">vs avg</span>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                          {/* sensor_retry_max10 status badge & retry button */}
+                          {item.id === "temperature" && (
+                            <SensorRetryBadge
+                              sensorId="sensor_dht22"
+                              sensorLabel="DHT22 Air Temp"
+                              retryInfo={gh.telemetry.sensorRetries?.dht22 ?? (telemetrySnapshot?.values?.dht22RetryState ? { state: telemetrySnapshot.values.dht22RetryState as any, retryCount: Number(telemetrySnapshot.values.dht22RetryCount ?? 0), maxRetries: 10 } : null)}
+                              hasValue={item.current !== null}
+                              complexId={complex.id}
+                              ghId={gh.id}
+                            />
+                          )}
+                          {item.id === "humidity" && (
+                            <SensorRetryBadge
+                              sensorId="sensor_dht22"
+                              sensorLabel="DHT22 Humidity"
+                              retryInfo={gh.telemetry.sensorRetries?.dht22 ?? (telemetrySnapshot?.values?.dht22RetryState ? { state: telemetrySnapshot.values.dht22RetryState as any, retryCount: Number(telemetrySnapshot.values.dht22RetryCount ?? 0), maxRetries: 10 } : null)}
+                              hasValue={item.current !== null}
+                              complexId={complex.id}
+                              ghId={gh.id}
+                            />
+                          )}
+                          {item.id === "waterTemperature" && (
+                            <SensorRetryBadge
+                              sensorId="temp_ds18b20"
+                              sensorLabel="DS18B20 Water Temp"
+                              retryInfo={gh.telemetry.sensorRetries?.ds18b20 ?? (telemetrySnapshot?.values?.ds18b20RetryState ? { state: telemetrySnapshot.values.ds18b20RetryState as any, retryCount: Number(telemetrySnapshot.values.ds18b20RetryCount ?? 0), maxRetries: 10 } : null)}
+                              hasValue={item.current !== null}
+                              complexId={complex.id}
+                              ghId={gh.id}
+                            />
+                          )}
+                          {item.id === "light" && (
+                            <SensorRetryBadge
+                              sensorId="sensor_light"
+                              sensorLabel="Light Sensor"
+                              retryInfo={gh.telemetry.sensorRetries?.light ?? (telemetrySnapshot?.values?.lightRetryState ? { state: telemetrySnapshot.values.lightRetryState as any, retryCount: Number(telemetrySnapshot.values.lightRetryCount ?? 0), maxRetries: 10 } : null)}
+                              hasValue={item.current !== null}
+                              complexId={complex.id}
+                              ghId={gh.id}
+                            />
+                          )}
+                        </div>
+                        <div className="mt-2 h-[44px] overflow-hidden">
+                          <AreaChart points={itemPoints} color={item.color} height={44} compact={true} />
+                        </div>
+                        <div className="mt-1 text-[10px] font-medium text-slate-300 truncate">
+                          {item.min !== null && item.max !== null
+                            ? `${formatMetricValue(item.min, item.id)} – ${formatMetricValue(item.max, item.id)} ${item.id === "light" ? "klux" : item.unit}`
+                            : "–"}
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
-              ))}
-              <div className="pt-1 text-[11px] text-slate-500">Survival rate {Math.round((gh.plants.alive / Math.max(1, gh.plants.total)) * 100)}%</div>
-            </div>
-          </div>
-        </SectionCard>
 
-        <SectionCard className="gh-surface !border-0 !shadow-none bg-[#0b2027]"
-          title="Fruit Development"
-          icon={Apple}
-          iconTone="red"
-          subtitle="Count and average weight over the season"
-        >
-          <DualLineChart
-            points={fruitSeries.map((p) => ({ label: p.label, a: p.count, b: p.weight }))}
-            height={210}
-          />
-          <div className="mt-2 flex items-center gap-4 text-[11px] text-slate-500">
-            <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-emerald-400/100" /> Fruit count</span>
-            <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-blue-400/100" /> Avg weight (g)</span>
-          </div>
-        </SectionCard>
-      </div>
-      )}
+                {/* Environmental 24H */}
+                <div className="mt-5 rounded-2xl border border-white/10 bg-[#081b24] p-4 sm:p-5">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-emerald-400/100/15 text-emerald-400 ring-1 ring-emerald-400/10">
+                        <Activity className="h-5 w-5" />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2.5">
+                          <h3 className="text-[17px] font-bold tracking-tight text-white">Environmental 24H</h3>
+                          {(metric === "temperature" || metric === "humidity") && (
+                            <SensorRetryBadge
+                              sensorId="sensor_dht22"
+                              sensorLabel="DHT22"
+                              retryInfo={gh.telemetry.sensorRetries?.dht22 ?? (telemetrySnapshot?.values?.dht22RetryState ? { state: telemetrySnapshot.values.dht22RetryState as any, retryCount: Number(telemetrySnapshot.values.dht22RetryCount ?? 0), maxRetries: 10 } : null)}
+                              hasValue={activeCurrent !== null}
+                              complexId={complex.id}
+                              ghId={gh.id}
+                            />
+                          )}
+                          {metric === "waterTemperature" && (
+                            <SensorRetryBadge
+                              sensorId="temp_ds18b20"
+                              sensorLabel="DS18B20"
+                              retryInfo={gh.telemetry.sensorRetries?.ds18b20 ?? (telemetrySnapshot?.values?.ds18b20RetryState ? { state: telemetrySnapshot.values.ds18b20RetryState as any, retryCount: Number(telemetrySnapshot.values.ds18b20RetryCount ?? 0), maxRetries: 10 } : null)}
+                              hasValue={activeCurrent !== null}
+                              complexId={complex.id}
+                              ghId={gh.id}
+                            />
+                          )}
+                          {metric === "light" && (
+                            <SensorRetryBadge
+                              sensorId="sensor_light"
+                              sensorLabel="Light"
+                              retryInfo={gh.telemetry.sensorRetries?.light ?? (telemetrySnapshot?.values?.lightRetryState ? { state: telemetrySnapshot.values.lightRetryState as any, retryCount: Number(telemetrySnapshot.values.lightRetryCount ?? 0), maxRetries: 10 } : null)}
+                              hasValue={activeCurrent !== null}
+                              complexId={complex.id}
+                              ghId={gh.id}
+                            />
+                          )}
+                        </div>
+                        <p className="mt-0.5 truncate text-[11px] text-slate-500">Temperature, Humidity, Light, Tank Level and Fertigation • {gh.code}</p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <div className="flex overflow-hidden rounded-lg border border-white/10 bg-black/20 p-0.5">
+                        <button
+                          type="button"
+                          onClick={() => setChartViewMode("matrix")}
+                          className={`rounded-md px-3 py-1.5 text-[10px] font-semibold transition ${chartViewMode === "matrix"
+                              ? "bg-emerald-500 text-white shadow-sm"
+                              : "text-slate-400 hover:text-white"
+                            }`}
+                        >
+                          Matrix Grid
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setChartViewMode("single")}
+                          className={`rounded-md px-3 py-1.5 text-[10px] font-semibold transition ${chartViewMode === "single"
+                              ? "bg-emerald-500 text-white shadow-sm"
+                              : "text-slate-400 hover:text-white"
+                            }`}
+                        >
+                          Single Focus
+                        </button>
+                      </div>
+                      {chartViewMode === "single" && (
+                        <select
+                          value={metric}
+                          onChange={(e) => selectMetric(e.target.value as (typeof METRIC_TABS)[number]["id"])}
+                          className="h-9 rounded-lg border border-emerald-400/40 bg-[#0b252f] px-3 text-[11px] font-semibold text-white outline-none focus:border-emerald-400"
+                        >
+                          {METRIC_TABS.map((tab) => <option key={tab.id} value={tab.id}>{tab.label}</option>)}
+                        </select>
+                      )}
+                      <div className="flex overflow-hidden rounded-lg border border-white/10 bg-black/10 p-0.5">
+                        <button type="button" className="rounded-md bg-emerald-500 px-3 py-1.5 text-[10px] font-semibold text-white">● Live</button>
+                        <button type="button" className="rounded-md px-3 py-1.5 text-[10px] font-medium text-slate-300">Daily Avg</button>
+                      </div>
+                    </div>
+                  </div>
 
-      {/* ---------------- Actuators & Environmental Controls ---------------- */}
-      {activeTab === "peralatan" && (
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-        {/* Lighting Control Card */}
-        <SectionCard
-          className="gh-surface !border-0 !shadow-none bg-[#0b2027]"
-          title="Greenhouse Lighting"
-          icon={Lightbulb}
-          iconTone="amber"
-          subtitle="Relay CH3 · reported by ESP32"
-        >
-          <div className="space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-xl border border-white/10 bg-slate-900/50 p-4">
-              <div className="flex items-center gap-3">
-                <div
-                  className={`grid h-11 w-11 place-items-center rounded-xl border transition-colors duration-300 ${
-                    lampReportedState === "ON"
-                      ? "border-amber-400/50 bg-amber-400/15 text-amber-300 shadow-[0_0_15px_rgba(251,191,36,0.25)]"
-                      : lampReportedState === "SYNCING"
-                      ? "border-sky-400/30 bg-sky-400/10 text-sky-300"
-                      : lampReportedState === "UNKNOWN"
-                      ? "border-rose-500/30 bg-rose-500/10 text-rose-400"
-                      : "border-white/10 bg-white/[0.04] text-slate-400"
-                  }`}
-                >
-                  {lampReportedState === "SYNCING" ? (
-                    <RefreshCw className="h-5 w-5 animate-spin" />
-                  ) : lampReportedState === "UNKNOWN" ? (
-                    <AlertCircle className="h-5 w-5 text-rose-400" />
+                  {chartViewMode === "matrix" ? (
+                    <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+                      {metrics.map((item) => {
+                        const itemPoints = (item as unknown as { ranges: Record<RangeId, typeof item.points> }).ranges[range];
+                        const itemCurrent = currentForMetric(telemetrySnapshot?.samples ?? [], item.id, telemetrySnapshot) ?? item.current ?? null;
+                        const displayVal = formatMetricValue(itemCurrent, item.id);
+                        const Icon = item.id === "temperature" || item.id === "waterTemperature" ? Thermometer : item.id === "humidity" ? Droplets : item.id === "light" ? Sun : item.id === "tank" ? Waves : Wind;
+
+                        return (
+                          <div
+                            key={`matrix-${item.id}`}
+                            className="flex flex-col justify-between rounded-xl border border-white/8 bg-[#06171f] p-3.5 transition hover:border-white/15"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="flex items-center gap-2">
+                                <span className={`grid h-8 w-8 place-items-center rounded-lg ring-1 ${item.id === "temperature" ? "bg-red-500/15 text-red-300 ring-red-400/20" :
+                                    item.id === "waterTemperature" ? "bg-cyan-500/15 text-cyan-300 ring-cyan-400/20" :
+                                      item.id === "humidity" ? "bg-blue-500/15 text-blue-300 ring-blue-400/20" :
+                                        item.id === "light" ? "bg-amber-500/15 text-amber-300 ring-amber-400/20" :
+                                          item.id === "tank" ? "bg-violet-500/15 text-violet-300 ring-violet-400/20" :
+                                            "bg-emerald-500/15 text-emerald-300 ring-emerald-400/20"
+                                  }`}>
+                                  <Icon className="h-4 w-4" />
+                                </span>
+                                <div>
+                                  <div className="text-xs font-bold text-white">{item.label}</div>
+                                  <div className="text-[10px] text-slate-400">Unit: {item.unit}</div>
+                                </div>
+                              </div>
+                              <div className="text-right">
+                                <div className="text-lg font-extrabold text-white">
+                                  {displayVal} <span className="text-xs font-medium text-slate-400">{item.unit}</span>
+                                </div>
+                                <div className="text-[9px] text-slate-400">
+                                  {item.min !== null && item.max !== null
+                                    ? `${formatMetricValue(item.min, item.id)} – ${formatMetricValue(item.max, item.id)}`
+                                    : "–"}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="mt-2 h-[155px]">
+                              <AreaChart
+                                points={itemPoints}
+                                color={item.color}
+                                height={155}
+                                unit={item.unit}
+                              />
+                            </div>
+
+                            <div className="mt-1 flex items-center justify-between border-t border-white/5 pt-1.5 text-[9px] text-slate-500">
+                              {range === "30D" ? (
+                                <>
+                                  <span>-30d</span>
+                                  <span>-20d</span>
+                                  <span>-10d</span>
+                                  <span>Today</span>
+                                </>
+                              ) : range === "7D" ? (
+                                <>
+                                  <span>-6d</span>
+                                  <span>-4d</span>
+                                  <span>-2d</span>
+                                  <span>Today</span>
+                                </>
+                              ) : (
+                                <>
+                                  <span>00:00</span>
+                                  <span>06:00</span>
+                                  <span>12:00</span>
+                                  <span>18:00</span>
+                                  <span>23:59</span>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
                   ) : (
-                    <Lightbulb className={`h-5 w-5 ${lampReportedState === "ON" ? "fill-amber-300/80 text-amber-300" : ""}`} />
+                    <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,1fr)_300px]">
+                      <div className="min-w-0 rounded-xl border border-white/5 bg-[#06171f] p-3">
+                        <div className="flex items-center justify-between px-1 text-[10px] text-slate-400">
+                          <span>{active.unit === "°C" ? "°C" : active.unit}</span>
+                          <span>{range === "30D" ? "30 Days (90 pts)" : range === "7D" ? "7 Days (168 pts)" : selectedDate ? `Date: ${selectedDate}` : "24 Hours"}</span>
+                        </div>
+                        <div className="mt-1 h-[245px]">
+                          <AreaChart
+                            key={`${gh.id}-${metric}-${range}-${selectedDate}`}
+                            points={activePoints}
+                            color="#22d3a1"
+                            height={245}
+                            unit={active.unit}
+                          />
+                        </div>
+                        <div className="mt-1 grid grid-cols-6 text-[9px] text-slate-500">
+                          {range === "30D"
+                            ? ['-30d', '-24d', '-18d', '-12d', '-6d', 'Today'].map((t) => <span key={t}>{t}</span>)
+                            : range === "7D"
+                              ? ['-6d', '-5d', '-4d', '-3d', '-2d', 'Today'].map((t) => <span key={t}>{t}</span>)
+                              : ['00:00', '04:00', '08:00', '12:00', '16:00', '20:00'].map((t) => <span key={t}>{t}</span>)}
+                        </div>
+                      </div>
+
+                      <div className="relative overflow-hidden rounded-xl border border-white/10 bg-[#071a22] p-5">
+                        <div className="absolute inset-0 bg-[radial-gradient(circle_at_85%_15%,rgba(30,100,79,.22),transparent_45%),radial-gradient(circle_at_20%_85%,rgba(16,185,129,.10),transparent_42%)]" />
+                        <div className="relative z-10">
+                          <div className="flex items-center gap-2">
+                            <Sprout className="h-6 w-6 text-emerald-400" />
+                            <div>
+                              <div className="text-[17px] font-bold text-white">Live Profile</div>
+                              <div className="text-[10px] text-slate-400">Current Reading</div>
+                            </div>
+                          </div>
+
+                          <div className="mt-7 flex items-end gap-1.5">
+                            <span className="text-[46px] font-extrabold leading-none tracking-tight text-white">
+                              {formatMetricValue(activeCurrent, active.id)}
+                            </span>
+                            {activeCurrent !== null && <span className="pb-1 text-sm font-medium text-slate-300">{active.unit}</span>}
+                          </div>
+                          <div className="mt-2 flex items-center gap-2 text-[11px] font-semibold text-emerald-400">
+                            <span className="grid h-5 w-5 place-items-center rounded-full bg-emerald-500/15">✓</span>
+                            Feels stable
+                          </div>
+
+                          {activePosition !== null && (
+                            <>
+                              <div className="mt-7 h-2 rounded-full bg-slate-700/80">
+                                <div className="relative h-full rounded-full bg-emerald-400" style={{ width: `${activePosition}%` }}>
+                                  <span className="absolute right-0 top-1/2 h-4 w-4 -translate-y-1/2 rounded-full border-2 border-white bg-emerald-500 shadow-[0_0_16px_rgba(52,211,153,.55)]" />
+                                </div>
+                              </div>
+                              <div className="mt-2 flex justify-between text-[10px] font-medium text-slate-400">
+                                <span>{formatMetricValue(active.min, active.id)}</span><span>{formatMetricValue(active.max, active.id)}</span>
+                              </div>
+                              <div className="mt-2 text-[12px] text-slate-300"><span className="font-bold text-white">{activePosition.toFixed(0)}%</span> through today's observed range</div>
+                            </>
+                          )}
+
+                          <div className="mb-2 text-[10px] uppercase tracking-[0.12em] text-slate-500">
+                            Telemetry {telemetrySnapshot?.source ?? "UNAVAILABLE"}{telemetrySnapshot?.stale ? " • STALE/HISTORY" : " • LIVE"}
+                          </div>
+
+                          <div className="mt-7 border-t border-white/10 pt-4">
+                            <div className="text-[11px] text-slate-400">Compared with 24H Average</div>
+                            <div className="mt-2 flex items-center gap-2">
+                              {activeVsAverage !== null ? (
+                                <>
+                                  {activeVsAverage >= 0 ? <TrendingUp className="h-5 w-5 text-emerald-400" /> : <TrendingDown className="h-5 w-5 text-sky-300" />}
+                                  <span className="text-[18px] font-bold text-emerald-400">{activeVsAverage >= 0 ? "+" : ""}{activeVsAverage.toFixed(active.id === "temperature" ? 1 : 0)} {active.unit}</span>
+                                </>
+                              ) : (
+                                <span className="text-sm font-semibold text-slate-300">{gh.fertigationState}</span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
                   )}
                 </div>
-                <div>
-                  <div
-                    className="flex items-center gap-2"
-                    title="Merefleksikan status kontak relay yang dilaporkan ESP32. Iluminasi lampu fisik tidak diukur (tidak ada sensor feedback lux)."
-                  >
-                    <span className="text-base font-semibold tracking-tight text-slate-100">
-                      {lampReportedState === "ON"
-                        ? "LAMP ON"
-                        : lampReportedState === "OFF"
-                        ? "LAMP OFF"
-                        : lampReportedState === "SYNCING"
-                        ? "SYNCING"
-                        : "STATUS UNKNOWN"}
-                    </span>
-                    <span
-                      className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                        lampReportedState === "ON"
-                          ? "bg-amber-400/20 text-amber-300 border border-amber-400/30"
-                          : lampReportedState === "OFF"
-                          ? "bg-slate-800 text-slate-400 border border-slate-700"
-                          : lampReportedState === "SYNCING"
-                          ? "bg-sky-500/20 text-sky-300 border border-sky-500/30"
-                          : "bg-rose-500/20 text-rose-400 border border-rose-500/30"
-                      }`}
-                    >
-                      {lampReportedState === "ON"
-                        ? "Relay Aktif"
-                        : lampReportedState === "OFF"
-                        ? "Relay Standby"
-                        : lampReportedState === "SYNCING"
-                        ? "Menunggu Konfirmasi"
-                        : "Tidak Terhubung"}
-                    </span>
+
+                {/* Environmental 24H Overview */}
+                <div className="mt-3 rounded-2xl border border-white/10 bg-[#081b24] p-4 sm:p-5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                      <span className="grid h-10 w-10 place-items-center rounded-xl bg-emerald-400/100/15 text-emerald-400 ring-1 ring-emerald-400/10">
+                        <Activity className="h-5 w-5" />
+                      </span>
+                      <div>
+                        <h3 className="text-[17px] font-bold tracking-tight text-white">Environmental 24H Overview</h3>
+                        <p className="mt-0.5 text-[11px] text-slate-500">Min, average, max and current values for each parameter</p>
+                      </div>
+                    </div>
+                    <span className="pt-1 text-[10px] font-medium text-slate-300">min – max</span>
                   </div>
-                  <div className="mt-0.5 text-xs text-slate-400">
-                    Output: Relay Modul CH3 (GPIO 10, Active-LOW) • Tombol Fisik: GPIO 46
-                  </div>
-                  <div className="text-[11px] text-slate-500 italic mt-0.5">
-                    * Status merefleksikan kontak relay yang dilaporkan ESP32. Iluminasi lampu fisik tidak diukur (sensor lux tidak terpasang).
+
+                  <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+                    {metrics.map((item) => {
+                      const current = item.current ?? null;
+                      const min = Number(item.min);
+                      const max = Number(item.max);
+                      const avg = Number(item.avg);
+                      const pos = current !== null && Number.isFinite(min) && Number.isFinite(max) && max > min ? Math.max(0, Math.min(100, ((current - min) / (max - min)) * 100)) : null;
+                      const label = item.label.includes(item.unit) ? item.label : `${item.label} (${item.unit})`;
+                      const barClass = item.id === "temperature" ? "bg-red-400/100" : item.id === "waterTemperature" ? "bg-cyan-500" : item.id === "humidity" ? "bg-blue-400/100" : item.id === "light" ? "bg-amber-400" : item.id === "tank" ? "bg-violet-400/100" : "bg-emerald-400";
+                      return (
+                        <button
+                          key={`overview-${item.id}`}
+                          type="button"
+                          onClick={() => selectMetric(item.id as (typeof METRIC_TABS)[number]["id"])}
+                          className="min-w-0 rounded-xl border border-white/10 bg-[#0b222c] p-3 text-left transition hover:border-white/15 hover:bg-[#0e2834]"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="truncate text-[11px] font-semibold text-slate-200">{label}</span>
+                            <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-400" />
+                          </div>
+                          <div className="mt-3 grid grid-cols-4 gap-1.5">
+                            <div className="min-w-0 overflow-hidden">
+                              <div className="text-[9px] text-slate-500">Min</div>
+                              <div className="mt-0.5 truncate text-sm font-bold text-white" title={formatMetricValue(item.min, item.id)}>
+                                {formatMetricValue(item.min, item.id)}
+                              </div>
+                            </div>
+                            <div className="min-w-0 overflow-hidden">
+                              <div className="text-[9px] text-slate-500">Avg</div>
+                              <div className="mt-0.5 truncate text-sm font-bold text-white" title={formatMetricValue(item.avg, item.id)}>
+                                {formatMetricValue(item.avg, item.id)}
+                              </div>
+                            </div>
+                            <div className="min-w-0 overflow-hidden">
+                              <div className="text-[9px] text-slate-500">Max</div>
+                              <div className="mt-0.5 truncate text-sm font-bold text-white" title={formatMetricValue(item.max, item.id)}>
+                                {formatMetricValue(item.max, item.id)}
+                              </div>
+                            </div>
+                            <div className="min-w-0 overflow-hidden">
+                              <div className="text-[9px] text-slate-500">Current</div>
+                              <div className="mt-0.5 truncate text-sm font-bold text-white" title={formatMetricValue(current, item.id)}>
+                                {formatMetricValue(current, item.id)}
+                              </div>
+                            </div>
+                          </div>
+                          <div className="mt-4 h-2 rounded-full bg-slate-700/80">
+                            {pos !== null && <div className={`relative h-full rounded-full ${barClass}`} style={{ width: `${pos}%` }}><span className="absolute right-0 top-1/2 h-3 w-3 -translate-y-1/2 rounded-full border-2 border-white bg-white shadow-sm" /></div>}
+                          </div>
+                          <div className="mt-2 flex items-center justify-between text-[10px] text-slate-500">
+                            <span className="truncate">{formatMetricValue(item.min, item.id)} – {formatMetricValue(item.max, item.id)}</span>
+                            <span className="shrink-0">{item.id === "light" ? "klux" : item.unit}</span>
+                          </div>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
-              </div>
-              <Button
-                id="btn-lighting-toggle"
-                size="sm"
-                variant={lampReportedState === "ON" ? "danger" : lampReportedState === "OFF" ? "primary" : "ghost"}
-                onClick={handleLightingToggle}
-                disabled={lightingPending || (complex?.emergencyStopped ?? false)}
-                className="w-full sm:w-auto shrink-0 font-semibold"
-              >
-                {lampReportedState === "ON"
-                  ? "Turn Lighting OFF"
-                  : lampReportedState === "OFF"
-                  ? "Turn Lighting ON"
-                  : lampReportedState === "SYNCING"
-                  ? "Syncing..."
-                  : "Status Unknown"}
-              </Button>
+              </SectionCard>
             </div>
+          )}
+        </div>
 
-            <p className="text-[11px] leading-relaxed text-slate-500">
-              Lampu hanya dapat dinyalakan (ON) secara manual lewat tombol Web UI atau tombol fisik panel (GPIO 46). Jadwal otomatis hanya diizinkan untuk mematikan lampu (OFF).
-            </p>
-
-            {/* Dedicated Lighting Schedules List */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <div className="text-xs font-semibold text-slate-300">
-                  Jadwal Matikan Lampu ({lightingSchedules.length})
-                </div>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => { setEditLighting(null); setLightingDrawerOpen(true); }}
-                  className="gap-1 text-xs text-amber-300 hover:text-amber-200"
-                >
-                  <Plus className="h-3 w-3" /> Tambah Jadwal OFF
+        {/* Plant & Fruit Data */}
+        {activeTab === "tanaman" && (
+          <div className="mt-5">
+            <SectionCard className="gh-surface !border-0 !shadow-none bg-[#0b2027]"
+              title="Plant & Fruit Data"
+              icon={Leaf}
+              iconTone="green"
+              action={
+                <Button size="sm" variant="outline" onClick={() => setObsOpen(true)}>
+                  <Plus className="h-3.5 w-3.5" /> Add Observation
                 </Button>
-              </div>
-
-              {lightingSchedules.length === 0 ? (
-                <div className="rounded-lg border border-dashed border-white/10 p-3 text-center text-xs text-slate-500">
-                  Belum ada jadwal OFF untuk greenhouse ini. Klik &ldquo;Tambah Jadwal OFF&rdquo; di atas.
+              }
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="rounded-xl border border-[--color-line] bg-[#0b2027]/70 p-4">
+                  <div className="flex items-center gap-2 text-xs font-medium text-slate-500">
+                    <Sprout className="h-4 w-4 text-emerald-500" /> Plants
+                  </div>
+                  <div className="mt-2 flex items-end gap-2">
+                    <span className="text-3xl font-bold text-white">{n(gh.plants.total)}</span>
+                    <span className="pb-1 text-xs text-slate-500">/ {n(gh.plants.tracked)} tracked</span>
+                  </div>
+                  <div className="mt-2 flex gap-1.5 text-[11px]">
+                    <Badge tone="green">{gh.plants.alive} alive</Badge>
+                    <Badge tone="red">{gh.plants.dead} dead</Badge>
+                  </div>
                 </div>
-              ) : (
-                <div className="space-y-1.5">
-                  {lightingSchedules.map((s) => (
-                    <div
-                      key={s.id}
-                      className="flex items-center justify-between rounded-lg border border-white/5 bg-slate-900/40 px-3 py-2 text-xs"
-                    >
-                      <div className="flex items-center gap-2">
-                        <Clock className="h-3.5 w-3.5 text-amber-400" />
-                        <span className="font-semibold text-slate-200">{s.name}</span>
-                        <span className="text-slate-500">•</span>
-                        <span className="font-mono text-amber-300">{s.time}</span>
-                        <span className="text-slate-500">({s.repeat})</span>
-                        <span className="rounded bg-amber-400/10 px-1.5 py-0.2 text-[10px] font-semibold text-amber-300">
-                          OFF only
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => handleLightingToggleEnabled(s.id, !s.enabled)}
-                          className={`rounded px-1.5 py-0.5 text-[10px] font-semibold transition ${
-                            s.enabled
-                              ? "bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30"
-                              : "bg-slate-800 text-slate-400 hover:bg-slate-700"
-                          }`}
-                        >
-                          {s.enabled ? "Enabled" : "Disabled"}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleLightingDelete(s.id, s.name)}
-                          className="text-slate-500 hover:text-red-400 p-1"
-                          title="Hapus jadwal"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                        </button>
-                      </div>
+                <div className="rounded-xl border border-[--color-line] bg-[#0b2027]/70 p-4">
+                  <div className="flex items-center gap-2 text-xs font-medium text-slate-500">
+                    <Apple className="h-4 w-4 text-red-400" /> Fruits
+                  </div>
+                  <div className="mt-2 flex items-end gap-2">
+                    <span className="text-3xl font-bold text-white">{n(gh.plants.totalFruits)}</span>
+                    <span className="pb-1 text-xs text-slate-500">recorded</span>
+                  </div>
+                  <div className="mt-2 text-[11px] text-slate-500">
+                    Avg weight: <span className="font-semibold text-slate-200">{n(gh.plants.avgFruitWeightG)} g</span>
+                  </div>
+                </div>
+              </div>
+              <div className="mt-3 rounded-lg bg-blue-400/10/70 px-3 py-2 text-[11px] leading-relaxed text-blue-200">
+                Last observation: <span className="font-semibold">{gh.plants.latestObservation}</span> — plant height avg {gh.plants.avgHeightCm} cm.
+              </div>
+              {observations.length > 0 && (
+                <div className="mt-3 space-y-1.5">
+                  <div className="text-[11px] font-medium uppercase tracking-wide text-slate-500">Recent Observations</div>
+                  {observations.slice(0, 3).map((o) => (
+                    <div key={o.observationId} className="flex flex-wrap sm:flex-nowrap items-center gap-2 rounded-lg border border-white/8 bg-[#0b2027] px-2.5 py-2 text-xs">
+                      <span className="font-semibold text-slate-200 shrink-0">{o.plantId}</span>
+                      <span className="text-slate-500">{o.heightCm} cm • {o.leafCount} leaves • {o.fruitCount} fruits</span>
+                      <span className="text-slate-500 sm:ml-auto text-[11px]">{new Date(o.observedAt).toLocaleString("id-ID")}</span>
+                      <button aria-label="Delete observation" title="Delete observation" onClick={() => setObsDeleteTarget(o)} className="cursor-pointer text-slate-300 transition hover:text-red-500 ml-auto sm:ml-0">
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
                     </div>
                   ))}
                 </div>
               )}
-            </div>
-
-            <div className="text-[10px] text-slate-500 italic">
-              *Catatan Verifikasi: Status menampilkan kondisi relay yang diperintahkan controller. Konfirmasi visual lampu fisik tetap mengacu pada lampu greenhouse sebenarnya.
-            </div>
+            </SectionCard>
           </div>
-        </SectionCard>
+        )}
 
-        {/* Blower Fan Control Card */}
-        <SectionCard
-          className="gh-surface !border-0 !shadow-none bg-[#0b2027]"
-          title="Ventilation Blower Fan"
-          icon={Wind}
-          iconTone="sky"
-          subtitle="Ventilation Actuator • Dedicated MOSFET Output (GPIO 7)"
-          action={
-            <Button
-              size="sm"
-              variant={confirmedBlowerOn ? "danger" : "secondary"}
-              onClick={handleBlowerToggle}
-              disabled={blowerPending || !gh.online}
-              className="gap-2"
-            >
-              <Wind className={`h-4 w-4 ${confirmedBlowerOn ? "text-sky-300" : ""}`} />
-              {blowerPending
-                ? "Mengirim perintah..."
-                : confirmedBlowerOn
-                ? "Turn Blower OFF"
-                : "Turn Blower ON"}
-            </Button>
-          }
-        >
-          <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-slate-900/50 p-3.5">
-              <div className="flex items-center gap-3">
-                <div className={`grid h-10 w-10 place-items-center rounded-xl border transition-all ${
-                  confirmedBlowerOn
-                    ? "border-sky-400/50 bg-sky-400/20 text-sky-300 shadow-[0_0_15px_rgba(56,189,248,0.4)]"
-                    : "border-white/10 bg-white/[0.04] text-slate-500"
-                }`}>
-                  <Wind className="h-5 w-5" />
-                </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-semibold text-slate-100">
-                      Status Blower: {confirmedBlowerOn ? "MENYALA (ON)" : "STANDBY (OFF)"}
-                    </span>
-                    <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                      confirmedBlowerOn
-                        ? "bg-sky-400/20 text-sky-300 border border-sky-400/30"
-                        : "bg-slate-800 text-slate-400 border border-slate-700"
-                    }`}>
-                      {confirmedBlowerOn ? "Aktif" : "Standby"}
-                    </span>
-                  </div>
-                  <p className="mt-0.5 text-xs text-slate-400">
-                    Output: GPIO 7 (MOSFET Driver Stage, Active-HIGH)
-                  </p>
-                </div>
+
+        {/* ---------------- Sensor row ---------------- */}
+        {activeTab === "lingkungan" && (
+          <div className="mb-5 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3 sm:gap-4">
+            <div className="group rounded-none border-0 border-l-2 border-red-400 bg-[#0b2027]/85 p-4 shadow-none transition hover:bg-red-400/[0.06]">
+              <div className="flex items-center justify-between">
+                <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-red-400/10 text-red-500">
+                  <Thermometer className="h-[18px] w-[18px]" />
+                </span>
+                <span className={`flex items-center gap-1 text-xs font-semibold ${tempDeltaClass}`}>
+                  <TempTrendIcon className="h-3.5 w-3.5" />
+                  {delta(gh.telemetry.tempDeltaC, "°C")}
+                </span>
+              </div>
+              <div className="mt-2.5 text-xs text-slate-500">Temperature</div>
+              <div className="text-2xl font-bold text-white">
+                {gh.telemetry.temperatureC !== null ? gh.telemetry.temperatureC.toFixed(1) : "–"}<span className="text-sm font-medium text-slate-500"> °C</span>
               </div>
             </div>
-
-            <div className="rounded-lg border border-sky-500/20 bg-sky-950/20 p-2.5 text-[11px] text-sky-300/90">
-              <span className="font-semibold">Integrasi GPIO 7 Siap:</span> Aktuator blower telah terhubung ke GPIO 7 pada firmware dan UI. Saat instalasi hardware fisik blower dilakukan di masa mendatang, cukup sambungkan kabel trigger blower ke pin GPIO 7 tanpa perlu perubahan kode program.
+            <div className="group rounded-none border-0 border-l-2 border-sky-400 bg-[#0b2027]/85 p-4 shadow-none transition hover:bg-sky-400/[0.06]">
+              <div className="flex items-center justify-between">
+                <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-sky-400/10 text-sky-500">
+                  <Droplets className="h-[18px] w-[18px]" />
+                </span>
+                <span className={`flex items-center gap-1 text-xs font-semibold ${(gh.telemetry.humidityDeltaPct ?? 0) >= 0 ? "text-emerald-600" : "text-red-500"}`}>
+                  {(gh.telemetry.humidityDeltaPct ?? 0) >= 0 ? <TrendingUp className="h-3.5 w-3.5" /> : <TrendingDown className="h-3.5 w-3.5" />}
+                  {delta(gh.telemetry.humidityDeltaPct)}
+                </span>
+              </div>
+              <div className="mt-2.5 text-xs text-slate-500">Humidity</div>
+              <div className="text-2xl font-bold text-white">
+                {gh.telemetry.humidityPct ?? "–"}<span className="text-sm font-medium text-slate-500"> %</span>
+              </div>
             </div>
-
-            <div className="rounded-lg border border-white/5 bg-slate-900/30 p-3 text-xs text-slate-400">
-              <div className="font-semibold text-slate-300">Independensi Blower &amp; Lampu:</div>
-              <p className="mt-1">
-                Perintah atau jadwal blower hanya mengontrol GPIO 7 dan tidak mempengaruhi relay lampu IN3 (GPIO 10). Sebaliknya, kontrol lampu hanya mempengaruhi Relay IN3 dan tidak menyentuh sinyal GPIO 7.
-              </p>
+            <div className="group rounded-none border-0 border-l-2 border-amber-400 bg-[#0b2027]/85 p-4 shadow-none transition hover:bg-amber-400/[0.06]">
+              <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-amber-400/10 text-amber-500">
+                <Sun className="h-[18px] w-[18px]" />
+              </span>
+              <div className="mt-2.5 text-xs text-slate-500">Light</div>
+              <div className="text-2xl font-bold text-white">
+                {gh.telemetry.lightLux !== null ? (gh.telemetry.lightLux / 1000).toFixed(1) : "–"}<span className="text-sm font-medium text-slate-500"> klux</span>
+              </div>
+              <div className="mt-0.5 text-[11px] text-slate-500">{lux(gh.telemetry.lightLux)}</div>
             </div>
-          </div>
-        </SectionCard>
-
-        {/* Well Pump Control Card */}
-        <div className="lg:col-span-2">
-          <WellPumpControlCard
-            complexId={complex.id}
-            dark={true}
-            className="gh-surface !border-white/10 !bg-[#0b2027]"
-          />
-        </div>
-      </div>
-      )}
-
-      {/* ---------------- Equipment ---------------- */}
-      {activeTab === "peralatan" && (
-      <SectionCard className="gh-surface !border-0 !shadow-none bg-[#0b2027]" title="GH Hardware &amp; Capability" icon={Wrench} iconTone="slate" realtime={ghRealtimeState} subtitle="Dedicated hardware reported by the Complex controller">
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-9">
-          {equipmentCards.map((eq) => (
-            <div key={eq.name} className={`rounded-xl border p-3 text-center ${eq.status === "OFFLINE" ? "border-white/10 bg-[#0b2027]/[0.035] opacity-70" : "border-[--color-line] bg-[#0b2027]/70"}`}>
-              <div className="text-sm font-semibold text-slate-100">{eq.name}</div>
-              <div className="mt-1 text-[10px] text-slate-500">{eq.detail}</div>
-              <div className="mt-2 flex justify-center">
-                {eq.name === "Temperature Sensor" ? (
-                  <SensorRetryBadge
-                    sensorId="sensor_dht22"
-                    sensorLabel="Air Temp"
-                    retryInfo={gh.telemetry.sensorRetries?.dht22 ?? (telemetrySnapshot?.values?.dht22RetryState ? { state: telemetrySnapshot.values.dht22RetryState as any, retryCount: Number(telemetrySnapshot.values.dht22RetryCount ?? 0), maxRetries: 10 } : null)}
-                    hasValue={gh.telemetry.temperatureC !== null}
-                    complexId={complex.id}
-                    ghId={gh.id}
-                  />
-                ) : eq.name === "Humidity Sensor" ? (
-                  <SensorRetryBadge
-                    sensorId="sensor_dht22"
-                    sensorLabel="Humidity"
-                    retryInfo={gh.telemetry.sensorRetries?.dht22 ?? (telemetrySnapshot?.values?.dht22RetryState ? { state: telemetrySnapshot.values.dht22RetryState as any, retryCount: Number(telemetrySnapshot.values.dht22RetryCount ?? 0), maxRetries: 10 } : null)}
-                    hasValue={gh.telemetry.humidityPct !== null}
-                    complexId={complex.id}
-                    ghId={gh.id}
-                  />
+            <div className="group rounded-none border-0 border-l-2 border-emerald-500 bg-[#0b2027]/85 p-4 shadow-none transition hover:bg-emerald-400/[0.06]">
+              <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-400/10 text-emerald-600">
+                <Sprout className="h-[18px] w-[18px]" />
+              </span>
+              <div className="mt-2.5 text-xs text-slate-500">HST <span className="text-slate-500">(Hari Setelah Tanam)</span></div>
+              <div className="text-2xl font-bold text-white">
+                {gh.cropCycle?.status === "ACTIVE" ? (
+                  <>
+                    {gh.telemetry.hstDays}<span className="text-sm font-medium text-slate-500"> days</span>
+                  </>
+                ) : gh.cropCycle?.status === "HARVESTED" ? (
+                  <span className="text-base font-bold text-amber-700">Panen</span>
                 ) : (
-                  <StatusBadge status={eq.status.toLowerCase()} />
+                  <span className="text-slate-500">–</span>
                 )}
               </div>
             </div>
-          ))}
-        </div>
-      </SectionCard>
-      )}
+            <div className="group rounded-none border-0 border-l-2 border-violet-400 bg-[#0b2027]/85 p-4 shadow-none transition hover:bg-violet-400/[0.06]">
+              <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-violet-400/10 text-violet-500">
+                <Apple className="h-[18px] w-[18px]" />
+              </span>
+              <div className="mt-2.5 text-xs text-slate-500">HSP <span className="text-slate-500">(Hari Setelah Polinasi)</span></div>
+              <div className="text-2xl font-bold text-white">
+                {gh.cropCycle?.status === "ACTIVE" && gh.telemetry.hspDays !== null ? (
+                  <>
+                    {gh.telemetry.hspDays}<span className="text-sm font-medium text-slate-500"> days</span>
+                  </>
+                ) : (
+                  <span className="text-slate-500">–</span>
+                )}
+              </div>
+            </div>
+            <div className="group rounded-none border-0 border-l-2 border-blue-400 bg-[#0b2027]/85 p-4 shadow-none transition hover:bg-blue-400/[0.06]">
+              <div className="flex items-center justify-between">
+                <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-blue-400/10 text-blue-500">
+                  <Waves className="h-[18px] w-[18px]" />
+                </span>
+                <span className={`text-xs font-semibold ${(gh.telemetry.waterDeltaPct ?? 0) >= 0 ? "text-emerald-600" : "text-red-500"}`}>
+                  {delta(gh.telemetry.waterDeltaPct)}
+                </span>
+              </div>
+              <div className="mt-2.5 text-xs text-slate-500">Water Today</div>
+              <div className="text-2xl font-bold text-white">
+                {gh.telemetry.waterTodayL !== null ? n(gh.telemetry.waterTodayL) : "–"}<span className="text-sm font-medium text-slate-500"> L</span>
+              </div>
+              <div className="mt-0.5 text-[11px] text-slate-500">
+                Yesterday: {gh.telemetry.waterYesterdayL !== null ? `${n(gh.telemetry.waterYesterdayL)} L` : "–"}
+              </div>
+            </div>
+          </div>
+        )}
 
-      {activeTab === "fertigasi" && (
-        <FertigationFab
-          onManualTrigger={() => router(`/schedule?complex=${complex.id}&gh=${gh.id}`)}
-        />
-      )}
+        {/* ---------------- Camera Monitoring ---------------- */}
+        {activeTab === "lingkungan" && (
+          <SectionCard
+            title="Camera Monitoring"
+            icon={Camera}
+            iconTone="slate"
+            subtitle={gh.online ? "3 cameras • snapshots every 15 minutes" : "Camera feeds unavailable"}
+            className="mb-5 gh-surface !border-0 !shadow-none bg-[#0b2027] ring-1 ring-slate-200/70"
+            action={
+              <div className="flex items-center gap-2 text-[11px]">
+                <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-semibold ${gh.online ? "bg-emerald-400/10 text-emerald-600" : "bg-red-400/10 text-red-600"}`}>
+                  <span className={`h-1.5 w-1.5 rounded-full ${gh.online ? "bg-emerald-400/100" : "bg-red-400/100"}`} />
+                  {gh.online ? "3 Online" : "Offline"}
+                </span>
+              </div>
+            }
+          >
+            <div className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,2fr)_minmax(260px,1fr)]">
+              {/* Main camera */}
+              <div className="group relative min-h-[250px] overflow-hidden rounded-xl border border-white/10 bg-[#0b2027] lg:min-h-[330px]">
+                <GreenhouseArt crop={gh.crop} variant="landscape" className="h-full w-full transition duration-500 group-hover:scale-[1.01]" />
+                <div className="absolute inset-0 bg-gradient-to-t from-slate-950/75 via-slate-950/10 to-transparent" />
+                <div className="absolute left-3 top-3 flex items-center gap-1.5 rounded-full bg-slate-950/65 px-2.5 py-1.5 text-[10px] font-semibold text-white backdrop-blur">
+                  <Camera className="h-3 w-3" /> Camera 1
+                </div>
+                <span className="absolute right-3 top-3 inline-flex items-center gap-1.5 rounded-full bg-emerald-400/100/90 px-2.5 py-1.5 text-[10px] font-semibold text-white">
+                  <span className="h-1.5 w-1.5 rounded-full bg-[#0b2027]" /> LIVE
+                </span>
+                <button type="button" aria-label="Open Camera 1" className="absolute right-3 bottom-14 grid h-8 w-8 place-items-center rounded-lg bg-black/45 text-white backdrop-blur transition hover:bg-black/65">
+                  <Maximize2 className="h-3.5 w-3.5" />
+                </button>
+                <div className="absolute inset-x-3 bottom-3 flex items-end justify-between gap-3 text-white">
+                  <div className="min-w-0">
+                    <div className="text-sm font-semibold">{gh.code} · {gh.crop}</div>
+                    <div className="mt-0.5 text-[10px] text-white/75">Camera 1 · greenhouse overview</div>
+                  </div>
+                  <div className="shrink-0 text-right text-[10px] text-white/75">15 min ago</div>
+                </div>
+              </div>
 
-      {/* ---------------- Add Observation modal ---------------- */}
-      {typeof document !== "undefined" &&
-        createPortal(
-          <div className="fixed inset-0 z-[2147483647] pointer-events-none">
-            <div className="pointer-events-auto">
-              <ObservationModal
-                open={obsOpen}
-                onClose={() => setObsOpen(false)}
-                ghCode={gh.code}
-                onSubmit={async (draft) => {
-                  await fertigationService.addObservation(gh.id, { ...draft, ghId: gh.id });
-                  toast(`Observation for ${draft.plantId} saved`, "success");
-                }}
+              {/* Secondary cameras — intentionally split into two compact feeds */}
+              <div className="grid min-h-[250px] grid-rows-2 gap-3 lg:min-h-[330px]">
+                {[2, 3].map((camera) => (
+                  <div key={camera} className="group relative min-h-0 overflow-hidden rounded-xl border border-white/10 bg-[#0b2027]">
+                    <GreenhouseArt crop={gh.crop} variant="landscape" className="h-full w-full transition duration-500 group-hover:scale-[1.01]" />
+                    <div className="absolute inset-0 bg-gradient-to-t from-slate-950/70 via-transparent to-transparent" />
+                    <div className="absolute left-2.5 top-2.5 rounded-full bg-slate-950/65 px-2 py-1 text-[9px] font-semibold text-white backdrop-blur">
+                      Camera {camera}
+                    </div>
+                    <span className="absolute right-2.5 top-2.5 inline-flex items-center gap-1 rounded-full bg-black/45 px-2 py-1 text-[9px] font-medium text-white backdrop-blur">
+                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" /> 15m ago
+                    </span>
+                    <div className="absolute inset-x-2.5 bottom-2.5 flex items-end justify-between gap-2 text-white">
+                      <div>
+                        <div className="text-[11px] font-semibold">Camera {camera}</div>
+                        <div className="text-[9px] text-white/70">Snapshot</div>
+                      </div>
+                      <button type="button" aria-label={`Open Camera ${camera}`} className="grid h-7 w-7 place-items-center rounded-lg bg-black/40 backdrop-blur transition hover:bg-black/65">
+                        <Maximize2 className="h-3 w-3" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Card information condensed into one monitoring strip */}
+            <div className="mt-3 grid grid-cols-2 divide-x divide-white/8 overflow-hidden rounded-xl border border-white/8 bg-[#0b2027]/80 sm:grid-cols-3 lg:grid-cols-6">
+              {[
+                { label: "Temperature", value: gh.telemetry.temperatureC !== null ? `${gh.telemetry.temperatureC.toFixed(1)} °C` : "–" },
+                { label: "Humidity", value: gh.telemetry.humidityPct !== null ? `${gh.telemetry.humidityPct}%` : "–" },
+                { label: "Light", value: gh.telemetry.lightLux !== null ? `${(gh.telemetry.lightLux / 1000).toFixed(1)} klux` : "–" },
+                { label: "HST", value: gh.cropCycle?.status === "ACTIVE" ? `${gh.telemetry.hstDays} days` : gh.cropCycle?.status === "HARVESTED" ? "Panen" : "–", hint: "Hari Setelah Tanam" },
+                { label: "HSP", value: gh.cropCycle?.status === "ACTIVE" && gh.telemetry.hspDays !== null ? `${gh.telemetry.hspDays} days` : "–", hint: "Hari Setelah Polinasi" },
+                { label: "Water Today", value: gh.telemetry.waterTodayL !== null ? `${n(gh.telemetry.waterTodayL)} L` : "–" },
+              ].map((item) => (
+                <div key={item.label} className="min-w-0 px-3 py-2.5">
+                  <div className="truncate text-[10px] text-slate-500" title={item.hint}>{item.label}</div>
+                  <div className="mt-0.5 truncate text-sm font-bold text-slate-100">{item.value}</div>
+                </div>
+              ))}
+            </div>
+          </SectionCard>
+        )}
+
+
+
+
+
+        {/* ---------------- Plant overview + fruit development ---------------- */}
+        {activeTab === "tanaman" && (
+          <div className="mb-5 grid grid-cols-1 gap-4 xl:grid-cols-2">
+            <SectionCard className="gh-surface !border-0 !shadow-none bg-[#0b2027]" title="Plant Overview" icon={Sprout} iconTone="green">
+              <div className="flex flex-col sm:flex-row items-center gap-4 sm:gap-6">
+                <Donut
+                  total={gh.plants.total}
+                  label="Plants"
+                  segments={[
+                    { value: gh.plants.alive, color: "#10b981" },
+                    { value: gh.plants.dead, color: "#ef4444" },
+                  ]}
+                />
+                <div className="w-full flex-1 space-y-2.5">
+                  {[
+                    { label: "Alive", value: gh.plants.alive, color: "bg-emerald-400/100", pct: Math.round((gh.plants.alive / Math.max(1, gh.plants.total)) * 100) },
+                    { label: "Dead", value: gh.plants.dead, color: "bg-red-400/100", pct: Math.round((gh.plants.dead / Math.max(1, gh.plants.total)) * 100) },
+                    { label: "Tracked", value: gh.plants.tracked, color: "bg-blue-400/100", pct: Math.round((gh.plants.tracked / Math.max(1, gh.plants.total)) * 100) },
+                  ].map((r) => (
+                    <div key={r.label}>
+                      <div className="mb-1 flex items-center justify-between text-[13px]">
+                        <span className="text-slate-300">{r.label}</span>
+                        <span className="font-semibold text-slate-100">{r.value} ({r.pct}%)</span>
+                      </div>
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#0b2027]">
+                        <div className={`h-full rounded-full ${r.color}`} style={{ width: `${r.pct}%` }} />
+                      </div>
+                    </div>
+                  ))}
+                  <div className="pt-1 text-[11px] text-slate-500">Survival rate {Math.round((gh.plants.alive / Math.max(1, gh.plants.total)) * 100)}%</div>
+                </div>
+              </div>
+            </SectionCard>
+
+            <SectionCard className="gh-surface !border-0 !shadow-none bg-[#0b2027]"
+              title="Fruit Development"
+              icon={Apple}
+              iconTone="red"
+              subtitle="Count and average weight over the season"
+            >
+              <DualLineChart
+                points={fruitSeries.map((p) => ({ label: p.label, a: p.count, b: p.weight }))}
+                height={210}
               />
+              <div className="mt-2 flex items-center gap-4 text-[11px] text-slate-500">
+                <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-emerald-400/100" /> Fruit count</span>
+                <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-blue-400/100" /> Avg weight (g)</span>
+              </div>
+            </SectionCard>
+          </div>
+        )}
 
-              <AddLightingScheduleDrawer
-                open={lightingDrawerOpen}
-                onClose={() => setLightingDrawerOpen(false)}
-                ghId={gh.id}
-                ghCode={gh.code}
-                initial={editLighting}
-                onSubmit={handleLightingSubmit}
-              />
+        {/* ---------------- Actuators & Environmental Controls ---------------- */}
+        {activeTab === "peralatan" && (
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+            {/* Lighting Control Card */}
+            <SectionCard
+              className="gh-surface !border-0 !shadow-none bg-[#0b2027]"
+              title="Greenhouse Lighting"
+              icon={Lightbulb}
+              iconTone="amber"
+              subtitle="Relay CH3 · reported by ESP32"
+            >
+              <div className="space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-xl border border-white/10 bg-slate-900/50 p-4">
+                  <div className="flex items-center gap-3">
+                    <div
+                      className={`grid h-11 w-11 place-items-center rounded-xl border transition-colors duration-300 ${lampReportedState === "ON"
+                          ? "border-amber-400/50 bg-amber-400/15 text-amber-300 shadow-[0_0_15px_rgba(251,191,36,0.25)]"
+                          : lampReportedState === "SYNCING"
+                            ? "border-sky-400/30 bg-sky-400/10 text-sky-300"
+                            : lampReportedState === "UNKNOWN"
+                              ? "border-rose-500/30 bg-rose-500/10 text-rose-400"
+                              : "border-white/10 bg-white/[0.04] text-slate-400"
+                        }`}
+                    >
+                      {lampReportedState === "SYNCING" ? (
+                        <RefreshCw className="h-5 w-5 animate-spin" />
+                      ) : lampReportedState === "UNKNOWN" ? (
+                        <AlertCircle className="h-5 w-5 text-rose-400" />
+                      ) : (
+                        <Lightbulb className={`h-5 w-5 ${lampReportedState === "ON" ? "fill-amber-300/80 text-amber-300" : ""}`} />
+                      )}
+                    </div>
+                    <div>
+                      <div
+                        className="flex items-center gap-2"
+                        title="Merefleksikan status kontak relay yang dilaporkan ESP32. Iluminasi lampu fisik tidak diukur (tidak ada sensor feedback lux)."
+                      >
+                        <span className="text-base font-semibold tracking-tight text-slate-100">
+                          {lampReportedState === "ON"
+                            ? "LAMP ON"
+                            : lampReportedState === "OFF"
+                              ? "LAMP OFF"
+                              : lampReportedState === "SYNCING"
+                                ? "SYNCING"
+                                : "STATUS UNKNOWN"}
+                        </span>
+                        <span
+                          className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold ${lampReportedState === "ON"
+                              ? "bg-amber-400/20 text-amber-300 border border-amber-400/30"
+                              : lampReportedState === "OFF"
+                                ? "bg-slate-800 text-slate-400 border border-slate-700"
+                                : lampReportedState === "SYNCING"
+                                  ? "bg-sky-500/20 text-sky-300 border border-sky-500/30"
+                                  : "bg-rose-500/20 text-rose-400 border border-rose-500/30"
+                            }`}
+                        >
+                          {lampReportedState === "ON"
+                            ? "Relay Aktif"
+                            : lampReportedState === "OFF"
+                              ? "Relay Standby"
+                              : lampReportedState === "SYNCING"
+                                ? "Menunggu Konfirmasi"
+                                : "Tidak Terhubung"}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 text-xs text-slate-400">
+                        Output: Relay Modul CH3 (GPIO 10, Active-LOW) • Tombol Fisik: GPIO 46
+                      </div>
+                      <div className="text-[11px] text-slate-500 italic mt-0.5">
+                        * Status merefleksikan kontak relay yang dilaporkan ESP32. Iluminasi lampu fisik tidak diukur (sensor lux tidak terpasang).
+                      </div>
+                    </div>
+                  </div>
+                  <Button
+                    id="btn-lighting-toggle"
+                    size="sm"
+                    variant={lampReportedState === "ON" ? "danger" : lampReportedState === "OFF" ? "primary" : "ghost"}
+                    onClick={handleLightingToggle}
+                    disabled={lightingPending || (complex?.emergencyStopped ?? false)}
+                    className="w-full sm:w-auto shrink-0 font-semibold"
+                  >
+                    {lampReportedState === "ON"
+                      ? "Turn Lighting OFF"
+                      : lampReportedState === "OFF"
+                        ? "Turn Lighting ON"
+                        : lampReportedState === "SYNCING"
+                          ? "Syncing..."
+                          : "Status Unknown"}
+                  </Button>
+                </div>
 
-              <ConfirmDialog
-                open={estopOpen}
-                onClose={() => { if (!stopping) setEstopOpen(false); }}
-                onConfirm={handleEmergencyStop}
-                title="Emergency Stop"
-                message={`Stop all pumps and close all valves for ${gh.code} (${complex.code})? This affects physical equipment. The system stays in a safe state until you press Resume System.`}
-                confirmLabel={stopping ? "Stopping…" : "Stop Everything"}
-                danger
-              />
-              <ConfirmDialog
-                open={resumeOpen}
-                onClose={() => { if (!resuming) setResumeOpen(false); }}
-                onConfirm={handleResume}
-                title="Resume System"
-                message={`Lift the latched emergency stop on ${complex.code}? Pumps and valves become available again; schedules resume their normal behaviour.`}
-                confirmLabel={resuming ? "Resuming…" : "Resume System"}
-              />
+                <p className="text-[11px] leading-relaxed text-slate-500">
+                  Lampu hanya dapat dinyalakan (ON) secara manual lewat tombol Web UI atau tombol fisik panel (GPIO 46). Jadwal otomatis hanya diizinkan untuk mematikan lampu (OFF).
+                </p>
 
-              <ConfirmDialog
-                open={obsDeleteTarget !== null}
-                onClose={() => setObsDeleteTarget(null)}
-                onConfirm={handleDeleteObservation}
-                title="Delete observation"
-                message={`Are you sure you want to delete the observation for plant ${obsDeleteTarget?.plantId}? This cannot be undone.`}
-                confirmLabel={obsDeleting ? "Deleting…" : "Delete"}
-                danger
-              />
+                {/* Dedicated Lighting Schedules List */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <div className="text-xs font-semibold text-slate-300">
+                      Jadwal Matikan Lampu ({lightingSchedules.length})
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => { setEditLighting(null); setLightingDrawerOpen(true); }}
+                      className="gap-1 text-xs text-amber-300 hover:text-amber-200"
+                    >
+                      <Plus className="h-3 w-3" /> Tambah Jadwal OFF
+                    </Button>
+                  </div>
 
-              <ConfirmDialog
-                open={deleteGhOpen}
-                onClose={() => { if (!deletingGh) setDeleteGhOpen(false); }}
-                onConfirm={handleDeleteCurrentGh}
-                title="Delete Greenhouse"
-                message={`Are you sure you want to delete ${gh.code}? All telemetry and configuration for this greenhouse will be permanently removed.`}
-                confirmLabel={deletingGh ? "Deleting…" : "Delete Greenhouse"}
-                danger
+                  {lightingSchedules.length === 0 ? (
+                    <div className="rounded-lg border border-dashed border-white/10 p-3 text-center text-xs text-slate-500">
+                      Belum ada jadwal OFF untuk greenhouse ini. Klik &ldquo;Tambah Jadwal OFF&rdquo; di atas.
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {lightingSchedules.map((s) => (
+                        <div
+                          key={s.id}
+                          className="flex items-center justify-between rounded-lg border border-white/5 bg-slate-900/40 px-3 py-2 text-xs"
+                        >
+                          <div className="flex items-center gap-2">
+                            <Clock className="h-3.5 w-3.5 text-amber-400" />
+                            <span className="font-semibold text-slate-200">{s.name}</span>
+                            <span className="text-slate-500">•</span>
+                            <span className="font-mono text-amber-300">{s.time}</span>
+                            <span className="text-slate-500">({s.repeat})</span>
+                            <span className="rounded bg-amber-400/10 px-1.5 py-0.2 text-[10px] font-semibold text-amber-300">
+                              OFF only
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => handleLightingToggleEnabled(s.id, !s.enabled)}
+                              className={`rounded px-1.5 py-0.5 text-[10px] font-semibold transition ${s.enabled
+                                  ? "bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30"
+                                  : "bg-slate-800 text-slate-400 hover:bg-slate-700"
+                                }`}
+                            >
+                              {s.enabled ? "Enabled" : "Disabled"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleLightingDelete(s.id, s.name)}
+                              className="text-slate-500 hover:text-red-400 p-1"
+                              title="Hapus jadwal"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="text-[10px] text-slate-500 italic">
+                  *Catatan Verifikasi: Status menampilkan kondisi relay yang diperintahkan controller. Konfirmasi visual lampu fisik tetap mengacu pada lampu greenhouse sebenarnya.
+                </div>
+              </div>
+            </SectionCard>
+
+            {/* Blower Fan Control Card */}
+            <SectionCard
+              className="gh-surface !border-0 !shadow-none bg-[#0b2027]"
+              title="Ventilation Blower Fan"
+              icon={Wind}
+              iconTone="sky"
+              subtitle="Ventilation Actuator • Dedicated MOSFET Output (GPIO 7)"
+              action={
+                <Button
+                  size="sm"
+                  variant={confirmedBlowerOn ? "danger" : "secondary"}
+                  onClick={handleBlowerToggle}
+                  disabled={blowerPending || !gh.online}
+                  className="gap-2"
+                >
+                  <Wind className={`h-4 w-4 ${confirmedBlowerOn ? "text-sky-300" : ""}`} />
+                  {blowerPending
+                    ? "Mengirim perintah..."
+                    : confirmedBlowerOn
+                      ? "Turn Blower OFF"
+                      : "Turn Blower ON"}
+                </Button>
+              }
+            >
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-slate-900/50 p-3.5">
+                  <div className="flex items-center gap-3">
+                    <div className={`grid h-10 w-10 place-items-center rounded-xl border transition-all ${confirmedBlowerOn
+                        ? "border-sky-400/50 bg-sky-400/20 text-sky-300 shadow-[0_0_15px_rgba(56,189,248,0.4)]"
+                        : "border-white/10 bg-white/[0.04] text-slate-500"
+                      }`}>
+                      <Wind className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-semibold text-slate-100">
+                          Status Blower: {confirmedBlowerOn ? "MENYALA (ON)" : "STANDBY (OFF)"}
+                        </span>
+                        <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${confirmedBlowerOn
+                            ? "bg-sky-400/20 text-sky-300 border border-sky-400/30"
+                            : "bg-slate-800 text-slate-400 border border-slate-700"
+                          }`}>
+                          {confirmedBlowerOn ? "Aktif" : "Standby"}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-xs text-slate-400">
+                        Output: GPIO 7 (MOSFET Driver Stage, Active-HIGH)
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="rounded-lg border border-sky-500/20 bg-sky-950/20 p-2.5 text-[11px] text-sky-300/90">
+                  <span className="font-semibold">Integrasi GPIO 7 Siap:</span> Aktuator blower telah terhubung ke GPIO 7 pada firmware dan UI. Saat instalasi hardware fisik blower dilakukan di masa mendatang, cukup sambungkan kabel trigger blower ke pin GPIO 7 tanpa perlu perubahan kode program.
+                </div>
+
+                <div className="rounded-lg border border-white/5 bg-slate-900/30 p-3 text-xs text-slate-400">
+                  <div className="font-semibold text-slate-300">Independensi Blower &amp; Lampu:</div>
+                  <p className="mt-1">
+                    Perintah atau jadwal blower hanya mengontrol GPIO 7 dan tidak mempengaruhi relay lampu IN3 (GPIO 10). Sebaliknya, kontrol lampu hanya mempengaruhi Relay IN3 dan tidak menyentuh sinyal GPIO 7.
+                  </p>
+                </div>
+              </div>
+            </SectionCard>
+
+            {/* Well Pump Control Card */}
+            <div className="lg:col-span-2">
+              <WellPumpControlCard
+                complexId={complex.id}
+                dark={true}
+                className="gh-surface !border-white/10 !bg-[#0b2027]"
               />
             </div>
-          </div>,
-          document.body
+          </div>
         )}
+
+        {/* ---------------- Equipment ---------------- */}
+        {activeTab === "peralatan" && (
+          <SectionCard className="gh-surface !border-0 !shadow-none bg-[#0b2027]" title="GH Hardware &amp; Capability" icon={Wrench} iconTone="slate" realtime={ghRealtimeState} subtitle="Dedicated hardware reported by the Complex controller">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-9">
+              {equipmentCards.map((eq) => (
+                <div key={eq.name} className={`rounded-xl border p-3 text-center ${eq.status === "OFFLINE" ? "border-white/10 bg-[#0b2027]/[0.035] opacity-70" : "border-[--color-line] bg-[#0b2027]/70"}`}>
+                  <div className="text-sm font-semibold text-slate-100">{eq.name}</div>
+                  <div className="mt-1 text-[10px] text-slate-500">{eq.detail}</div>
+                  <div className="mt-2 flex justify-center">
+                    {eq.name === "Temperature Sensor" ? (
+                      <SensorRetryBadge
+                        sensorId="sensor_dht22"
+                        sensorLabel="Air Temp"
+                        retryInfo={gh.telemetry.sensorRetries?.dht22 ?? (telemetrySnapshot?.values?.dht22RetryState ? { state: telemetrySnapshot.values.dht22RetryState as any, retryCount: Number(telemetrySnapshot.values.dht22RetryCount ?? 0), maxRetries: 10 } : null)}
+                        hasValue={gh.telemetry.temperatureC !== null}
+                        complexId={complex.id}
+                        ghId={gh.id}
+                      />
+                    ) : eq.name === "Humidity Sensor" ? (
+                      <SensorRetryBadge
+                        sensorId="sensor_dht22"
+                        sensorLabel="Humidity"
+                        retryInfo={gh.telemetry.sensorRetries?.dht22 ?? (telemetrySnapshot?.values?.dht22RetryState ? { state: telemetrySnapshot.values.dht22RetryState as any, retryCount: Number(telemetrySnapshot.values.dht22RetryCount ?? 0), maxRetries: 10 } : null)}
+                        hasValue={gh.telemetry.humidityPct !== null}
+                        complexId={complex.id}
+                        ghId={gh.id}
+                      />
+                    ) : (
+                      <StatusBadge status={eq.status.toLowerCase()} />
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </SectionCard>
+        )}
+
+        {activeTab === "fertigasi" && (
+          <FertigationFab
+            onManualTrigger={() => router(`/schedule?complex=${complex.id}&gh=${gh.id}`)}
+          />
+        )}
+
+        {/* ---------------- Add Observation modal ---------------- */}
+        {typeof document !== "undefined" &&
+          createPortal(
+            <div className="fixed inset-0 z-[2147483647] pointer-events-none">
+              <div className="pointer-events-auto">
+                <ObservationModal
+                  open={obsOpen}
+                  onClose={() => setObsOpen(false)}
+                  ghCode={gh.code}
+                  onSubmit={async (draft) => {
+                    await fertigationService.addObservation(gh.id, { ...draft, ghId: gh.id });
+                    toast(`Observation for ${draft.plantId} saved`, "success");
+                  }}
+                />
+
+                <AddLightingScheduleDrawer
+                  open={lightingDrawerOpen}
+                  onClose={() => setLightingDrawerOpen(false)}
+                  ghId={gh.id}
+                  ghCode={gh.code}
+                  initial={editLighting}
+                  onSubmit={handleLightingSubmit}
+                />
+
+                <ConfirmDialog
+                  open={estopOpen}
+                  onClose={() => { if (!stopping) setEstopOpen(false); }}
+                  onConfirm={handleEmergencyStop}
+                  title="Emergency Stop"
+                  message={`Stop all pumps and close all valves for ${gh.code} (${complex.code})? This affects physical equipment. The system stays in a safe state until you press Resume System.`}
+                  confirmLabel={stopping ? "Stopping…" : "Stop Everything"}
+                  danger
+                />
+                <ConfirmDialog
+                  open={resumeOpen}
+                  onClose={() => { if (!resuming) setResumeOpen(false); }}
+                  onConfirm={handleResume}
+                  title="Resume System"
+                  message={`Lift the latched emergency stop on ${complex.code}? Pumps and valves become available again; schedules resume their normal behaviour.`}
+                  confirmLabel={resuming ? "Resuming…" : "Resume System"}
+                />
+
+                <ConfirmDialog
+                  open={obsDeleteTarget !== null}
+                  onClose={() => setObsDeleteTarget(null)}
+                  onConfirm={handleDeleteObservation}
+                  title="Delete observation"
+                  message={`Are you sure you want to delete the observation for plant ${obsDeleteTarget?.plantId}? This cannot be undone.`}
+                  confirmLabel={obsDeleting ? "Deleting…" : "Delete"}
+                  danger
+                />
+
+                <ConfirmDialog
+                  open={deleteGhOpen}
+                  onClose={() => { if (!deletingGh) setDeleteGhOpen(false); }}
+                  onConfirm={handleDeleteCurrentGh}
+                  title="Delete Greenhouse"
+                  message={`Are you sure you want to delete ${gh.code}? All telemetry and configuration for this greenhouse will be permanently removed.`}
+                  confirmLabel={deletingGh ? "Deleting…" : "Delete Greenhouse"}
+                  danger
+                />
+              </div>
+            </div>,
+            document.body
+          )}
       </div>
     </AppShell>
   );

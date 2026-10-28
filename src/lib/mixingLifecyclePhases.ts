@@ -38,6 +38,7 @@ export interface MixingLifecyclePhaseItem {
 export interface AuthoritativeCycleConfig {
   ghId: string;
   scheduleId: string | null;
+  linkedScheduleId?: string | null;
   scheduleName: string | null;
   occurrenceId: string | null;
   batchId: string | null;
@@ -585,6 +586,7 @@ export function resolveAuthoritativeCycleConfig(params: {
   return {
     ghId,
     scheduleId: fertSched?.id || mixSched?.id || params.scheduleId || null,
+    linkedScheduleId: (fertSched as any)?.linkedScheduleId || (mixSched as any)?.linkedScheduleId || null,
     scheduleName: fertSched?.name || mixSched?.name || activeOrReadySlot?.scheduleName || null,
     occurrenceId:
       (liveMatchesGh ? live?.occurrenceId || live?.occurrence_id : null) ||
@@ -698,22 +700,67 @@ export function deriveFourMixingFertigationPhases(params: {
   const ghSlots = activeDeliveries.filter(
     (s: any) => s && (!ghNorm || normId(s.ghId || s.gh_id) === ghNorm)
   );
+
+  const targetSchedNorm = normId(config.scheduleId);
+
+  // Helper: check if a delivery slot strictly matches the current target cycle
+  const slotMatchesCycle = (s: any) => {
+    if (!s) return false;
+    const sSched = normId(s.scheduleId || s.schedule_id);
+    const sOcc = normId(s.occurrenceId || s.occurrence_id);
+    const sBatch = normId(s.batchId || s.batch_id);
+
+    // If cycle targets a specific schedule, check direct schedule match
+    if (targetSchedNorm) {
+      if (sSched && (sSched === targetSchedNorm || (config.linkedScheduleId && sSched === normId(config.linkedScheduleId)))) {
+        return true;
+      }
+      if (config.occurrenceId && sOcc && sOcc === normId(config.occurrenceId)) {
+        return true;
+      }
+      if (config.batchId && sBatch && sBatch === normId(config.batchId)) {
+        return true;
+      }
+      // If the slot has an explicit schedule that differs from target schedule, it's from another cycle!
+      if (sSched && sSched !== targetSchedNorm) {
+        return false;
+      }
+      // If slot has an occurrenceId that doesn't match config's occurrence, it's from another cycle!
+      if (config.occurrenceId && sOcc && sOcc !== normId(config.occurrenceId)) {
+        return false;
+      }
+      // If target schedule is in the future and slot has no explicit link, do not assume it belongs to future schedule
+      return false;
+    }
+
+    // If no target schedule was requested, slot matches if it belongs to this GH
+    return true;
+  };
+
   const deliveringSlot = ghSlots.find(
     (s: any) =>
-      s.transferActive === true ||
-      String(s.state || s.status || "").toUpperCase() === "DISTRIBUTING"
+      (s.transferActive === true || String(s.state || s.status || "").toUpperCase() === "DISTRIBUTING") &&
+      slotMatchesCycle(s)
   );
+
   const readySlot = ghSlots.find(
     (s: any) =>
-      s.occupied &&
+      s.occupied !== false &&
       !s.transferActive &&
-      String(s.state || s.status || "").toUpperCase() === "READY_TO_SEND"
+      (String(s.state || s.status || "").toUpperCase() === "READY_TO_SEND" || String(s.state || s.status || "").toUpperCase() === "READY") &&
+      slotMatchesCycle(s)
   );
+
   const faultedSlot = ghSlots.find(
-    (s: any) => String(s.state || s.status || "").toUpperCase() === "FAULTED" || Boolean(s.fault)
+    (s: any) =>
+      (String(s.state || s.status || "").toUpperCase() === "FAULTED" || String(s.state || s.status || "").toUpperCase() === "FAILED" || Boolean(s.fault)) &&
+      slotMatchesCycle(s)
   );
+
   const completedSlot = ghSlots.find(
-    (s: any) => String(s.state || s.status || "").toUpperCase() === "COMPLETE" || String(s.status || "").toUpperCase() === "COMPLETED"
+    (s: any) =>
+      (String(s.state || s.status || "").toUpperCase() === "COMPLETE" || String(s.state || s.status || "").toUpperCase() === "COMPLETED") &&
+      slotMatchesCycle(s)
   );
 
   // Pair occurrences for this GH (chronologically most relevant cycle)
@@ -721,8 +768,7 @@ export function deriveFourMixingFertigationPhases(params: {
   const mixOccs = ghOccs.filter(isMixingActionOcc);
   const fertOccs = ghOccs.filter(isFertigationActionOcc);
 
-  // Prioritize occurrences for the active/configured schedule, then active/ready occurrences, then latest finished
-  const targetSchedNorm = normId(config.scheduleId);
+  // Prioritize occurrences for the active/configured schedule; never fall back to finished occurrences of other cycles
   const activeMixOcc =
     (targetSchedNorm
       ? mixOccs.find(
@@ -731,8 +777,13 @@ export function deriveFourMixingFertigationPhases(params: {
             normId(o.pairedScheduleId) === targetSchedNorm
         )
       : null) ||
-    mixOccs.find((o: any) => String(o.status || o.state).toUpperCase() === "PREPARING") ||
-    mixOccs.filter((o: any) => ["COMPLETED", "FAILED"].includes(String(o.status || o.state).toUpperCase())).at(-1) ||
+    (isLiveMixingForGh || isRecoveryForGh
+      ? mixOccs.find((o: any) => String(o.status || o.state).toUpperCase() === "PREPARING")
+      : null) ||
+    (!targetSchedNorm
+      ? mixOccs.find((o: any) => String(o.status || o.state).toUpperCase() === "PREPARING") ||
+        mixOccs.filter((o: any) => ["COMPLETED", "FAILED"].includes(String(o.status || o.state).toUpperCase())).at(-1)
+      : null) ||
     null;
 
   const activeFertOcc =
@@ -743,18 +794,23 @@ export function deriveFourMixingFertigationPhases(params: {
             normId(o.pairedScheduleId) === targetSchedNorm
         )
       : null) ||
-    fertOccs.find((o: any) =>
-      ["DISTRIBUTING", "READY_TO_SEND", "PREPARING"].includes(String(o.status || o.state).toUpperCase())
-    ) ||
-    (activeMixOcc
+    (Boolean(deliveringSlot)
+      ? fertOccs.find((o: any) => String(o.status || o.state).toUpperCase() === "DISTRIBUTING")
+      : null) ||
+    (activeMixOcc && (String(activeMixOcc.status || activeMixOcc.state).toUpperCase() === "PREPARING" || String(activeMixOcc.status || activeMixOcc.state).toUpperCase() === "COMPLETED")
       ? fertOccs.find(
           (fo: any) =>
-            (activeMixOcc.pairedScheduleId && normId(fo.scheduleId) === normId(activeMixOcc.pairedScheduleId)) ||
-            (fo.pairedScheduleId && normId(fo.pairedScheduleId) === normId(activeMixOcc.scheduleId)) ||
+            (activeMixOcc.pairedScheduleId && normId(fo.scheduleId || fo.schedule_id) === normId(activeMixOcc.pairedScheduleId)) ||
+            (fo.pairedScheduleId && normId(fo.pairedScheduleId) === normId(activeMixOcc.scheduleId || activeMixOcc.schedule_id)) ||
             (activeMixOcc.batchId && fo.batchId && fo.batchId === activeMixOcc.batchId)
         )
       : null) ||
-    fertOccs.filter((o: any) => ["COMPLETED", "FAILED"].includes(String(o.status || o.state).toUpperCase())).at(-1) ||
+    (!targetSchedNorm
+      ? fertOccs.find((o: any) =>
+          ["DISTRIBUTING", "READY_TO_SEND", "PREPARING"].includes(String(o.status || o.state).toUpperCase())
+        ) ||
+        fertOccs.filter((o: any) => ["COMPLETED", "FAILED"].includes(String(o.status || o.state).toUpperCase())).at(-1)
+      : null) ||
     null;
 
   const isLiveDeliveringForGh =
@@ -973,8 +1029,12 @@ export function deriveFourMixingFertigationPhases(params: {
   // CASE 3: Batch Mixing Completed & Registered Ready — Waiting for Fertigation Time
   // ---------------------------------------------------------------------------
   else if (
-    readySlot ||
-    String(activeFertOcc?.status || activeFertOcc?.state || "").toUpperCase() === "READY_TO_SEND"
+    (readySlot ||
+      (String(activeFertOcc?.status || activeFertOcc?.state || "").toUpperCase() === "READY_TO_SEND" &&
+        (!targetSchedNorm ||
+          normId(activeFertOcc?.scheduleId || activeFertOcc?.schedule_id) === targetSchedNorm ||
+          normId(activeFertOcc?.pairedScheduleId) === targetSchedNorm))) &&
+    (!live?.isDry && live?.floatLowerOk !== false)
   ) {
     const rawActualMl = Number(readySlot?.actualRawWaterMl ?? config.actualWaterMl ?? 0);
     const rawMeasured = Boolean(readySlot?.rawVolumeMeasured ?? config.volumeMeasured);
@@ -1073,7 +1133,13 @@ export function deriveFourMixingFertigationPhases(params: {
       p4Err = fertErr;
       p4Reason = reason;
       overallStage = isCancelled ? "CANCELLED" : "FAILED";
-    } else if (completedSlot || fertStatus === "COMPLETED") {
+    } else if (
+      completedSlot ||
+      (fertStatus === "COMPLETED" &&
+        (!targetSchedNorm ||
+          normId(activeFertOcc?.scheduleId || activeFertOcc?.schedule_id) === targetSchedNorm ||
+          normId(activeFertOcc?.pairedScheduleId) === targetSchedNorm))
+    ) {
       const delivMl = Number(
         completedSlot?.transferDeliveredMl ?? activeFertOcc?.deliveredVolumeMl ?? 0
       );
@@ -1099,7 +1165,16 @@ export function deriveFourMixingFertigationPhases(params: {
           : `Fertigasi tuntas ke tanaman (Target batch: ${targetLabel})`;
       p4Details = "Selesai";
       overallStage = "COMPLETED";
-    } else if (mixStatus === "COMPLETED") {
+    } else if (
+      mixStatus === "COMPLETED" &&
+      Boolean(activeMixOcc) &&
+      (!targetSchedNorm ||
+        normId(activeMixOcc?.scheduleId || activeMixOcc?.schedule_id) === targetSchedNorm ||
+        normId(activeMixOcc?.pairedScheduleId) === targetSchedNorm) &&
+      fertStatus !== "COMPLETED" &&
+      fertStatus !== "DISTRIBUTING" &&
+      (!live?.isDry && live?.floatLowerOk !== false)
+    ) {
       // Mixing occurrence finished and waiting for fertigation occurrence
       p1State = "COMPLETED";
       p1Desc = `Persiapan air baku selesai (${targetLabel})`;

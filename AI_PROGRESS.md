@@ -1,3 +1,39 @@
+## SP-056-FIX-FALSE-BATCH-READY-STATUS — Eliminasi False "Batch Ready" Status pada Container Tank Greenhouse & Complex Dashboard
+- **Date**: 2026-10-28
+- **Git Commit**: `PENDING_COMMIT`
+- **Status**: COMPLETE & VERIFIED (SEMUA 7 SKENARIO PENGUJIAN REKONSILIASI PASS 100%, ZERO REGRESSION ON DATA SOURCE SUITE PASS, E2E REST CONTRACT VERIFIED PASS, TYPESCRIPT 0 ERRORS, SINGLE-FILE PRODUCTION BUILD 1,731.83 kB PASS, CANONICAL DOCUMENTATION §95 UPDATED)
+- **Objective**:
+  1. Menghilangkan status palsu "Batch siap • Menunggu jadwal fertigasi pukul 13:24" / Fase 3 aktif pada Container Tangki Greenhouse (`GreenhouseFertigationDetail.tsx`) dan Container Tangki Complex Dashboard (`FertigationQueueDashboard.tsx` & `GreenhouseMixingTanks.tsx`) ketika proses mixing belum dilakukan dan tangki fisik dalam keadaan kosong/kering.
+  2. Menerapkan pemisahan semantik tiga pilar (*Three-Tier Semantic Separation*):
+     - **A. Kondisi Fisik Tangki (Tank Condition):** Otoritas sensor fisik ESP32 (`isDry: true`, `floatLowerOk: false`, `volumeL: 0`). Jika tangki kering, state wajib `EMPTY` dan volume wajib menampilkan `0.0 L (Dasar Kering)`, tidak boleh diklaim berisi cairan atau siap kirim.
+     - **B. Kesiapan Batch (Batch Readiness):** Batch hanya berstatus `READY_TO_FERTIGATE` jika Fase 1 (pengisian air) dan Fase 2 (dosing pupuk) benar-benar telah tuntas, volume terisi terukur via flow meter, pelampung dasar terendam, dan batch aktif terdaftar.
+     - **C. Keterikatan Siklus (Cycle Identity):** Setiap jadwal dan batch terikat strictly melalui identitas siklus (`scheduleId`, `linkedScheduleId`, `occurrenceId`, `batchId`, `ghId`). Jadwal masa depan (seperti 13:24) yang belum di-mix WAJIB berada pada status `WAITING` (Fase 1-4 WAITING) dan dilarang mewarisi status atau delivery slot dari siklus sebelumnya (seperti 08:00) yang telah selesai.
+  3. Menyelaraskan logika rekonsiliasi antara halaman Greenhouse dan Complex Dashboard sehingga keduanya selalu menampilkan status yang seragam, konsisten, dan akurat secara fisik.
+  4. Menjamin physical scheduler, mixing protocol, dan transfer protocol pada firmware ESP32 tidak dimodifikasi secara sembarangan karena firmware sudah berjalan dengan benar.
+- **Verification Results**:
+  1. Automated Reconciliation Test Suite (`scripts/test_false_batch_ready_reconciliation.mjs`): PASS 100% (7/7 scenarios passed):
+     - Test 1 (Skenario Reproduksi): Jadwal 08:00 selesai, waktu 09:00, jadwal 13:24 belum mixing & tank kering $\to$ Target `sched-1324`, Phase 1-4 `WAITING`, `activePhaseIndex: null`, status aman $\to$ PASS.
+     - Test 2 (Pre-Mix Sahih): Jadwal 13:24 telah di-mixing sebelumnya dan larutan siap di tangki $\to$ `WAITING_FOR_FERTIGATE`, Phase 3 `ACTIVE`, `activePhaseIndex: 3` $\to$ PASS.
+     - Test 3 (Air Residu Tanpa Batch): Tangki memiliki air/pelampung terendam tanpa batch mixing untuk jadwal 13:24 $\to$ Status tetap `WAITING`, tidak mengklaim Phase 3 `ACTIVE` $\to$ PASS.
+     - Test 4 (Isolasi Multi-GH): GH-01 memiliki batch siap, GH-02 belum mixing $\to$ GH-02 tetap `WAITING` tanpa mewarisi status GH-01 $\to$ PASS.
+     - Test 5 (Idempotensi Polling): Polling berkala menghasilkan output deterministik konstan tanpa fluktuasi state $\to$ PASS.
+     - Test 6 (Penambahan Jadwal Dinamis): Penambahan jadwal baru di antara jadwal aktif mewarisi state bersih `WAITING` $\to$ PASS.
+     - Test 7 (Slot Free/Completed ESP32): Slot bernilai 0 (`DELIVERY_SLOT_FREE`) atau `COMPLETE` dari ESP32 tidak mengontaminasi siklus berikutnya $\to$ PASS.
+  2. Data Source Card Tests (`scripts/test_mixing_tank_card_source.mjs`): PASS (Semua skenario A–F lulus tanpa regresi).
+  3. Canonical REST Contract Tests (`npm test`): PASS (28/28 endpoints di OpenAPI, 26/26 C handlers registered, mock E2E contract test passed).
+  4. TypeScript Check (`npx tsc --noEmit`): PASS (0 error).
+  5. Frontend Production Single-File Build (`npm run build`): PASS (`dist/index.html` 1,731.83 kB inlined bundle).
+  6. Canonical Documentation Synchronized: `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md` (§95).
+- **Changed Files**:
+  - `src/lib/mixingLifecyclePhases.ts`: Menambahkan `linkedScheduleId` pada `AuthoritativeCycleConfig`, menambahkan helper `slotMatchesCycle` untuk mengisolasi delivery slots strictly per siklus, menghapus blind fallback `.at(-1)` pada daftar occurrence selesai ketika mengevaluasi jadwal masa depan, serta membatasi aktivasi Fase 3 hanya jika batch mixing benar-benar milik jadwal target dan tangki tidak dalam kondisi fisik kering.
+  - `src/components/fertigation/FertigationQueueDashboard.tsx`: Mendefinisikan `isTankPhysicallyDry` (`isDry || floatLowerOk === false`), memindahkan kalkulasi jadwal/occurrence sebelum evaluasi delivery slots, menghapus kondisi cacat `d.state === 0` (yang merupakan `DELIVERY_SLOT_FREE` dalam enum C), menyaring slot/occurrence ready strictly terhadap `nextSched.id`/`nextSched.linkedScheduleId`, mengunci status `"Ready for fertigation"` dan volume hanya jika `!isTankPhysicallyDry`, serta menetapkan `mixingTankState = "EMPTY"` ketika tangki kering secara fisik.
+  - `src/components/fertigation/GreenhouseFertigationDetail.tsx`: Menjaga `isTankReady` dengan guard sensorik `!mixingTank.isDry && mixingTank.floatLowerOk !== false` dan formatting tampilan persentase/indikator.
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`: Menambahkan Bab 95 yang mendokumentasikan eliminasi false batch ready, arsitektur pemisahan semantik tiga pilar, dan aturan penyelarasan kedua container.
+  - `scripts/test_false_batch_ready_reconciliation.mjs`: Test suite komprehensif menguji seluruh 7 skenario rekonsiliasi.
+- **Known Issues**: None.
+- **Next Safe Point / Next Action**:
+  - Lakukan commit Git untuk safe point `SP-056-FIX-FALSE-BATCH-READY-STATUS`.
+
 ## SP-055-WEB-UI-MANUAL-WELL-PUMP-CONFIGURABLE-DURATION — Web UI Manual Well Pump Configurable Duration, Authoritative ESP32 Firmware Watchdog & Source Isolation
 - **Date**: 2026-10-28
 - **Git Commit**: `5fff46c`

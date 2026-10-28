@@ -908,23 +908,67 @@ function FertigationQueueDashboardComponent({
       const hasDelivery =
         Boolean(ghDeliveryActive) ||
         (liveStatus?.state === "DELIVERING" && (!activeJob?.ghId || activeJob?.ghId === gh.id));
-      const ghDeliveryReadySlot = ghDeliveries.find(
-        (d) =>
-          (d.ghId || d.gh_id || "").toLowerCase() === gh.id.toLowerCase() &&
-          (d.state === "READY" || d.state === "QUEUED" || d.status === "READY_TO_SEND" || d.state === 0)
-      );
+
+      const scheds = allSchedules.filter((s) => s.ghId === gh.id);
+      const fertScheds = scheds.filter((s) => s.kind !== "mixing" && s.action !== "MIXING");
+      const effectiveScheds = fertScheds.length > 0 ? fertScheds : scheds;
+      const enabledScheds = effectiveScheds.filter((s) => s.enabled);
+      const upcomingSched = getUpcomingSchedule(effectiveScheds, clock.date, currentMinutes);
+      const nextSched = upcomingSched;
+      const occurrences: any[] = Array.isArray(liveStatus?.todaySchedule) ? liveStatus.todaySchedule : [];
+      const nextRunRes = nextSched
+        ? calculateScheduleNextRun(
+            nextSched,
+            clock.date,
+            currentMinutes,
+            scheds.find((p) => p.id === nextSched.linkedScheduleId),
+            occurrences,
+            activeJob,
+            ghDeliveries
+          )
+        : null;
+      const displayNextTime = nextRunRes ? extractNextScheduleDisplayTime(nextRunRes.nextRun) : nextSched?.time || null;
+      const capacityL = gh.telemetry?.tankCapacityL || 300;
+
+      const isTankPhysicallyDry = Boolean(liveStatus?.isDry || (liveStatus?.floatLowerOk === false));
+
+      const ghDeliveryReadySlot = ghDeliveries.find((d) => {
+        if ((d.ghId || d.gh_id || "").toLowerCase() !== gh.id.toLowerCase()) return false;
+        if (isTankPhysicallyDry) return false;
+        const st = String(d.state || d.status || "").toUpperCase();
+        if (st !== "READY" && st !== "READY_TO_SEND") return false;
+        const slotSchedId = d.scheduleId || d.schedule_id;
+        if (slotSchedId) {
+          const isSlotAlreadyCompleted = occurrences.some(
+            (o) =>
+              (o.schedule_id === slotSchedId || o.scheduleId === slotSchedId) &&
+              (o.status === "COMPLETED" || o.state === "COMPLETED" || o.state === 5)
+          );
+          if (isSlotAlreadyCompleted) return false;
+          if (nextSched?.id && slotSchedId !== nextSched.id && slotSchedId !== nextSched.linkedScheduleId) {
+            return false;
+          }
+        }
+        return true;
+      });
       const ghDeliveryReady = Boolean(ghDeliveryReadySlot);
 
       // Check occurrences for this GH (separate FERTIGATION vs MIXING occurrences)
-      const occurrences: any[] = Array.isArray(liveStatus?.todaySchedule) ? liveStatus.todaySchedule : [];
       const ghFertOccurrences = occurrences.filter(
         (o) =>
           (o.gh_id || o.ghId || "").toLowerCase() === gh.id.toLowerCase() &&
           String(o.action || "FERTIGATION").toUpperCase() !== "MIXING"
       );
-      const ghOccReady = ghFertOccurrences.find(
-        (o) => o.state === "READY_TO_SEND" || o.status === "READY_TO_SEND" || o.state === 3
-      );
+      const ghOccReady = ghFertOccurrences.find((o) => {
+        if (isTankPhysicallyDry) return false;
+        const st = String(o.state || o.status || "").toUpperCase();
+        if (st !== "READY_TO_SEND" && o.state !== 3) return false;
+        const occSchedId = o.schedule_id || o.scheduleId;
+        if (nextSched?.id && occSchedId && occSchedId !== nextSched.id && occSchedId !== nextSched.linkedScheduleId) {
+          return false;
+        }
+        return true;
+      });
       const ghOccCompleted = ghFertOccurrences.filter(
         (o) => o.state === "COMPLETED" || o.status === "COMPLETED" || o.state === 5
       );
@@ -939,26 +983,6 @@ function FertigationQueueDashboardComponent({
         (q) => (q.ghId || q.gh_id || "").toLowerCase() === gh.id.toLowerCase() && (q.status === "PENDING" || q.state === 0)
       );
       const queuePosition = queueItem ? liveQueue.indexOf(queueItem) + 1 : null;
-
-      const scheds = allSchedules.filter((s) => s.ghId === gh.id);
-      const fertScheds = scheds.filter((s) => s.kind !== "mixing" && s.action !== "MIXING");
-      const effectiveScheds = fertScheds.length > 0 ? fertScheds : scheds;
-      const enabledScheds = effectiveScheds.filter((s) => s.enabled);
-      const upcomingSched = getUpcomingSchedule(effectiveScheds, clock.date, currentMinutes);
-      const nextSched = upcomingSched;
-      const nextRunRes = nextSched
-        ? calculateScheduleNextRun(
-            nextSched,
-            clock.date,
-            currentMinutes,
-            scheds.find((p) => p.id === nextSched.linkedScheduleId),
-            occurrences,
-            activeJob,
-            ghDeliveries
-          )
-        : null;
-      const displayNextTime = nextRunRes ? extractNextScheduleDisplayTime(nextRunRes.nextRun) : nextSched?.time || null;
-      const capacityL = gh.telemetry?.tankCapacityL || 300;
 
       // Authoritative schedule for this tank:
       // Priority: Active delivery -> Ready delivery slot -> Ready occurrence -> Active job -> Queue item -> Upcoming schedule
@@ -1010,7 +1034,10 @@ function FertigationQueueDashboardComponent({
         canPreMixNow = false;
         isActionDisabled = true;
         actionDisabledReason = "Penyiraman sedang berlangsung";
-      } else if (ghOccReady || ghDeliveryReady || lifecycle.activePhaseIndex === 3 || (isTargetActive && (fwState === "MIX_READY" || fwState === "READY_TO_SEND"))) {
+      } else if (
+        !isTankPhysicallyDry &&
+        (ghOccReady || ghDeliveryReady || lifecycle.activePhaseIndex === 3 || (isTargetActive && (fwState === "MIX_READY" || fwState === "READY_TO_SEND")))
+      ) {
         status = "Ready for fertigation";
         statusTone = "emerald";
         statusDesc = lifecycle.config.fertigationTimeStr
@@ -1137,7 +1164,7 @@ function FertigationQueueDashboardComponent({
         levelPct = targetWaterL > 0 ? Math.min(100, (actualWaterL / targetWaterL) * 100) : 0;
         volumeDisplayLabel = "Volume Terisi (Flow Meter ZJ-B1)";
         volumeDisplayValue = targetWaterL > 0 ? `${actualWaterL} / ${targetWaterL} L` : `${actualWaterL} L terukur`;
-      } else if (status === "Ready for fertigation") {
+      } else if (status === "Ready for fertigation" && !isDry) {
         const readyL =
           lifecycle.config.volumeMeasured && (lifecycle.config.actualWaterMl ?? 0) > 0
             ? Number(((lifecycle.config.actualWaterMl || 0) / 1000).toFixed(1))
@@ -1159,14 +1186,9 @@ function FertigationQueueDashboardComponent({
       }
 
       let mixingTankState: "EMPTY" | "FILLING" | "READY_TO_FERTIGATE" = "EMPTY";
-      const matchedDelivery = ghDeliveryActive || ghDeliveryReadySlot || ghDeliveries.find(
-        (d) => (d.ghId || d.gh_id || "").toLowerCase() === gh.id.toLowerCase() && d.state !== "COMPLETED" && d.state !== "ABORTED"
-      );
-      if (matchedDelivery?.mixingTankState) {
-        mixingTankState = matchedDelivery.mixingTankState;
-      } else if (ghOccReady?.mixingTankState) {
-        mixingTankState = ghOccReady.mixingTankState;
-      } else if (hasDelivery || ghOccReady || ghDeliveryReady || (isTargetActive && (fwState === "MIX_READY" || fwState === "READY_TO_SEND"))) {
+      if (isTankPhysicallyDry) {
+        mixingTankState = "EMPTY";
+      } else if (hasDelivery || status === "Ready for fertigation" || ghOccReady || ghDeliveryReady || (isTargetActive && (fwState === "MIX_READY" || fwState === "READY_TO_SEND"))) {
         mixingTankState = "READY_TO_FERTIGATE";
       } else if (isTargetActive && (fwState === "FILLING" || fwState === "PRECHECK" || fwState === "DOSING" || fwState === "FINAL_MIXING" || fwState === "MIXING")) {
         mixingTankState = "FILLING";

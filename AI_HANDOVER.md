@@ -1,4 +1,48 @@
-# AI HANDOVER - SP-055-WEB-UI-MANUAL-WELL-PUMP-CONFIGURABLE-DURATION (latest)
+# AI HANDOVER - SP-056-FIX-FALSE-BATCH-READY-STATUS (latest)
+
+## Status
+COMPLETE & VERIFIED (FALSE "BATCH READY" STATUS 100% ELIMINATED FROM BOTH GREENHOUSE & COMPLEX DASHBOARD TANK CONTAINERS; THREE-TIER SEMANTIC SEPARATION ENFORCED: TANK CONDITION VS BATCH READINESS VS CYCLE IDENTITY; STRICT SCHEDULE OCCURRENCE & DELIVERY SLOT CYCLE BINDING IMPLEMENTED; ALL 7 RECONCILIATION SCENARIOS PASS; ZERO REGRESSION ON DATA SOURCE SUITE PASS; E2E CONTRACT AND TYPESCRIPT 0 ERRORS; SINGLE-FILE PRODUCTION BUILD 1,731.83 kB PASS; CANONICAL DOCUMENTATION §95 SYNCHRONIZED).
+**Safe Point**: `SP-056`
+**Git Commit**: `PENDING_COMMIT`
+
+### 1. Ringkasan Investigasi, Akar Masalah & Solusi
+1. **Latar Belakang & Gejala:**
+   - Setelah jadwal 08:00 dieksekusi dengan benar dan tuntas, kondisi fisik tangki kosong (*dry/empty*). Waktu sistem menunjukkan pukul 09:00 dan jadwal berikutnya adalah pukul 13:24 (belum dilakukan mixing).
+   - Namun, container tangki di halaman Greenhouse (`GreenhouseFertigationDetail.tsx`) dan Complex Dashboard (`FertigationQueueDashboard.tsx` & `GreenhouseMixingTanks.tsx`) menampilkan:
+     - Fase 3 aktif: `WAITING FOR FERTIGATE`
+     - Status: `Batch siap • Menunggu jadwal fertigasi pukul 13:24`
+     - Tampilan volume: `20 L siap kirim`
+2. **Akar Masalah yang Terbukti Secara Audit:**
+   - Di `src/lib/mixingLifecyclePhases.ts`, seleksi `activeMixOcc` memiliki fallback `.at(-1)` pada occurrence berstatus `COMPLETED`. Hal ini mengambil occurrence mixing dari siklus 08:00 saat mengevaluasi siklus 13:24. Logika cabang kemudian mengevaluasi `else if (mixStatus === "COMPLETED")` dan langsung mengaktifkan Fase 3 (`ACTIVE`) dengan status batch siap.
+   - Slot pengiriman (`readySlot`, `completedSlot`) tidak disaring berdasarkan identitas siklus (`scheduleId` / `occurrenceId` / `batchId`), sehingga slot selesai dari siklus 08:00 mencemari siklus 13:24.
+   - Di `src/components/fertigation/FertigationQueueDashboard.tsx`, filter `ghDeliveryReadySlot` memeriksa `d.state === 0` (yang dalam enum C firmware adalah `DELIVERY_SLOT_FREE`!). Slot bebas/kosong pun terbaca sebagai slot siap.
+   - Status `"Ready for fertigation"` di dashboard mengasumsikan `readyL = targetWaterL` (20 L) dan menampilkan teks `"20 L siap kirim"`, mengabaikan sensor pelampung (`isDry: true` / `floatLowerOk: false`).
+   - Di `src/components/fertigation/GreenhouseFertigationDetail.tsx`, boolean `isTankReady` hanya memeriksa `status === "READY"` tanpa memperhitungkan `mixingTank.isDry`.
+3. **Penyelesaian & Implementasi Solusi:**
+   - **Three-Tier Semantic Separation:**
+     - **Tank Condition (Kondisi Fisik Tangki):** Berdasarkan telemetri riil ESP32 (`isDry`, `floatLowerOk`, `volumeL`). Jika fisik kering, state wajib `EMPTY` dan volume menampilkan `0.0 L (Dasar Kering) • Target: X L`.
+     - **Batch Readiness (Kesiapan Batch):** Batch hanya dinyatakan `READY_TO_FERTIGATE` jika peracikan Fase 1 dan Fase 2 telah tuntas, volume terisi terukur > 0, dan pelampung dasar terendam.
+     - **Cycle Identity Binding (Keterikatan Siklus):** Setiap jadwal terikat secara eksklusif dengan occurrence dan delivery slot miliknya. Helper `slotMatchesCycle` menolak slot dari jadwal/siklus lain. Jadwal masa depan yang belum di-mix WAJIB berada pada status `WAITING`.
+   - **Penyelarasan Kedua Container:** Greenhouse page dan Complex dashboard kini menggunakan aturan rekonsiliasi yang identik dan konsisten.
+
+### 2. Hasil Verifikasi Lapangan & Otomasi
+- **Automated Reconciliation Test Suite (`scripts/test_false_batch_ready_reconciliation.mjs`):** PASS 100% (7/7 skenario):
+  - Test 1 (Skenario Reproduksi): 08:00 selesai, sekarang 09:00, 13:24 belum mixing & tank kering $\to$ Target `sched-1324`, Phase 1-4 `WAITING`, `activePhaseIndex: null` $\to$ PASS.
+  - Test 2 (Pre-Mix Sahih): 13:24 telah di-mixing dan larutan siap di tangki $\to$ `WAITING_FOR_FERTIGATE`, Phase 3 `ACTIVE`, `activePhaseIndex: 3` $\to$ PASS.
+  - Test 3 (Air Residu Tanpa Batch): Tangki ada air tapi tidak ada batch mixing 13:24 $\to$ Status tetap `WAITING` $\to$ PASS.
+  - Test 4 (Isolasi Multi-GH): GH-01 batch siap, GH-02 belum mixing $\to$ GH-02 tetap `WAITING` $\to$ PASS.
+  - Test 5 (Idempotensi Polling): Polling berkala menghasilkan hasil konstan tanpa flip-flop state $\to$ PASS.
+  - Test 6 (Penambahan Jadwal Dinamis): Jadwal baru mewarisi state bersih `WAITING` $\to$ PASS.
+  - Test 7 (Slot Free/Completed ESP32): Slot 0 (`DELIVERY_SLOT_FREE`) atau `COMPLETE` tidak mengontaminasi siklus berikutnya $\to$ PASS.
+- **Mixing Tank Card Data Source Tests (`scripts/test_mixing_tank_card_source.mjs`):** Semua skenario A–F PASS 100%.
+- **Canonical REST Contract Tests (`npm test`):** 28/28 OpenAPI endpoints & 26/26 C handlers PASS.
+- **TypeScript Check (`npx tsc --noEmit`):** PASS (0 error).
+- **Frontend Production Single-File Build (`npm run build`):** PASS (`dist/index.html` 1,731.83 kB).
+- **Canonical Documentation Synchronized:** `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md` (§95).
+
+---
+
+# AI HANDOVER - SP-055-WEB-UI-MANUAL-WELL-PUMP-CONFIGURABLE-DURATION
 
 ## Status
 COMPLETE & VERIFIED (WEB UI MANUAL WELL PUMP CONFIGURABLE DURATION IMPLEMENTED; DEFAULT 15-MINUTE DURATION ENFORCED; PRESETS 5M, 10M, 15M, 20M, 30M & STEPPER INTEGRATED; IMMEDIATE STOP & AUTO-RESET TO 15M ON OFF VERIFIED; HARDWARE REST ROUNDTRIP ON ESP32 192.168.0.141 VERIFIED 100%; FIRMWARE WELL_PUMP_MON RUNS ON INTERNAL RAM 4096B STACK SAFETY; ZERO SCHEDULE BEHAVIOR MODIFIED; ZERO PHYSICAL BUTTON BEHAVIOR MODIFIED; ALL 23 CONFIGURABLE DURATION TESTS PASS; ALL 12 SAFETY TESTS PASS; CANONICAL DOCS UPDATED).
