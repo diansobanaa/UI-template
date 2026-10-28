@@ -1,11 +1,11 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { CalendarClock, Droplet, Radar, Timer } from "lucide-react";
-import { Button, FieldError, InfoNote, Input, Label, RadioCard, Select, Toggle } from "@/components/ui/primitives";
+import { CalendarClock, Droplet, Timer } from "lucide-react";
+import { Button, FieldError, Input, Label, RadioCard, Select } from "@/components/ui/primitives";
 import { ConfirmDialog, Drawer } from "@/components/ui/overlay";
 import { number, required, time as timeValid, assertValid, type FieldErrors } from "@/lib/validation";
-import type { RepeatMode, WellPumpSchedule, EquipmentItem } from "@/lib/types";
+import type { RepeatMode, WellPumpSchedule } from "@/lib/types";
 import { getOperationalSnapshot } from "@/lib/operational-state";
 import { useDrawerForm } from "./useDrawerForm";
 
@@ -86,8 +86,6 @@ export function AddWellPumpDrawer({
   const [repeat, setRepeat] = useState<RepeatMode>("Every Day");
   const [duration, setDuration] = useState("30");
   const [durationUnit, setDurationUnit] = useState<"sec" | "min">("sec");
-  const [targetL, setTargetL] = useState("500");
-  const [useRadar, setUseRadar] = useState(true);
   const [errors, setErrors] = useState<FieldErrors>({});
   const [loadedFor, setLoadedFor] = useState<string | null>(null);
 
@@ -128,9 +126,6 @@ export function AddWellPumpDrawer({
         setDuration("30");
         setDurationUnit("sec");
       }
-
-      setTargetL("");
-      setUseRadar(true);
     } else {
       setTask("Run Well Pump (Fill Raw Tank)");
       setPump("Well Pump");
@@ -142,8 +137,6 @@ export function AddWellPumpDrawer({
       setRepeat("Every Day");
       setDuration("30");
       setDurationUnit("sec");
-      setTargetL("500");
-      setUseRadar(true);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, initial?.id]);
@@ -181,7 +174,6 @@ export function AddWellPumpDrawer({
       time: timeValid(time, "Start time"),
       endTime: endTimeError,
       duration: number(duration, { label: "Duration", positive: true, integer: true }),
-      targetL: targetL && targetL.trim() ? number(targetL, { label: "Target volume", positive: true, max: 1000 }) : null,
       intervalMin: trigger === "interval" ? number(intervalMin, { label: "Interval", positive: true, integer: true }) : null,
       days: trigger === "days" && days.length === 0 ? "Select at least one day." : null,
     };
@@ -200,7 +192,6 @@ export function AddWellPumpDrawer({
       const durSec = durationUnit === "sec" ? durNum : Math.round(durNum * 60);
       const durMin = durationUnit === "min" ? durNum : Number((durNum / 60).toFixed(2));
       const intMinNum = Number(intervalMin) || 60;
-      const targetLNum = targetL && targetL.trim() ? Number(targetL) : undefined;
 
       await onSubmit(
         {
@@ -215,7 +206,7 @@ export function AddWellPumpDrawer({
           durationMin: durMin,
           durationSec: durSec,
           intervalMin: trigger === "interval" ? intMinNum : undefined,
-          targetLiters: targetLNum,
+          targetLiters: initial?.targetLiters,
           repeat: trigger === "days" ? (days.join(", ") as RepeatMode) : repeat,
           enabled: initial?.enabled ?? true,
           status: (initial?.enabled ?? true) ? "scheduled" : "disabled",
@@ -279,10 +270,6 @@ export function AddWellPumpDrawer({
               <div>
                 <Label>Max Runtime</Label>
                 <Input type="number" value="60" onChange={() => { }} unit="min" />
-              </div>
-              <div>
-                <Label>Flow Rate</Label>
-                <Input value="12.4" onChange={() => { }} unit="L/min" />
               </div>
             </div>
           </section>
@@ -386,69 +373,32 @@ export function AddWellPumpDrawer({
           {/* 4. Pump Operation */}
           <section>
             <Header index={4} title="Pump Operation" icon={<Timer className="h-3.5 w-3.5" />} />
-            <div className="space-y-3.5">
-              <div className="grid grid-cols-2 gap-3.5">
-                <div>
-                  <Label required>Duration</Label>
-                  <div className="flex items-center gap-2">
-                    <div className="relative flex-1">
-                      <Input
-                        type="number"
-                        min={1}
-                        value={duration}
-                        onChange={(e) => setDuration(e.target.value)}
-                        placeholder={durationUnit === "sec" ? "30" : "5"}
-                      />
-                    </div>
-                    <div className="w-28 shrink-0">
-                      <Select
-                        value={durationUnit}
-                        onChange={(e) => setDurationUnit(e.target.value as "sec" | "min")}
-                        options={[
-                          { value: "sec", label: "Detik" },
-                          { value: "min", label: "Menit" },
-                        ]}
-                      />
-                    </div>
+            <div className="grid grid-cols-2 gap-3.5">
+              <div>
+                <Label required>Duration</Label>
+                <div className="flex items-center gap-2">
+                  <div className="relative flex-1">
+                    <Input
+                      type="number"
+                      min={1}
+                      value={duration}
+                      onChange={(e) => setDuration(e.target.value)}
+                      placeholder={durationUnit === "sec" ? "30" : "5"}
+                    />
                   </div>
-                  <FieldError>{errors.duration}</FieldError>
+                  <div className="w-28 shrink-0">
+                    <Select
+                      value={durationUnit}
+                      onChange={(e) => setDurationUnit(e.target.value as "sec" | "min")}
+                      options={[
+                        { value: "sec", label: "Detik" },
+                        { value: "min", label: "Menit" },
+                      ]}
+                    />
+                  </div>
                 </div>
-                <div>
-                  <Label>Target Volume (optional)</Label>
-                  <Input type="number" min={0} value={targetL} onChange={(e) => setTargetL(e.target.value)} unit="L" placeholder="500" />
-                  <FieldError>{errors.targetL}</FieldError>
-                </div>
+                <FieldError>{errors.duration}</FieldError>
               </div>
-              <InfoNote>
-                The pump stops at the earliest of: duration reached, target volume reached, or radar reports the tank is
-                full (<b>Penuh</b>).
-              </InfoNote>
-            </div>
-          </section>
-
-          {/* 5. Radar Sensor Behavior */}
-          <section>
-            <Header index={5} title="Radar Sensor Behavior" icon={<Radar className="h-3.5 w-3.5" />} />
-            <div className="space-y-3.5">
-              <Toggle checked={useRadar} onChange={setUseRadar} label="Use radar sensor as pump interlock" />
-              <div className="grid grid-cols-2 gap-3">
-                <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3.5">
-                  <div className="flex items-center gap-2 text-sm font-bold text-emerald-700">
-                    <span className="h-2 w-2 rounded-full bg-emerald-500" /> Dalam Pengisian
-                  </div>
-                  <p className="mt-1.5 text-xs leading-relaxed text-emerald-700/80">Tank is still filling — pump is allowed to run.</p>
-                </div>
-                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
-                  <div className="flex items-center gap-2 text-sm font-bold text-slate-600">
-                    <span className="h-2 w-2 rounded-full bg-slate-400" /> Penuh
-                  </div>
-                  <p className="mt-1.5 text-xs leading-relaxed text-slate-500">Tank is full — pump must remain OFF.</p>
-                </div>
-              </div>
-              <InfoNote>
-                The radar is a binary state (<b>Dalam Pengisian</b> / <b>Penuh</b>) — it is not a percentage. The schedule
-                always stays active; the radar only decides whether the physical pump is permitted to run.
-              </InfoNote>
             </div>
           </section>
         </div>

@@ -1,3 +1,31 @@
+## SP-057-CLEANUP-ADD-WELL-PUMP-DRAWER — Penyederhanaan Drawer Add Well Pump Schedule (Eliminasi Flow Rate, Target Volume & Radar Behavior)
+- **Date**: 2026-10-28
+- **Git Commit**: `c47da6c`
+- **Status**: COMPLETE & VERIFIED (FLOW RATE, TARGET VOLUME & RADAR SENSOR BEHAVIOR 100% ELIMINATED FROM ADD WELL PUMP DRAWER; ALL REQUIRED FIELDS PRESERVED: TASK NAME, TARGET PUMP, MAX RUNTIME, TRIGGER MODES, START TIME, REPEAT, DURATION; DURATION REMAINS OPERATIONAL LIMIT; ZERO UNWANTED STATE/VALIDATION DANGLING; UNIT TEST SUITE PASS 100%; E2E CONTRACT AND TYPESCRIPT 0 ERRORS; SINGLE-FILE PRODUCTION BUILD 1,729.10 kB PASS; CANONICAL DOCUMENTATION §66 SYNCHRONIZED).
+- **Objective**:
+  1. Menyederhanakan drawer **Add Well Pump Schedule** (`AddWellPumpDrawer.tsx`) dengan menghapus tiga bagian yang tidak diperlukan:
+     - **A. Flow Rate:** Menghapus input `Flow Rate` dari bagian `Pump Configuration` tanpa menambahkan pengganti.
+     - **B. Target Volume:** Menghapus input `Target Volume (optional)` dari bagian `Pump Operation`, durasi tetap menjadi batas waktu operasi pompa.
+     - **C. Radar Sensor Behavior:** Menghapus seluruh bagian `Radar Sensor Behavior`, checkbox `Use radar sensor as pump interlock`, status `Dalam Pengisian` dan `Penuh`, serta seluruh deskripsi dan penjelasan terkait perilaku sensor radar.
+  2. Mempertahankan seluruh elemen lain tanpa perubahan: `Task Name`, `Target Pump`, `Max Runtime`, pilihan trigger (`Time`, `Daily at a set time`, `Days`, `Interval`), `Start Time`, `Repeat`, dan `Duration`.
+  3. Memastikan tidak ada sisa validasi wajib, referensi state tak terpakai (`targetL`, `useRadar`), atau error pada proses penyimpanan jadwal.
+  4. Menjaga kompatibilitas interface payload scheduler dan REST contract tetap utuh.
+- **Verification Results**:
+  1. Automated Drawer Cleanliness & Regression Test (`scripts/test_add_well_pump_drawer.mjs`): PASS 100% (semua pemeriksaan lulus).
+  2. Well Pump Scenarios Regression Suite (`scripts/test_well_pump_scenarios.mjs`): PASS (24/24 scenarios).
+  3. Well Pump Configurable Duration Regression Suite (`scripts/test_well_pump_configurable_duration.mjs`): PASS (23/23 assertions).
+  4. Canonical REST Contract Tests (`npm test`): PASS (28/28 OpenAPI endpoints, 26/26 C handlers registered, mock E2E contract test passed).
+  5. TypeScript Check (`npx tsc --noEmit`): PASS (0 error).
+  6. Frontend Production Single-File Build (`npm run build`): PASS (`dist/index.html` 1,729.10 kB inlined bundle).
+  7. Canonical Documentation Synchronized: `docs/SCHEDULING_AND_MECHANICAL_CONTROL_SPEC.md` (§66).
+- **Changed Files**:
+  - `src/components/schedule/AddWellPumpDrawer.tsx`: Menghapus input `Flow Rate`, input `Target Volume (optional)`, section `Radar Sensor Behavior`, state `targetL` dan `useRadar`, import `Radar` dan `Toggle`, serta merapikan numbering section 1–4.
+  - `docs/SCHEDULING_AND_MECHANICAL_CONTROL_SPEC.md`: Menambahkan Bab 66 yang mendokumentasikan penyederhanaan form drawer well pump schedule.
+  - `scripts/test_add_well_pump_drawer.mjs`: Test suite otomatis untuk memverifikasi ketiadaan elemen yang dihapus dan integritas elemen yang dipertahankan.
+- **Known Issues**: None.
+- **Next Safe Point / Next Action**:
+  - Lakukan commit Git untuk safe point `SP-057-CLEANUP-ADD-WELL-PUMP-DRAWER`.
+
 ## SP-056-FIX-FALSE-BATCH-READY-STATUS — Eliminasi False "Batch Ready" Status pada Container Tank Greenhouse & Complex Dashboard
 - **Date**: 2026-10-28
 - **Git Commit**: `3e1ccde`

@@ -4039,4 +4039,25 @@ To protect equipment motors, peristaltic pump heads, solenoid coils, and electri
      - `materialize_today_schedule()` evaluates `rs->has_end_time`: if true, bounds `t_end` to `end_of_day.tm_hour = rs->end_hour; end_of_day.tm_min = rs->end_minute; end_of_day.tm_sec = 0;`, ensuring today occurrences strictly terminate at the configured `endTime`.
      - Preserves compiled schedule export parity by writing `startTime` and `endTime` back to compiled trigger JSON.
 
+66. Well Pump Schedule Drawer Simplification (SP-057-CLEANUP-ADD-WELL-PUMP-DRAWER)
+
+1. **Problem Statement & Simplification Rationale**:
+   - The Well Pump schedule creation drawer (`AddWellPumpDrawer.tsx`) historically contained three redundant elements that complicated the operator form without providing actual scheduling utility:
+     1. `Flow Rate`: Static informative field (12.4 L/min) in *Pump Configuration* that was read-only/unbound to schedule execution.
+     2. `Target Volume (optional)`: Volume input in *Pump Operation* that was secondary to schedule duration, which remains the authoritative runtime limit.
+     3. `Radar Sensor Behavior`: A full UI section containing the interlock checkbox and binary radar state indicators (*Dalam Pengisian* vs *Penuh*), whereas hardware radar interlocking is already enforced at the electrical / controller HAL layer.
+   - Operators required a cleaner, ergonomic drawer focused strictly on schedule parameters.
+
+2. **Resolution & System Invariants**:
+   - **Form Streamlining**:
+     - Removed `Flow Rate` from Section 2 (*Pump Configuration*). `Max Runtime` is retained cleanly.
+     - Removed `Target Volume (optional)` and its descriptive note from Section 4 (*Pump Operation*). `Duration` (detik/menit) remains the sole operational runtime boundary for well pump schedules.
+     - Completely removed Section 5 (*Radar Sensor Behavior*), its toggle, state indicators, and description.
+     - Form sections re-indexed to 1 through 4 (1: Schedule Information, 2: Pump Configuration, 3: Trigger / Schedule Time, 4: Pump Operation).
+   - **Preserved Core Scheduling Fields**:
+     - `Task Name`, `Target Pump`, `Max Runtime`, trigger modes (`Time`, `Daily at a set time`, `Days`, `Interval`), `Start Time`, `Repeat`, and `Duration` remain fully intact with existing validations.
+   - **Backward Compatibility & Type Safety**:
+     - Payload submission preserves `targetLiters: initial?.targetLiters` and `radar: initial?.radar ?? "filling"` ensuring zero regressions or contract breakage in `WellPumpSchedule` or schedule compiler services.
+
+
 

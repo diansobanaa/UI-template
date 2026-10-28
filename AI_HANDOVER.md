@@ -1,4 +1,36 @@
-# AI HANDOVER - SP-056-FIX-FALSE-BATCH-READY-STATUS (latest)
+# AI HANDOVER - SP-057-CLEANUP-ADD-WELL-PUMP-DRAWER (latest)
+
+## Status
+COMPLETE & VERIFIED (FLOW RATE, TARGET VOLUME & RADAR SENSOR BEHAVIOR 100% ELIMINATED FROM ADD WELL PUMP DRAWER; ALL REQUIRED FIELDS PRESERVED: TASK NAME, TARGET PUMP, MAX RUNTIME, TRIGGER MODES, START TIME, REPEAT, DURATION; DURATION REMAINS OPERATIONAL LIMIT; ZERO UNWANTED STATE/VALIDATION DANGLING; UNIT TEST SUITE PASS 100%; E2E CONTRACT AND TYPESCRIPT 0 ERRORS; SINGLE-FILE PRODUCTION BUILD 1,729.10 kB PASS; CANONICAL DOCUMENTATION §66 SYNCHRONIZED).
+**Safe Point**: `SP-057`
+**Git Commit**: `c47da6c`
+
+### 1. Ringkasan Investigasi, Akar Masalah & Solusi
+1. **Latar Belakang & Kebutuhan:**
+   - Form drawer **Add Well Pump Schedule** (`AddWellPumpDrawer.tsx`) sebelumnya memiliki 3 elemen yang tidak lagi diperlukan dalam alur kerja operasi pompa sumur:
+     - Input `Flow Rate` di bagian *Pump Configuration* (bersifat informatif statis 12.4 L/min dan tidak memengaruhi eksekusi jadwal).
+     - Input `Target Volume (optional)` di bagian *Pump Operation* (durasi operasi adalah batas waktu otoritatif untuk jadwal sumur).
+     - Seluruh section *Radar Sensor Behavior* (checkbox interlock, kartu status "Dalam Pengisian" dan "Penuh", serta teks penjelasan). Interlock radar ditangani secara mandiri pada domain proteksi fisik / HAL firmware ESP32.
+2. **Penyelesaian & Implementasi Solusi:**
+   - Menghapus input `Flow Rate` dari bagian `Pump Configuration`. Elemen `Max Runtime` tetap dipertahankan dengan rapi.
+   - Menghapus input `Target Volume (optional)` dari bagian `Pump Operation`, serta menghapus state `targetL` dan validasinya dari `validate()`. `Duration` (detik/menit) dipertahankan sebagai batas durasi operasi pompa.
+   - Menghapus seluruh bagian `Radar Sensor Behavior` (Header section 5, `Toggle`, kartu status visual `Dalam Pengisian` / `Penuh`, dan catatan `InfoNote`). Menghapus state `useRadar`, import icon `Radar`, dan import `Toggle`.
+   - Menyesuaikan section header numbering menjadi 1 s/d 4 (1: Schedule Information, 2: Pump Configuration, 3: Trigger / Schedule Time, 4: Pump Operation).
+   - Menjaga keutuhan elemen lainnya: `Task Name`, `Target Pump`, `Max Runtime`, pilihan trigger (`Time`, `Daily at a set time`, `Days`, `Interval`), `Start Time`, `Repeat`, dan `Duration`.
+   - Menjaga integritas data payload scheduler `onSubmit` (`targetLiters: initial?.targetLiters`, `radar: initial?.radar ?? "filling"`) agar kompatibel 100% dengan `WellPumpSchedule` interface dan runtime compiler.
+
+### 2. Hasil Verifikasi Lapangan & Otomasi
+- **Automated Drawer Cleanup Test Suite (`scripts/test_add_well_pump_drawer.mjs`):** PASS 100% (semua kriteria teruji: Flow Rate absent, Target Volume absent, Radar Behavior absent, required elements present, payload signature valid).
+- **Well Pump Scenarios Test Suite (`scripts/test_well_pump_scenarios.mjs`):** PASS (24/24 scenarios passed).
+- **Well Pump Configurable Duration Test Suite (`scripts/test_well_pump_configurable_duration.mjs`):** PASS (23/23 assertions passed).
+- **Canonical REST Contract Tests (`npm test`):** PASS (28/28 endpoints in OpenAPI, 26/26 C handlers registered, mock E2E contract test passed).
+- **TypeScript Check (`npx tsc --noEmit`):** PASS (0 error).
+- **Frontend Production Single-File Build (`npm run build`):** PASS (`dist/index.html` 1,729.10 kB).
+- **Canonical Documentation Synchronized:** `docs/SCHEDULING_AND_MECHANICAL_CONTROL_SPEC.md` (§66).
+
+---
+
+# AI HANDOVER - SP-056-FIX-FALSE-BATCH-READY-STATUS
 
 ## Status
 COMPLETE & VERIFIED (FALSE "BATCH READY" STATUS 100% ELIMINATED FROM BOTH GREENHOUSE & COMPLEX DASHBOARD TANK CONTAINERS; THREE-TIER SEMANTIC SEPARATION ENFORCED: TANK CONDITION VS BATCH READINESS VS CYCLE IDENTITY; STRICT SCHEDULE OCCURRENCE & DELIVERY SLOT CYCLE BINDING IMPLEMENTED; ALL 7 RECONCILIATION SCENARIOS PASS; ZERO REGRESSION ON DATA SOURCE SUITE PASS; E2E CONTRACT AND TYPESCRIPT 0 ERRORS; SINGLE-FILE PRODUCTION BUILD 1,731.83 kB PASS; CANONICAL DOCUMENTATION §95 SYNCHRONIZED).
