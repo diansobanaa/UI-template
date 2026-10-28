@@ -1,31 +1,34 @@
 # AI HANDOVER - SP-057-CLEANUP-ADD-WELL-PUMP-DRAWER (latest)
 
 ## Status
-COMPLETE & VERIFIED (FLOW RATE, TARGET VOLUME & RADAR SENSOR BEHAVIOR 100% ELIMINATED FROM ADD WELL PUMP DRAWER; ALL REQUIRED FIELDS PRESERVED: TASK NAME, TARGET PUMP, MAX RUNTIME, TRIGGER MODES, START TIME, REPEAT, DURATION; DURATION REMAINS OPERATIONAL LIMIT; ZERO UNWANTED STATE/VALIDATION DANGLING; UNIT TEST SUITE PASS 100%; E2E CONTRACT AND TYPESCRIPT 0 ERRORS; SINGLE-FILE PRODUCTION BUILD 1,729.10 kB PASS; CANONICAL DOCUMENTATION §66 SYNCHRONIZED).
+COMPLETE & VERIFIED (FLOW RATE, TARGET VOLUME, RADAR SENSOR BEHAVIOR & MAX RUNTIME 100% ELIMINATED FROM ADD WELL PUMP DRAWER; PUMP CONFIGURATION SECTION REMOVED; 3 CLEAN SECTIONS REMAIN: SCHEDULE INFO, TRIGGER/TIME, PUMP OPERATION DURATION; ZERO UNWANTED STATE/VALIDATION DANGLING; UNIT TEST SUITE PASS 100%; E2E CONTRACT AND TYPESCRIPT 0 ERRORS; SINGLE-FILE PRODUCTION BUILD 1,728.80 kB PASS; CANONICAL DOCUMENTATION §66 SYNCHRONIZED).
 **Safe Point**: `SP-057`
-**Git Commit**: `754ee70`
+**Git Commit**: `1aea49b`
 
 ### 1. Ringkasan Investigasi, Akar Masalah & Solusi
 1. **Latar Belakang & Kebutuhan:**
-   - Form drawer **Add Well Pump Schedule** (`AddWellPumpDrawer.tsx`) sebelumnya memiliki 3 elemen yang tidak lagi diperlukan dalam alur kerja operasi pompa sumur:
-     - Input `Flow Rate` di bagian *Pump Configuration* (bersifat informatif statis 12.4 L/min dan tidak memengaruhi eksekusi jadwal).
+   - Form drawer **Add Well Pump Schedule** (`AddWellPumpDrawer.tsx`) sebelumnya memiliki elemen-elemen berlebih yang tidak lagi diperlukan dalam alur kerja operasi pompa sumur:
+     - Section *Pump Configuration* (`Flow Rate` 12.4 L/min dan `Max Runtime` 60 min yang bersifat statis dan terpisah dari batas keselamatan firmware serta durasi jadwal).
      - Input `Target Volume (optional)` di bagian *Pump Operation* (durasi operasi adalah batas waktu otoritatif untuk jadwal sumur).
      - Seluruh section *Radar Sensor Behavior* (checkbox interlock, kartu status "Dalam Pengisian" dan "Penuh", serta teks penjelasan). Interlock radar ditangani secara mandiri pada domain proteksi fisik / HAL firmware ESP32.
 2. **Penyelesaian & Implementasi Solusi:**
-   - Menghapus input `Flow Rate` dari bagian `Pump Configuration`. Elemen `Max Runtime` tetap dipertahankan dengan rapi.
+   - Menghapus input `Flow Rate`, `Max Runtime`, dan seluruh section `Pump Configuration`.
    - Menghapus input `Target Volume (optional)` dari bagian `Pump Operation`, serta menghapus state `targetL` dan validasinya dari `validate()`. `Duration` (detik/menit) dipertahankan sebagai batas durasi operasi pompa.
-   - Menghapus seluruh bagian `Radar Sensor Behavior` (Header section 5, `Toggle`, kartu status visual `Dalam Pengisian` / `Penuh`, dan catatan `InfoNote`). Menghapus state `useRadar`, import icon `Radar`, dan import `Toggle`.
-   - Menyesuaikan section header numbering menjadi 1 s/d 4 (1: Schedule Information, 2: Pump Configuration, 3: Trigger / Schedule Time, 4: Pump Operation).
-   - Menjaga keutuhan elemen lainnya: `Task Name`, `Target Pump`, `Max Runtime`, pilihan trigger (`Time`, `Daily at a set time`, `Days`, `Interval`), `Start Time`, `Repeat`, dan `Duration`.
+   - Menghapus seluruh bagian `Radar Sensor Behavior` (Header section, `Toggle`, kartu status visual `Dalam Pengisian` / `Penuh`, dan catatan `InfoNote`). Menghapus state `useRadar`, import icon `Radar`, dan import `Toggle`.
+   - Menyesuaikan section header numbering menjadi 1 s/d 3:
+     1. Schedule Information (`Task Name`, `Target Pump`)
+     2. Trigger / Schedule Time (`Trigger modes`, `Start Time`, `Repeat`, `End Time`, `Interval`)
+     3. Pump Operation (`Duration`)
+   - Menjaga keutuhan elemen lainnya: `Task Name`, `Target Pump`, pilihan trigger (`Time`, `Daily at a set time`, `Days`, `Interval`), `Start Time`, `Repeat`, dan `Duration`.
    - Menjaga integritas data payload scheduler `onSubmit` (`targetLiters: initial?.targetLiters`, `radar: initial?.radar ?? "filling"`) agar kompatibel 100% dengan `WellPumpSchedule` interface dan runtime compiler.
 
 ### 2. Hasil Verifikasi Lapangan & Otomasi
-- **Automated Drawer Cleanup Test Suite (`scripts/test_add_well_pump_drawer.mjs`):** PASS 100% (semua kriteria teruji: Flow Rate absent, Target Volume absent, Radar Behavior absent, required elements present, payload signature valid).
+- **Automated Drawer Cleanup Test Suite (`scripts/test_add_well_pump_drawer.mjs`):** PASS 100% (Flow Rate absent, Max Runtime absent, Pump Configuration section absent, Target Volume absent, Radar Behavior absent, required elements present, payload signature valid, sections 1 to 3).
 - **Well Pump Scenarios Test Suite (`scripts/test_well_pump_scenarios.mjs`):** PASS (24/24 scenarios passed).
 - **Well Pump Configurable Duration Test Suite (`scripts/test_well_pump_configurable_duration.mjs`):** PASS (23/23 assertions passed).
 - **Canonical REST Contract Tests (`npm test`):** PASS (28/28 endpoints in OpenAPI, 26/26 C handlers registered, mock E2E contract test passed).
 - **TypeScript Check (`npx tsc --noEmit`):** PASS (0 error).
-- **Frontend Production Single-File Build (`npm run build`):** PASS (`dist/index.html` 1,729.10 kB).
+- **Frontend Production Single-File Build (`npm run build`):** PASS (`dist/index.html` 1,728.80 kB).
 - **Canonical Documentation Synchronized:** `docs/SCHEDULING_AND_MECHANICAL_CONTROL_SPEC.md` (§66).
 
 ---

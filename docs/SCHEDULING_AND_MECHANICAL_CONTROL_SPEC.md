@@ -4042,20 +4042,23 @@ To protect equipment motors, peristaltic pump heads, solenoid coils, and electri
 66. Well Pump Schedule Drawer Simplification (SP-057-CLEANUP-ADD-WELL-PUMP-DRAWER)
 
 1. **Problem Statement & Simplification Rationale**:
-   - The Well Pump schedule creation drawer (`AddWellPumpDrawer.tsx`) historically contained three redundant elements that complicated the operator form without providing actual scheduling utility:
-     1. `Flow Rate`: Static informative field (12.4 L/min) in *Pump Configuration* that was read-only/unbound to schedule execution.
+   - The Well Pump schedule creation drawer (`AddWellPumpDrawer.tsx`) historically contained redundant elements that complicated the operator form without providing actual scheduling utility:
+     1. `Pump Configuration` Section (`Flow Rate` & `Max Runtime`): Static informative fields (12.4 L/min and 60 min) that were unbound to individual schedule execution (the global 30-min safety ceiling is enforced by firmware, while schedule runtime is determined directly by `Duration`).
      2. `Target Volume (optional)`: Volume input in *Pump Operation* that was secondary to schedule duration, which remains the authoritative runtime limit.
      3. `Radar Sensor Behavior`: A full UI section containing the interlock checkbox and binary radar state indicators (*Dalam Pengisian* vs *Penuh*), whereas hardware radar interlocking is already enforced at the electrical / controller HAL layer.
-   - Operators required a cleaner, ergonomic drawer focused strictly on schedule parameters.
+   - Operators required a cleaner, ergonomic drawer focused strictly on active schedule parameters.
 
 2. **Resolution & System Invariants**:
    - **Form Streamlining**:
-     - Removed `Flow Rate` from Section 2 (*Pump Configuration*). `Max Runtime` is retained cleanly.
-     - Removed `Target Volume (optional)` and its descriptive note from Section 4 (*Pump Operation*). `Duration` (detik/menit) remains the sole operational runtime boundary for well pump schedules.
-     - Completely removed Section 5 (*Radar Sensor Behavior*), its toggle, state indicators, and description.
-     - Form sections re-indexed to 1 through 4 (1: Schedule Information, 2: Pump Configuration, 3: Trigger / Schedule Time, 4: Pump Operation).
+     - Completely removed the *Pump Configuration* section (including both `Flow Rate` and `Max Runtime`).
+     - Removed `Target Volume (optional)` and its descriptive note from *Pump Operation*. `Duration` (detik/menit) remains the sole operational runtime boundary for well pump schedules.
+     - Completely removed the *Radar Sensor Behavior* section, its toggle, state indicators, and description.
+     - Form sections re-indexed to 1 through 3:
+       1. **Schedule Information**: `Task Name`, `Target Pump`
+       2. **Trigger / Schedule Time**: `Trigger modes` (`Time`, `Daily at a set time`, `Days`, `Interval`), `Start Time`, `Repeat`, `End Time`, `Interval`
+       3. **Pump Operation**: `Duration` (detik/menit)
    - **Preserved Core Scheduling Fields**:
-     - `Task Name`, `Target Pump`, `Max Runtime`, trigger modes (`Time`, `Daily at a set time`, `Days`, `Interval`), `Start Time`, `Repeat`, and `Duration` remain fully intact with existing validations.
+     - `Task Name`, `Target Pump`, trigger modes (`Time`, `Daily at a set time`, `Days`, `Interval`), `Start Time`, `Repeat`, and `Duration` remain fully intact with existing validations.
    - **Backward Compatibility & Type Safety**:
      - Payload submission preserves `targetLiters: initial?.targetLiters` and `radar: initial?.radar ?? "filling"` ensuring zero regressions or contract breakage in `WellPumpSchedule` or schedule compiler services.
 

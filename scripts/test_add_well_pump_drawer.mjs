@@ -30,25 +30,29 @@ assert.ok(!content.includes("useRadar"), "FAIL: 'useRadar' state should not appe
 assert.ok(!content.includes("<Toggle"), "FAIL: Toggle primitive should not appear in AddWellPumpDrawer");
 console.log("✓ PASS: 'Radar Sensor Behavior', checkbox, statuses, and explanations completely removed");
 
-// 4. Verify required elements are preserved
+// 4. Verify Max Runtime and Pump Configuration section are removed
+assert.ok(!content.includes("Max Runtime"), "FAIL: 'Max Runtime' should not appear in AddWellPumpDrawer");
+assert.ok(!content.includes("Pump Configuration"), "FAIL: 'Pump Configuration' should not appear in AddWellPumpDrawer");
+console.log("✓ PASS: 'Max Runtime' and 'Pump Configuration' section completely removed");
+
+// 5. Verify required elements are preserved
 assert.ok(content.includes("Task Name"), "FAIL: 'Task Name' must be preserved");
 assert.ok(content.includes("Target Pump"), "FAIL: 'Target Pump' must be preserved");
-assert.ok(content.includes("Max Runtime"), "FAIL: 'Max Runtime' must be preserved");
 assert.ok(content.includes('title="Time" subtitle="Daily at a set time"'), "FAIL: Trigger 'Time' must be preserved");
 assert.ok(content.includes('title="Days" subtitle="Selected weekdays"'), "FAIL: Trigger 'Days' must be preserved");
 assert.ok(content.includes('title="Interval" subtitle="Every N minutes"'), "FAIL: Trigger 'Interval' must be preserved");
 assert.ok(content.includes("Start Time"), "FAIL: 'Start Time' must be preserved");
 assert.ok(content.includes("Repeat"), "FAIL: 'Repeat' must be preserved");
 assert.ok(content.includes("Duration"), "FAIL: 'Duration' must be preserved");
-console.log("✓ PASS: All required schedule elements preserved (Task Name, Target Pump, Max Runtime, Trigger options, Start Time, Repeat, Duration)");
+console.log("✓ PASS: All required schedule elements preserved (Task Name, Target Pump, Trigger options, Start Time, Repeat, Duration)");
 
-// 5. Verify Section numbers are 1, 2, 3, 4
+// 6. Verify Section numbers are 1, 2, 3
 assert.ok(content.includes('Header index={1} title="Schedule Information"'), "FAIL: Section 1 should be Schedule Information");
-assert.ok(content.includes('Header index={2} title="Pump Configuration"'), "FAIL: Section 2 should be Pump Configuration");
-assert.ok(content.includes('Header index={3} title="Trigger / Schedule Time"'), "FAIL: Section 3 should be Trigger / Schedule Time");
-assert.ok(content.includes('Header index={4} title="Pump Operation"'), "FAIL: Section 4 should be Pump Operation");
+assert.ok(content.includes('Header index={2} title="Trigger / Schedule Time"'), "FAIL: Section 2 should be Trigger / Schedule Time");
+assert.ok(content.includes('Header index={3} title="Pump Operation"'), "FAIL: Section 3 should be Pump Operation");
+assert.ok(!content.includes("Header index={4}"), "FAIL: Section 4 should not exist");
 assert.ok(!content.includes("Header index={5}"), "FAIL: Section 5 should not exist");
-console.log("✓ PASS: Section numbering correctly updated (1 to 4)");
+console.log("✓ PASS: Section numbering correctly updated (1 to 3)");
 
 // 6. Verify submission shape compatibility
 assert.ok(content.includes("onSubmit("), "FAIL: onSubmit function call preserved");

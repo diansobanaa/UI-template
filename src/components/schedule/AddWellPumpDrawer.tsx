@@ -263,20 +263,9 @@ export function AddWellPumpDrawer({
             </div>
           </section>
 
-          {/* 2. Pump Configuration */}
+          {/* 2. Trigger / Schedule Time */}
           <section>
-            <Header index={2} title="Pump Configuration" icon={<Droplet className="h-3.5 w-3.5" />} />
-            <div className="grid grid-cols-2 gap-3.5">
-              <div>
-                <Label>Max Runtime</Label>
-                <Input type="number" value="60" onChange={() => { }} unit="min" />
-              </div>
-            </div>
-          </section>
-
-          {/* 3. Trigger / Schedule Time */}
-          <section>
-            <Header index={3} title="Trigger / Schedule Time" icon={<CalendarClock className="h-3.5 w-3.5" />} />
+            <Header index={2} title="Trigger / Schedule Time" icon={<CalendarClock className="h-3.5 w-3.5" />} />
             <div className="space-y-3.5">
               <div className="grid grid-cols-3 gap-3">
                 <RadioCard selected={trigger === "time"} onSelect={() => setTrigger("time")} title="Time" subtitle="Daily at a set time" />
@@ -370,9 +359,9 @@ export function AddWellPumpDrawer({
             </div>
           </section>
 
-          {/* 4. Pump Operation */}
+          {/* 3. Pump Operation */}
           <section>
-            <Header index={4} title="Pump Operation" icon={<Timer className="h-3.5 w-3.5" />} />
+            <Header index={3} title="Pump Operation" icon={<Timer className="h-3.5 w-3.5" />} />
             <div className="grid grid-cols-2 gap-3.5">
               <div>
                 <Label required>Duration</Label>
