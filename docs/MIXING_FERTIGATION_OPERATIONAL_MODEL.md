@@ -4498,4 +4498,77 @@ Kedua container kini merekonsiliasi state menggunakan aturan yang identik:
 3. **E2E Contract & REST Handlers (`npm test`):** 28 endpoint OpenAPI dan 26 C handlers **PASS**.
 4. **Production Build (`npm run build`):** Sukses membangun bundle `dist/index.html` (1,731.83 kB) tanpa error TypeScript.
 
+---
+
+## 96. RESOLUSI RACE CONDITION PENGHENTIAN POMPA TRANSFER WATER & PHYSICAL FORCE-OFF PCF8574
+
+**Status:** Terimplementasi & Terverifikasi (SP-058)  
+**Komponen Utama Terdampak:** `esp32/main/hal/actuator_hal.c`, `esp32/main/services/safety_monitor.c`, `esp32/main/services/transfer_mgr.c`, `esp32/main/services/transfer_mgr.h`
+
+### 96.1 Latar Belakang Masalah (Forensic Root Cause)
+Pada pengujian lapangan protokol `Transfer Water`, pompa distribusi (`pump_dist` pada PCF8574 Relay CH2) teramati sesekali tidak berhenti secara fisik ketika air di tangki pencampur habis, meskipun firmware mencatat status pompa sudah OFF. Pada pengujian ulang setelahnya, pompa dapat berhenti normal.
+
+Audit forensik terhadap kode runtime membuktikan adanya *race condition* multi-tier yang dipicu oleh 3 defek mendasar:
+1. **Blind I2C Bypass pada `actuator_hal_force_off_component()` (Pilar 1):**
+   Fungsi `actuator_hal_force_off_component()` memperlakukan semua antarmuka `HW_INTERFACE_I2C` sebagai modul ekspansi PCA9685 yang belum memiliki driver aktif. Akibatnya, pemanggilan `force_off` untuk aktuator relai PCF8574 (`pump_well`, `pump_dist`, `gh_lighting`, `pump_mixing`) hanya mengubah status variabel di RAM (`state = false`, `owner = ACTUATOR_OWNER_SAFETY`) tanpa pernah mengirim perintah I2C (`pcf8574_write_pin(pin, 1)`) ke chip relai fisik!
+2. **Anti-Spam Optimization Menekan Perintah OFF Kritis (Pilar 2):**
+   Pada fungsi `actuator_hal_set_by_component_id()`, terdapat optimasi anti-spam:
+   ```c
+   if (!on && !was_on) { ... return ESP_OK; }
+   ```
+   Ketika safety monitor menjalankan `force_off` yang cacat (RAM sudah `false` tetapi relai fisik masih `0 = ON`), `water_transfer_worker_task` yang kemudian memanggil `actuator_hal_request_component(delivery_pump, false)` mendapati `was_on == false`. Kondisi `!on && !was_on` terpenuhi, sehingga penulisan I2C fisik dilewati (*skipped*) dan kontak relai tetap terhubung!
+3. **Tabrakan Race Condition Safety Monitor vs Transfer Worker (Pilar 3):**
+   Pada protokol `Transfer Water`, lower float dalam kondisi `DRY` merupakan indikator normal bahwa transfer selesai (*empty tank*). Worker `water_transfer_worker_task` (polling 200ms) membutuhkan 3 tick konfirmasi float (600ms) untuk menyelesaikan siklus secara normal (`TANGKI_HABIS_NORMAL`). Namun, `safety_monitor_task` (polling 500ms) tidak memberikan grace period sama sekali. Jika `safety_monitor_task` memeriksa sensor di antara tick worker, safety monitor mendahului worker, memicu `force_off` (yang cacat tanpa kirim I2C), membunyikan alarm palsu `TANK_LOW`, dan menggagalkan shutdown normal worker.
+
+---
+
+### 96.2 Arsitektur Tiga Pilar Perbaikan
+
+```text
+┌────────────────────────────────────────────────────────────────────────┐
+│             THREE-PILLAR PUMP STOP RACE CONDITION ELIMINATION          │
+├────────────────────────────────┬───────────────────────────────────────┤
+│ PILAR 1: PHYSICAL FORCE-OFF    │ actuator_hal_force_off_component()    │
+│          PCF8574 I2C WRITE     │ wajib memetakan kanal PCF8574,        │
+│                                │ menulis level 1 (Relay OFF), dan      │
+│                                │ memeriksa return code bus I2C.        │
+├────────────────────────────────┼───────────────────────────────────────┤
+│ PILAR 2: CRITICAL STOP         │ Perintah OFF kritis dari Safety,      │
+│          ANTI-SPAM BYPASS      │ Fertigation, Transfer, dan Alarm      │
+│                                │ DILARANG dilewati oleh !on && !was_on.│
+├────────────────────────────────┼───────────────────────────────────────┤
+│ PILAR 3: 2.0s BOUNDED GRACE    │ Lower float DRY saat transfer sehat   │
+│          PERIOD & SUPERVISOR   │ diberikan grace period 2.0s agar      │
+│                                │ worker tuntas (TANGKI_HABIS_NORMAL).  │
+│                                │ Safety mengambil alih jika batas habis│
+└────────────────────────────────┴───────────────────────────────────────┘
+```
+
+#### Pilar 1: Physical Force-Off PCF8574
+- `actuator_hal_force_off_component()` kini secara eksplisit memeriksa pemetaan komponen terhadap kanal PCF8574 (`is_pcf8574_component()` atau interface I2C alamat `0x20`/`0x38`/kanal $\le 7$).
+- Memerintahkan `pcf8574_write_pin(pcf_pin, 1)` (Active-LOW: 1 = Relai de-energized / OFF).
+- Memeriksa hasil transmisi I2C (`esp_err_t`). Jika operasi I2C gagal (`pcf_err != ESP_OK`), status RAM TIDAK diubah menjadi OFF dan error dilaporkan secara transparan. Firmware dilarang mengklaim pemadaman sukses bila penulisan hardware gagal.
+- Proteksi serupa ditambahkan pada `actuator_hal_stop_component()`.
+
+#### Pilar 2: Bypass Anti-Spam untuk Perintah OFF Kritis
+- Parameter internal `is_critical_stop` diterapkan pada `actuator_hal_set_by_component_id_internal()`.
+- Jalur penghentian kritis (`ACTUATOR_SOURCE_SAFETY`, `ACTUATOR_SOURCE_FERTIGATION`, `ACTUATOR_SOURCE_TRANSFER`, `ACTUATOR_SOURCE_ALARM`) atau komponen yang dimiliki oleh owner kritis (`SAFETY`, `FERTIGATION`, `TRANSFER`) secara tegas mengabaikan blok `if (!on && !was_on)`.
+- Perintah OFF fisik selalu dikirim ke PCF8574 tanpa bergantung pada status shadow RAM.
+- Optimasi anti-spam tetap dipertahankan untuk polling non-kritis terjadwal (idle scheduler).
+
+#### Pilar 3: Penyelarasan Safety Monitor & Transfer Worker
+- Lower float terdeteksi `DRY` pada sesi transfer aktif memicu batas waktu tenggang (*bounded grace period*) maksimum 2.0 detik (`s_fert_dry_first_seen_us`).
+- Waktu tenggang dihitung sejak deteksi `DRY` pertama dan tidak di-reset setiap siklus polling 500ms safety monitor.
+- Validasi kesehatan worker: Menggunakan fungsi `transfer_mgr_is_active_delivery_healthy()` yang memeriksa keberadaan handle task FreeRTOS (`eTaskGetState != eDeleted`) dan ketiadaan sinyal abort operator.
+- Jika worker berhasil menyelesaikan 3 tick konfirmasi (600ms), pompa dimatikan secara teratur dengan event `FERTIGATION_COMPLETED` dan label `TANGKI_HABIS_NORMAL`.
+- Jika transfer tidak aktif, worker tidak sehat/macet, atau batas 2.0 detik terlampaui dengan pompa masih ON, `safety_monitor_task` langsung mengambil alih sebagai supervisor, memicu `force_off` fisik, dan mencatat alarm `TANK_LOW`.
+- Timer grace period di-reset ke 0 segera saat float kembali `WET`, transfer selesai, atau pompa sudah OFF.
+
+---
+
+### 96.3 Keterbatasan Fisik Hardware (Hardware Disclosures)
+Firmware tidak dapat menjamin pemutusan arus 100% apabila terjadi kerusakan fisik pada komponen hardware di lapangan:
+1. **Kegagalan Bus I2C:** Jika kabel SDA/SCL putus atau bus I2C mengalami gangguan listrik, firmware melaporkan error transmisi dan tidak menyembunyikan kegagalan sebagai sukses.
+2. **Kontak Relai Rusak / Terlas (Contact Welding):** Jika kontak armatur mekanis relai terlas secara elektrik akibat arus inrush pompa induktif, de-energize koil oleh PCF8574 tidak dapat membuka kontak fisik secara mekanis. Kondisi ini memerlukan interlock pemutus daya fisik / E-Stop pemutus jalur 220V utama.
+
 

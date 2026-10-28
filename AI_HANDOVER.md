@@ -1,9 +1,32 @@
-# AI HANDOVER - SP-057-CLEANUP-ADD-WELL-PUMP-DRAWER (latest)
+# AI HANDOVER - SP-058-WATER-TRANSFER-STOP-AND-FORCE-OFF-RACE-ELIMINATION (latest)
 
 ## Status
-COMPLETE & VERIFIED (FLOW RATE, TARGET VOLUME, RADAR SENSOR BEHAVIOR & MAX RUNTIME 100% ELIMINATED FROM ADD WELL PUMP DRAWER; PUMP CONFIGURATION SECTION REMOVED; 3 CLEAN SECTIONS REMAIN: SCHEDULE INFO, TRIGGER/TIME, PUMP OPERATION DURATION; ZERO UNWANTED STATE/VALIDATION DANGLING; UNIT TEST SUITE PASS 100%; E2E CONTRACT AND TYPESCRIPT 0 ERRORS; SINGLE-FILE PRODUCTION BUILD 1,728.80 kB PASS; CANONICAL DOCUMENTATION §66 SYNCHRONIZED).
-**Safe Point**: `SP-057`
-**Git Commit**: `50cc322`
+COMPLETE & VERIFIED (BUILD PASS 0 ERRORS, TARGETED TEST SUITE 12/12 PASS, E-STOP & CONTRACT REGRESSIONS PASS, CANONICAL DOCUMENTATION §96 UPDATED).
+**Safe Point**: `SP-058`
+**Git Commit**: `pending`
+
+### 1. Ringkasan Investigasi, Akar Masalah & Solusi
+1. **Latar Belakang & Gejala:**
+   - Pada protokol `Transfer Water`, pompa distribusi (`pump_dist` pada PCF8574 Relay CH2) teramati sesekali tetap menyala secara fisik meskipun firmware mencatat status pompa sudah OFF setelah air tangki mixing habis.
+2. **Akar Masalah yang Terbukti Secara Audit:**
+   - `actuator_hal_force_off_component()` memperlakukan semua `HW_INTERFACE_I2C` sebagai modul ekspansi PCA9685 yang belum diimplementasikan, sehingga hanya mengubah status RAM (`state = false`) tanpa pernah mengirim perintah I2C (`pcf8574_write_pin(pin, 1)`) ke chip PCF8574.
+   - Optimasi anti-spam `if (!on && !was_on)` pada `actuator_hal_set_by_component_id()` kemudian menekan penulisan I2C fisik saat worker memanggil shutdown normal karena status RAM sudah `false`.
+   - `safety_monitor_task` (500ms) tidak memiliki grace period saat lower float pertama kali terdeteksi `DRY`, sehingga mendahului 3-tick (600ms) konfirmasi float milik `water_transfer_worker_task` (200ms), memicu alarm palsu `TANK_LOW` dan shutdown gagal.
+3. **Penyelesaian & Implementasi Solusi:**
+   - **Pilar 1:** `actuator_hal_force_off_component()` dan `actuator_hal_stop_component()` kini memetakan kanal PCF8574 (`pump_well` CH1, `pump_dist` CH2, `gh_lighting` CH3, `mixing_pump` CH4), mengirim perintah fisik `pcf8574_write_pin(pin, 1)` (Active-LOW OFF), memeriksa return code bus I2C, dan tidak memalsukan status OFF jika I2C gagal.
+   - **Pilar 2:** Menambahkan bypass `is_critical_stop` pada `actuator_hal_set_by_component_id_internal()` sehingga perintah OFF kritis dari Safety, Fertigation, Transfer, dan Alarm tidak pernah ditekan oleh anti-spam (`!on && !was_on`).
+   - **Pilar 3:** Memberikan bounded grace period 2.0 detik (`s_fert_dry_first_seen_us`) pada `safety_monitor_task` saat lower float `DRY` selama transfer aktif berjalan sehat (`transfer_mgr_is_active_delivery_healthy()` memvalidasi handle FreeRTOS task != eDeleted). Jika worker berhasil menghentikan pompa dalam batas waktu, siklus tuntas normal sebagai `TANGKI_HABIS_NORMAL`. Jika worker gagal/macet atau batas 2.0s habis, safety monitor mengambil alih sebagai failsafe supervisor. Grace timer di-reset ke 0 bila float `WET` atau transfer berakhir.
+
+### 2. Hasil Verifikasi Lapangan & Otomasi
+- **Targeted Water Transfer Stop Race Suite (`scripts/test_water_transfer_stop_race.mjs`):** PASS 100% (12/12 static audits and behavioral simulations passed).
+- **Emergency Stop & Resume Lifecycle Regression Suite (`scripts/test_estop_resume_lifecycle.mjs`):** PASS (12/12 assertions passed).
+- **Canonical REST Contract Tests (`npm test`):** PASS (28/28 OpenAPI endpoints, 26/26 C handlers registered, mock E2E contract test passed).
+- **ESP32 Firmware Build (`scripts/build_esp32.ps1`):** PASS (Exit code 0, binary size 0x1accd0 bytes, 44% free app partition).
+- **Canonical Documentation Synchronized:** `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md` (§96).
+
+---
+
+# AI HANDOVER - SP-057-CLEANUP-ADD-WELL-PUMP-DRAWER
 
 ### 1. Ringkasan Investigasi, Akar Masalah & Solusi
 1. **Latar Belakang & Kebutuhan:**

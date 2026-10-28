@@ -524,7 +524,7 @@ esp_err_t actuator_hal_request(actuator_id_t id, bool on,
     return err;
 }
 
-esp_err_t actuator_hal_set_by_component_id(const char *component_id, bool on)
+static esp_err_t actuator_hal_set_by_component_id_internal(const char *component_id, bool on, bool is_critical_stop)
 {
     if (!component_id || component_id[0] == '\0') return ESP_ERR_INVALID_ARG;
     if (!s_lock) return ESP_ERR_INVALID_STATE;
@@ -591,7 +591,13 @@ esp_err_t actuator_hal_set_by_component_id(const char *component_id, bool on)
             pcf_pin = (uint8_t)info.wiring.channel;
         }
         if (pcf_pin <= 7) {
-            if (!on && !was_on) {
+            /* Pilar 2: Critical stops (safety, active fertigation, transfer shutdown)
+             * MUST NEVER be suppressed by anti-spam (!on && !was_on). */
+            bool is_critical = is_critical_stop ||
+                               (owner == ACTUATOR_OWNER_SAFETY ||
+                                owner == ACTUATOR_OWNER_FERTIGATION ||
+                                owner == ACTUATOR_OWNER_TRANSFER);
+            if (!on && !was_on && !is_critical) {
                 runtime_set_locked(component_id, false, owner);
                 for (size_t i = 0; i < ACTUATOR_MAX_COUNT; i++) {
                     uint8_t a_pcf = 0xFF;
@@ -716,6 +722,11 @@ esp_err_t actuator_hal_set_by_component_id(const char *component_id, bool on)
     return ESP_OK;
 }
 
+esp_err_t actuator_hal_set_by_component_id(const char *component_id, bool on)
+{
+    return actuator_hal_set_by_component_id_internal(component_id, on, false);
+}
+
 esp_err_t actuator_hal_request_component(const char *component_id, bool on,
                                          actuator_source_t source, const char *reason)
 {
@@ -739,7 +750,13 @@ esp_err_t actuator_hal_request_component(const char *component_id, bool on,
     uint32_t run_sec = 0;
     (void)actuator_hal_get_component_status(component_id, &was_on, &cur_owner, &run_sec);
 
-    esp_err_t err = actuator_hal_set_by_component_id(component_id, on);
+    /* Pilar 2: Explicit critical stop paths (safety, fertigation completion, transfer stop, alarm)
+     * must bypass anti-spam (!on && !was_on). */
+    const bool is_critical_stop = !on && (source == ACTUATOR_SOURCE_SAFETY ||
+                                          source == ACTUATOR_SOURCE_FERTIGATION ||
+                                          source == ACTUATOR_SOURCE_TRANSFER ||
+                                          source == ACTUATOR_SOURCE_ALARM);
+    esp_err_t err = actuator_hal_set_by_component_id_internal(component_id, on, is_critical_stop);
     if (on || was_on || err != ESP_OK) {
         log_request(component_id, on, source, reason, err);
     }
@@ -986,7 +1003,23 @@ esp_err_t actuator_hal_stop_component(const char *component_id, actuator_owner_t
         return ESP_ERR_INVALID_STATE;
     }
     bool was_on = state ? state->on : false;
-    if (info.wiring.interface == HW_INTERFACE_GPIO && info.wiring.gpio >= 0) {
+    uint8_t pcf_pin_stop = 0xFF;
+    if (is_pcf8574_component(component_id, &pcf_pin_stop) ||
+        (info.wiring.interface == HW_INTERFACE_I2C &&
+         (strcmp(info.wiring.address, "0x20") == 0 || strcmp(info.wiring.address, "0x38") == 0 || info.wiring.channel <= 7))) {
+        if (pcf_pin_stop > 7 && info.wiring.channel >= 0 && info.wiring.channel <= 7) {
+            pcf_pin_stop = (uint8_t)info.wiring.channel;
+        }
+        if (pcf_pin_stop <= 7) {
+            esp_err_t pcf_err = pcf8574_write_pin(pcf_pin_stop, 1);
+            if (pcf_err != ESP_OK) {
+                xSemaphoreGive(s_lock);
+                ESP_LOGE(TAG, "PCF8574 component '%s' (pin P%d) stop FAILED: %s",
+                         component_id, pcf_pin_stop, esp_err_to_name(pcf_err));
+                return pcf_err;
+            }
+        }
+    } else if (info.wiring.interface == HW_INTERFACE_GPIO && info.wiring.gpio >= 0) {
         if (info.wiring.gpio != PIN_OUT_BUZZER) {
             const uint8_t active = resolve_active_level(&info, DEFAULT_ACTIVE_LEVEL);
             gpio_set_level((gpio_num_t)info.wiring.gpio, !active);
@@ -1022,6 +1055,48 @@ esp_err_t actuator_hal_force_off_component(const char *component_id)
     hw_component_info_t info;
     esp_err_t err = hardware_registry_find_by_id(component_id, &info);
     if (err != ESP_OK) { xSemaphoreGive(s_lock); return err; }
+
+    /* Pilar 1: Physical Force-OFF PCF8574.
+     * Check if this component is routed to a PCF8574 I2C relay channel.
+     * If so, physically command PCF8574 to drive the relay OFF (level 1 = Active-LOW OFF).
+     * Strictly verify I2C operation result: do NOT pretend success if I2C write fails. */
+    uint8_t pcf_pin = 0xFF;
+    if (is_pcf8574_component(component_id, &pcf_pin) ||
+        (info.wiring.interface == HW_INTERFACE_I2C &&
+         (strcmp(info.wiring.address, "0x20") == 0 || strcmp(info.wiring.address, "0x38") == 0 || info.wiring.channel <= 7))) {
+        if (pcf_pin > 7 && info.wiring.channel >= 0 && info.wiring.channel <= 7) {
+            pcf_pin = (uint8_t)info.wiring.channel;
+        }
+        if (pcf_pin <= 7) {
+            component_runtime_state_t *state = runtime_find_locked(component_id, false);
+            const bool was_on = state ? state->on : false;
+
+            esp_err_t pcf_err = pcf8574_write_pin(pcf_pin, 1);
+            if (pcf_err != ESP_OK) {
+                xSemaphoreGive(s_lock);
+                ESP_LOGE(TAG, "PCF8574 component '%s' (pin P%d) force-off FAILED: %s",
+                         component_id, pcf_pin, esp_err_to_name(pcf_err));
+                return pcf_err;
+            }
+
+            runtime_set_locked(component_id, false, ACTUATOR_OWNER_SAFETY);
+            for (int i = 0; i < ACTUATOR_MAX_COUNT; ++i) {
+                hw_component_info_t mapped;
+                if (resolve_configured_actuator((actuator_id_t)i, &mapped) == ESP_OK && strcmp(mapped.component_id, component_id) == 0) {
+                    s_actuators[i].state = false;
+                    s_actuators[i].owner = ACTUATOR_OWNER_SAFETY;
+                }
+            }
+            xSemaphoreGive(s_lock);
+            ESP_LOGI(TAG, "PCF8574 component '%s' (pin P%d) force-off SUCCESS", component_id, pcf_pin);
+            if (was_on && (strcasestr(info.role, "PUMP") || strcasestr(info.supported_type_id, "PUMP"))) {
+                (void)event_mgr_log(LOG_LEVEL_INFO, "ACTUATOR", "PUMP_STOPPED",
+                                    "Configured pump force-stopped by safety authority.", info.component_id);
+            }
+            return ESP_OK;
+        }
+    }
+
     if (info.wiring.interface == HW_INTERFACE_I2C) {
         // PCA9685 I2C force-off: driver pending. Safety path must still
         // mark runtime state so the component is treated as OFF.

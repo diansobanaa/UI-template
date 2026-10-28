@@ -328,16 +328,24 @@ esp_err_t transfer_mgr_resolve_gh_components(
 static void stop_and_release_slot_actuators(const transfer_slot_status_t *st) {
   if (!st) return;
   if (st->delivery_pump_id[0] != '\0') {
-    (void)actuator_hal_request_component(st->delivery_pump_id, false,
-                                         ACTUATOR_SOURCE_FERTIGATION,
-                                         "water_transfer_stop");
+    esp_err_t p_err = actuator_hal_request_component(st->delivery_pump_id, false,
+                                                     ACTUATOR_SOURCE_FERTIGATION,
+                                                     "water_transfer_stop");
+    if (p_err != ESP_OK) {
+      ESP_LOGE(TAG, "water_transfer_stop normal shutdown failed (%s) for '%s', invoking force_off fallback",
+               esp_err_to_name(p_err), st->delivery_pump_id);
+      (void)actuator_hal_force_off_component(st->delivery_pump_id);
+    }
     (void)actuator_hal_release_component(st->delivery_pump_id,
                                          ACTUATOR_OWNER_FERTIGATION);
   }
   if (st->mixing_pump_id[0] != '\0') {
-    (void)actuator_hal_request_component(st->mixing_pump_id, false,
-                                         ACTUATOR_SOURCE_FERTIGATION,
-                                         "water_transfer_agitation_stop");
+    esp_err_t m_err = actuator_hal_request_component(st->mixing_pump_id, false,
+                                                     ACTUATOR_SOURCE_FERTIGATION,
+                                                     "water_transfer_agitation_stop");
+    if (m_err != ESP_OK) {
+      (void)actuator_hal_force_off_component(st->mixing_pump_id);
+    }
     (void)actuator_hal_release_component(st->mixing_pump_id,
                                          ACTUATOR_OWNER_FERTIGATION);
   }
@@ -997,6 +1005,23 @@ bool transfer_mgr_is_gh_running(const char *gh_id) {
   }
   xSemaphoreGive(s_mutex);
   return running;
+}
+
+bool transfer_mgr_is_active_delivery_healthy(void) {
+  if (!s_mutex) return false;
+  bool healthy = false;
+  xSemaphoreTake(s_mutex, portMAX_DELAY);
+  for (size_t i = 0; i < MAX_TRANSFER_GH_SLOTS; i++) {
+    if (s_slots[i].in_use && s_slots[i].status.active && s_slots[i].task_handle != NULL) {
+      eTaskState st = eTaskGetState(s_slots[i].task_handle);
+      if (st != eDeleted && !s_slots[i].abort_requested) {
+        healthy = true;
+        break;
+      }
+    }
+  }
+  xSemaphoreGive(s_mutex);
+  return healthy;
 }
 
 esp_err_t transfer_mgr_get_gh_status(const char *gh_id,

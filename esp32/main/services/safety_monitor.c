@@ -50,6 +50,7 @@ static flow_watch_t s_flow_watch[MAX_FLOW_WATCH];
 static bool s_tamper_is_open = false;
 static bool s_tamper_latched = false;
 static int64_t s_tamper_last_repeat_log_ms = 0;
+static int64_t s_fert_dry_first_seen_us = 0;
 
 static void copy_out(char *dst, size_t dst_len, const char *src)
 {
@@ -316,6 +317,9 @@ static void safety_monitor_task(void *arg)
                  * INTO the mixing tank and must NOT be stopped when the mixing tank is dry.
                  * Also, components owned by ACTUATOR_OWNER_CALIBRATION are exempt during calibration. */
                 if (!sensors.float_lower_ok) {
+                    if (!transfer_mgr_is_fertigation_running()) {
+                        s_fert_dry_first_seen_us = 0;
+                    }
                     const size_t count = hardware_registry_get_count();
                     for (size_t i = 0; i < count; ++i) {
                         hw_component_info_t info;
@@ -324,12 +328,35 @@ static void safety_monitor_task(void *arg)
                         bool on = false; actuator_owner_t owner; uint32_t runtime = 0;
                         if (actuator_hal_get_component_status(info.component_id, &on, &owner, &runtime) == ESP_OK && on) {
                             if (owner == ACTUATOR_OWNER_CALIBRATION) continue;
+
+                            /* Pilar 3: Harmonize normal Transfer Water shutdown with safety failsafe.
+                             * On Transfer Water, lower float DRY is the normal condition to stop distribution pump.
+                             * If fertigation transfer is actively running and worker task is healthy,
+                             * grant a bounded 2.0s grace period for worker task to complete its 3-tick (600ms)
+                             * normal shutdown (TANGKI_HABIS_NORMAL) without triggering false TANK_LOW alarm. */
+                            const bool is_transfer_owned = (owner == ACTUATOR_OWNER_FERTIGATION || owner == ACTUATOR_OWNER_TRANSFER);
+                            if (is_transfer_owned && transfer_mgr_is_fertigation_running() && transfer_mgr_is_active_delivery_healthy()) {
+                                if (s_fert_dry_first_seen_us == 0) {
+                                    s_fert_dry_first_seen_us = esp_timer_get_time();
+                                    ESP_LOGI(TAG, "Lower float DRY on active fertigation transfer: granting 2.0s worker grace period for '%s'.",
+                                             info.component_id);
+                                }
+                                int64_t elapsed_us = esp_timer_get_time() - s_fert_dry_first_seen_us;
+                                if (elapsed_us < 2000000LL) {
+                                    /* Allow worker to complete normal confirmation & shutdown */
+                                    continue;
+                                }
+                                ESP_LOGE(TAG, "Transfer worker 2.0s grace period EXPIRED with pump '%s' still ON: safety monitor failsafe taking over!",
+                                         info.component_id);
+                            }
+
                             (void)actuator_hal_force_off_component(info.component_id);
                             safety_set_fault("TANK_LOW", "Lower-level protection stopped an active distribution pump.", false, false);
                             (void)command_mgr_notify_component_safety_fault(info.component_id, "TANK_LOW", "Lower-level protection stopped the component.");
                         }
                     }
                 } else {
+                    s_fert_dry_first_seen_us = 0;
                     (void)alarm_mgr_resolve("TANK_LOW", NULL);
                     (void)actuator_hal_release_component("pump_dist", ACTUATOR_OWNER_SAFETY);
                     if (xSemaphoreTake(s_mutex, pdMS_TO_TICKS(50)) == pdTRUE) {

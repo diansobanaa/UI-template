@@ -173,6 +173,11 @@ bool transfer_mgr_is_gh_running(const char *gh_id);
 esp_err_t transfer_mgr_get_gh_status(const char *gh_id,
                                      transfer_slot_status_t *out_status);
 
+/**
+ * @brief Check if active fertigation/transfer delivery worker task is alive and healthy.
+ */
+bool transfer_mgr_is_active_delivery_healthy(void);
+
 #ifdef __cplusplus
 }
 #endif

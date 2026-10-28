@@ -1,3 +1,28 @@
+## SP-058-WATER-TRANSFER-STOP-AND-FORCE-OFF-RACE-ELIMINATION — Eliminasi Race Condition Penghentian Pompa Transfer Water & Physical Force-Off PCF8574
+- **Date**: 2026-10-28
+- **Git Commit**: `pending`
+- **Status**: COMPLETE & VERIFIED (BUILD PASS 0 ERRORS, TARGETED TEST SUITE 12/12 PASS, E-STOP & CONTRACT REGRESSIONS PASS, CANONICAL DOCUMENTATION §96 UPDATED)
+- **Objective**:
+  1. Memperbaiki `actuator_hal_force_off_component()` di `esp32/main/hal/actuator_hal.c` agar memetakan kanal PCF8574 (`pump_dist` Relay CH2 / pin 1, `pump_well` CH1, `gh_lighting` CH3, `mixing_pump` CH4), mengirim perintah OFF fisik (`pcf8574_write_pin(pin, 1)`), memeriksa return code bus I2C, dan tidak memalsukan status sukses di RAM bila transmisi I2C gagal (Pilar 1).
+  2. Mencegah optimasi anti-spam `if (!on && !was_on)` menekan atau melewati perintah OFF kritis dari Safety, Fertigation, Transfer, dan Alarm (`is_critical_stop`) pada `actuator_hal_set_by_component_id_internal()` (Pilar 2).
+  3. Menyelaraskan penghentian normal oleh `water_transfer_worker_task` dengan pengamanan `safety_monitor_task` pada protokol `Transfer Water`: saat lower float terdeteksi `DRY`, memberikan bounded grace period 2.0 detik bagi worker sehat untuk menyelesaikan shutdown normal 3-tick / 600ms (`TANGKI_HABIS_NORMAL`) tanpa memicu alarm palsu `TANK_LOW`, dengan failsafe supervisor takeover bila worker macet atau batas 2.0s habis (Pilar 3).
+- **Verification Results**:
+  1. Targeted Water Transfer Stop Race Test Suite (`scripts/test_water_transfer_stop_race.mjs`): PASS 100% (6/6 static firmware audits and 6/6 behavioral state simulations passed).
+  2. Emergency Stop & Resume Lifecycle Regression Suite (`scripts/test_estop_resume_lifecycle.mjs`): PASS (12/12 assertions passed).
+  3. Canonical REST Contract Tests (`npm test`): PASS (28/28 OpenAPI endpoints, 26/26 C handlers registered, mock E2E contract test passed).
+  4. ESP32 Firmware Build (`scripts/build_esp32.ps1`): PASS (Exit code 0, binary size 0x1accd0 bytes, 44% free app partition).
+  5. Canonical Documentation Synchronized: `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md` (§96).
+- **Changed Files**:
+  - `esp32/main/hal/actuator_hal.c`: Physical PCF8574 write on `actuator_hal_force_off_component()` and `actuator_hal_stop_component()`; anti-spam critical stop bypass `is_critical_stop`.
+  - `esp32/main/services/safety_monitor.c`: Bounded 2.0s grace period for active healthy transfer worker on float DRY; timer reset on WET or transfer end; failsafe supervisor takeover.
+  - `esp32/main/services/transfer_mgr.c`: `transfer_mgr_is_active_delivery_healthy()` worker task health check via FreeRTOS `eTaskGetState`; fallback force-off in `stop_and_release_slot_actuators()`.
+  - `esp32/main/services/transfer_mgr.h`: Declaration of `transfer_mgr_is_active_delivery_healthy()`.
+  - `scripts/test_water_transfer_stop_race.mjs`: Targeted 12-point audit & simulation test suite.
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`: Section 96 documentation.
+- **Known Issues**: None.
+- **Next Safe Point / Next Action**:
+  - Ajukan approval gate untuk flash firmware ESP32 ke COM3 kepada user.
+
 ## SP-057-CLEANUP-ADD-WELL-PUMP-DRAWER — Penyederhanaan Drawer Add Well Pump Schedule (Eliminasi Flow Rate, Target Volume, Radar Behavior & Max Runtime)
 - **Date**: 2026-10-28
 - **Git Commit**: `50cc322`
