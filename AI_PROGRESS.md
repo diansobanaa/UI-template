@@ -1,6 +1,6 @@
 ## SP-058-WATER-TRANSFER-STOP-AND-FORCE-OFF-RACE-ELIMINATION — Eliminasi Race Condition Penghentian Pompa Transfer Water & Physical Force-Off PCF8574
 - **Date**: 2026-10-28
-- **Git Commit**: `pending`
+- **Git Commit**: `15b1a8d`
 - **Status**: COMPLETE & VERIFIED (BUILD PASS 0 ERRORS, TARGETED TEST SUITE 12/12 PASS, E-STOP & CONTRACT REGRESSIONS PASS, CANONICAL DOCUMENTATION §96 UPDATED)
 - **Objective**:
   1. Memperbaiki `actuator_hal_force_off_component()` di `esp32/main/hal/actuator_hal.c` agar memetakan kanal PCF8574 (`pump_dist` Relay CH2 / pin 1, `pump_well` CH1, `gh_lighting` CH3, `mixing_pump` CH4), mengirim perintah OFF fisik (`pcf8574_write_pin(pin, 1)`), memeriksa return code bus I2C, dan tidak memalsukan status sukses di RAM bila transmisi I2C gagal (Pilar 1).
