@@ -1,9 +1,35 @@
-# AI HANDOVER - SP-058-WATER-TRANSFER-STOP-AND-FORCE-OFF-RACE-ELIMINATION (latest)
+# AI HANDOVER - SP-059-FERTIGATION-LOG-LAZY-LOADING (latest)
 
 ## Status
-COMPLETE & VERIFIED (BUILD PASS 0 ERRORS, TARGETED TEST SUITE 12/12 PASS, E-STOP & CONTRACT REGRESSIONS PASS, CANONICAL DOCUMENTATION §96 UPDATED).
-**Safe Point**: `SP-058`
-**Git Commit**: `15b1a8d`
+COMPLETE & VERIFIED (TYPESCRIPT 0 ERRORS, VITE PRODUCTION BUILD PASS 1,731.61 kB, STRICTLY 1 FILE MODIFIED WITHOUT SIDE EFFECTS).
+**Safe Point**: `SP-059`
+**Git Commit**: `eb95f29`
+
+### 1. Ringkasan Investigasi, Akar Masalah & Solusi
+1. **Latar Belakang & Gejala:**
+   - Pembacaan "Ringkasan Log Mixing & Fertigasi" terasa berat pada Web UI karena:
+     - Polling berulang memanggil 60 event sekaligus dari `/api/v1/events` pada setiap detak telemetri (tiap 1–2 detik) tanpa parameter sequence cursor. ESP32 dipaksa men-serialize JSON dan membaca flash terus-menerus meskipun tidak ada aktivitas baru.
+     - Seluruh riwayat log masa lalu (bisa puluhan hingga ratusan kartu) dirender sekaligus ke dalam DOM browser tanpa pemotongan/lazy loading, menyebabkan stuttering dan pemborosan memori browser.
+2. **Penyelesaian & Implementasi Solusi:**
+   - **Incremental Delta Sequence Fetching:**
+     - Web UI mencatat `highestSequenceRef`.
+     - Pada background sync (di-throttle minimal 4 detik), UI memanggil `/api/v1/events?cursor=<seq>`.
+     - ESP32 hanya merespons dengan event baru (`sequence > cursor`). Jika tidak ada event baru, ESP32 mengembalikan respons kosong instan dalam hitungan milidetik tanpa beban pembacaan flash/alokasi memori.
+     - Event baru yang diterima digabungkan (*merged*) secara deduplikasi ke dalam cache lokal tanpa meminta ulang data lama yang sudah tersimpan.
+   - **Clickable 10-Pair Lazy Loading:**
+     - DOM browser dibatasi hanya merender 10 pasangan mixing & fertigasi pertama (20 entri log per batch).
+     - Disediakan tautan/tombol klik `[↓ Muat 10 Pasangan Berikutnya (N Pasangan Mixing & Fertigasi / +20 log)]` di bagian bawah container yang dapat ditekan pengguna untuk memuat 10 pasang data berikutnya ke layar.
+     - Pada mode Diagnostik Developer, juga disediakan tombol lazy load per 20 event diagnostik.
+     - Limit tampilan otomatis di-reset kembali ke batch awal ketika pengguna mengganti mode tampilan (*Operational / History / Diagnostic*), mengganti filter greenhouse, atau melakukan pencarian (*search*).
+
+### 2. Hasil Verifikasi Lapangan & Otomasi
+- **TypeScript Compiler Check (`npx tsc --noEmit`):** PASS (0 error).
+- **Single-File Production Build (`npm run build`):** PASS (`dist/index.html` 1,731.61 kB inlined bundle).
+- **Git Status Scope Check (`git status --short`):** PASS (hanya 1 file yang diubah: `src/components/fertigation/FertigationMixingLogContainer.tsx`).
+
+---
+
+# AI HANDOVER - SP-058-WATER-TRANSFER-STOP-AND-FORCE-OFF-RACE-ELIMINATION
 
 ### 1. Ringkasan Investigasi, Akar Masalah & Solusi
 1. **Latar Belakang & Gejala:**

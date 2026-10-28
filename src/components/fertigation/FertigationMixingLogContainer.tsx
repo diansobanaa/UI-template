@@ -74,6 +74,8 @@ export interface FertigationMixingLogContainerProps {
 
 const STORAGE_KEY = "agrotech_fertigation_mixing_logs_v4";
 const RESET_CUTOFF_KEY = "agrotech_fertigation_logs_reset_cutoff_ms";
+const PAIRS_PER_BATCH = 10;
+const ITEMS_PER_BATCH = PAIRS_PER_BATCH * 2; // 10 pasangan mixing & fertigasi = 20 item log
 
 function formatCompactDuration(sec: number | null | undefined): string | null {
   if (sec === null || sec === undefined || !Number.isFinite(sec) || sec <= 0) return null;
@@ -107,6 +109,12 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [rawEsp32Events, setRawEsp32Events] = useState<any[]>([]);
+  const [visibleLimit, setVisibleLimit] = useState<number>(ITEMS_PER_BATCH);
+
+  // Reset lazy load limit whenever filter or view mode changes
+  useEffect(() => {
+    setVisibleLimit(ITEMS_PER_BATCH);
+  }, [viewMode, filterType, selectedGhFilter, searchQuery]);
 
   // Reset cutoff timestamp: occurrences or events prior to this instant are excluded
   const [resetCutoff, setResetCutoff] = useState<number>(() => {
@@ -188,18 +196,64 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
     return c?.name || c?.code || cid || "Complex-01";
   }, [complexName, complexId]);
 
+  const highestSequenceRef = useRef<number>(0);
+  const lastFetchTimeRef = useRef<number>(0);
+  const isFetchingRef = useRef<boolean>(false);
+  const prevGhIdRef = useRef<string | undefined>(selectedGhId);
+
+  // Reset sequence tracker if greenhouse filter changes
+  useEffect(() => {
+    if (prevGhIdRef.current !== selectedGhId) {
+      prevGhIdRef.current = selectedGhId;
+      highestSequenceRef.current = 0;
+    }
+  }, [selectedGhId]);
+
   const fetchEsp32Events = useCallback(
     async (isManual = false) => {
+      const now = Date.now();
+      // Throttle automatic background polling to at most once every 4 seconds
+      if (!isManual && now - lastFetchTimeRef.current < 4000) {
+        return;
+      }
+      if (isFetchingRef.current) return;
+      isFetchingRef.current = true;
+      lastFetchTimeRef.current = now;
+
       if (isManual) setIsRefreshing(true);
       try {
-        const resp = await esp32Client.getLogs(undefined, selectedGhId || undefined, 60);
+        // Incremental Delta Fetching: pass highestSequence as cursor so ESP32 only returns new events
+        const cursor = highestSequenceRef.current > 0 ? String(highestSequenceRef.current) : undefined;
+        const resp = await esp32Client.getLogs(cursor, selectedGhId || undefined, 60);
         const events = resp?.events || (resp as any)?.items || [];
-        if (Array.isArray(events)) {
-          setRawEsp32Events(events);
+        if (Array.isArray(events) && events.length > 0) {
+          let maxSeq = highestSequenceRef.current;
+          events.forEach((e: any) => {
+            const seq = Number(e?.sequence ?? e?.seq ?? 0);
+            if (seq > maxSeq) maxSeq = seq;
+          });
+          const respLatest = Number((resp as any)?.latestSequence ?? (resp as any)?.nextSequence ?? 0);
+          if (respLatest > maxSeq) maxSeq = respLatest;
+          highestSequenceRef.current = maxSeq;
+
+          setRawEsp32Events((prev) => {
+            if (prev.length === 0) return events;
+            const map = new Map<string, any>();
+            prev.forEach((e) => {
+              const k = e.eventId || e.id || (e.sequence != null ? `seq-${e.sequence}` : null) || JSON.stringify(e);
+              map.set(k, e);
+            });
+            events.forEach((e) => {
+              const k = e.eventId || e.id || (e.sequence != null ? `seq-${e.sequence}` : null) || JSON.stringify(e);
+              map.set(k, e);
+            });
+            return Array.from(map.values());
+          });
         }
       } catch {
         // Offline / mock fallback gracefully retains current logs
       } finally {
+        isFetchingRef.current = false;
         if (isManual) setIsRefreshing(false);
       }
     },
@@ -348,6 +402,8 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
     setResetCutoff(now);
     setPersistedSummaries([]);
     setRawEsp32Events([]);
+    highestSequenceRef.current = 0;
+    setVisibleLimit(ITEMS_PER_BATCH);
     lastLiveSigRef.current = "";
     setResetConfirmOpen(false);
     toast("Seluruh log riwayat fertigasi & mixing berhasil di-reset.", "info");
@@ -480,6 +536,19 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
     });
   }, [diagnosticLogs, selectedGhFilter, searchQuery]);
 
+  const displayedLogs = useMemo(() => {
+    return filteredLogs.slice(0, visibleLimit);
+  }, [filteredLogs, visibleLimit]);
+
+  const remainingLogsCount = Math.max(0, filteredLogs.length - visibleLimit);
+  const remainingPairsCount = Math.ceil(remainingLogsCount / 2);
+
+  const displayedDiagnosticLogs = useMemo(() => {
+    return filteredDiagnosticLogs.slice(0, visibleLimit);
+  }, [filteredDiagnosticLogs, visibleLimit]);
+
+  const remainingDiagCount = Math.max(0, filteredDiagnosticLogs.length - visibleLimit);
+
   return (
     <section
       className={`rounded-2xl border border-slate-800 bg-[#090d16] p-3 sm:p-4 shadow-xl font-mono text-xs ${className}`}
@@ -514,7 +583,9 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
               </span>
             )}
             <span className="text-[10px] text-slate-400 font-semibold bg-slate-800/80 border border-slate-700 px-1.5 py-0.5 rounded">
-              {viewMode === "DIAGNOSTIC" ? `EVENT: ${counts.diagnostic}` : `SIKLUS: ${counts.all}`}
+              {viewMode === "DIAGNOSTIC"
+                ? `EVENT: ${displayedDiagnosticLogs.length}/${counts.diagnostic}`
+                : `SIKLUS: ${displayedLogs.length}/${counts.all}`}
             </span>
             {viewMode !== "DIAGNOSTIC" && counts.failed > 0 && (
               <span className="text-[10px] text-rose-300 font-bold bg-rose-500/20 border border-rose-500/40 px-1.5 py-0.5 rounded">
@@ -695,7 +766,7 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
             </div>
           ) : (
             <div className="space-y-1.5">
-              {filteredDiagnosticLogs.map((d) => (
+              {displayedDiagnosticLogs.map((d) => (
                 <div
                   key={d.id}
                   className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 border-b border-slate-900/80 pb-1.5 last:border-b-0 text-[11px]"
@@ -708,6 +779,18 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
                   <span className="text-slate-300">{d.message}</span>
                 </div>
               ))}
+              {remainingDiagCount > 0 && (
+                <div className="pt-2.5 pb-1 text-center border-t border-slate-900 mt-2">
+                  <button
+                    type="button"
+                    onClick={() => setVisibleLimit((prev) => prev + ITEMS_PER_BATCH)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 hover:text-amber-200 text-[11px] font-semibold transition active:scale-95 cursor-pointer shadow-sm"
+                  >
+                    <span>↓ Muat 20 Log Diagnostik Berikutnya (+{Math.min(ITEMS_PER_BATCH, remainingDiagCount)} event)</span>
+                    <span className="text-slate-400 font-normal">• Tersisa {remainingDiagCount} event</span>
+                  </button>
+                </div>
+              )}
             </div>
           )
         ) : filteredLogs.length === 0 ? (
@@ -724,7 +807,7 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
           </div>
         ) : (
           <div className="space-y-3.5">
-            {filteredLogs.map((item) => {
+            {displayedLogs.map((item) => {
               const isMixing = item.type === "MIXING";
               const isFertigation = item.type === "FERTIGATION";
               const isSuccess = item.outcome === "SUKSES";
@@ -1011,6 +1094,20 @@ const FertigationMixingLogContainerComponent: React.FC<FertigationMixingLogConta
                 </div>
               );
             })}
+            {remainingLogsCount > 0 && (
+              <div className="pt-3 pb-1 text-center border-t border-slate-900 mt-3">
+                <button
+                  type="button"
+                  onClick={() => setVisibleLimit((prev) => prev + ITEMS_PER_BATCH)}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-cyan-500/40 bg-cyan-950/40 hover:bg-cyan-900/60 text-cyan-300 hover:text-cyan-100 text-xs font-semibold tracking-wide transition active:scale-95 cursor-pointer shadow-md"
+                >
+                  <span>
+                    ↓ Muat 10 Pasangan Berikutnya ({Math.min(PAIRS_PER_BATCH, remainingPairsCount)} Pasangan Mixing &amp; Fertigasi / +{Math.min(ITEMS_PER_BATCH, remainingLogsCount)} log)
+                  </span>
+                  <span className="text-slate-400 font-normal">• Tersisa {remainingLogsCount} data</span>
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>

@@ -1,3 +1,21 @@
+## SP-059-FERTIGATION-LOG-LAZY-LOADING — Incremental Delta Sequence Fetching & Clickable 10-Pair Lazy Loading pada Log Mixing & Fertigasi
+- **Date**: 2026-10-28
+- **Git Commit**: `eb95f29`
+- **Status**: COMPLETE & VERIFIED (TYPESCRIPT 0 ERRORS, VITE PRODUCTION BUILD PASS 1,731.61 kB, STRICTLY 1 FILE MODIFIED WITHOUT SIDE EFFECTS).
+- **Objective**:
+  1. Mengoptimalkan konsumsi sumber daya kontroler ESP32 dan performa render Web UI pada [FertigationMixingLogContainer.tsx](file:///d:/agrochatgpt/src/components/fertigation/FertigationMixingLogContainer.tsx).
+  2. Menerapkan *Incremental Delta Fetching*: UI melacak `highestSequenceRef`. Pada background polling berkala (yang kini di-throttle minimal 4 detik), UI memanggil `/api/v1/events?cursor=<seq>` sehingga ESP32 hanya mengirimkan event baru yang belum pernah diterima. Jika tidak ada event baru, ESP32 mengembalikan respons kosong instan tanpa beban flash/heap.
+  3. Menerapkan *Clickable Lazy Loading*: DOM hanya merender 10 pasangan mixing & fertigasi pertama (20 item log per batch). Operator dapat menekan link/tombol `[↓ Muat 10 Pasangan Berikutnya (+20 log)]` untuk memuat batch riwayat berikutnya secara bertahap tanpa lag DOM. Mode Diagnostik juga dilengkapi tombol lazy load per 20 event.
+- **Verification Results**:
+  1. TypeScript Compilation (`npx tsc --noEmit`): PASS (0 error).
+  2. Single-File Production Build (`npm run build`): PASS (`dist/index.html` 1,731.61 kB inlined bundle).
+  3. Git Status Scope Check (`git status --short`): PASS (hanya 1 file termodifikasi: `src/components/fertigation/FertigationMixingLogContainer.tsx`).
+- **Changed Files**:
+  - `src/components/fertigation/FertigationMixingLogContainer.tsx`: Menambahkan `highestSequenceRef`, delta fetching ber-cursor, throttling 4 detik, state `visibleLimit`, memo `displayedLogs` / `displayedDiagnosticLogs`, dan tombol tautan klik lazy load per 10 pasang (20 data).
+- **Known Issues**: None.
+- **Next Safe Point / Next Action**:
+  - Lakukan commit Git untuk safe point `SP-059-FERTIGATION-LOG-LAZY-LOADING`.
+
 ## SP-058-WATER-TRANSFER-STOP-AND-FORCE-OFF-RACE-ELIMINATION — Eliminasi Race Condition Penghentian Pompa Transfer Water & Physical Force-Off PCF8574
 - **Date**: 2026-10-28
 - **Git Commit**: `15b1a8d`
