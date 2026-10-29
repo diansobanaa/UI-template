@@ -23,6 +23,7 @@ import { CANONICAL_GPIO_PIN_MAP } from "./data/gpioPinMap";
 import { calibrationReference, categoryFilterMap } from "./data/calibration-reference";
 import { stripPrefixes } from "./fertigationPairedRows";
 import { clearReadyMarker } from "./api/fertigation-clear";
+import { resolveFertigationTrigger, resolveWellPumpTrigger } from "./scheduleTriggers";
 
 
 /** Simulated network latency removed for production hardening (defaults to 0ms). */
@@ -1619,7 +1620,7 @@ export const scheduleService = {
             task: (item.task || item.name || "Well Pump Routine") as string,
             pump: item.pump as string | undefined,
             componentId: item.componentId as string | undefined,
-            trigger: (item.trigger as any) || "time",
+            trigger: resolveWellPumpTrigger(item),
             time: parsedTime,
             endTime: item.endTime as string | undefined,
             durationMin: item.durationMin !== undefined ? Number(item.durationMin) : (item.durationSec !== undefined ? Number(item.durationSec) / 60 : 15),
@@ -1747,7 +1748,7 @@ export const scheduleService = {
             mixingLeadTimeMinutes: item.mixingLeadTimeMinutes !== undefined ? Number(item.mixingLeadTimeMinutes) : 15,
             recipeId: (item.recipeId as string) || "",
             enabled: item.enabled !== false,
-            trigger: (item.trigger as any) || "specific-time",
+            trigger: resolveFertigationTrigger(item),
             time: parsedTime,
             endTime: item.endTime as string | undefined,
             repeat: (item.repeat as any) || "Every Day",

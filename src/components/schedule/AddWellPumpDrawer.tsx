@@ -6,6 +6,7 @@ import { Button, FieldError, Input, Label, RadioCard, Select } from "@/component
 import { ConfirmDialog, Drawer } from "@/components/ui/overlay";
 import { number, required, time as timeValid, assertValid, type FieldErrors } from "@/lib/validation";
 import type { RepeatMode, WellPumpSchedule } from "@/lib/types";
+import { resolveWellPumpTrigger } from "@/lib/scheduleTriggers";
 import { getOperationalSnapshot } from "@/lib/operational-state";
 import { useDrawerForm } from "./useDrawerForm";
 
@@ -78,7 +79,7 @@ export function AddWellPumpDrawer({
 
   const [task, setTask] = useState("Run Well Pump (Fill Raw Tank)");
   const [pump, setPump] = useState("Well Pump");
-  const [trigger, setTrigger] = useState<"time" | "days" | "interval">("time");
+  const [trigger, setTrigger] = useState<"time" | "days" | "interval">(() => resolveWellPumpTrigger(initial));
   const [time, setTime] = useState("08:00");
   const [endTime, setEndTime] = useState("12:00");
   const [days, setDays] = useState<string[]>(["Mon", "Wed", "Fri"]);
@@ -90,7 +91,10 @@ export function AddWellPumpDrawer({
   const [loadedFor, setLoadedFor] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setLoadedFor(null);
+      return;
+    }
     const key = initial?.id ?? "__create__";
     if (loadedFor === key) return;
     setLoadedFor(key);
@@ -98,13 +102,17 @@ export function AddWellPumpDrawer({
     if (initial) {
       setTask(initial.task);
       setPump(initial.pump || installedWellPumps[0]?.value || "Well Pump");
-      const trig = initial.trigger ?? ((initial.repeat as string) === "Interval" ? "interval" : initial.repeat.includes(",") ? "days" : "time");
+      const trig = resolveWellPumpTrigger(initial);
       setTrigger(trig);
       setTime(initial.time);
       setEndTime(initial.endTime || "12:00");
-      setDays(initial.repeat.split(", ").filter((d) => DAY_OPTIONS.includes(d)));
+      setDays(
+        Array.isArray(initial.days) && initial.days.length > 0
+          ? initial.days
+          : (initial.repeat ? initial.repeat.split(", ").filter((d) => DAY_OPTIONS.includes(d)) : ["Mon", "Wed", "Fri"])
+      );
       setIntervalMin(String(initial.intervalMin ?? 60));
-      setRepeat(initial.repeat);
+      setRepeat(initial.repeat || "Every Day");
 
       if (initial.durationSec != null && initial.durationSec > 0) {
         if (initial.durationSec % 60 === 0 && initial.durationSec >= 60) {
@@ -143,11 +151,12 @@ export function AddWellPumpDrawer({
 
   const dirty = (() => {
     if (!initial) return task !== "Run Well Pump (Fill Raw Tank)" || duration !== "30" || durationUnit !== "sec" || (trigger === "interval" && endTime !== "12:00");
+    const initialTrig = resolveWellPumpTrigger(initial);
     return (
       task !== initial.task ||
       time !== initial.time ||
       endTime !== (initial.endTime ?? "12:00") ||
-      trigger !== (initial.trigger ?? ((initial.repeat as string) === "Interval" ? "interval" : initial.repeat.includes(",") ? "days" : "time")) ||
+      trigger !== initialTrig ||
       repeat !== initial.repeat
     );
   })();

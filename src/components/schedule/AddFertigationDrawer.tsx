@@ -8,6 +8,7 @@ import { ConfirmDialog, Drawer } from "@/components/ui/overlay";
 import { number, required, time as timeValid, assertValid, type FieldErrors } from "@/lib/validation";
 import type { FertigationSchedule, Recipe, RepeatMode, TriggerType } from "@/lib/types";
 import { recipeService } from "@/lib/services";
+import { resolveFertigationTrigger } from "@/lib/scheduleTriggers";
 import { stripPrefixes, calculateScheduleNextRun, parseTimeToMinutes } from "@/lib/fertigationPairedRows";
 import { useDrawerForm } from "./useDrawerForm";
 
@@ -54,7 +55,7 @@ export function AddFertigationDrawer({
   const [savingRecipe, setSavingRecipe] = useState(false);
   const [recipeMessage, setRecipeMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [enabled, setEnabled] = useState(true);
-  const [trigger, setTrigger] = useState<TriggerType>("specific-time");
+  const [trigger, setTrigger] = useState<TriggerType>(() => resolveFertigationTrigger(initial));
   const [time, setTime] = useState("06:00");
   const [endTime, setEndTime] = useState("12:00");
   const [repeat, setRepeat] = useState<RepeatMode>("Every Day");
@@ -77,7 +78,10 @@ export function AddFertigationDrawer({
 
   // (Re)populate the form whenever the drawer opens for a schedule.
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setLoadedFor(null);
+      return;
+    }
     const key = initial?.id ?? "__create__";
     if (loadedFor === key) return;
     setLoadedFor(key);
@@ -90,7 +94,7 @@ export function AddFertigationDrawer({
       const found = recipes.find((r) => r.id === initial.recipeId);
       setRecipeName(found?.name || "");
       setEnabled(initial.enabled);
-      setTrigger(initial.trigger);
+      setTrigger(resolveFertigationTrigger(initial));
       const fertTime = (initial.kind === "mixing" || initial.action === "MIXING") && initial.targetFertigationTime
         ? initial.targetFertigationTime
         : initial.time;
@@ -168,7 +172,7 @@ export function AddFertigationDrawer({
       name !== initial.name ||
       recipeId !== (initial.recipeId || "") ||
       enabled !== initial.enabled ||
-      trigger !== initial.trigger ||
+      trigger !== resolveFertigationTrigger(initial) ||
       time !== initial.time ||
       (trigger === "interval" && endTime !== (initial.endTime || "12:00")) ||
       (trigger === "interval" && curMin !== initialMin) ||

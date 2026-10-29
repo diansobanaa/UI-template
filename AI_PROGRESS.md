@@ -1,3 +1,42 @@
+## SP-064-FIX-TRIGGER-MODE-INITIALIZATION-EDIT-SCHEDULE — Perbaikan Inisialisasi Trigger Mode Pada Drawer Edit Schedule Fertigasi dan Well Pump
+- **Date**: 2026-10-29
+- **Git Commit**: `PENDING`
+- **Status**: COMPLETE & VERIFIED (BUILD PASS 0 ERRORS, 31/31 TRIGGER INIT TESTS PASS, WELL PUMP DRAWER PASS, E2E CONTRACT TESTS PASS, VITE PRODUCTION BUILD PASS).
+- **Objective**:
+  1. Memperbaiki bug pada Web UI saat membuka drawer Edit Schedule:
+     - Schedule Fertigasi (4 mode trigger: "specific-time", "days-of-week", "interval", "specific-date").
+     - Schedule Well Pump (3 mode trigger: "time", "days", "interval").
+     - Mode trigger yang sebelumnya digunakan saat membuat schedule tidak ditampilkan sebagai pilihan aktif di RadioCard ketika drawer Edit dibuka, meskipun seluruh data field (waktu, durasi, interval, hari) sebenarnya tersimpan dengan benar.
+  2. Mengidentifikasi akar masalah:
+     - Pada Fertigasi (`AddFertigationDrawer.tsx`), `setTrigger(initial.trigger)` menerima objek `{ type: "DAILY", ... }` / `{ type: "INTERVAL", ... }` hasil desentralisasi intent controller/NVS atau string non-matching, sehingga `selected={trigger === ...}` bernilai `false` untuk keempat RadioCard.
+     - Pada Well Pump (`AddWellPumpDrawer.tsx`), `const trig = initial.trigger ?? ...` mengevaluasi objek `initial.trigger` yang bukan nullish, sehingga `trigger` diset ke objek `{ type: "DAILY", ... }`, menyebabkan ketiga RadioCard (`selected={trigger === "time" | "days" | "interval"}`) bernilai `false`. Selain itu, fallback `repeat.includes(",")` gagal mendeteksi mode Days jika pengguna memilih hanya 1 hari (misal `repeat: "Mon"`).
+     - Lifecycle drawer: `loadedFor` tidak di-reset saat drawer ditutup (`!open`), berpotensi mempertahankan state usang saat drawer dibuka ulang untuk jadwal yang sama tanpa perubahan ID.
+     - Formula `dirty` membandingkan `trigger !== initial.trigger`, memicu status form kotor palsu pada saat awal buka drawer.
+  3. Memperbaiki kode Web UI secara minimal, terpisah, dan terlokalisasi:
+     - Membuat modul pure resolver `src/lib/scheduleTriggers.ts` dengan fungsi `resolveFertigationTrigger` dan `resolveWellPumpTrigger`.
+     - Menginisialisasi state `trigger` dan `useEffect` pada `AddFertigationDrawer.tsx` menggunakan `resolveFertigationTrigger(initial)`.
+     - Menginisialisasi state `trigger`, `useEffect`, dan pemetaan array `days` pada `AddWellPumpDrawer.tsx` menggunakan `resolveWellPumpTrigger(initial)`.
+     - Memperbaiki lifecycle kedua drawer: mereset `setLoadedFor(null)` saat `!open` agar form selalu tersinkronisasi segar dari data schedule yang dipilih tanpa residu sesi sebelumnya.
+     - Memperbaiki kalkulasi `dirty` pada kedua drawer agar membandingkan state dengan trigger ter-resolve.
+     - Menormalkan properti `trigger` pada `src/lib/services.ts` dan `src/lib/operational-state.ts` saat intent dimuat dari ESP32.
+  4. Scope Boundary Compliance:
+     - Firmware ESP32, scheduler, REST API, Python backend, dan format penyimpanan schedule TIDAK diubah sama sekali.
+- **Verification Results**:
+  1. Trigger Mode Initialization Suite (`scripts/test_trigger_mode_initialization.mjs`): PASS 100% (31/31 tests passed, covering all 4 Fertigation modes, all 3 Well Pump modes, single-day selection, firmware object normalization, drawer lifecycle reset, and switching without stale state).
+  2. Add Well Pump Drawer Structure Suite (`scripts/test_add_well_pump_drawer.mjs`): PASS (100% passed).
+  3. E2E REST Contract Verification (`npm run test`): PASS (All 28 endpoints verified).
+  4. TypeScript Strict Compilation (`npx tsc --noEmit`): PASS (0 errors, 0 warnings).
+  5. Web UI Production Build (`npm run build`): PASS (Singlefile bundle `dist/index.html` built in 21.93s).
+- **Changed Files**:
+  - `src/lib/scheduleTriggers.ts`: Modul baru berisi `resolveFertigationTrigger` dan `resolveWellPumpTrigger`.
+  - `src/components/schedule/AddFertigationDrawer.tsx`: Inisialisasi state trigger, lifecycle drawer reset on close, and dirty check.
+  - `src/components/schedule/AddWellPumpDrawer.tsx`: Inisialisasi state trigger, days array mapping, lifecycle drawer reset on close, and dirty check.
+  - `src/lib/services.ts`: Normalisasi trigger saat hidrasi schedule intents dari controller.
+  - `src/lib/operational-state.ts`: Normalisasi trigger saat hidrasi snapshot operasional.
+  - `scripts/test_trigger_mode_initialization.mjs`: Test suite otomatis verifikasi inisialisasi trigger mode.
+- **Known Issues**: None.
+- **Next Safe Point / Next Action**: Commit safe point SP-064.
+
 ## SP-063-AUDIT-AND-FIX-MIXING-PUMP — Audit dan Perbaikan Pelaporan Status Aktuator Pompa Mixing Serta Verifikasi Pengujian
 - **Date**: 2026-10-29
 - **Git Commit**: `421d580`

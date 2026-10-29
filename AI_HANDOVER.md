@@ -1,9 +1,36 @@
-# AI HANDOVER - SP-063-AUDIT-AND-FIX-MIXING-PUMP (latest)
+# AI HANDOVER - SP-064-FIX-TRIGGER-MODE-INITIALIZATION-EDIT-SCHEDULE (latest)
 
 ## Status
-COMPLETE & VERIFIED (BUILD PASS 0 ERRORS, ESP32 FIRMWARE FLASH PASS COM3, CALIBRATION MIXING TEST SUITE 19/19 PASS, PROTOCOL MIXING SUITE PASS, LIVE HARDWARE PCF8574 SHADOW 0xF7/0xFF & STATUS REPORTING VERIFIED).
-**Safe Point**: `SP-063`
-**Git Commit**: `421d580`
+COMPLETE & VERIFIED (BUILD PASS 0 ERRORS, 31/31 TRIGGER INIT TESTS PASS, WELL PUMP DRAWER PASS, E2E CONTRACT TESTS PASS, VITE PRODUCTION BUILD PASS).
+**Safe Point**: `SP-064`
+**Git Commit**: `PENDING`
+
+### 1. Ringkasan Investigasi & Analisis Akar Masalah
+1. **Gejala Masalah Pengguna:**
+   - Ketika drawer Edit Schedule dibuka pada Web UI (baik untuk Schedule Fertigasi maupun Schedule Well Pump), opsi mode trigger yang sebelumnya digunakan saat membuat schedule tidak otomatis aktif/terpilih secara visual.
+   - Nilai field data jadwal sebenarnya tersimpan dengan benar di dalam form. Jika pengguna mengeklik mode trigger yang sesuai, field-field tersebut langsung menampilkan konfigurasi yang tepat.
+2. **Akar Masalah (Root Cause):**
+   - **Fertigasi (`AddFertigationDrawer.tsx`):**
+     - Tersedia 4 mode trigger: `"specific-time"`, `"days-of-week"`, `"interval"`, `"specific-date"`.
+     - Saat intent dimuat dari controller/NVS, properti `trigger` adalah objek firmware (`{ type: "DAILY", hour: 6, ... }` atau `{ type: "INTERVAL", ... }`).
+     - Baris `setTrigger(initial.trigger)` men-set state `trigger` ke objek tersebut, sehingga tidak satupun `RadioCard` (`selected={trigger === ...}`) bernilai `true`.
+   - **Well Pump (`AddWellPumpDrawer.tsx`):**
+     - Tersedia 3 mode trigger: `"time"`, `"days"`, `"interval"`.
+     - Baris `const trig = initial.trigger ?? ...` mengevaluasi objek `initial.trigger` karena bukan nullish, sehingga `trigger` diset ke objek `{ type: "DAILY", ... }`. Akibatnya ketiga `RadioCard` (`selected={trigger === ...}`) bernilai `false`.
+     - Fallback `repeat.includes(",")` juga gagal mendeteksi mode `days` jika pengguna memilih hanya 1 hari (misal `repeat: "Mon"`).
+   - **Lifecycle Drawer & False Dirty:**
+     - `loadedFor` tidak direset ke `null` saat drawer ditutup (`!open`), berisiko mempertahankan state form sebelumnya saat dibuka ulang untuk schedule yang sama.
+     - Pengecekan `dirty` membandingkan `trigger !== initial.trigger`, menghasilkan form dirty palsu.
+3. **Solusi yang Diterapkan:**
+   - Dibuat modul pure helper `src/lib/scheduleTriggers.ts` (`resolveFertigationTrigger` dan `resolveWellPumpTrigger`) tanpa dependensi melingkar.
+   - Di `AddFertigationDrawer.tsx`: state trigger, inisialisasi pada `useEffect`, dan perbandingan `dirty` menggunakan `resolveFertigationTrigger(initial)`. Lifecycle `loadedFor` direset saat `!open`.
+   - Di `AddWellPumpDrawer.tsx`: state trigger, inisialisasi pada `useEffect`, pemetaan `days`, dan perbandingan `dirty` menggunakan `resolveWellPumpTrigger(initial)`. Lifecycle `loadedFor` direset saat `!open`.
+   - Di `src/lib/services.ts` dan `src/lib/operational-state.ts`: normalisasi properti `trigger` pada hidrasi schedule dari controller/NVS.
+   - Batasan Scope: firmware ESP32, scheduler, backend Python, REST API, dan format penyimpanan schedule sama sekali TIDAK diubah.
+
+---
+
+# AI HANDOVER - SP-063-AUDIT-AND-FIX-MIXING-PUMP
 
 ### 1. Ringkasan Investigasi & Analisis Akar Masalah
 1. **Gejala Masalah Pengguna:**
