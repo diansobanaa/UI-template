@@ -1,3 +1,40 @@
+## SP-063-AUDIT-AND-FIX-MIXING-PUMP — Audit dan Perbaikan Pelaporan Status Aktuator Pompa Mixing Serta Verifikasi Pengujian
+- **Date**: 2026-10-29
+- **Git Commit**: `421d580`
+- **Status**: COMPLETE & VERIFIED (BUILD PASS 0 ERRORS, ESP32 FIRMWARE FLASH PASS COM3, CALIBRATION MIXING TEST SUITE 19/19 PASS, PROTOCOL MIXING SUITE PASS, LIVE HARDWARE PCF8574 SHADOW 0xF7/0xFF & STATUS REPORTING VERIFIED).
+- **Objective**:
+  1. Melakukan audit menyeluruh atas masalah pompa mixing yang dilaporkan tidak menyala saat proses mixing dijalankan melalui pengujian:
+     - Menelusuri jalur lengkap perintah dari `POST /api/v1/calibration/test-mixing` -> `calibration_mgr.c` -> `protocol_mixing.c` -> `actuator_hal.c` -> `pcf8574.c` (I2C bus).
+     - Menguji status shadow register PCF8574 secara live pada hardware riil ESP32 (COM3).
+  2. Menemukan akar penyebab utama:
+     - Pada `esp32/main/http/api_device_handlers.c` fungsi `handler_get_status()`, objek JSON `actuators` mempopulasikan seluruh aktuator sistem (`distPump`, `rawSubmersible`, `dosingA`, `dosingB`, `coolingFan`, `blowerFan`, `lighting`, `ghLighting`, `errorLamp`, `buzzer`), namun **`mixingPump` sama sekali tidak disertakan** (`cJSON_AddBoolToObject(actuators, "mixingPump", actuator_hal_get_state(ACTUATOR_MIXING_PUMP));` hilang).
+     - Akibatnya, pada setiap pemanggilan status REST API `GET /api/v1/status`, properti `data.actuators.mixingPump` selalu bernilai `undefined` (falsy) bagi Web UI dan script pengujian.
+     - Di firmware, perintah ON terbukti dikirim ke HAL dan expander PCF8574 Pin P3 (Relay IN4) dengan status Active-LOW (`shadow = 0xF7` / bit 3 = 0, `err=ESP_OK`), dan log serial mencatat:
+       `ACTUATOR_HAL: PCF8574 component 'pump_mixing' (pin P3) -> ON (err=ESP_OK)`
+       `MIXING_CORE: start mixing pump`
+  3. Memperbaiki kode secara minimal dan terlokalisasi:
+     - Menambahkan baris `cJSON_AddBoolToObject(actuators, "mixingPump", actuator_hal_get_state(ACTUATOR_MIXING_PUMP));` pada `esp32/main/http/api_device_handlers.c`.
+     - Menambahkan properti `mixingPump` pada skema OpenAPI kanonikal `contracts/UI_ESP32_OPENAPI.yaml`.
+  4. Build, flash, dan verifikasi langsung pada ESP32 (COM3):
+     - Mem-build firmware via `scripts/build_esp32.ps1` (PASS).
+     - Mem-flash firmware via `scripts/flash_esp32.ps1 -Port COM3` (PASS, 100% written).
+     - Memverifikasi boot ESP32 dan ketiadaan error/reboot loop.
+     - Menjalankan pengujian mixing live (`scratch/verify_mixing_test_full.py`) memantau log serial COM3 dan polling REST API:
+       Saat mixing berjalan: `mixingPump=True`, `pcf8574.shadow=247 (0xF7)`, `p3_mixingPump=True`.
+       Saat mixing selesai (setelah post-mix 5s): `mixingPump=False`, `pcf8574.shadow=255 (0xFF)`, `p3_mixingPump=False`.
+- **Verification Results**:
+  1. ESP32 Firmware Build (`scripts/build_esp32.ps1`): PASS (Exit code 0, binary created `agrotech_esp32.bin`).
+  2. ESP32 Firmware Flash (`scripts/flash_esp32.ps1`): PASS (COM3 460800 baud, 100% written, verified).
+  3. Live Mixing Test & Telemetry Verification (`scratch/verify_mixing_test_full.py`): PASS (Full trace synchronized: ON saat start, post-mix 5s, OFF saat selesai).
+  4. Calibration Mixing Regression Suite (`scripts/test_calibration_mixing_test.mjs`): PASS (19/19 passed).
+  5. Core Protocol Mixing Suite (`scripts/test_protocol_mixing.mjs`): PASS (All core state machine & error cases passed).
+- **Changed Files**:
+  - `esp32/main/http/api_device_handlers.c`: Menambahkan `cJSON_AddBoolToObject(actuators, "mixingPump", actuator_hal_get_state(ACTUATOR_MIXING_PUMP));` pada objek `actuators` di `GET /api/v1/status`.
+  - `contracts/UI_ESP32_OPENAPI.yaml`: Menambahkan properti `mixingPump` pada skema `actuators`.
+- **Known Issues**:
+  - Jika pada instalasi fisik motor pompa pengaduk 220V AC tetap tidak berputar meskipun relay IN4 LED menyala dan shadow register PCF8574 terbukti `0xF7` (0V Active-LOW), teknisi lapangan wajib memverifikasi koneksi kabel fisik (apakah kabel IN4 masih tertancap di GPIO 40 lama atau sudah di PCF8574 P3, keberadaan tegangan 220V AC pada terminal COM4 relay, serta sakelar motor pompa).
+- **Next Safe Point / Next Action**: Commit safe point SP-063.
+
 ## SP-062-FIX-WELL-PUMP-INTERVAL-SCHEDULE-SHUTOFF — Perbaikan Evaluasi Jadwal Interval Well Pump & Pemadaman Otomatis Sesuai Durasi Detik
 - **Date**: 2026-10-29
 - **Git Commit**: `e8aac9a`

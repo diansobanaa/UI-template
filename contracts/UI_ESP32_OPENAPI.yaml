@@ -2647,6 +2647,7 @@ components:
                     wellPump: { type: boolean }
                     distPump: { type: boolean }
                     rawSubmersible: { type: boolean }
+                    mixingPump: { type: boolean, description: "Mixing Pond Pump relay output state (PCF8574 P3)" }
                     dosingA: { type: boolean }
                     dosingB: { type: boolean }
                     coolingFan: { type: boolean }

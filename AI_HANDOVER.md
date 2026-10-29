@@ -1,9 +1,32 @@
-# AI HANDOVER - SP-062-FIX-WELL-PUMP-INTERVAL-SCHEDULE-SHUTOFF (latest)
+# AI HANDOVER - SP-063-AUDIT-AND-FIX-MIXING-PUMP (latest)
 
 ## Status
-COMPLETE & VERIFIED (BUILD PASS 0 ERRORS, ESP32 FIRMWARE FLASH PASS COM3, INTERVAL TEST SUITE 13/13 PASS, WELL PUMP REGRESSION 24/24 PASS, CONFIGURABLE DURATION 23/23 PASS, LOGGER 13/13 PASS, TYPESCRIPT 0 ERRORS).
-**Safe Point**: `SP-062`
-**Git Commit**: `e8aac9a`
+COMPLETE & VERIFIED (BUILD PASS 0 ERRORS, ESP32 FIRMWARE FLASH PASS COM3, CALIBRATION MIXING TEST SUITE 19/19 PASS, PROTOCOL MIXING SUITE PASS, LIVE HARDWARE PCF8574 SHADOW 0xF7/0xFF & STATUS REPORTING VERIFIED).
+**Safe Point**: `SP-063`
+**Git Commit**: `421d580`
+
+### 1. Ringkasan Investigasi & Analisis Akar Masalah
+1. **Gejala Masalah Pengguna:**
+   - Saat proses mixing dijalankan melalui pengujian, proses mixing berjalan normal tetapi pompa mixing dilaporkan tidak menyala.
+2. **Akar Masalah (Root Cause):**
+   - Di `esp32/main/http/api_device_handlers.c` fungsi `handler_get_status()`, objek JSON `actuators` mempopulasikan seluruh aktuator sistem (`distPump`, `rawSubmersible`, `dosingA`, `dosingB`, `coolingFan`, `blowerFan`, `lighting`, `ghLighting`, `errorLamp`, `buzzer`), namun **`mixingPump` sama sekali tidak disertakan** (`cJSON_AddBoolToObject(actuators, "mixingPump", actuator_hal_get_state(ACTUATOR_MIXING_PUMP));` hilang).
+   - Akibatnya, pada setiap pemanggilan status REST API `GET /api/v1/status`, properti `data.actuators.mixingPump` selalu bernilai `undefined` (falsy) bagi Web UI dan script pengujian.
+   - Di firmware, perintah ON terbukti dikirim ke HAL dan expander PCF8574 Pin P3 (Relay IN4) dengan status Active-LOW (`shadow = 0xF7` / bit 3 = 0, `err=ESP_OK`), dan log serial mencatat:
+     `ACTUATOR_HAL: PCF8574 component 'pump_mixing' (pin P3) -> ON (err=ESP_OK)`
+     `MIXING_CORE: start mixing pump`
+3. **Solusi yang Diterapkan:**
+   - Menambahkan baris `cJSON_AddBoolToObject(actuators, "mixingPump", actuator_hal_get_state(ACTUATOR_MIXING_PUMP));` pada `esp32/main/http/api_device_handlers.c`.
+   - Menambahkan properti `mixingPump` pada skema OpenAPI kanonikal `contracts/UI_ESP32_OPENAPI.yaml`.
+   - Melakukan build via `scripts/build_esp32.ps1` dan flash via `scripts/flash_esp32.ps1 -Port COM3`.
+   - Menjalankan pengujian live `scratch/verify_mixing_test_full.py`:
+     Saat mixing berjalan: `mixingPump=True`, `pcf8574.shadow=247 (0xF7)`, `p3_mixingPump=True`.
+     Saat mixing selesai (setelah post-mix 5s): `mixingPump=False`, `pcf8574.shadow=255 (0xFF)`, `p3_mixingPump=False`.
+4. **Catatan Fisik Hardware Lapangan:**
+   - Jika pada instalasi fisik motor pompa pengaduk 220V AC tetap tidak berputar meskipun relay IN4 LED menyala dan shadow register PCF8574 terbukti `0xF7` (0V Active-LOW), teknisi lapangan wajib memverifikasi koneksi kabel fisik (apakah kabel IN4 masih tertancap di GPIO 40 lama atau sudah di PCF8574 P3, keberadaan tegangan 220V AC pada terminal COM4 relay, serta sakelar motor pompa).
+
+---
+
+# AI HANDOVER - SP-062-FIX-WELL-PUMP-INTERVAL-SCHEDULE-SHUTOFF
 
 ### 1. Ringkasan Investigasi & Analisis Akar Masalah
 1. **Gejala Masalah Pengguna:**

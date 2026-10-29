@@ -184,6 +184,8 @@ esp_err_t handler_get_status(httpd_req_t *req) {
                         actuator_hal_get_state(ACTUATOR_DIST_PUMP));
   cJSON_AddBoolToObject(actuators, "rawSubmersible",
                         actuator_hal_get_state(ACTUATOR_RAW_SUBMERSIBLE));
+  cJSON_AddBoolToObject(actuators, "mixingPump",
+                        actuator_hal_get_state(ACTUATOR_MIXING_PUMP));
   cJSON_AddBoolToObject(actuators, "dosingA",
                         actuator_hal_get_state(ACTUATOR_DOSING_A));
   cJSON_AddBoolToObject(actuators, "dosingB",
