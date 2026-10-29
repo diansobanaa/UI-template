@@ -585,6 +585,13 @@ export interface SeriesPoint {
   label: string; // x-axis label
   value: number | null;
   slot?: number;
+  timestamp?: string; // ISO or local time representation
+  date?: string; // date string (e.g. "29 Okt 2026")
+  sensorName?: string; // "DHT22", "DS18B20", "BH1750", etc.
+  quality?: "GOOD" | "UNCERTAIN" | "BAD" | string;
+  status?: string; // "Valid", "Stale", "No sample", "Upcoming"
+  stale?: boolean;
+  delta?: number | null;
 }
 
 export interface EnvironmentMetric {

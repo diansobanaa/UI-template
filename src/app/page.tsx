@@ -1260,6 +1260,41 @@ function GreenhouseContent() {
     setMetricCarouselLocked(false);
   };
 
+  const chartEvents = useMemo(() => {
+    const list: Array<{
+      time: string;
+      title: string;
+      type: "fertigation" | "schedule";
+      status?: string;
+      details?: string;
+      waterL?: number;
+      recipeName?: string;
+    }> = [];
+    (gh.history || []).forEach((h) => {
+      list.push({
+        time: h.time,
+        title: `${h.recipeName || "Fertigation"} (${h.waterL ?? 0}L)`,
+        type: "fertigation",
+        status: h.result,
+        details: `Recipe: ${h.recipeName || "Standard"} • ${h.waterL ?? 0}L • Duration: ${h.durationMin ?? "–"}m`,
+        waterL: h.waterL,
+        recipeName: h.recipeName,
+      });
+    });
+    (gh.fertigationSchedules || []).forEach((s) => {
+      if (!list.some((it) => it.time === s.time)) {
+        list.push({
+          time: s.time,
+          title: `Schedule: ${s.name}`,
+          type: "schedule",
+          status: s.status,
+          details: `Trigger: ${s.trigger}`,
+        });
+      }
+    });
+    return list;
+  }, [gh.history, gh.fertigationSchedules]);
+
   const nextSchedule = gh.fertigationSchedules.find((s) => s.status === "scheduled");
   const fruitSeries = fruitDevFor(gh);
   const observations = fertigationService.observationsForGh(gh.id);
@@ -1798,6 +1833,25 @@ function GreenhouseContent() {
                           color={item.color}
                           height={155}
                           unit={item.unit}
+                          metricId={item.id}
+                          metricLabel={item.label}
+                          sensorName={
+                            item.id === "temperature" || item.id === "humidity"
+                              ? "DHT22"
+                              : item.id === "waterTemperature"
+                              ? "DS18B20"
+                              : item.id === "light"
+                              ? "BH1750"
+                              : item.id === "tank"
+                              ? "Ultrasonic Level"
+                              : "Flow Meter"
+                          }
+                          selectedDate={selectedDate}
+                          enableTooltip={true}
+                          enableZoom={true}
+                          onInteractionChange={(activeInter) => {
+                            if (activeInter) setMetricCarouselLocked(true);
+                          }}
                         />
                       </div>
 
@@ -1844,6 +1898,43 @@ function GreenhouseContent() {
                       color="#22d3a1"
                       height={245}
                       unit={active.unit}
+                      metricId={active.id}
+                      metricLabel={active.label}
+                      sensorName={
+                        active.id === "temperature" || active.id === "humidity"
+                          ? "DHT22"
+                          : active.id === "waterTemperature"
+                          ? "DS18B20"
+                          : active.id === "light"
+                          ? "BH1750"
+                          : active.id === "tank"
+                          ? "Ultrasonic Level"
+                          : "Flow Meter"
+                      }
+                      multiSeries={metrics.map((m) => ({
+                        id: m.id,
+                        label: m.label,
+                        unit: m.unit,
+                        color: m.color,
+                        points: (m as unknown as { ranges: Record<RangeId, typeof m.points> }).ranges[range],
+                        sensorName:
+                          m.id === "temperature" || m.id === "humidity"
+                            ? "DHT22"
+                            : m.id === "waterTemperature"
+                            ? "DS18B20"
+                            : m.id === "light"
+                            ? "BH1750"
+                            : m.id === "tank"
+                            ? "Ultrasonic Level"
+                            : "Flow Meter",
+                      }))}
+                      events={chartEvents}
+                      selectedDate={selectedDate}
+                      enableTooltip={true}
+                      enableZoom={true}
+                      onInteractionChange={(activeInter) => {
+                        if (activeInter) setMetricCarouselLocked(true);
+                      }}
                     />
                   </div>
                   <div className="mt-1 grid grid-cols-6 text-[9px] text-slate-500">

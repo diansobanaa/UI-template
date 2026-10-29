@@ -1,3 +1,46 @@
+## SP-069-ADVANCED-TELEMETRY-CHART-ANALYSIS — Peningkatan Analisis Telemetry Interaktif Environmental 24H: Informative Hover Tooltip, Multi-Series Sync, Drag-to-Select Zoom & Time-Range Navigation
+- **Date**: 2026-10-29
+- **Git Commit**: Pending Commit
+- **Status**: COMPLETE & VERIFIED (TOOLTIP MULTI-SERIES PASS, DRAG-TO-SELECT & WHEEL ZOOM PASS, TIME PRESETS 1H/3H/6H/12H/24H PASS, ZERO SYNTHETIC DATA INTERPOLATION VERIFIED, VITE PRODUCTION BUILD PASS 1,756.52 kB, E2E REST CONTRACT VERIFIED 28/28 PASS, TEST ADVANCED CHART SUITE 8/8 PASS).
+- **Objective**:
+  1. Mentransformasikan grafik **Environmental 24H** pada Web UI AgroTech dari sekadar visualisasi garis statis menjadi alat analisis telemetry microclimate interaktif tanpa mengubah firmware ESP32, kontrak API REST, atau protokol streaming.
+  2. Mengimplementasikan **Informative Hover Tooltip**:
+     - Menampilkan timestamp lokal berpresisi tinggi (`HH:mm`), tanggal lengkap (`D MMM YYYY`), nilai aktual dengan satuan yang tepat (`27.8 °C`, `71.4%`, `15.2 klux`, `85%`, `32 L`), identitas hardware sensor (DHT22, DS18B20, BH1750, Ultrasonic Level, Flow Meter), dan badge status data (`Valid`, `Stale`, `No sample`, `Upcoming`).
+     - Multi-series crosshair synchronization: garis crosshair vertikal menyelaraskan pembacaan seluruh 6 seri telemetry lingkungan pada timestamp yang sama tanpa pergeseran indeks array.
+     - Perhitungan delta ($\Delta$) aktual terhadap sampel valid sebelumnya tanpa interpolasi buatan (`+0.4 °C ▲` / `-1.2% ▼`).
+     - Penanda event fertigasi: memproyeksikan jadwal dan riwayat run fertigasi (`gh.history`, `gh.fertigationSchedules`) ke timeline grafik dengan kartu detail tooltip (nama resep, volume target 32L, status completed, durasi).
+     - Adaptive boundary clamping: posisi tooltip secara cerdas berpindah ke sisi kiri crosshair ketika pointer berada di paruh kanan grafik (>55% lebar), mencegah pemotongan atau overflow di luar viewport.
+  3. Mengimplementasikan **Advanced Zoom & Time-Range Navigation**:
+     - Kontrol preset rentang waktu: `1H` (12 slot), `3H` (36 slot), `6H` (72 slot), `12H` (144 slot), dan `24H` (288 slot).
+     - Drag-to-select horizontal: seleksi area waktu dengan kotak transparan biru untuk memperbesar window tertentu secara instan.
+     - Mouse-wheel zoom & pan: zoom in/out berpusat pada posisi cursor tanpa mengganggu scroll vertikal halaman; tombol pan (`<` / `>`) untuk menggeser window waktu yang sedang diperbesar.
+     - Reset Zoom: tombol reset untuk mengembalikan tampilan penuh 24H seketika.
+     - Skala sumbu dinamis: sumbu Y menyesuaikan rentang min/max terhadap titik-titik yang terlihat dalam window zoom dengan padding 12%; sumbu X menghasilkan milestone granular hingga interval 15 menit pada mode 1H.
+  4. Pengalaman Pengguna & Aksesibilitas:
+     - Pause carousel metrik otomatis: saat pointer memasuki area chart atau saat zoom/drag aktif, timer carousel otomatis di-pause sehingga metrik tidak berganti tiba-tiba.
+     - Dukungan layar sentuh (touch): tap instan memunculkan tooltip dan crosshair; tombol preset mempermudah zoom 1-sentuhan di ponsel/tablet.
+     - Aksesibilitas keyboard: kontainer fokusable (`tabIndex={0}`), tombol panah kiri/kanan memindahkan cursor waktu, `+`/`-` memperbesar/memperkecil, `Escape`/`R` mereset zoom.
+  5. Integritas Data & Preservasi Gap:
+     - Strict zero-interpolation rule: data sensor yang hilang (gap) tetap dipisahkan secara visual sebagai segmen terputus tanpa garis penghubung palsu.
+     - Mode kompak (sparkline carousel `height={44}`, `compact={true}`) dipertahankan 100% ringan tanpa overhead kontrol interaktif.
+  6. Sinkronisasi Dokumentasi Kanonikal:
+     - Memperbarui `docs/ESP32_UI_TELEMETRY_CRUD_ARCHITECTURE.md` menambahkan Chapter 39 yang mendokumentasikan arsitektur tooltip, multi-series synchronization, drag-to-select zoom, dan hasil pengujian otomatis.
+- **Verification Results**:
+  1. Advanced Telemetry Chart Suite (`scripts/test_advanced_telemetry_chart.mjs`): PASS 8/8 gates (100%).
+  2. E2E REST Contract Verification (`npm test`): PASS (All 28 endpoints verified).
+  3. TypeScript Strict Compilation (`npx tsc --noEmit`): PASS (0 errors).
+  4. Web UI Production Build (`npm run build`): PASS (Singlefile bundle `dist/index.html` 1,756.52 kB).
+- **Changed Files**:
+  - `src/components/ui/charts.tsx`: Implementasi penuh hover tooltip interaktif, crosshair, point markers, multi-series display, drag-to-select zoom, mouse wheel zoom, pan, range preset toolbar (1H/3H/6H/12H/24H/Reset), dynamic axes, touch support, dan keyboard navigation.
+  - `src/lib/types.ts`: Penambahan metadata opsional pada `SeriesPoint` (`timestamp`, `date`, `sensorName`, `quality`, `status`, `stale`, `delta`).
+  - `src/lib/telemetry-presentation.ts`: Pengkayaan metadata sensor, tanggal, status validitas, dan kalkulasi delta non-interpolasi pada 288 slot harian dan rentang multi-hari.
+  - `src/app/page.tsx`: Pengkabelan multiSeries, chartEvents fertigasi, sensorName hardware, dan penghentian sementara (pause) carousel metrik saat hover/zoom pada Environmental 24H Single Focus & Matrix Grid.
+  - `src/app/greenhouse/[ghId]/page.tsx`: Pengkabelan yang setara untuk halaman detail greenhouse.
+  - `docs/ESP32_UI_TELEMETRY_CRUD_ARCHITECTURE.md`: Penambahan Chapter 39 mendokumentasikan arsitektur analisis telemetry interaktif.
+  - `scripts/test_advanced_telemetry_chart.mjs`: Test suite kanonikal memvalidasi integritas 288 slot, delta, multi-series, kalkulasi window zoom, milestone adaptif, event marker, dan boundary clamping.
+- **Known Issues**: None.
+- **Next Safe Point / Next Action**: Commit safe point SP-069.
+
 ## SP-067-IMPLEMENT-OTA-ROLLBACK-PIPELINE — Implementasi Lengkap Sistem Pembaruan Firmware Over-The-Air (OTA) ESP32-S3 dengan Bootloader Rollback & Greenhouse Safety Interlocks
 - **Date**: 2026-10-29
 - **Git Commit**: 740ce38

@@ -58,6 +58,44 @@ function samplesForMetric(samples: TelemetrySample[], metricId: EnvironmentMetri
   return samples.filter((sample) => accepted.has(String(sample.metricId || "").toUpperCase()));
 }
 
+function sensorForMetric(metricId: EnvironmentMetric["id"]): string {
+  switch (metricId) {
+    case "temperature": return "DHT22";
+    case "humidity": return "DHT22";
+    case "waterTemperature": return "DS18B20";
+    case "light": return "BH1750";
+    case "tank": return "Ultrasonic Level";
+    case "fertigation": return "Distribution Flow";
+    default: return "Sensor";
+  }
+}
+
+function attachDeltasAndMetadata(
+  points: SeriesPoint[],
+  metricId: EnvironmentMetric["id"],
+  dateStr: string
+): SeriesPoint[] {
+  let prevVal: number | null = null;
+  const sensor = sensorForMetric(metricId);
+  return points.map((p) => {
+    let delta: number | null = null;
+    if (typeof p.value === "number" && Number.isFinite(p.value)) {
+      if (prevVal !== null) {
+        delta = Number((p.value - prevVal).toFixed(2));
+      }
+      prevVal = p.value;
+    }
+    return {
+      ...p,
+      date: p.date || dateStr,
+      sensorName: p.sensorName || sensor,
+      quality: p.quality || (p.value !== null ? "GOOD" : "UNAVAILABLE"),
+      status: p.status || (p.value !== null ? "Valid" : "No sample"),
+      delta,
+    };
+  });
+}
+
 /**
  * Fixed 288-slot daily temperature and environmental history model:
  * - 00:00 to 23:59 (1 point / 5 minutes = 288 points / day)
@@ -75,6 +113,8 @@ function daily24hPoints(
 ): SeriesPoint[] {
   const currentSlot = Math.min(287, Math.max(0, Math.floor((deviceDate.getHours() * 60 + deviceDate.getMinutes()) / 5)));
   const result: SeriesPoint[] = new Array(288);
+  const dateFormatted = deviceDate.toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" });
+  const sensor = sensorForMetric(metricId);
 
   // 1. If dailyHistory from ESP32 is present (288 pre-aggregated 5-min buckets):
   if (Array.isArray(dailyHistory) && dailyHistory.length === 288) {
@@ -92,10 +132,15 @@ function daily24hPoints(
         }
       }
       if (val !== null) hasBackendValues = true;
+      const timeStr = hSlot?.time || `${String(Math.floor((i * 5) / 60)).padStart(2, "0")}:${String((i * 5) % 60).padStart(2, "0")}`;
       result[i] = {
-        label: hSlot?.time || `${String(Math.floor((i * 5) / 60)).padStart(2, "0")}:${String((i * 5) % 60).padStart(2, "0")}`,
+        label: timeStr,
         value: i <= currentSlot ? val : null,
         slot: i,
+        date: dateFormatted,
+        sensorName: sensor,
+        status: i > currentSlot ? "Upcoming" : (val !== null ? "Valid" : "No sample"),
+        quality: val !== null ? "GOOD" : "UNAVAILABLE",
       };
     }
     if (typeof currentValue === "number" && Number.isFinite(currentValue) && (result[currentSlot]?.value === null || result[currentSlot]?.value === undefined)) {
@@ -103,11 +148,15 @@ function daily24hPoints(
         label: result[currentSlot]?.label || `${String(Math.floor((currentSlot * 5) / 60)).padStart(2, "0")}:${String((currentSlot * 5) % 60).padStart(2, "0")}`,
         value: Number(currentValue.toFixed(1)),
         slot: currentSlot,
+        date: dateFormatted,
+        sensorName: sensor,
+        status: "Valid",
+        quality: "GOOD",
       };
       hasBackendValues = true;
     }
     if (hasBackendValues && (metricId === "temperature" || metricId === "waterTemperature" || metricId === "humidity")) {
-      return result;
+      return attachDeltasAndMetadata(result, metricId, dateFormatted);
     }
   }
 
@@ -134,32 +183,43 @@ function daily24hPoints(
     const timeStr = `${String(Math.floor((i * 5) / 60)).padStart(2, "0")}:${String((i * 5) % 60).padStart(2, "0")}`;
     if (i > currentSlot) {
       // Future slots must contain null (never 0°C or previous value)
-      result[i] = { label: timeStr, value: null, slot: i };
+      result[i] = { label: timeStr, value: null, slot: i, date: dateFormatted, sensorName: sensor, status: "Upcoming", quality: "UNAVAILABLE" };
     } else if (buckets[i].count > 0) {
-      result[i] = { label: timeStr, value: Number((buckets[i].sum / buckets[i].count).toFixed(1)), slot: i };
+      result[i] = { label: timeStr, value: Number((buckets[i].sum / buckets[i].count).toFixed(1)), slot: i, date: dateFormatted, sensorName: sensor, status: "Valid", quality: "GOOD" };
     } else if (i === currentSlot && typeof currentValue === "number" && Number.isFinite(currentValue)) {
-      result[i] = { label: timeStr, value: Number(currentValue.toFixed(1)), slot: i };
+      result[i] = { label: timeStr, value: Number(currentValue.toFixed(1)), slot: i, date: dateFormatted, sensorName: sensor, status: "Valid", quality: "GOOD" };
     } else {
-      result[i] = { label: timeStr, value: null, slot: i };
+      result[i] = { label: timeStr, value: null, slot: i, date: dateFormatted, sensorName: sensor, status: "No sample", quality: "UNAVAILABLE" };
     }
   }
 
-  return result;
+  return attachDeltasAndMetadata(result, metricId, dateFormatted);
 }
 
 function pointsForRange(samples: TelemetrySample[], metricId: EnvironmentMetric["id"], hours: number, currentValue?: number | null): SeriesPoint[] {
   const cutoff = Date.now() - hours * 60 * 60 * 1000;
-  const pts = samplesForMetric(samples, metricId)
+  const sensor = sensorForMetric(metricId);
+  const now = new Date();
+  const dateFormatted = now.toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" });
+  const pts: SeriesPoint[] = samplesForMetric(samples, metricId)
     .filter((sample) => {
       const time = Date.parse(sample.deviceTimestamp);
       return Number.isFinite(time) && time >= cutoff;
     })
     .filter(usable)
-    .map((sample, idx) => ({
-      label: new Date(sample.deviceTimestamp).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }),
-      value: valueForMetric(sample, metricId) as number,
-      slot: idx,
-    }))
+    .map((sample, idx) => {
+      const sDate = new Date(sample.deviceTimestamp);
+      return {
+        label: isNaN(sDate.getTime()) ? `${idx}` : sDate.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }),
+        value: valueForMetric(sample, metricId) as number,
+        slot: idx,
+        timestamp: sample.deviceTimestamp,
+        date: isNaN(sDate.getTime()) ? dateFormatted : sDate.toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" }),
+        sensorName: sensor,
+        status: "Valid",
+        quality: sample.quality || "GOOD",
+      };
+    })
     .slice(-200);
 
   if (pts.length === 0 && typeof currentValue === "number" && Number.isFinite(currentValue)) {
@@ -167,14 +227,21 @@ function pointsForRange(samples: TelemetrySample[], metricId: EnvironmentMetric[
       label: "Now",
       value: Number(currentValue.toFixed(1)),
       slot: 0,
+      date: dateFormatted,
+      sensorName: sensor,
+      status: "Valid",
+      quality: "GOOD",
     }];
   }
-  return pts;
+  return attachDeltasAndMetadata(pts, metricId, dateFormatted);
 }
 
 function pointsFromSlots(slots: DailyHistorySlot[] | undefined, metricId: EnvironmentMetric["id"]): SeriesPoint[] {
   if (!Array.isArray(slots) || slots.length === 0) return [];
-  return slots.map((s, idx) => {
+  const sensor = sensorForMetric(metricId);
+  const now = new Date();
+  const dateFormatted = now.toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" });
+  const pts: SeriesPoint[] = slots.map((s, idx) => {
     let val: number | null = null;
     if (s.valid) {
       if (metricId === "temperature") val = s.temperatureAirC ?? s.temperatureC ?? null;
@@ -185,8 +252,13 @@ function pointsFromSlots(slots: DailyHistorySlot[] | undefined, metricId: Enviro
       label: s.time || `${idx}`,
       value: val,
       slot: idx,
+      date: dateFormatted,
+      sensorName: sensor,
+      status: val !== null ? "Valid" : "No sample",
+      quality: val !== null ? "GOOD" : "UNAVAILABLE",
     };
   });
+  return attachDeltasAndMetadata(pts, metricId, dateFormatted);
 }
 
 export function currentForMetric(samples: TelemetrySample[], metricId: EnvironmentMetric["id"], currentObj?: TelemetrySnapshot | null): number | null {

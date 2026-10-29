@@ -1,4 +1,42 @@
-# AI HANDOVER - SP-068-FIX-DHT22-TELEMETRY-CONTINUITY (latest)
+# AI HANDOVER - SP-069-ADVANCED-TELEMETRY-CHART-ANALYSIS (latest)
+
+## Status
+COMPLETE & VERIFIED (TOOLTIP MULTI-SERIES PASS, DRAG-TO-SELECT & WHEEL ZOOM PASS, TIME PRESETS 1H/3H/6H/12H/24H PASS, ZERO SYNTHETIC DATA INTERPOLATION VERIFIED, VITE PRODUCTION BUILD PASS 1,756.52 kB, E2E REST CONTRACT VERIFIED 28/28 PASS, TEST ADVANCED CHART SUITE 8/8 PASS).
+**Safe Point**: `SP-069`
+**Git Commit**: Pending Commit
+
+### 1. Summary of Interactive Telemetry Analysis Enhancements
+1. **Interactive Informative Hover Tooltip**:
+   - High-precision local timestamp (`HH:mm`), full Indonesian date (`29 Okt 2026`), and exact metric value with standardized unit (`27.8 °C`, `71.4%`, `15.2 klux`, `85%`, `32 L`).
+   - Hardware sensor identification tags: DHT22 (Air Temp, Humidity), DS18B20 (Water Temp), BH1750 (Light), Ultrasonic Level (Tank), Flow Meter (Fertigation).
+   - Sensor validity badge: `Valid`, `Stale`, `No sample`, or `Upcoming`.
+   - Crosshair synchronization: Vertical dashed guide line (`stroke="#38bdf8"`) with pulsating point markers locks onto the active time slot across all series without array index drift.
+   - Non-interpolated delta calculation: Computes rate of change ($\Delta$) strictly relative to the immediately preceding valid sample (`+0.4 °C ▲` / `-1.2% ▼`).
+   - Fertigation event cards: Integrated schedule and historical run timeline pins highlight recipe name, target volume (32L), duration, and status when hovered.
+   - Adaptive boundary clamping: Automatically flips tooltip orientation to the left of the cursor when pointer X > 55% chart width, preventing viewport/card clipping.
+2. **Advanced Zoom & Time-Range Navigation**:
+   - Preset range selector: `1H` (12 slots), `3H` (36 slots), `6H` (72 slots), `12H` (144 slots), `24H` (288 slots).
+   - Horizontal drag-to-select: Users click and drag across any time region; translucent bounding box dynamically zooms into the selected interval upon pointer release.
+   - Mouse-wheel zoom & pan: Center-anchored wheel zooming with dedicated `<` / `>` pan buttons and `Reset Zoom` button to restore the full 24H window.
+   - Dynamic axes: Sumbu Y auto-scales based strictly on measurements visible within the active zoom window with 12% padding; Sumbu X generates granular milestones down to 15-minute intervals in 1H mode.
+   - Automatic carousel pausing: Pauses the 5-second carousel timer upon mouse enter / active zoom so the metric does not rotate during user inspection.
+3. **Preservation of Architectural Invariants**:
+   - Zero changes to ESP32 firmware, sampling intervals, or REST contracts.
+   - Gaps from missing telemetry are strictly preserved as segmented breaks without false continuous lines.
+   - Compact mode sparklines (`compact={true}`, `height={44}`) remain lightweight without interactive overhead.
+   - Single Focus and Matrix Grid views are 100% operational and fully enhanced.
+4. **Canonical Documentation**:
+   - Updated `docs/ESP32_UI_TELEMETRY_CRUD_ARCHITECTURE.md` with Chapter 39 detailing the tooltip metadata specification, multi-series crosshair synchronization, drag-to-select zoom engine, and verification evidence.
+
+### 2. Verification Evidence
+- `node scripts/test_advanced_telemetry_chart.mjs`: PASS 8/8 gates (100%).
+- `npm test`: PASS (all 28 endpoints verified against contract).
+- `npx tsc --noEmit`: PASS (0 errors).
+- `npm run build`: PASS (Vite singlefile production bundle `dist/index.html` 1,756.52 kB).
+
+---
+
+# AI HANDOVER - SP-068-FIX-DHT22-TELEMETRY-CONTINUITY
 
 ## Status
 COMPLETE & VERIFIED (DHT22 IRAM CAPTURE & EDGE SYNCHRONIZATION IMPLEMENTED, 1-BIT SHIFT RESILIENT RECOVERY VERIFIED, FIRMWARE BUILD 0 ERRORS, FLASH COM3 PASS, SENSOR RETRY SUITE 17/17 PASS, E2E CONTRACT 28/28 PASS, LIVE LAN POLLING PASS 100% ONLINE 0 RETRIES, 24H DAILY HISTORY BUCKETS CONTINUOUS).

@@ -2047,3 +2047,70 @@ the frame is cleanly recovered and unpacked, guaranteeing mathematical integrity
   - `quality = GOOD`, `retryState = ONLINE`, `retryCount = 0`.
   - No `10/10 Exhausted` badge; `SensorRetryBadge` correctly renders `Online`.
 - **24H Telemetry History**: `GET /api/v1/telemetry/history?range=24H` verified slot 210 (`17:30`) immediately recorded valid `temperatureAirC = 29.1°C` and `humidityPct = 72.33%`, with continuous chart rendering.
+
+
+---
+
+# 39. Interactive Telemetry Analysis Architecture: High-Precision Hover Tooltip, Multi-Series Synchronization, Drag-to-Select Zoom & Time-Range Navigation
+
+## 39.1 Background & Operational Objectives
+The Web UI **Environmental 24H** telemetry chart serves as the central operational window for monitoring climate parameters and fertigation events inside the greenhouse. Previously, the chart was primarily static: it plotted trends over 24 hours, but lacked pinpoint inspection, exact hover tooltips, and time-range magnification required by greenhouse agronomists to diagnose microclimate anomalies or verify fertigation pulses.
+
+To elevate Environmental 24H into a professional analysis tool, an interactive architecture was implemented strictly within the Web UI layer without modifying ESP32 firmware, backend contracts, or sampling cadences.
+
+## 39.2 High-Precision Informative Hover Tooltip Architecture
+1. **Accurate Metadata Extraction**:
+   - Each telemetry sample in the 288 5-minute bucket slots carries full metadata:
+     - Local time formatted as `HH:mm` (e.g. `14:35`) and date string (e.g. `29 Okt 2026`).
+     - Real measured value formatted according to metric precision (`27.8 °C`, `71.4%`, `15.2 klux`, `85%`, `32 L`).
+     - Sensor identity hardware tag: DHT22 (Air Temp & Humidity), DS18B20 (Water Temp), BH1750 (Light), Ultrasonic Level (Tank), Flow Meter (Fertigation).
+     - Status badge: `Valid` (emerald), `Stale` (amber), `No sample` (slate), or `Upcoming` (for unelapsed future slots).
+2. **Strict Zero-Interpolation Rule**:
+   - Telemetry gaps are never masked or smoothed with fake/interpolated data points. Missing sensor readings explicitly render as `No sample` with visual chart gaps.
+3. **Non-Interpolated Delta ($\Delta$) Calculation**:
+   - For every measured point, the rate of change ($\Delta$) is computed strictly relative to the immediately preceding valid measurement (`point.value - prevValidValue`).
+   - Visual trend indicator: `+0.4 °C ▲` or `-1.2% ▼`.
+4. **Synchronized Multi-Series Inspection**:
+   - When hovering over the Single Focus or Matrix view, a vertical crosshair line (`stroke="#38bdf8" strokeDasharray="3 3"`) locks to the exact time slot.
+   - The tooltip panel displays the primary focus metric accompanied by all synchronized environmental readings at that identical timestamp without index drift or cross-series contamination.
+5. **Fertigation Event Timeline Integration**:
+   - Scheduled runs and completed fertigation batches from `gh.history` and `gh.fertigationSchedules` are projected onto the time axis with distinct event pins.
+   - Hovering over an event slot highlights the event details: Recipe Name, Target Volume (`32L`), Execution Status (`completed`), and Duration.
+6. **Adaptive Boundary Clamping**:
+   - The tooltip panel utilizes glassmorphic dark styling (`#071822/95`, backdrop blur, border `white/20`).
+   - Dynamic boundary calculation monitors pointer X: when cursor exceeds 55% of chart width, the tooltip anchors to the left of the crosshair; otherwise, it anchors to the right, guaranteeing zero viewport or card overflow.
+
+## 39.3 Advanced Zoom & Time-Range Navigation Engine
+1. **Time-Range Presets**:
+   - Instant range filters: `1H` (12 slots), `3H` (36 slots), `6H` (72 slots), `12H` (144 slots), and `24H` (full 288 slots).
+   - Presets dynamically center on the active cursor, the latest valid measurement, or the current time slot.
+2. **Mouse Drag-to-Select (Horizontal Bounding Box)**:
+   - Users can click and drag horizontally across the chart area.
+   - A translucent selection box (`fill="#38bdf8" fillOpacity="0.18"`) displays the selected start/end range.
+   - On release, the view instantly zooms into that exact time domain.
+3. **Mouse-Wheel Zoom & Pan**:
+   - Scrolling the mouse wheel zooms in/out centered around the cursor slot while preventing page scroll conflicts.
+   - When zoomed, pan buttons (`<` / `>`) and horizontal drag allow seamless shifting across the 24H timeline, safely clamped between slot 0 and slot 287.
+   - A dedicated `Reset Zoom` button restores the full 24H view.
+4. **Dynamic Axes Scaling**:
+   - **X-Axis**: Adapts milestone labels based on zoom span: from standard 4-hour intervals down to 15-minute intervals in 1H mode (`09:30`, `09:45`, `10:00`, `10:15`, `10:30`).
+   - **Y-Axis**: Re-evaluates min/max values based strictly on data points visible within the zoomed window, with 12% padding to prevent deceptive distortion while providing maximum vertical resolution.
+5. **Metric Carousel Coordination**:
+   - Hovering or zooming the chart automatically triggers `onInteractionChange(true)`, pausing the automated 5-second carousel timer so the active metric does not abruptly rotate during analysis.
+
+## 39.4 Touch & Accessibility Support
+- **Touchscreen**: Tap gestures immediately lock the crosshair and reveal the tooltip on mobile and tablet devices. Preset buttons allow 1-touch zooming without requiring complex multi-finger gestures.
+- **Keyboard Navigation**: The chart container is focusable (`tabIndex={0}`, `role="region"`). Users can step through time slots with `ArrowLeft` / `ArrowRight`, zoom with `+` / `-`, and reset with `Escape` or `R`.
+
+## 39.5 Automated Verification Evidence
+- Verification suite `scripts/test_advanced_telemetry_chart.mjs`:
+  - Gate 1: 24H 288-slot dataset structure and metadata (PASS).
+  - Gate 2: Accurate non-interpolated delta calculation (PASS).
+  - Gate 3: Multi-series synchronization at identical time slot (PASS).
+  - Gate 4: Time-range zoom window computation: 1H, 3H, 6H, 12H, 24H (PASS).
+  - Gate 5: Dynamic milestone labels during zoom (PASS).
+  - Gate 6: Fertigation event marker matching (PASS).
+  - Gate 7: Tooltip boundary clamping logic (PASS).
+  - Gate 8: Consistent metric formatting between tooltip and axis (PASS).
+- Full application production build: `npm run build` PASS (Singlefile bundle `dist/index.html` 1,756.52 kB).
+- REST Contract verification: `npm test` PASS (28/28 endpoints verified).
