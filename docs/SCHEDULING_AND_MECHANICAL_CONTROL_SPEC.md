@@ -185,12 +185,12 @@ Manual operation diperbolehkan melalui:
 Aturan authoritative manual ON & Autonomous Execution:
 - **Penyederhanaan Tanpa Mode Khusus (No Mode Friction):** Pilihan/tombol mode `AUTO` vs `MANUAL` ditiadakan. Operator tidak perlu memilih atau mengganti mode operasi terlebih dahulu. Tombol manual di UI dan fisik controller langsung memicu sesi pompa terikat batas waktu (bounded run).
 - **Tanpa Mode Operasi:** Tidak ada mode AUTO/MANUAL. Jadwal dijalankan otonom, sementara perintah tombol/web tetap dapat mengendalikan pompa langsung.
-- **Manual ON Maksimal 15 Menit:** Durasi continuous manual ON dibatasi keras maksimal **15 menit (900 detik)** menggunakan monotonic hardware clock (`esp_timer_get_time()`). Timer ini tidak dipengaruhi oleh sinkronisasi wall-clock / RTC, kecuali jadwal dimulai saat sesi manual itu sedang berjalan; dalam kasus itu akhir jendela jadwal menjadi batas OFF.
-- **Pemberhentian Dini:** Operator dapat mematikan pompa setiap saat sebelum batas 15 menit tercapai melalui Web UI atau toggle fisik (reason: `OPERATOR_OFF`).
-- **Otomatis Berhenti pada 15 Menit:** Ketika 15 menit continuous run tercapai, firmware ESP32 otomatis mematikan relay output, membersihkan sesi manual, mencatat event `MANUAL_RUNTIME_LIMIT_REACHED`, dan memperbarui status telemetry.
-- **Idempoten (Repeated ON Tidak Mereset Timer):** Permintaan ON berulang atau klik tombol duplikat selama sesi aktif TIDAK memperpanjang batas deadline 15 menit. Deadline dihitung dari waktu perintah ON pertama diterima.
-- **Sesi Baru Bounded:** Sesi manual baru dengan batas 15 menit baru hanya dapat dimulai setelah sesi sebelumnya selesai atau dihentikan secara eksplisit.
-- **Prioritas Manual:** Perintah manual berlaku segera. Jika pompa yang dinyalakan jadwal dimatikan manual, scheduler menahan pompa tetap OFF sampai semua jendela jadwal aktif berakhir. Jika pompa sudah ON secara manual sebelum jadwal dimulai, jadwal mengambil alih batas berhenti dan mematikannya pada akhir jendela jadwal, walaupun timer manual belum habis. Perintah manual ON yang baru tetap memulai sesi manual terbatas.
+- **Manual ON Bounded Runtime:** Durasi continuous manual ON dibatasi batas waktu manual yang ditentukan (default 15 menit / 900 detik via Web UI, configurable 1-30 menit, dan 30 menit via tombol fisik) menggunakan monotonic hardware clock (`esp_timer_get_time()`). Timer ini terlindungi penuh dan tidak dipengaruhi oleh sinkronisasi wall-clock / RTC maupun kedatangan siklus jadwal otomatis.
+- **Pemberhentian Dini:** Operator dapat mematikan pompa setiap saat sebelum batas manual tercapai melalui Web UI atau toggle fisik (reason: `OPERATOR_OFF`).
+- **Otomatis Berhenti pada Akhir Durasi Manual:** Ketika continuous run manual tercapai, firmware ESP32 otomatis membersihkan sesi manual, mencatat event `MANUAL_RUNTIME_LIMIT_REACHED`, memperbarui status telemetry, dan mematikan relay output (atau secara mulus mengembalikan kepemilikan ke jadwal otomatis jika slot jadwal sedang aktif tanpa terjadi konflik ON/OFF berulang).
+- **Idempoten (Repeated ON Tidak Mereset Timer):** Permintaan ON berulang atau klik tombol duplikat selama sesi aktif TIDAK memperpanjang batas deadline manual yang sedang berjalan. Deadline dihitung dari waktu perintah ON pertama diterima. Jika pompa sedang berjalan di bawah kendali jadwal otomatis, perintah manual ON langsung mengambil alih kepemilikan dan menaikkan sesi menjadi sesi manual penuh.
+- **Sesi Baru Bounded:** Sesi manual baru dengan batas durasi baru hanya dapat dimulai setelah sesi sebelumnya selesai atau dihentikan secara eksplisit.
+- **Prioritas Manual Mutlak Terhadap Jadwal Otomatis (SP-066):** Perintah manual (baik via Web UI maupun tombol fisik) memiliki prioritas lebih tinggi daripada jadwal otomatis Well Pump. Ketika Well Pump sedang aktif dalam sesi manual, kedatangan jadwal interval otomatis (maupun akhir siklus ON otomatis) TIDAK BOLEH mematikan pompa, tidak boleh mengganti kontrol sumber (`source`), tidak boleh mengubah batas waktu manual (`maxRuntimeSec`), dan tidak boleh mengambil alih kepemilikan kontrol pompa. Fungsi `well_pump_reconcile_schedule` dilindungi guard awal untuk melewati evaluasi pemadaman otomatis selama `s_manual_session_active` bernilai `true`. Setelah durasi manual selesai, kendali secara mulus kembali ke scheduler tanpa konflik ON/OFF berulang atau pompa menyala tanpa batas.
 - **Jadwal Tetap Tersimpan:** Operasi manual tidak mengubah atau menghapus konfigurasi jadwal otomatis yang tersimpan di NVS; jendela jadwal berikutnya tetap berjalan.
 - **Isolasi Peralatan (Well Pump vs Raw Submersible):** Domain Well Pump difokuskan secara eksklusif ke `pump_well` (Relay #1 / GPIO 1) untuk transfer air sumur ke tangki baku. Peralatan `pump_submersible` (Raw Submersible Pump) merupakan domain terpisah dan tidak dimasukkan ke dalam pilihan pompa Well Pump.
 - **Tidak Wajib Flow Sensor:** `pump_well` tidak memakai water-flow sensor sebagai syarat start, jadwal, atau watchdog runtime. Flow watchdog (`FLOW_TIMEOUT`) berlaku untuk raw submersible, distribusi, delivery, dan fertigation pump yang memang memiliki flow feedback.
@@ -4104,3 +4104,44 @@ To protect equipment motors, peristaltic pump heads, solenoid coils, and electri
      - In `enforce_latest_missed_schedule_policy()`, if fertigation or mixing completed today, occurrences remain `OCC_STATE_COMPLETED` and are never transitioned to `READY_TO_SEND` or `PENDING`.
      - In `try_enqueue_pending_preparations()`, occurrences with `completed_timestamp > 0` or matching `MARKER_COMPLETE` today are marked `OCC_STATE_COMPLETED` and skipped.
      - In `enqueue_preparation()`, Gate 3 strictly rejects occurrences where `completed_timestamp > 0` or completion marker exists.
+
+
+68. Well Pump Manual Priority Over Interval & Automated Schedules Architecture (SP-066-FIX-WELL-PUMP-MANUAL-PRIORITY)
+
+1. **Incident Audit & Root Cause Analysis**:
+   - **User Scenario**:
+     Operator mempertahankan jadwal otomatis Well Pump interval (5 menit OFF, 30 detik ON). Saat pompa sedang OFF, operator mengaktifkan pompa secara manual melalui Web UI / tombol fisik selama 15 menit (900 detik).
+   - **Observed Bug**:
+     Ketika jadwal interval otomatis berikutnya tiba (sekitar 4-5 menit setelah start manual), jadwal otomatis mengambil alih kendali pompa (`s_session_source = WELL_PUMP_SOURCE_SCHEDULE`, `s_manual_session_active = false`). Tepat 30 detik kemudian saat siklus ON otomatis berakhir, scheduler mengirim perintah OFF dan mematikan pompa. Akibatnya, pompa manual 15 menit justru berhenti setelah berjalan sekitar 4 menit.
+   - **Root Cause Identified**:
+     1. Pada `well_pump_mgr.c` fungsi `well_pump_monitor_task()`, terdapat blok pembajakan eksplisit:
+        `if (scheduler_is_well_pump_schedule_active(wall_now, ...)) { s_manual_session_active = false; s_schedule_inherited_manual_run = true; s_session_source = WELL_PUMP_SOURCE_SCHEDULE; }`
+     2. Pada `well_pump_mgr.c` fungsi `well_pump_reconcile_schedule()`, blok yang sama dieksekusi setiap detik saat jadwal aktif.
+     3. Ketika 30 detik siklus interval berakhir, `scheduler_is_well_pump_schedule_active()` mengembalikan `false`. Cabang `else` di `well_pump_reconcile_schedule()` mengecek `currently_on && !s_manual_session_active && s_active_schedule_id[0] != '\0'`, lalu mematikan relay output (`well_pump_apply_relay(false)`), memutus sesi manual operator secara prematur.
+
+2. **Authoritative Specification & Core Invariants**:
+   - **Mandate**: Perintah manual (Web UI maupun tombol fisik) memiliki prioritas lebih tinggi daripada jadwal otomatis Well Pump.
+   - **Invariant 1 (Full Duration Guarantee)**: Well Pump yang diaktifkan secara manual dengan durasi N menit harus berjalan penuh selama N menit kecuali operator mematikan manual secara eksplisit atau terjadi Emergency Stop / safety lock.
+   - **Invariant 2 (Immunity to Scheduled OFF)**: Jadwal otomatis interval yang tiba atau berakhir selama periode manual TIDAK BOLEH mematikan pompa atau mengubah timer manual.
+   - **Invariant 3 (Ownership Protection)**: Jadwal otomatis tidak boleh mengambil alih kepemilikan (`source` tetap `WEB_UI` atau `PHYSICAL_BTN`).
+   - **Invariant 4 (Smooth Return to Schedule)**: Setelah durasi manual selesai, kendali kembali ke scheduler secara mulus:
+     - Jika saat manual selesai jadwal sedang aktif, kepemilikan bertransisi mulus ke jadwal tanpa glitch relay OFF/ON.
+     - Jika tidak ada jadwal aktif, pompa dimatikan dan menunggu jadwal interval berikutnya.
+   - **Invariant 5 (Safety Estop Preserved)**: Emergency Stop dan interlock keselamatan tetap beroperasi pada Prioritas 1 tertinggi dan langsung mematikan pompa seketika.
+
+3. **Minimal Firmware Implementation Changes (`esp32/main/services/well_pump_mgr.c`)**:
+   - **Guard Awal pada Reconcile**:
+     Di awal `well_pump_reconcile_schedule(time_t now)`:
+     ```c
+     if (s_manual_session_active) {
+         xSemaphoreGive(s_mutex);
+         return ESP_OK;
+     }
+     ```
+     Menjamin scheduler tidak pernah mematikan pompa atau memodifikasi state internal selama sesi manual berlangsung.
+   - **Eliminasi Logika Pembajakan**:
+     Menghapus blok `Active schedule took over the stop boundary for the existing manual pump run` dan variabel `s_schedule_inherited_manual_run` serta `s_manual_started_during_schedule`.
+   - **Manual Start Priority Over Running Schedule**:
+     Di `well_pump_manual_start()`, jika pompa sedang berjalan di bawah jadwal otomatis (`!s_manual_session_active`), perintah manual langsung menaikkan sesi menjadi sesi manual penuh dengan batas waktu baru (`s_max_runtime_sec = duration_sec`). Jika sesi manual sudah aktif, perintah berulang tetap idempoten (tidak memperpanjang deadline).
+   - **Transisi Mulus pada Akhir Manual**:
+     Di `well_pump_monitor_task()`, saat batas manual berakhir, jika jadwal kebetulan sedang aktif, kepemilikan bertransisi ke `WELL_PUMP_SOURCE_SCHEDULE` dan siklus log jadwal dimulai, mencegah konflik pemutusan relay sesaat. Jika tidak ada jadwal aktif, relay dimatikan seketika.

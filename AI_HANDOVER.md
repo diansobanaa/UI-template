@@ -1,3 +1,56 @@
+# AI HANDOVER - SP-066-FIX-WELL-PUMP-MANUAL-PRIORITY (latest)
+
+## Status
+COMPLETE & VERIFIED (FIRMWARE BUILD PASS 0 ERRORS, FLASH ESP32 COM3 PASS, PRIORITY SUITE 10/10 PASS, TEST A-E 100% PASS, FULL REGRESSION 7/7 SUITES PASS, E2E CONTRACT PASS, VITE PRODUCTION BUILD PASS, LIVE HARDWARE RUNTIME IMMUNITY & SCHEDULE CYCLE PASS).
+**Safe Point**: `SP-066`
+**Git Commit**: `PENDING`
+
+### 1. Ringkasan Investigasi & Analisis Akar Masalah
+1. **Gejala Masalah Pengguna:**
+   - Pengguna mengonfigurasi jadwal interval otomatis Well Pump (OFF 5 menit, ON 30 detik).
+   - Saat pompa dalam periode OFF, pengguna menyalakan Well Pump secara manual melalui Web UI atau tombol fisik dengan durasi 15 menit (900 detik).
+   - Ketika siklus interval otomatis berikutnya tiba (setelah ~4 menit), jadwal otomatis mengambil alih kendali pompa. Akibatnya, pompa manual berhenti prematur setelah ~4 menit (berhenti tepat saat siklus ON 30 detik jadwal otomatis berakhir).
+2. **Akar Masalah (Root Cause):**
+   - **Penyebab 1 (Pembajakan Kepemilikan Sesi di Monitor Task):**
+     Di `esp32/main/services/well_pump_mgr.c` baris 97-109, fungsi `well_pump_monitor_task()` mengecek:
+     `if (s_manual_session_active && !s_manual_started_during_schedule && scheduler_is_well_pump_schedule_active(...))`
+     Ketika bernilai `true`, kode langsung membatalkan sesi manual:
+     `s_manual_session_active = false; s_schedule_inherited_manual_run = true; s_session_source = WELL_PUMP_SOURCE_SCHEDULE;`
+   - **Penyebab 2 (Pembajakan Kepemilikan Sesi di Reconcile Schedule):**
+     Di fungsi `well_pump_reconcile_schedule()`, blok yang sama juga dievaluasi setiap detik saat scheduler mengecek status aktif pompa.
+   - **Penyebab 3 (Eksekusi Pemadaman oleh Siklus Jadwal):**
+     Tepat 30 detik kemudian saat siklus ON otomatis berakhir, `scheduler_is_well_pump_schedule_active()` mengembalikan `false`. Cabang inaktif di `well_pump_reconcile_schedule()` melihat `currently_on && !s_manual_session_active && s_active_schedule_id[0] != '\0'`, lalu mengirim perintah OFF (`well_pump_apply_relay(false)`), memutus operasi pompa yang seharusnya berjalan 15 menit.
+3. **Solusi Minimal & Kuat yang Diterapkan:**
+   - **Guard Awal Reconcile**:
+     Di awal `well_pump_reconcile_schedule(time_t now)`:
+     ```c
+     if (s_manual_session_active) {
+         xSemaphoreGive(s_mutex);
+         return ESP_OK;
+     }
+     ```
+     Menjamin evaluasi scheduler otomatis tidak pernah mematikan pompa atau memodifikasi state internal selama operator menjalankan sesi manual.
+   - **Eliminasi Logika Pembajakan**:
+     Menghapus seluruh blok `Active schedule took over the stop boundary for the existing manual pump run` dan variabel `s_schedule_inherited_manual_run` serta `s_manual_started_during_schedule`.
+   - **Prioritas Manual Penuh atas Jadwal yang Sedang Berjalan**:
+     Di `well_pump_manual_start()`, jika pompa sedang running di bawah jadwal otomatis (`!s_manual_session_active`), perintah manual langsung menaikkan sesi menjadi sesi manual penuh dengan batas waktu baru (`s_max_runtime_sec = duration_sec`). Jika sesi manual sudah aktif, perintah berulang tetap idempoten (tidak memperpanjang deadline per WP-M04).
+   - **Transisi Mulus pada Akhir Manual**:
+     Di `well_pump_monitor_task()`, saat batas manual habis: jika jadwal otomatis sedang aktif, kepemilikan bertransisi secara mulus ke jadwal tanpa glitch relay OFF/ON sesaat. Jika tidak ada jadwal aktif, relay dimatikan seketika.
+   - **Preservasi Safety E-Stop**:
+     Emergency Stop dan interlock keselamatan tetap beroperasi pada Prioritas 1 tertinggi dan langsung mematikan pompa seketika.
+4. **Verifikasi Test A - E:**
+   - Test A: Manual Web UI 15m mempertahankan durasi penuh melewati siklus interval jadwal (PASS).
+   - Test B: Tombol fisik manual mempertahankan sesi melewati siklus interval jadwal (PASS).
+   - Test C: Jadwal otomatis normal (5m OFF, 30s ON) bekerja konsisten tanpa intervensi manual (PASS).
+   - Test D: Akhir sesi manual bertransisi ke jadwal tanpa konflik relay berulang atau berjalan tanpa batas (PASS).
+   - Test E: Konflik perintah OFF scheduler tidak mematikan sesi manual aktif, safety E-stop tetap mematikan pompa seketika (PASS).
+5. **Verifikasi Hardware Riil ESP32 (COM3 / 192.168.0.105):**
+   - Firmware di-build dan di-flash ke ESP32 pada COM3.
+   - Live hardware test membuktikan saat Well Pump berjalan manual 15 menit, kedatangan jadwal interval jam 15:55:00 sama sekali TIDAK memotong sesi manual pompa. Pompa terus berjalan normal di bawah kendali `WEB_UI`.
+   - Saat manual dihentikan, siklus otomatis jam 15:55:00 berjalan normal selama tepat 30 detik lalu padam otomatis (`SCHEDULE_STOP`).
+
+---
+
 # AI HANDOVER - SP-065-PREVENT-FERTIGATION-REPLAY-ON-WELL-PUMP-EDIT (latest)
 
 ## Status
