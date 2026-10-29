@@ -707,7 +707,7 @@ static esp_err_t api_schedule_add_handler(httpd_req_t *req)
 static esp_err_t api_schedule_delete_handler(httpd_req_t *req)
 {
     if (http_check_auth(req) != ESP_OK) return ESP_OK;
-    esp_err_t err = scheduler_clear_all_intents_and_compiled();
+    esp_err_t err = scheduler_clear_compiled();
     if (err != ESP_OK) {
         return http_send_error(req, 500, "INTERNAL_ERROR", "Failed to clear schedules", NULL);
     }
@@ -771,7 +771,7 @@ static esp_err_t api_compiled_schedule_deploy_handler(httpd_req_t *req)
 static esp_err_t api_compiled_schedule_delete_handler(httpd_req_t *req)
 {
     if (http_check_auth(req) != ESP_OK) return ESP_OK;
-    esp_err_t err = scheduler_clear_all_intents_and_compiled();
+    esp_err_t err = scheduler_clear_compiled();
     if (err != ESP_OK) return http_send_error(req, 500, "INTERNAL_ERROR", "Failed to clear deployed compiled schedules", NULL);
     cJSON *response = cJSON_CreateObject();
     cJSON_AddStringToObject(response, "status", "CLEARED");

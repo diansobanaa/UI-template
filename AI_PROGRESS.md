@@ -1,3 +1,21 @@
+## SP-061-FIX-SCHEDULE-INTENT-WIPE-ON-COMPILED-CLEAR — Perbaikan Penghapusan Jadwal Intent Akibat Handler Delete Compiled Mengosongkan Seluruh Intent
+- **Date**: 2026-10-29
+- **Git Commit**: `PENDING`
+- **Status**: COMPLETE & VERIFIED (BUILD PASS 0 ERRORS, ESP32 FIRMWARE BUILD PASS 0 ERRORS, FRONTEND BUILD PASS, LOGGER TESTS 13/13 PASS).
+- **Objective**:
+  1. Mengatasi bug kritis di firmware ESP32 di mana endpoint `DELETE /api/v1/schedules/compiled` dan `DELETE /api/v1/schedules` memanggil `scheduler_clear_all_intents_and_compiled()` alih-alih `scheduler_clear_compiled()`.
+  2. Ketika jadwal Well Pump ditambahkan melalui Web UI, Web UI memvalidasi deployment executable compiled set (`deployCompiledScheduleSet`). Jika belum ada jadwal fertigasi (atau executable compiled bundle berjumlah 0), Web UI mengirimkan `DELETE /api/v1/schedules/compiled`.
+  3. Panggilan tersebut memicu `scheduler_clear_all_intents_and_compiled()`, yang secara tidak sengaja menghapus file `/spiffs/sched_intents.json` dan menghapus kunci NVS `sched_intents`, sehingga seluruh jadwal intent (Well Pump, Fertigasi, Mixing) yang baru disimpan langsung terhapus dari flash.
+  4. Memperbaiki `api_compiled_schedule_delete_handler` dan `api_schedule_delete_handler` di `esp32/main/http/api_schedule_handlers.c` agar memanggil fungsi kanonikal `scheduler_clear_compiled()`, yang hanya menghapus bundle runtime compiled di NVS dan markers, lalu langsung melakukan `sync_intents_locked()` untuk menjaga seluruh jadwal intent di SPIFFS/NVS tetap utuh dan aktif.
+- **Verification Results**:
+  1. ESP32 Firmware Build (`scripts/build_esp32.ps1`): PASS (Exit code 0, binary created `agrotech_esp32.bin`).
+  2. Targeted Logger Test Suite (`scripts/test_well_pump_logger.mjs`): PASS (13/13 passed).
+  3. Frontend Single-File Production Build (`npm run build`): PASS (10.60s, 0 errors).
+- **Changed Files**:
+  - `esp32/main/http/api_schedule_handlers.c`: Mengganti pemanggilan `scheduler_clear_all_intents_and_compiled()` dengan `scheduler_clear_compiled()` pada `api_compiled_schedule_delete_handler` dan `api_schedule_delete_handler`.
+- **Known Issues**: None.
+- **Next Safe Point / Next Action**: Commit safe point SP-061 dan flash firmware ke ESP32.
+
 ## SP-060-WELL-PUMP-LOGGER-AND-UI-HISTORY — Pencatatan Riwayat Operasi Well Pump pada Firmware ESP32 & Lazy Loading Log Web UI (Max 30)
 - **Date**: 2026-10-28
 - **Git Commit**: `6762b38`

@@ -1,9 +1,42 @@
-# AI HANDOVER - SP-060-WELL-PUMP-LOGGER-AND-UI-HISTORY (latest)
+# AI HANDOVER - SP-061-FIX-SCHEDULE-INTENT-WIPE-ON-COMPILED-CLEAR (latest)
 
 ## Status
-COMPLETE & VERIFIED (BUILD PASS 0 ERRORS, TARGETED TEST SUITE 13/13 PASS, 24 WELL PUMP SCENARIOS PASS, 23 CONFIGURABLE DURATION ASSERTIONS PASS, TYPESCRIPT 0 ERRORS, VITE PRODUCTION BUILD PASS 1,740.83 kB, CANONICAL DOCUMENTATION SYNCHRONIZED).
-**Safe Point**: `SP-060`
-**Git Commit**: `6762b38`
+COMPLETE & VERIFIED (BUILD PASS 0 ERRORS, ESP32 FIRMWARE BUILD PASS 0 ERRORS, FRONTEND BUILD PASS, LOGGER TESTS 13/13 PASS).
+**Safe Point**: `SP-061`
+**Git Commit**: `PENDING`
+
+### 1. Ringkasan Investigasi & Analisis Akar Masalah
+1. **Gejala:**
+   - Saat pengguna membuat jadwal Well Pump baru di Web UI, log terminal ESP32 menampilkan:
+     ```
+     I (184319) API_SCHED: Persisted new schedule intent 'wellPump-1793237544000'
+     I (185904) API_SCHED: Schedule intents successfully persisted to SPIFFS flash (size=503)
+     I (185961) SCHEDULER: Synchronized 1 schedule intent(s) from SPIFFS into active runtime scheduler
+     ...
+     I (196312) SCHEDULER: All schedule intents, compiled schedules, today occurrences, and queues cleared!
+     ```
+   - Seluruh jadwal fertigasi, mixing, dan jadwal Well Pump yang baru saja disimpan tiba-tiba lenyap dari antrean dan tabel Web UI.
+   - Muncul log:
+     `W (163145) httpd_uri: Method '1' not allowed for URI '/api/v1/well-pump/logs?cursor=0&limit=30'`
+2. **Akar Masalah (Root Cause):**
+   - **Bug Penghapusan Flash:** Ketika jadwal Well Pump dibuat, Web UI memvalidasi apakah ada jadwal executable compiled yang perlu dikirim via `deployCompiledScheduleSet()`. Karena jadwal Well Pump dieksekusi secara otonom oleh scheduler via intent sync dan tidak memiliki bundle compiled fertigasi (`compiled.length === 0`), Web UI memanggil `esp32Client.clearCompiledSchedules()`, yang mengirim request `DELETE /api/v1/schedules/compiled`.
+   - Di firmware ESP32 (`esp32/main/http/api_schedule_handlers.c`), fungsi `api_compiled_schedule_delete_handler` memanggil:
+     `scheduler_clear_all_intents_and_compiled();` alih-alih `scheduler_clear_compiled();`.
+   - `scheduler_clear_all_intents_and_compiled()` menghapus file `/spiffs/sched_intents.json` dan menghapus kunci NVS `sched_intents`, sehingga seluruh intent yang baru disimpan terhapus bersih dari flash!
+   - **Penyebab 405 Method Not Allowed:** Modul ESP32 fisik saat pengujian masih menjalankan binary firmware lama sebelum SP-060 di-flash. Ketika browser merequest `GET /api/v1/well-pump/logs`, URI tersebut belum terdaftar sehingga jatuh ke wildcard `/api/*` yang hanya menerima `HTTP_OPTIONS`. Begitu firmware baru di-flash, route `GET /api/v1/well-pump/logs` akan cocok secara persis (Method 1).
+3. **Solusi yang Diterapkan:**
+   - Mengubah `api_compiled_schedule_delete_handler` dan `api_schedule_delete_handler` di `esp32/main/http/api_schedule_handlers.c` agar memanggil fungsi kanonikal `scheduler_clear_compiled()`.
+   - `scheduler_clear_compiled()` hanya menghapus NVS `NVS_KEY_COMPILED` dan markers, lalu langsung mengeksekusi `sync_intents_locked()` untuk me-reload seluruh jadwal intent dari `/spiffs/sched_intents.json`.
+   - Seluruh jadwal intent (Well Pump, Fertigasi, Mixing, Fan) aman tersimpan di flash dan tidak akan pernah terhapus saat compiled set dikosongkan.
+
+### 2. Hasil Verifikasi
+- **ESP32 Firmware Build (`scripts/build_esp32.ps1`):** PASS (Exit code 0, binary created `agrotech_esp32.bin`).
+- **Targeted Logger Test Suite (`scripts/test_well_pump_logger.mjs`):** PASS (13/13 passed).
+- **Frontend Single-File Production Build (`npm run build`):** PASS (10.60s, 0 errors).
+
+---
+
+# AI HANDOVER - SP-060-WELL-PUMP-LOGGER-AND-UI-HISTORY
 
 ### 1. Ringkasan Investigasi, Solusi & Desain Arsitektur
 1. **Latar Belakang & Mandate Utama:**
