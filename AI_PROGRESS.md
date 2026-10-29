@@ -1,3 +1,45 @@
+## SP-065-PREVENT-FERTIGATION-REPLAY-ON-WELL-PUMP-EDIT — Audit dan Perbaikan Re-Eksekusi Protokol Mixing & Fertigasi Pasca Edit Jadwal Well Pump
+- **Date**: 2026-10-29
+- **Git Commit**: `PENDING`
+- **Status**: COMPLETE & VERIFIED (FIRMWARE BUILD PASS 0 ERRORS, FLASH ESP32 COM3 PASS, REGRESSION SUITE 8/8 PASS, E2E CONTRACT PASS, VITE PRODUCTION BUILD PASS, LIVE HARDWARE ZERO REPLAY VERIFIED).
+- **Objective**:
+  1. Mengaudit insiden kritis re-eksekusi protokol mixing (`occ-mix-1793250483978-1793250720`) dan fertigasi 32L (`occ-fert-1793250483978-1793250900`) ganda pada pukul 13:40 WIB pasca operator mengedit jadwal interval Well Pump (`wellPump-1793239337798`, interval 5m, durasi 30s, window 08:00-23:59).
+  2. Menemukan rantai akar penyebab (root cause chain):
+     - Compiler frontend (`schedule-compiler.js`) menyuntikkan `Date.now()` dinamis pada `compiledId` setiap kali kompilasi ulang berjalan untuk jadwal DAILY dan INTERVAL.
+     - Saat deploy ke ESP32 (`scheduler_deploy_compiled_json`), pencocokan marker `s_markers` menggunakan perbandingan string kaku `strcmp`, menyebabkan marker hilang kecocokan dan terhapus.
+     - `services.ts` memanggil `triggerDailySchedules()` secara tanpa syarat saat menyimpan jadwal apapun, termasuk Well Pump.
+     - Ketika marker penyelesaian hilang, logika missed schedule recovery mengevaluasi jadwal fertigasi 12:15 WIB terhadap cutoff 2 jam (cutoff = 14:15 WIB), menganggapnya belum berjalan, dan mengeksekusi ulang mixing serta distribusi 32L pada 13:40 WIB.
+  3. Mengimplementasikan solusi minimal 4 lapis pertahanan (Defense-in-Depth):
+     - **Lapis 1 (`src/lib/runtime/schedule-compiler.js`)**: Stabilisasi `compiledId` deterministik untuk DAILY (`:daily-H-M`) dan INTERVAL (`:interval-X`) tanpa jitter `Date.now()`.
+     - **Lapis 2 (`src/lib/services.ts`)**: Preservasi action `MIXING` pada intent mixing berpasangan dan isolasi `triggerDailySchedules()` agar hanya berjalan jika compiled set memuat aksi FERTIGATION/MIXING.
+     - **Lapis 3 (`esp32/main/services/scheduler.c`)**: Fungsi `extract_base_schedule_id()` dan `markers_match_schedule()` untuk pencocokan ID tahan variasi prefiks/versi; preservasi marker selesai hari ini pada `scheduler_deploy_compiled_json` dan `scheduler_clear_compiled`.
+     - **Lapis 4 (`esp32/main/services/scheduler.c`)**: Guard pada `enforce_latest_missed_schedule_policy()`, `try_enqueue_pending_preparations()`, dan `enqueue_preparation()` Gate 3 yang memblokir re-registrasi batch/antrean jika occurrence atau markernya telah bertatus selesai hari ini.
+  4. Menjalankan verifikasi regresi Scenarios A - H:
+     - Scenario A: Well pump 5-min interval stable compiledId.
+     - Scenario B: Daily schedule compilation stable compiledId.
+     - Scenario C: Base schedule ID normalization across 'int-', versioned, and bare IDs.
+     - Scenario D: Mixing action preservation.
+     - Scenario E: Trigger daily schedules guard isolation.
+     - Scenario F: Well pump compilation zero fertigation impact.
+     - Scenario G: In-flight vs completed recovery gates.
+     - Scenario H: Mixed schedules trigger payload verification.
+  5. Build firmware, flash ke ESP32 (COM3), dan verifikasi live runtime ESP32.
+- **Verification Results**:
+  1. Regression Test Suite (`scripts/test_fertigation_replay_prevention.mjs`): PASS 8/8 (100%).
+  2. E2E REST Contract Verification (`npm test`): PASS (All 28 endpoints verified).
+  3. Firmware Compilation (`scripts/build_esp32.ps1`): PASS (0 errors, agrotech_esp32.bin binary size 0x1aeaa0 bytes, 44% free).
+  4. Firmware Flashing (`scripts/flash_esp32.ps1 -Port COM3`): PASS (100% written, verified, hard reset executed).
+  5. Web UI Production Build (`npm run build`): PASS (dist/index.html 1,742.55 kB built in 11.56s).
+  6. Live Firmware Telemetry & Trigger Test (`http://192.168.0.105`): PASS (State IDLE, 0 batches queued, 0 deliveries, occurrence 12:12 dan 12:15 tetap COMPLETED, zero replay).
+- **Changed Files**:
+  - `src/lib/runtime/schedule-compiler.js`: Stabilisasi compiledId deterministik untuk DAILY dan INTERVAL.
+  - `src/lib/services.ts`: Preservasi action MIXING pada fertigationIntent dan guard isolasi triggerDailySchedules.
+  - `esp32/main/services/scheduler.c`: Normalisasi identitas marker, preservasi marker selesai hari ini, dan guard anti-replay di missed policy, try_enqueue_pending_preparations, dan enqueue_preparation.
+  - `docs/SCHEDULING_AND_MECHANICAL_CONTROL_SPEC.md`: Penambahan Section 67 mendokumentasikan arsitektur pencegahan replay fertigasi.
+  - `scripts/test_fertigation_replay_prevention.mjs`: Test suite otomatis mencakup Scenarios A - H.
+- **Known Issues**: None.
+- **Next Safe Point / Next Action**: Commit safe point SP-065.
+
 ## SP-064-FIX-TRIGGER-MODE-INITIALIZATION-EDIT-SCHEDULE — Perbaikan Inisialisasi Trigger Mode Pada Drawer Edit Schedule Fertigasi dan Well Pump
 - **Date**: 2026-10-29
 - **Git Commit**: `4c7a847`

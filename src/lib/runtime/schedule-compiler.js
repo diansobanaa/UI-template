@@ -501,8 +501,22 @@ export function compileSchedule(configuration, rawIntent, options = {}) {
   const recipe = intent.recipeId ? arr(configuration?.recipes).find((r) => id(r?.recipeId) === intent.recipeId) : null;
   const configurationVersion = Number(configuration?.version || 0);
 
+  let defaultCompiledId;
+  if (intent.trigger.type === "ONCE") {
+    defaultCompiledId = `${intent.scheduleId}:v${configurationVersion}:${startTimestamp}`;
+  } else if (intent.trigger.type === "DAILY") {
+    const h = intent.trigger.hour ?? 0;
+    const m = intent.trigger.minute ?? 0;
+    defaultCompiledId = `${intent.scheduleId}:v${configurationVersion}:daily-${h}-${m}`;
+  } else if (intent.trigger.type === "INTERVAL") {
+    const iv = intent.trigger.intervalMin ?? 0;
+    defaultCompiledId = `${intent.scheduleId}:v${configurationVersion}:interval-${iv}`;
+  } else {
+    defaultCompiledId = `${intent.scheduleId}:v${configurationVersion}`;
+  }
+
   const compiled = {
-    compiledId: options.compiledId || `${intent.scheduleId}:v${configurationVersion}:${startTimestamp}`,
+    compiledId: options.compiledId || defaultCompiledId,
     scheduleId: intent.scheduleId,
     status: EXECUTABLE,
     activationState: ScheduleActivationState.ACTIVE,

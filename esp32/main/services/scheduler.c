@@ -697,13 +697,54 @@ static bool parse_runtime_schedule(cJSON *item, runtime_schedule_t *out) {
   return true;
 }
 
+static void extract_base_schedule_id(const char *compiled_id, char *out, size_t out_sz) {
+  if (!out || out_sz == 0) return;
+  out[0] = '\0';
+  if (!compiled_id || !compiled_id[0]) return;
+  const char *src = compiled_id;
+  if (strncmp(src, "int-", 4) == 0) {
+    src += 4;
+  }
+  const char *colon = strchr(src, ':');
+  if (colon) {
+    size_t len = (size_t)(colon - src);
+    if (len >= out_sz) len = out_sz - 1;
+    memcpy(out, src, len);
+    out[len] = '\0';
+  } else {
+    copy_string(out, out_sz, src);
+  }
+}
+
+static bool markers_match_schedule(const char *id1, const char *id2) {
+  if (!id1 || !id2) return false;
+  if (strcmp(id1, id2) == 0) return true;
+  char b1[48] = {0}, b2[48] = {0};
+  extract_base_schedule_id(id1, b1, sizeof(b1));
+  extract_base_schedule_id(id2, b2, sizeof(b2));
+  return (b1[0] && b2[0] && strcmp(b1, b2) == 0);
+}
+
 static int find_marker(const char *compiled_id) {
   if (!compiled_id || !compiled_id[0])
     return -1;
+  /* 1. Exact match */
   for (size_t i = 0; i < MAX_COMPILED_SCHEDULES; ++i) {
     if (s_markers[i].valid &&
         strcmp(s_markers[i].compiled_id, compiled_id) == 0)
       return (int)i;
+  }
+  /* 2. Base schedule ID fallback (int- vs :v... vs bare scheduleId) */
+  char target_base[48] = {0};
+  extract_base_schedule_id(compiled_id, target_base, sizeof(target_base));
+  if (target_base[0]) {
+    for (size_t i = 0; i < MAX_COMPILED_SCHEDULES; ++i) {
+      if (!s_markers[i].valid) continue;
+      char cand_base[48] = {0};
+      extract_base_schedule_id(s_markers[i].compiled_id, cand_base, sizeof(cand_base));
+      if (cand_base[0] && strcmp(cand_base, target_base) == 0)
+        return (int)i;
+    }
   }
   return -1;
 }
@@ -1222,6 +1263,10 @@ esp_err_t scheduler_deploy_compiled_json(const char *json_str) {
     return ESP_ERR_INVALID_STATE;
   }
 
+  time_t now_check = time(NULL);
+  struct tm tm_check;
+  bool clock_valid = local_clock_valid(now_check) && (localtime_r(&now_check, &tm_check) != NULL);
+
   memcpy(s_staged_markers, s_markers, sizeof(s_staged_markers));
   for (size_t i = 0; i < MAX_COMPILED_SCHEDULES; ++i) {
     scheduler_marker_t *m = &s_staged_markers[i];
@@ -1229,21 +1274,38 @@ esp_err_t scheduler_deploy_compiled_json(const char *json_str) {
       continue;
     bool keep = false;
     for (size_t j = 0; j < fresh_count; ++j) {
-      if (strcmp(m->compiled_id, fresh[j].compiled_id) == 0 &&
-          m->configuration_version == cfg_ver) {
+      if (markers_match_schedule(m->compiled_id, fresh[j].compiled_id)) {
         keep = true;
+        copy_string(m->compiled_id, sizeof(m->compiled_id), fresh[j].compiled_id);
+        m->configuration_version = cfg_ver;
         break;
       }
     }
-    if (!keep)
-      memset(m, 0, sizeof(*m));
+    if (!keep) {
+      /* Replay guard: never wipe out a completed occurrence from today */
+      bool completed_today = false;
+      if (m->state == MARKER_COMPLETE && m->last_occurrence_timestamp > 0 && clock_valid) {
+        time_t m_ts = (time_t)m->last_occurrence_timestamp;
+        struct tm tm_m;
+        if (localtime_r(&m_ts, &tm_m) && tm_m.tm_yday == tm_check.tm_yday && tm_m.tm_year == tm_check.tm_year) {
+          completed_today = true;
+        }
+      }
+      if (!completed_today) {
+        memset(m, 0, sizeof(*m));
+      }
+    }
   }
   for (size_t i = 0; i < fresh_count; ++i) {
     int idx = -1;
     for (size_t j = 0; j < MAX_COMPILED_SCHEDULES; ++j) {
       if (s_staged_markers[j].valid &&
-          strcmp(s_staged_markers[j].compiled_id, fresh[i].compiled_id) == 0) {
+          markers_match_schedule(s_staged_markers[j].compiled_id, fresh[i].compiled_id)) {
         idx = (int)j;
+        copy_string(s_staged_markers[j].compiled_id,
+                    sizeof(s_staged_markers[j].compiled_id),
+                    fresh[i].compiled_id);
+        s_staged_markers[j].configuration_version = cfg_ver;
         break;
       }
     }
@@ -2344,23 +2406,56 @@ esp_err_t scheduler_clear_compiled(void) {
     err = nvs_erase_key(handle, NVS_KEY_COMPILED);
     if (err == ESP_ERR_NVS_NOT_FOUND)
       err = ESP_OK;
-    if (err == ESP_OK) {
-      err = nvs_erase_key(handle, NVS_KEY_MARKERS);
-      if (err == ESP_ERR_NVS_NOT_FOUND)
-        err = ESP_OK;
-    }
     if (err == ESP_OK)
       err = nvs_commit(handle);
     nvs_close(handle);
-    (void)unlink(SPIFFS_SCHEDULE_MARKERS_FILE);
   }
   if (err == ESP_OK) {
+    time_t clr_now = time(NULL);
+    struct tm tm_clr;
+    bool clr_clock_ok = local_clock_valid(clr_now) && (localtime_r(&clr_now, &tm_clr) != NULL);
+
     memset(s_runtime, 0, sizeof(s_runtime));
     s_runtime_count = 0;
     memset(s_resource_locks, 0, sizeof(s_resource_locks));
-    memset(s_markers, 0, sizeof(s_markers));
-    memset(s_today_occurrences, 0, sizeof(s_today_occurrences));
-    s_today_occurrence_count = 0;
+
+    /* Preserve completed markers from today so clearing compiled plans does not replay finished runs */
+    for (size_t i = 0; i < MAX_COMPILED_SCHEDULES; ++i) {
+      if (!s_markers[i].valid) continue;
+      bool keep_marker = false;
+      if (s_markers[i].state == MARKER_COMPLETE && s_markers[i].last_occurrence_timestamp > 0) {
+        if (clr_clock_ok) {
+          time_t m_ts = (time_t)s_markers[i].last_occurrence_timestamp;
+          struct tm tm_m;
+          if (localtime_r(&m_ts, &tm_m) && tm_m.tm_yday == tm_clr.tm_yday && tm_m.tm_year == tm_clr.tm_year) {
+            keep_marker = true;
+          }
+        } else {
+          keep_marker = true;
+        }
+      }
+      if (!keep_marker) {
+        memset(&s_markers[i], 0, sizeof(s_markers[i]));
+      }
+    }
+    (void)persist_markers_from_buffer(s_markers);
+
+    /* Preserve completed occurrences from today */
+    size_t kept_occ = 0;
+    for (size_t i = 0; i < s_today_occurrence_count; ++i) {
+      if (s_today_occurrences[i].state == OCC_STATE_COMPLETED) {
+        if (kept_occ != i) {
+          s_today_occurrences[kept_occ] = s_today_occurrences[i];
+        }
+        kept_occ++;
+      }
+    }
+    s_today_occurrence_count = kept_occ;
+    if (kept_occ < MAX_TODAY_OCCURRENCES) {
+      memset(&s_today_occurrences[kept_occ], 0,
+             sizeof(today_occurrence_t) * (MAX_TODAY_OCCURRENCES - kept_occ));
+    }
+
     memset(s_dosing_queue, 0, sizeof(s_dosing_queue));
     s_dosing_queue_count = 0;
     // Resynchronize from authoritative schedule intents so the autonomous
@@ -3201,11 +3296,27 @@ static esp_err_t enqueue_preparation(today_occurrence_t *occ) {
   if (occ->state == OCC_STATE_PREPARING ||
       occ->state == OCC_STATE_READY_TO_SEND ||
       occ->state == OCC_STATE_DISTRIBUTING ||
-      occ->state == OCC_STATE_COMPLETED) {
+      occ->state == OCC_STATE_COMPLETED ||
+      occ->completed_timestamp > 0) {
     ESP_LOGW(TAG,
-             "Anti-Double-Dosing: Occ %s already in active/done state %d; "
+             "Anti-Double-Dosing: Occ %s already in active/done state %d (completed_ts=%lld); "
              "enqueue_preparation REJECTED!",
-             occ->occurrence_id, (int)occ->state);
+             occ->occurrence_id, (int)occ->state, (long long)occ->completed_timestamp);
+    return ESP_ERR_INVALID_STATE;
+  }
+
+  int m_idx = find_marker(occ->schedule_id);
+  if (m_idx < 0) {
+    runtime_schedule_t *rs_tmp = find_schedule_by_id(occ->schedule_id);
+    if (rs_tmp) m_idx = find_marker(rs_tmp->compiled_id);
+  }
+  if (m_idx >= 0 && s_markers[m_idx].state == MARKER_COMPLETE && s_markers[m_idx].last_occurrence_timestamp > 0) {
+    occ->state = OCC_STATE_COMPLETED;
+    occ->completed_timestamp = s_markers[m_idx].last_execution_timestamp;
+    ESP_LOGW(TAG,
+             "Anti-Double-Dosing: Schedule %s marker already COMPLETE; "
+             "enqueue_preparation REJECTED!",
+             occ->schedule_id);
     return ESP_ERR_INVALID_STATE;
   }
 
@@ -3881,7 +3992,35 @@ static void enforce_latest_missed_schedule_policy(time_t now) {
     bool has_gh_pool =
         (pool_loaded && strcasecmp(s_scratch_pool.gh_id, gh_id) == 0);
 
-    if ((int64_t)now <= cutoff) {
+    /* Replay guard: Check if cycle occurrences or markers were already completed today */
+    bool fert_done_today = (lat->fert_occ && (lat->fert_occ->state == OCC_STATE_COMPLETED || lat->fert_occ->completed_timestamp > 0));
+    if (!fert_done_today && lat->fert_occ) {
+      runtime_schedule_t *frs_chk = find_schedule_by_id(lat->fert_occ->schedule_id);
+      int f_midx = frs_chk ? find_marker(frs_chk->compiled_id) : find_marker(lat->fert_occ->schedule_id);
+      if (f_midx >= 0 && s_markers[f_midx].state == MARKER_COMPLETE && s_markers[f_midx].last_occurrence_timestamp > 0) {
+        fert_done_today = true;
+        lat->fert_occ->state = OCC_STATE_COMPLETED;
+        lat->fert_occ->completed_timestamp = s_markers[f_midx].last_execution_timestamp;
+      }
+    }
+
+    bool mix_done_today = (lat->mix_occ && (lat->mix_occ->state == OCC_STATE_COMPLETED || lat->mix_occ->completed_timestamp > 0));
+    if (!mix_done_today && lat->mix_occ) {
+      runtime_schedule_t *mrs_chk = find_schedule_by_id(lat->mix_occ->schedule_id);
+      int m_midx = mrs_chk ? find_marker(mrs_chk->compiled_id) : find_marker(lat->mix_occ->schedule_id);
+      if (m_midx >= 0 && s_markers[m_midx].state == MARKER_COMPLETE && s_markers[m_midx].last_occurrence_timestamp > 0) {
+        mix_done_today = true;
+        lat->mix_occ->state = OCC_STATE_COMPLETED;
+        lat->mix_occ->completed_timestamp = s_markers[m_midx].last_execution_timestamp;
+      }
+    }
+
+    if (fert_done_today) {
+      if (lat->fert_occ) lat->fert_occ->state = OCC_STATE_COMPLETED;
+      if (lat->mix_occ && lat->mix_occ->state != OCC_STATE_PREPARING) {
+        lat->mix_occ->state = OCC_STATE_COMPLETED;
+      }
+    } else if ((int64_t)now <= cutoff) {
       /* Check Scenario C: Mixing for this cycle already completed, fertigation not yet run */
       bool mix_done = false;
       char ready_batch[48] = {0};
@@ -4372,8 +4511,19 @@ static void materialize_today_schedule(time_t now) {
           active_end_time = fert_cutoff;
         }
       }
-      if (m_idx >= 0 && s_markers[m_idx].state == MARKER_COMPLETE &&
-          s_markers[m_idx].last_occurrence_timestamp == (int64_t)occ_time) {
+      bool marker_completed_for_occ = false;
+      if (m_idx >= 0 && s_markers[m_idx].state == MARKER_COMPLETE && s_markers[m_idx].last_occurrence_timestamp > 0) {
+        if (s_markers[m_idx].last_occurrence_timestamp == (int64_t)occ_time) {
+          marker_completed_for_occ = true;
+        } else if (rs->type == SCHED_TYPE_DAILY) {
+          time_t m_ts = (time_t)s_markers[m_idx].last_occurrence_timestamp;
+          struct tm tm_m;
+          if (localtime_r(&m_ts, &tm_m) && tm_m.tm_yday == tm_now.tm_yday && tm_m.tm_year == tm_now.tm_year) {
+            marker_completed_for_occ = true;
+          }
+        }
+      }
+      if (marker_completed_for_occ) {
         new_occ->state = OCC_STATE_COMPLETED;
         if (s_markers[m_idx].command_id[0]) {
           copy_string(new_occ->batch_id, sizeof(new_occ->batch_id),
@@ -4673,6 +4823,22 @@ static void try_enqueue_pending_preparations(time_t now) {
     today_occurrence_t *occ = &s_today_occurrences[i];
     if (occ->state == OCC_STATE_PENDING ||
         occ->state == OCC_STATE_WAITING_BATCH) {
+      /* Replay guard: Occurrence or its marker already completed */
+      if (occ->completed_timestamp > 0) {
+        occ->state = OCC_STATE_COMPLETED;
+        continue;
+      }
+      int m_idx = find_marker(occ->schedule_id);
+      if (m_idx < 0) {
+        runtime_schedule_t *rs_tmp = find_schedule_by_id(occ->schedule_id);
+        if (rs_tmp) m_idx = find_marker(rs_tmp->compiled_id);
+      }
+      if (m_idx >= 0 && s_markers[m_idx].state == MARKER_COMPLETE && s_markers[m_idx].last_occurrence_timestamp > 0) {
+        occ->state = OCC_STATE_COMPLETED;
+        occ->completed_timestamp = s_markers[m_idx].last_execution_timestamp;
+        continue;
+      }
+
       runtime_schedule_t *rs = find_schedule_by_id(occ->schedule_id);
       if (!rs)
         continue;

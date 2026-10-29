@@ -1,3 +1,32 @@
+# AI HANDOVER - SP-065-PREVENT-FERTIGATION-REPLAY-ON-WELL-PUMP-EDIT (latest)
+
+## Status
+COMPLETE & VERIFIED (FIRMWARE BUILD PASS 0 ERRORS, FLASH ESP32 COM3 PASS, REGRESSION SUITE 8/8 PASS, E2E CONTRACT PASS, VITE PRODUCTION BUILD PASS, LIVE HARDWARE ZERO REPLAY VERIFIED).
+**Safe Point**: `SP-065`
+**Git Commit**: `PENDING`
+
+### 1. Ringkasan Investigasi & Analisis Akar Masalah
+1. **Gejala Masalah Pengguna:**
+   - Pengguna mengedit jadwal Well Pump `wellPump-1793239337798` (Interval 5 menit, durasi 30 detik, rentang 08:00 - 23:59).
+   - Pengeditan tersimpan dengan sukses.
+   - Tanpa diduga, protokol mixing mendadak aktif (`occ-mix-1793250483978-1793250720`), disusul dengan fertigasi yang menyalurkan 32L air nutrisi tambahan (`occ-fert-1793250483978-1793250900`).
+   - Padahal jadwal fertigasi 12:15 WIB tersebut sudah sukses dijalankan pada jam 12:12 - 12:16 WIB (Run 1, 32L). Insiden re-run terjadi sekitar pukul 13:40 WIB sehingga runCountToday menjadi 2 dan total volume menjadi 64L.
+2. **Akar Masalah (Root Cause Chain):**
+   - **Penyebab 1 (Fluctuating compiledId):** Pada `src/lib/runtime/schedule-compiler.js`, jadwal berulang DAILY dan INTERVAL menyertakan timestamp `Date.now()` dinamis pada `compiledId`. Setiap kali jadwal apapun di-edit, kompilasi ulang menghasilkan `compiledId` baru yang berbeda.
+   - **Penyebab 2 (Marker Matching Failure & Discard):** Pada `esp32/main/services/scheduler.c` fungsi `scheduler_deploy_compiled_json()`, pemetaan marker NVS `s_markers` menggunakan `strcmp(m->compiled_id, fresh[j].compiled_id)`. Karena `compiledId` berubah, marker penyelesaian dianggap usang dan di-zero (`memset(m, 0)`). Jika daftar fresh kosong atau saat `scheduler_clear_compiled()`, seluruh marker dan occurrence hari ini dihapus.
+   - **Penyebab 3 (Unconditional Trigger Daily):** Pada `src/lib/services.ts`, fungsi `deployCompiledScheduleSet()` memanggil `esp32Client.triggerDailySchedules()` tanpa memeriksa apakah schedule set yang di-deploy memuat jadwal fertigasi/mixing.
+   - **Penyebab 4 (Missed Schedule Re-evaluation):** Tanpa marker penyelesaian, fungsi `enforce_latest_missed_schedule_policy()` mengevaluasi siklus 12:15 WIB terhadap window recovery 2 jam (`cutoff = 12:15 + 7200s = 14:15 WIB`). Pada pukul 13:40 WIB (`13:40 < 14:15`), scheduler menyimpulkan siklus tersebut belum berjalan, memasukkan mixing ke antrean persiapan, dan mendistribusikan 32L dosis ganda.
+3. **Solusi Defensif 4 Lapis yang Diterapkan:**
+   - **Lapis 1 (Deterministik di Frontend Compiler):** Pada `src/lib/runtime/schedule-compiler.js`, jadwal DAILY menghasilkan id format `${scheduleId}:v${version}:daily-${hour}-${minute}` dan INTERVAL menghasilkan `${scheduleId}:v${version}:interval-${intervalMin}` tanpa jitter timestamp.
+   - **Lapis 2 (Isolasi Pemanggilan Trigger):** Pada `src/lib/services.ts`, `esp32Client.triggerDailySchedules()` hanya dipanggil jika compiled set memuat aksi `FERTIGATION` atau `MIXING`. Action `MIXING` pada `fertigationIntent` juga diproteksi agar tidak tertimpa menjadi `FERTIGATION`.
+   - **Lapis 3 (Robust Marker ID & Preservasi Marker Selesai):** Pada `esp32/main/services/scheduler.c`, fungsi `extract_base_schedule_id()` dan `markers_match_schedule()` menormalkan ID jadwal across prefiks `"int-"`, tag `:v...`, maupun bare ID. `scheduler_deploy_compiled_json()` dan `scheduler_clear_compiled()` secara ketat mempertahankan marker dan occurrence berstatus `COMPLETED` dari hari ini.
+   - **Lapis 4 (Guard Eksekusi Anti-Replay):** Pada `scheduler.c`:
+     - Di `enforce_latest_missed_schedule_policy()`, jika fertigasi atau mixing sudah selesai hari ini, status occurrence dipatenkan sebagai `OCC_STATE_COMPLETED` dan tidak diizinkan masuk ke `READY_TO_SEND` atau `PENDING`.
+     - Di `try_enqueue_pending_preparations()`, occurrence dengan `completed_timestamp > 0` atau marker `MARKER_COMPLETE` diskip.
+     - Di `enqueue_preparation()`, Gate 3 menolak pendaftaran ke antrean dosing jika occurrence/marker telah selesai hari ini.
+
+---
+
 # AI HANDOVER - SP-064-FIX-TRIGGER-MODE-INITIALIZATION-EDIT-SCHEDULE (latest)
 
 ## Status

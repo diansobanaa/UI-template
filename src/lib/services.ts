@@ -978,7 +978,7 @@ function fertigationIntent(
     ownerId: schedule.id,
     complexId,
     ghId: schedule.ghId,
-    action: "FERTIGATION",
+    action: (schedule as any).action || "FERTIGATION",
     enabled: schedule.enabled,
     priority: 100,
     trigger: repeatToTrigger(schedule),
@@ -1141,10 +1141,14 @@ async function deployCompiledScheduleSet(complexId: string, overrides: {
         compiled,
       });
       // Spec §52: Immediately trigger today's schedule materialization & eager dosing queue on ESP32
-      try {
-        await esp32Client.triggerDailySchedules();
-      } catch (triggerErr) {
-        console.warn("[deployCompiledScheduleSet] Trigger daily schedules notice:", triggerErr);
+      // Guard: only trigger daily fertigation materialization if fertigation/mixing schedules are deployed
+      const hasFertOrMix = compiled.some((c) => c.action === "FERTIGATION" || c.action === "MIXING");
+      if (hasFertOrMix) {
+        try {
+          await esp32Client.triggerDailySchedules();
+        } catch (triggerErr) {
+          console.warn("[deployCompiledScheduleSet] Trigger daily schedules notice:", triggerErr);
+        }
       }
       return compiled;
     } catch (err: any) {
