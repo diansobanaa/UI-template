@@ -1,6 +1,6 @@
 ## SP-061-FIX-SCHEDULE-INTENT-WIPE-ON-COMPILED-CLEAR — Perbaikan Penghapusan Jadwal Intent Akibat Handler Delete Compiled Mengosongkan Seluruh Intent
 - **Date**: 2026-10-29
-- **Git Commit**: `PENDING`
+- **Git Commit**: `4d682bf`
 - **Status**: COMPLETE & VERIFIED (BUILD PASS 0 ERRORS, ESP32 FIRMWARE BUILD PASS 0 ERRORS, FRONTEND BUILD PASS, LOGGER TESTS 13/13 PASS).
 - **Objective**:
   1. Mengatasi bug kritis di firmware ESP32 di mana endpoint `DELETE /api/v1/schedules/compiled` dan `DELETE /api/v1/schedules` memanggil `scheduler_clear_all_intents_and_compiled()` alih-alih `scheduler_clear_compiled()`.
