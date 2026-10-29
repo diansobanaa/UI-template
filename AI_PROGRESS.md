@@ -1,3 +1,37 @@
+## SP-062-FIX-WELL-PUMP-INTERVAL-SCHEDULE-SHUTOFF — Perbaikan Evaluasi Jadwal Interval Well Pump & Pemadaman Otomatis Sesuai Durasi Detik
+- **Date**: 2026-10-29
+- **Git Commit**: `e8aac9a`
+- **Status**: COMPLETE & VERIFIED (BUILD PASS 0 ERRORS, ESP32 FIRMWARE FLASH PASS COM3, INTERVAL TEST SUITE 13/13 PASS, WELL PUMP REGRESSION 24/24 PASS, CONFIGURABLE DURATION 23/23 PASS, LOGGER 13/13 PASS, TYPESCRIPT 0 ERRORS).
+- **Objective**:
+  1. Mengatasi masalah di mana jadwal interval Well Pump (misal interval 20 menit dan durasi 30 detik) menyebabkan pompa menyala terus menerus dan gagal padam setelah 30 detik.
+  2. Mengidentifikasi akar masalah:
+     - Di `sync_intents_locked()` (`scheduler.c`), parsing durasi jadwal mendeteksi `endTime` pada jadwal interval dan menghitung `diff = endTime - startTime` (misal 4 jam atau 14.400 detik) yang menimpa `durationSec` (30 detik).
+     - Di `scheduler_is_well_pump_schedule_active()` dan `scheduler_is_fan_schedule_active()`, tipe jadwal `SCHED_TYPE_INTERVAL` digabung secara keliru dengan `SCHED_TYPE_DAILY` tanpa logika modulo perulangan slot durasi (`cycle_offset < duration_sec`).
+     - Akibatnya, kondisi aktif bernilai `true` selama 4 jam penuh tanpa jeda mati.
+  3. Memperbaiki `sync_intents_locked()` agar menjaga nilai eksplisit `durationSec` (30 detik) dan tidak menimpanya dengan `endTime - startTime` untuk jadwal bertipe interval.
+  4. Menerapkan kalkulasi modulo slot berulang pada `scheduler_is_well_pump_schedule_active()`, `scheduler_is_fan_schedule_active()`, dan `scheduler_get_well_pump_next_schedule()`:
+     - Di dalam jendela `[startTime, endTime)`, `cycle_offset = (current_sec_of_day - startTimeSec) % (intervalMin * 60)`.
+     - Pompa aktif HANYA ketika `cycle_offset < duration_sec` (misal 30 detik pertama).
+     - Tepat ketika `cycle_offset >= duration_sec`, status jadwal menjadi inaktif (`active = false`), sehingga `well_pump_reconcile_schedule` otomatis mematikan relay dan mencatat siklus log sukses.
+  5. Mempertahankan seluruh fitur yang sudah berjalan sukses:
+     - Penghentian manual via tombol fisik / Web UI (`well_pump_manual_stop` / `s_manual_schedule_suppression`).
+     - Pencatatan log siklus operasi Well Pump (`well_pump_logger`).
+- **Verification Results**:
+  1. Targeted Interval Test Suite (`scripts/test_well_pump_interval_schedule.mjs`): PASS 100% (13/13 tests passed, covering dur_sec preservation, discrete 30s cycle runs, auto-shutoff at 30s, 20m rest periods, Cycle 2/3 repeat, and window close).
+  2. Well Pump Scenarios Regression Suite (`scripts/test_well_pump_scenarios.mjs`): PASS (24/24 passed).
+  3. Well Pump Configurable Duration Suite (`scripts/test_well_pump_configurable_duration.mjs`): PASS (23/23 assertions passed).
+  4. Targeted Logger Test Suite (`scripts/test_well_pump_logger.mjs`): PASS (13/13 passed).
+  5. TypeScript Compilation (`npx tsc --noEmit`): PASS (0 errors).
+  6. ESP32 Firmware Build (`scripts/build_esp32.ps1`): PASS (Exit code 0, binary size 0x1ae3f0 bytes).
+  7. ESP32 Firmware Flash (`scripts/flash_esp32.ps1`): PASS (100% written to COM3 at 460800 baud, hard reset via RTS pin).
+  8. Canonical Documentation: `docs/SCHEDULING_AND_MECHANICAL_CONTROL_SPEC.md` disinkronkan dengan spesifikasi isolasi durasi dan evaluasi slot modulo interval.
+- **Changed Files**:
+  - `esp32/main/services/scheduler.c`: Memperbaiki parsing `durationSec` pada jadwal interval dan menerapkan evaluasi slot modulo untuk Well Pump, Fan, serta next schedule calculation.
+  - `docs/SCHEDULING_AND_MECHANICAL_CONTROL_SPEC.md`: Menambahkan dokumentasi spesifikasi eksekusi jadwal interval (durasi vs jendela waktu, evaluasi modulo, preservasi manual stop).
+  - `scripts/test_well_pump_interval_schedule.mjs`: Test suite verifikasi jadwal interval Well Pump.
+- **Known Issues**: None.
+- **Next Safe Point / Next Action**: Commit safe point SP-062.
+
 ## SP-061-FIX-SCHEDULE-INTENT-WIPE-ON-COMPILED-CLEAR — Perbaikan Penghapusan Jadwal Intent Akibat Handler Delete Compiled Mengosongkan Seluruh Intent
 - **Date**: 2026-10-29
 - **Git Commit**: `4d682bf`

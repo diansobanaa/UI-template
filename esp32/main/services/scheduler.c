@@ -2007,7 +2007,13 @@ static esp_err_t sync_intents_locked(void) {
       cJSON *trig_obj = cJSON_GetObjectItem(it, "trigger");
       if (trig_obj && cJSON_IsObject(trig_obj)) {
         time_str = json_string(trig_obj, "time");
+        if (!time_str || !time_str[0]) {
+          time_str = json_string(trig_obj, "startTime");
+        }
       }
+    }
+    if (!time_str || !time_str[0]) {
+      time_str = json_string(it, "startTime");
     }
 
     int32_t dur_sec = (int32_t)json_i64(it, "durationSec", 0);
@@ -2022,25 +2028,37 @@ static esp_err_t sync_intents_locked(void) {
       cJSON *dm = cJSON_GetObjectItem(it, "durationMin");
       if (dm && cJSON_IsNumber(dm))
         dur_min = dm->valuedouble;
+      if (dur_min <= 0) {
+        cJSON *params = cJSON_GetObjectItem(it, "parameters");
+        if (params && cJSON_IsObject(params)) {
+          cJSON *pdm = cJSON_GetObjectItem(params, "durationMin");
+          if (pdm && cJSON_IsNumber(pdm))
+            dur_min = pdm->valuedouble;
+        }
+      }
       if (dur_min > 0)
         dur_sec = (int32_t)(dur_min * 60.0 + 0.5);
     }
     /* Parse to-time / endTime if explicit stop time is specified (e.g. time:
-     * "06:00", to-time: "06:01") */
-    const char *to_time = json_string(it, "to-time");
-    if (!to_time || !to_time[0])
-      to_time = json_string(it, "toTime");
-    if (!to_time || !to_time[0])
-      to_time = json_string(it, "endTime");
-    if (to_time && to_time[0] && time_str && time_str[0]) {
-      unsigned int sh = 0, sm = 0, eh = 0, em = 0;
-      if (sscanf(time_str, "%u:%u", &sh, &sm) == 2 &&
-          sscanf(to_time, "%u:%u", &eh, &em) == 2) {
-        int start_sec = (sh % 24) * 3600 + (sm % 60) * 60;
-        int end_sec = (eh % 24) * 3600 + (em % 60) * 60;
-        int diff = end_sec - start_sec;
-        if (diff > 0) {
-          dur_sec = diff;
+     * "06:00", to-time: "06:01") AND no explicit duration was provided,
+     * and schedule is NOT an interval schedule (where endTime represents recurrence window end). */
+    bool is_interval_sched = (trig && strcasecmp(trig, "interval") == 0);
+    if (!is_interval_sched && dur_sec <= 0) {
+      const char *to_time = json_string(it, "to-time");
+      if (!to_time || !to_time[0])
+        to_time = json_string(it, "toTime");
+      if (!to_time || !to_time[0])
+        to_time = json_string(it, "endTime");
+      if (to_time && to_time[0] && time_str && time_str[0]) {
+        unsigned int sh = 0, sm = 0, eh = 0, em = 0;
+        if (sscanf(time_str, "%u:%u", &sh, &sm) == 2 &&
+            sscanf(to_time, "%u:%u", &eh, &em) == 2) {
+          int start_sec = (sh % 24) * 3600 + (sm % 60) * 60;
+          int end_sec = (eh % 24) * 3600 + (em % 60) * 60;
+          int diff = end_sec - start_sec;
+          if (diff > 0) {
+            dur_sec = diff;
+          }
         }
       }
     }
@@ -2099,8 +2117,12 @@ static esp_err_t sync_intents_locked(void) {
           cJSON_IsObject(trig_obj_check)) {
         rs->interval_min = json_u32(trig_obj_check, "intervalMin", 0);
       }
-      if (rs->interval_min == 0)
-        rs->interval_min = 60;
+      if (rs->interval_min == 0) {
+        cJSON *params = cJSON_GetObjectItem(it, "parameters");
+        if (params && cJSON_IsObject(params)) {
+          rs->interval_min = json_u32(params, "intervalMin", 0);
+        }
+      }
       if (rs->interval_min == 0)
         rs->interval_min = 60;
       if (time_str && strchr(time_str, ':')) {
@@ -2108,12 +2130,27 @@ static esp_err_t sync_intents_locked(void) {
         sscanf(time_str, "%u:%u", &h, &m);
         rs->hour = (uint8_t)(h % 24);
         rs->minute = (uint8_t)(m % 60);
+      } else if (trig_obj_check && cJSON_IsObject(trig_obj_check)) {
+        const char *st = json_string(trig_obj_check, "startTime");
+        if (st && strchr(st, ':')) {
+          unsigned int h = 0, m = 0;
+          sscanf(st, "%u:%u", &h, &m);
+          rs->hour = (uint8_t)(h % 24);
+          rs->minute = (uint8_t)(m % 60);
+        }
       }
       const char *end_time_str = json_string(it, "endTime");
       if (!end_time_str) end_time_str = json_string(it, "end_time");
       if (!end_time_str && trig_obj_check && cJSON_IsObject(trig_obj_check)) {
         end_time_str = json_string(trig_obj_check, "endTime");
         if (!end_time_str) end_time_str = json_string(trig_obj_check, "end_time");
+      }
+      if (!end_time_str) {
+        cJSON *params = cJSON_GetObjectItem(it, "parameters");
+        if (params && cJSON_IsObject(params)) {
+          end_time_str = json_string(params, "endTime");
+          if (!end_time_str) end_time_str = json_string(params, "end_time");
+        }
       }
       if (end_time_str && strchr(end_time_str, ':')) {
         unsigned int eh = 0, em = 0;
@@ -6415,7 +6452,7 @@ bool scheduler_is_well_pump_schedule_active(time_t now,
     if (!is_well_pump_schedule(rs))
       continue;
 
-    if (rs->type == SCHED_TYPE_DAILY || rs->type == SCHED_TYPE_INTERVAL) {
+    if (rs->type == SCHED_TYPE_DAILY) {
       if (!(rs->days_of_week & (1 << current_dow)))
         continue;
 
@@ -6433,6 +6470,42 @@ bool scheduler_is_well_pump_schedule_active(time_t now,
           out_schedule_id[id_len - 1] = '\0';
         }
         break;
+      }
+    } else if (rs->type == SCHED_TYPE_INTERVAL) {
+      if (!(rs->days_of_week & (1 << current_dow)))
+        continue;
+
+      int sched_start_sec = rs->hour * 3600 + rs->minute * 60;
+      int window_end_sec = 86400;
+      if (rs->has_end_time) {
+        int calculated_end = rs->end_hour * 3600 + rs->end_minute * 60;
+        if (calculated_end == 0) {
+          window_end_sec = 86400;
+        } else {
+          window_end_sec = calculated_end;
+        }
+      }
+
+      if (current_sec_of_day >= sched_start_sec &&
+          current_sec_of_day < window_end_sec) {
+        int interval_sec = (rs->interval_min > 0 ? rs->interval_min : 60) * 60;
+        int elapsed_since_start = current_sec_of_day - sched_start_sec;
+        int cycle_offset = elapsed_since_start % interval_sec;
+
+        if (cycle_offset < rs->duration_sec) {
+          uint32_t rem = (uint32_t)(rs->duration_sec - cycle_offset);
+          if ((current_sec_of_day + rem) > window_end_sec) {
+            rem = (uint32_t)(window_end_sec - current_sec_of_day);
+          }
+          active = true;
+          if (out_remaining_sec)
+            *out_remaining_sec = rem;
+          if (out_schedule_id && id_len > 0) {
+            strncpy(out_schedule_id, rs->schedule_id, id_len - 1);
+            out_schedule_id[id_len - 1] = '\0';
+          }
+          break;
+        }
       }
     } else if (rs->type == SCHED_TYPE_ONCE) {
       // Exact condition: schedule_start <= now < schedule_end
@@ -6478,7 +6551,7 @@ bool scheduler_is_fan_schedule_active(time_t now, const char *target_component,
     if (!is_fan_schedule(rs, target_component))
       continue;
 
-    if (rs->type == SCHED_TYPE_DAILY || rs->type == SCHED_TYPE_INTERVAL) {
+    if (rs->type == SCHED_TYPE_DAILY) {
       if (!(rs->days_of_week & (1 << current_dow)))
         continue;
 
@@ -6504,6 +6577,50 @@ bool scheduler_is_fan_schedule_active(time_t now, const char *target_component,
           out_component_id[comp_len - 1] = '\0';
         }
         break;
+      }
+    } else if (rs->type == SCHED_TYPE_INTERVAL) {
+      if (!(rs->days_of_week & (1 << current_dow)))
+        continue;
+
+      int sched_start_sec = rs->hour * 3600 + rs->minute * 60;
+      int window_end_sec = 86400;
+      if (rs->has_end_time) {
+        int calculated_end = rs->end_hour * 3600 + rs->end_minute * 60;
+        if (calculated_end == 0) {
+          window_end_sec = 86400;
+        } else {
+          window_end_sec = calculated_end;
+        }
+      }
+
+      if (current_sec_of_day >= sched_start_sec &&
+          current_sec_of_day < window_end_sec) {
+        int interval_sec = (rs->interval_min > 0 ? rs->interval_min : 60) * 60;
+        int elapsed_since_start = current_sec_of_day - sched_start_sec;
+        int cycle_offset = elapsed_since_start % interval_sec;
+
+        if (cycle_offset < rs->duration_sec) {
+          uint32_t rem = (uint32_t)(rs->duration_sec - cycle_offset);
+          if ((current_sec_of_day + rem) > window_end_sec) {
+            rem = (uint32_t)(window_end_sec - current_sec_of_day);
+          }
+          active = true;
+          if (out_remaining_sec)
+            *out_remaining_sec = rem;
+          if (out_schedule_id && id_len > 0) {
+            strncpy(out_schedule_id, rs->schedule_id, id_len - 1);
+            out_schedule_id[id_len - 1] = '\0';
+          }
+          if (out_component_id && comp_len > 0) {
+            const char *resolved_comp =
+                (rs->component_count > 0 && rs->component_ids[0][0])
+                    ? rs->component_ids[0]
+                    : "fan_blower";
+            strncpy(out_component_id, resolved_comp, comp_len - 1);
+            out_component_id[comp_len - 1] = '\0';
+          }
+          break;
+        }
       }
     } else if (rs->type == SCHED_TYPE_ONCE) {
       // Exact condition: schedule_start <= now < schedule_end
@@ -8321,7 +8438,7 @@ bool scheduler_get_well_pump_next_schedule(time_t now, char *out_next_time,
           strcmp(rs->component_ids[0], "pump_well") == 0)) {
       continue;
     }
-    if (rs->type == SCHED_TYPE_DAILY || rs->type == SCHED_TYPE_INTERVAL) {
+    if (rs->type == SCHED_TYPE_DAILY) {
       int sched_start_sec = rs->hour * 3600 + rs->minute * 60;
       if ((rs->days_of_week & (1 << current_dow)) &&
           sched_start_sec > current_sec_of_day) {
@@ -8332,6 +8449,59 @@ bool scheduler_get_well_pump_next_schedule(time_t now, char *out_next_time,
           next_min = rs->minute;
         }
       } else {
+        for (int day_offset = 1; day_offset <= 7; day_offset++) {
+          int dow = (current_dow + day_offset) % 7;
+          if (rs->days_of_week & (1 << dow)) {
+            int diff =
+                day_offset * 86400 + (sched_start_sec - current_sec_of_day);
+            if (diff < min_diff) {
+              min_diff = diff;
+              next_hour = rs->hour;
+              next_min = rs->minute;
+            }
+            break;
+          }
+        }
+      }
+    } else if (rs->type == SCHED_TYPE_INTERVAL) {
+      int sched_start_sec = rs->hour * 3600 + rs->minute * 60;
+      int window_end = 86400;
+      if (rs->has_end_time) {
+        int calculated_end = rs->end_hour * 3600 + rs->end_minute * 60;
+        if (calculated_end == 0) {
+          window_end = 86400;
+        } else {
+          window_end = calculated_end;
+        }
+      }
+      int interval_sec = (rs->interval_min > 0 ? rs->interval_min : 60) * 60;
+
+      bool found_today = false;
+      if (rs->days_of_week & (1 << current_dow)) {
+        if (sched_start_sec > current_sec_of_day) {
+          int diff = sched_start_sec - current_sec_of_day;
+          if (diff < min_diff) {
+            min_diff = diff;
+            next_hour = rs->hour;
+            next_min = rs->minute;
+          }
+          found_today = true;
+        } else if (current_sec_of_day < window_end) {
+          int elapsed = current_sec_of_day - sched_start_sec;
+          int cycle_offset = elapsed % interval_sec;
+          int next_run_sec = current_sec_of_day + (interval_sec - cycle_offset);
+          if (next_run_sec < window_end) {
+            int diff = next_run_sec - current_sec_of_day;
+            if (diff < min_diff) {
+              min_diff = diff;
+              next_hour = (next_run_sec / 3600) % 24;
+              next_min = (next_run_sec % 3600) / 60;
+            }
+            found_today = true;
+          }
+        }
+      }
+      if (!found_today) {
         for (int day_offset = 1; day_offset <= 7; day_offset++) {
           int dow = (current_dow + day_offset) % 7;
           if (rs->days_of_week & (1 << dow)) {

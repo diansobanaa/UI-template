@@ -165,6 +165,17 @@ Maknanya:
 
 ESP32 memperlakukan durasi atau to-time sebagai batas berhenti schedule otomatis.
 
+Mekanisme Eksekusi Interval Schedule (SCHED_TYPE_INTERVAL):
+- **Isolasi Durasi vs Jendela Waktu (Duration Isolation):** Pada jadwal tipe interval, `endTime` / `toTime` merepresentasikan akhir jendela pengulangan (misal 12:00 atau 24:00), BUKAN durasi continuous run pompa. Nilai `durationSec` (misal 30 detik) secara tegas dipertahankan dan tidak boleh ditimpa oleh selisih `endTime - startTime`.
+- **Evaluasi Slot Berulang (Modulo Recurrence):** Di dalam jendela aktif `[startTime, endTime)`, scheduler menghitung offset siklus: `cycle_offset = (current_sec_of_day - startTimeSec) % (intervalMin * 60)`.
+  - Pompa aktif HANYA ketika `cycle_offset < durationSec`.
+  - Tepat ketika `cycle_offset >= durationSec`, status jadwal berubah menjadi inaktif (`is_active = false`), memicu pemadaman otomatis relay (Well Pump OFF) setelah durasi tercapai (misal 30 detik).
+  - Pompa beristirahat hingga siklus berikutnya tiba (misal menit ke-20, ke-40, dst).
+- **Preservasi Manual Stop & Logger:** Jika operator mematikan pompa secara manual (tombol fisik / Web UI) saat siklus 30 detik sedang berjalan:
+  - Relay langsung padam seketika (`well_pump_apply_relay(false)`).
+  - Riwayat dicatat sukses oleh `well_pump_logger` dengan sumber awal `schedule`.
+  - Supresi manual (`s_manual_schedule_suppression`) aktif hingga sisa slot 30 detik berakhir, mencegah pompa langsung menyala ulang seketika. Supresi otomatis terangkat ketika slot 30 detik berakhir sehingga siklus berikutnya (misal menit ke-20) dapat berjalan normal.
+
 Manual ON/OFF & Autonomous Schedule Operation
 
 Manual operation diperbolehkan melalui:

@@ -1,9 +1,48 @@
-# AI HANDOVER - SP-061-FIX-SCHEDULE-INTENT-WIPE-ON-COMPILED-CLEAR (latest)
+# AI HANDOVER - SP-062-FIX-WELL-PUMP-INTERVAL-SCHEDULE-SHUTOFF (latest)
 
 ## Status
-COMPLETE & VERIFIED (BUILD PASS 0 ERRORS, ESP32 FIRMWARE BUILD PASS 0 ERRORS, FRONTEND BUILD PASS, LOGGER TESTS 13/13 PASS).
-**Safe Point**: `SP-061`
-**Git Commit**: `4d682bf`
+COMPLETE & VERIFIED (BUILD PASS 0 ERRORS, ESP32 FIRMWARE FLASH PASS COM3, INTERVAL TEST SUITE 13/13 PASS, WELL PUMP REGRESSION 24/24 PASS, CONFIGURABLE DURATION 23/23 PASS, LOGGER 13/13 PASS, TYPESCRIPT 0 ERRORS).
+**Safe Point**: `SP-062`
+**Git Commit**: `e8aac9a`
+
+### 1. Ringkasan Investigasi & Analisis Akar Masalah
+1. **Gejala Masalah Pengguna:**
+   - Pengguna membuat jadwal interval Well Pump dengan interval 20 menit dan durasi 30 detik.
+   - Pompa menyala terus menerus dan tidak bisa berhenti otomatis (gagal padam setelah durasi 30 detik).
+   - Pengguna menghentikan pompa secara manual dengan tombol fisik (berhasil dan log tercatat).
+   - Pengguna menanyakan: *"apa yang terjadi?"*
+2. **Akar Masalah (Root Cause):**
+   - **Bug 1 (Penimpaan Durasi Detik oleh Jendela Waktu):**
+     Di `esp32/main/services/scheduler.c` fungsi `sync_intents_locked()`, intent yang diterima dari Web UI memiliki properti `endTime` (misal 12:00) dan `time` (misal 08:00). Kode firmware memiliki logika legacy:
+     `diff = end_sec - start_sec; dur_sec = diff;`
+     Logika ini menghitung selisih 4 jam (14.400 detik) dan MENIMPA nilai eksplisit `durationSec` (30 detik).
+   - **Bug 2 (Evaluasi Interval Diperlakukan Sebagai Blok Tunggal Daily):**
+     Di fungsi `scheduler_is_well_pump_schedule_active()` dan `scheduler_is_fan_schedule_active()`, tipe jadwal `SCHED_TYPE_INTERVAL` diperlakukan sama persis dengan `SCHED_TYPE_DAILY`:
+     `if (current_sec_of_day >= sched_start_sec && current_sec_of_day < sched_end_sec)`
+     Tidak ada kalkulasi modulo untuk slot berulang (`cycle_offset = (current - start) % (interval * 60)`). Karena `duration_sec` ditimpa menjadi 14.400 detik (4 jam), kondisi `now < sched_end_sec` selalu bernilai TRUE selama 4 jam penuh. Pompa menyala terus tanpa henti.
+3. **Solusi yang Diterapkan:**
+   - Di `sync_intents_locked()`: Menambahkan guard `!is_interval_sched && dur_sec <= 0` sebelum menghitung `diff`. Nilai `durationSec` (30 detik) tetap utuh dan `endTime` tetap diakui sebagai batas akhir jendela pengulangan harian.
+   - Di `scheduler_is_well_pump_schedule_active()` & `scheduler_is_fan_schedule_active()`: Menerapkan evaluasi slot berulang berbasis modulo:
+     `cycle_offset = elapsed_since_start % interval_sec;`
+     `active = (cycle_offset < rs->duration_sec);`
+     Tepat di detik ke-30 (`cycle_offset == 30`), status jadwal menjadi inaktif (`active = false`), memicu pemadaman relay seketika di `well_pump_reconcile_schedule`.
+   - Di `scheduler_get_well_pump_next_schedule()`: Menghitung jadwal lari berikutnya hari ini di `next_run_sec = current + (interval_sec - cycle_offset)` jika masih dalam jendela aktif.
+   - Seluruh perilaku manual stop (tombol fisik / web) dan logger tetap terjaga utuh.
+
+### 2. Hasil Verifikasi
+- **ESP32 Firmware Build (`scripts/build_esp32.ps1`):** PASS (Exit code 0, binary created `agrotech_esp32.bin`).
+- **ESP32 Firmware Flash (`scripts/flash_esp32.ps1`):** PASS (100% written to COM3 at 460800 baud, hard reset via RTS pin).
+- **Targeted Interval Suite (`scripts/test_well_pump_interval_schedule.mjs`):** PASS (13/13 tests passed).
+- **Well Pump Scenarios Regression Suite (`scripts/test_well_pump_scenarios.mjs`):** PASS (24/24 passed).
+- **Well Pump Configurable Duration Suite (`scripts/test_well_pump_configurable_duration.mjs`):** PASS (23/23 assertions passed).
+- **Targeted Logger Test Suite (`scripts/test_well_pump_logger.mjs`):** PASS (13/13 passed).
+- **TypeScript Compilation (`npx tsc --noEmit`):** PASS (0 errors).
+- **Canonical Documentation:** `docs/SCHEDULING_AND_MECHANICAL_CONTROL_SPEC.md` disinkronkan.
+
+---
+
+# AI HANDOVER - SP-061-FIX-SCHEDULE-INTENT-WIPE-ON-COMPILED-CLEAR
+
 
 ### 1. Ringkasan Investigasi & Analisis Akar Masalah
 1. **Gejala:**
