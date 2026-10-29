@@ -1,6 +1,6 @@
 ## SP-065-PREVENT-FERTIGATION-REPLAY-ON-WELL-PUMP-EDIT — Audit dan Perbaikan Re-Eksekusi Protokol Mixing & Fertigasi Pasca Edit Jadwal Well Pump
 - **Date**: 2026-10-29
-- **Git Commit**: `PENDING`
+- **Git Commit**: `b120d7a`
 - **Status**: COMPLETE & VERIFIED (FIRMWARE BUILD PASS 0 ERRORS, FLASH ESP32 COM3 PASS, REGRESSION SUITE 8/8 PASS, E2E CONTRACT PASS, VITE PRODUCTION BUILD PASS, LIVE HARDWARE ZERO REPLAY VERIFIED).
 - **Objective**:
   1. Mengaudit insiden kritis re-eksekusi protokol mixing (`occ-mix-1793250483978-1793250720`) dan fertigasi 32L (`occ-fert-1793250483978-1793250900`) ganda pada pukul 13:40 WIB pasca operator mengedit jadwal interval Well Pump (`wellPump-1793239337798`, interval 5m, durasi 30s, window 08:00-23:59).

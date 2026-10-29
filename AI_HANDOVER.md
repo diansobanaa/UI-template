@@ -3,7 +3,7 @@
 ## Status
 COMPLETE & VERIFIED (FIRMWARE BUILD PASS 0 ERRORS, FLASH ESP32 COM3 PASS, REGRESSION SUITE 8/8 PASS, E2E CONTRACT PASS, VITE PRODUCTION BUILD PASS, LIVE HARDWARE ZERO REPLAY VERIFIED).
 **Safe Point**: `SP-065`
-**Git Commit**: `PENDING`
+**Git Commit**: `b120d7a`
 
 ### 1. Ringkasan Investigasi & Analisis Akar Masalah
 1. **Gejala Masalah Pengguna:**
