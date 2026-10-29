@@ -1,3 +1,26 @@
+# AI HANDOVER - SP-069-FIX-FRONTEND-TELEMETRY-HISTORY-CONTINUITY (latest)
+
+## Status
+COMPLETE & VERIFIED (FRONTEND TELEMETRY HISTORY LIVE 30S TTL CACHE IMPLEMENTED, STALE-WHILE-REVALIDATE ENABLED, PERIODIC 60S SYNC TIMER ADDED TO PAGE.TSX, VITE PRODUCTION BUILD PASS 0 ERRORS, E2E CONTRACT 28/28 PASS, SENSOR RETRY 17/17 PASS, ESP32 HARDWARE VERIFIED STREAMING & RECORDING SLOTS 210-231).
+**Safe Point**: `SP-069`
+**Git Commit**: e9e19cb
+
+### 1. Root-Cause Analysis
+- **Symptom**: User reported telemetry stopped saving data; 24H graphs showed data up to ~18:15, a large empty gap, and a solitary point at ~19:00.
+- **Hardware Finding**: ESP32 was NOT losing data. Live query to `GET /api/v1/telemetry/history?range=24H` on `192.168.0.105` proved that slots 210 through 231 (17:30 to 19:15) were 100% saved and valid.
+- **Frontend Defect**:
+  1. `telemetryHistoryCache` in `src/lib/services.ts` had no TTL, caching initial load data indefinitely in memory.
+  2. `page.tsx` line 1173 had `if (cachedCurrent && cachedHistory) return;`, completely blocking background revalidation.
+  3. `page.tsx` had no periodic fetch for 24H history, causing slots between page load and current time to remain `null`, while `daily24hPoints` inserted `currentValue` into the active slot, producing an isolated dot.
+
+### 2. Implementation Summary
+1. `src/lib/services.ts`: Added `HistoryCacheEntry` with 30-second TTL for live 24H history (`range === "24H"` without `date`).
+2. `src/app/page.tsx`: Removed blocking early return to enable Stale-While-Revalidate, and added a 60-second periodic sync timer for live 24H history.
+3. `src/lib/telemetry-presentation.ts`: Added fallback `hSlot.temperatureAirC ?? hSlot.temperatureC ?? null`.
+4. Canonical Docs: Documented Section 38.6 in `docs/ESP32_UI_TELEMETRY_CRUD_ARCHITECTURE.md`.
+
+---
+
 # AI HANDOVER - SP-069-ADVANCED-TELEMETRY-CHART-ANALYSIS (latest)
 
 ## Status

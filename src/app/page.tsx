@@ -1169,18 +1169,16 @@ function GreenhouseContent() {
     if (cachedCurrent) setTelemetrySnapshot(cachedCurrent);
     if (cachedHistory) setTelemetryHistory(cachedHistory);
 
-    // Session cache guarantee: if already fetched in this session, do not call ESP32 again
-    if (cachedCurrent && cachedHistory) return;
-
     let cancelled = false;
     const refreshTelemetry = async () => {
       try {
         const [currentRes, historyRes] = await Promise.allSettled([
-          telemetryService.syncCurrent(complex.id, gh.id),
+          telemetryService.syncCurrent(complex.id, gh.id, true),
           telemetryService.syncHistory(complex.id, gh.id, {
             range,
             date: selectedDate ? selectedDate.replace(/[^0-9]/g, "") : undefined,
             limit: 200,
+            force: true,
           }),
         ]);
         if (!cancelled) {
@@ -1196,6 +1194,9 @@ function GreenhouseContent() {
       }
     };
     void refreshTelemetry();
+    return () => {
+      cancelled = true;
+    };
   }, [complex.id, gh.id]);
 
   // Realtime WebSocket stream subscription — updates latest telemetry in memory
@@ -1212,7 +1213,7 @@ function GreenhouseContent() {
     void cropCycleService.syncCycleFromEsp32(gh.id);
   }, [gh?.id]);
 
-  // 5-minute bucket slot tracker: advances chart resolution only when a 5-minute boundary passes
+  // 5-minute bucket slot tracker: advances chart resolution when a 5-minute boundary passes
   const [bucketSlotKey, setBucketSlotKey] = useState(() => Math.floor(Date.now() / 300000));
   useEffect(() => {
     const interval = window.setInterval(() => {
@@ -1221,6 +1222,35 @@ function GreenhouseContent() {
     }, 10000);
     return () => window.clearInterval(interval);
   }, []);
+
+  // Periodic 24H history sync: continuously fetches newly completed 5-minute buckets from ESP32 so charts advance without gaps
+  useEffect(() => {
+    if (!complex?.id || !gh?.id) return;
+    if (range !== "24H" || selectedDate) return;
+
+    let cancelled = false;
+    const syncLatestHistory = async () => {
+      try {
+        const history = await telemetryService.syncHistory(complex.id, gh.id, {
+          range: "24H",
+          force: true,
+          limit: 200,
+        });
+        if (!cancelled && history) {
+          setTelemetryHistory(history);
+        }
+      } catch {
+        // retain existing state on error
+      }
+    };
+
+    const timer = window.setInterval(syncLatestHistory, 60000);
+    void syncLatestHistory();
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [complex?.id, gh?.id, range, selectedDate, bucketSlotKey]);
 
   // 24H Daily Chart points: computed from durable history + 5-minute bucket slots (NOT rebuilt every second!)
   const metrics = useMemo(

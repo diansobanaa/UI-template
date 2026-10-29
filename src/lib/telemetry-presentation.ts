@@ -124,7 +124,7 @@ function daily24hPoints(
       let val: number | null = null;
       if (hSlot && hSlot.valid) {
         if (metricId === "temperature") {
-          val = hSlot.temperatureAirC ?? null;
+          val = hSlot.temperatureAirC ?? hSlot.temperatureC ?? null;
         } else if (metricId === "waterTemperature") {
           val = hSlot.temperatureWaterC ?? null;
         } else if (metricId === "humidity") {
@@ -306,7 +306,7 @@ export function environmentMetrics(
 
   return METRIC_DEFS.map((spec) => {
     const currentValue = current ? currentForMetric(samples.length ? samples : (current.samples ?? []), spec.id, current) : null;
-    
+
     const points24H = daily24hPoints(samples, spec.id, historyRange === "24H" ? historySlots : undefined, deviceDate, currentValue);
     const points7D = (historyRange === "7D" && historySlots && historySlots.length > 0)
       ? pointsFromSlots(historySlots, spec.id)
@@ -329,14 +329,14 @@ export function environmentMetrics(
         spec.id === "temperature"
           ? "#16a34a"
           : spec.id === "waterTemperature"
-          ? "#06b6d4"
-          : spec.id === "humidity"
-          ? "#0ea5e9"
-          : spec.id === "light"
-          ? "#f59e0b"
-          : spec.id === "tank"
-          ? "#6366f1"
-          : "#10b981",
+            ? "#06b6d4"
+            : spec.id === "humidity"
+              ? "#0ea5e9"
+              : spec.id === "light"
+                ? "#f59e0b"
+                : spec.id === "tank"
+                  ? "#6366f1"
+                  : "#10b981",
       ...stat,
       points: ranges[activeRangeKey],
       ranges,

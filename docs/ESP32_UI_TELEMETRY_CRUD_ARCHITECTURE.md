@@ -2114,3 +2114,30 @@ To elevate Environmental 24H into a professional analysis tool, an interactive a
   - Gate 8: Consistent metric formatting between tooltip and axis (PASS).
 - Full application production build: `npm run build` PASS (Singlefile bundle `dist/index.html` 1,756.52 kB).
 - REST Contract verification: `npm test` PASS (28/28 endpoints verified).
+
+## 38.6 Frontend Telemetry History Real-Time Synchronization & Cache Expiration (SP-069)
+### 1. Root-Cause Analysis of Apparent Data Loss on Frontend
+Following firmware deployment of SP-068, the ESP32 hardware successfully and continuously populated all 288 daily buckets in RAM (`slot 210` at 17:30 through `slot 231` at 19:15 were all verified 100% valid over LAN). However, the Web UI chart appeared to freeze with an empty gap after ~18:15 and a solitary floating dot at ~19:00.
+
+Detailed analysis revealed the exact frontend mechanism:
+1. **Permanent Memory Cache in `services.ts`**:
+   `telemetryHistoryCache` in `src/lib/services.ts` was an unbounded `Map<string, TelemetryHistoryResponse>` without a time-to-live (TTL). When `syncHistory()` was called without `{ force: true }`, it returned the snapshot from initial page load forever.
+2. **Revalidation Short-Circuit in `page.tsx`**:
+   Line 1173 contained `if (cachedCurrent && cachedHistory) return;`. While intended for fast initial paint, this aborted the background `refreshTelemetry()` fetch, preventing the browser from ever checking the ESP32 again during the session.
+3. **Missing Live 24H Periodic Sync**:
+   `page.tsx` tracked the 5-minute slot boundary via `bucketSlotKey`, but only re-evaluated `useMemo(() => environmentMetrics(...))` without fetching new data. When time moved from slot 219 to 220, slot 219 retained data, slot 220 had `currentValue`, but once time moved to slot 221, slot 220 reverted to `null` because `telemetryHistory` had never been refreshed from the ESP32.
+4. **Resulting Visual Artifact**:
+   The chart stopped drawing after 18:15. As the user left the tab open, all intervening slots remained `null`, and only the latest active slot (e.g. 19:05) displayed `currentValue`, rendering as a solitary dot.
+
+### 2. Frontend Solution Architecture
+1. **TTL-Bounded Cache (`src/lib/services.ts`)**:
+   - `HistoryCacheEntry` stores `{ response, timestamp }`.
+   - For live 24H history (`range === "24H"` without a historical date filter), cache expires after 30 seconds (`maxAgeMs = 30_000`), allowing newly completed buckets to be read promptly.
+   - Historical date queries (`selectedDate` or 7D/30D) retain a 5-minute cache.
+2. **True Stale-While-Revalidate (`src/app/page.tsx`)**:
+   - Cached telemetry history and snapshot are rendered immediately on mount (zero latency / no flicker).
+   - Removed the blocking `return` statement so `refreshTelemetry()` executes in the background with `{ force: true }`.
+3. **Live 24H Auto-Sync Timer (`src/app/page.tsx`)**:
+   - An active 60-second polling effect runs while viewing the live 24H range, automatically pulling newly completed 5-minute buckets from the ESP32 into `telemetryHistory`.
+4. **Safe Field Resolution (`src/lib/telemetry-presentation.ts`)**:
+   - `hSlot.temperatureAirC ?? hSlot.temperatureC ?? null` ensures seamless backward and forward compatibility.

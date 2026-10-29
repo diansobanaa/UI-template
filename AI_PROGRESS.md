@@ -14447,3 +14447,34 @@ Physical verification remains BLOCKED pending real ESP32-S3, router, phone, TFT,
   - `AI_HANDOVER.md`
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Continuous operation verified. Ready for user feedback.
+
+---
+
+## Safe Point Record: SP-069-FIX-FRONTEND-TELEMETRY-HISTORY-CONTINUITY
+- **ID**: `SP-069-FIX-FRONTEND-TELEMETRY-HISTORY-CONTINUITY`
+- **Objective**: Fix apparent telemetry data loss where the Web UI 24H charts stopped saving/advancing data after ~18:15 and showed an empty gap with a solitary dot at ~19:00, despite the ESP32 hardware actively recording every 5-minute slot.
+- **Completed Work**:
+  1. Verified physical ESP32 data integrity over LAN: `GET /api/v1/telemetry/history?range=24H` confirmed all slots from slot 210 (17:30) through slot 231 (19:15) were 100% valid and saved in ESP32 RAM/telemetry store.
+  2. Identified frontend root cause:
+     - `telemetryHistoryCache` in `src/lib/services.ts` cached the 24H history indefinitely without TTL.
+     - `page.tsx` line 1173 short-circuited background revalidation (`if (cachedCurrent && cachedHistory) return;`).
+     - `page.tsx` lacked a periodic sync timer for live 24H history, freezing the chart at initial page load and reverting newly passed slots to `null`.
+  3. Implemented 30s TTL for live 24H history and `{ force: true }` bypass in `src/lib/services.ts`.
+  4. Enabled true Stale-While-Revalidate and added a 60-second periodic sync timer in `src/app/page.tsx`.
+  5. Enhanced field resolution in `src/lib/telemetry-presentation.ts` (`hSlot.temperatureAirC ?? hSlot.temperatureC ?? null`).
+  6. Rebuilt production frontend (`npm run build`, 1,756.64 kB).
+  7. Updated canonical documentation `docs/ESP32_UI_TELEMETRY_CRUD_ARCHITECTURE.md` (Section 38.6).
+- **Verification Result**:
+  - Frontend Build (`npm run build`): PASS (0 errors).
+  - REST Contract Tests (`npm test`): PASS (28/28 endpoints).
+  - Sensor Retry Suite (`node scripts/test_sensor_retry_max10.mjs`): PASS (17/17 tests).
+  - ESP32 Hardware Verification (`curl http://192.168.0.105/api/v1/telemetry/history?range=24H`): PASS. Slot 231 (19:15) confirmed valid (`temperatureAirC = 27.9°C, humidityPct = 76.67%`).
+- **Changed Files**:
+  - `src/lib/services.ts`
+  - `src/app/page.tsx`
+  - `src/lib/telemetry-presentation.ts`
+  - `docs/ESP32_UI_TELEMETRY_CRUD_ARCHITECTURE.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Continuous operation verified. Handover to user.

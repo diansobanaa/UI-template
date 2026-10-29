@@ -789,7 +789,11 @@ export const cropCycleService = {
 
 let liveLogsCache: EventItem[] = [];
 let latestTelemetryCache = new Map<string, TelemetrySnapshot>();
-let telemetryHistoryCache = new Map<string, TelemetryHistoryResponse>();
+interface HistoryCacheEntry {
+  response: TelemetryHistoryResponse;
+  timestamp: number;
+}
+let telemetryHistoryCache = new Map<string, HistoryCacheEntry>();
 
 export const eventService = {
   recent(_complexId: string): EventItem[] { return liveLogsCache.slice(0, 10); },
@@ -829,10 +833,10 @@ export const telemetryService = {
     return latestTelemetryCache.get(`${complexId}:${ghId}`);
   },
   getCachedHistory(complexId: string, ghId: string, range = "24H", date = ""): TelemetryHistoryResponse | undefined {
-    return (
+    const entry =
       telemetryHistoryCache.get(`${complexId}:${ghId}:${range}:${date}`) ||
-      (range === "24H" && !date ? telemetryHistoryCache.get(`${complexId}:${ghId}`) : undefined)
-    );
+      (range === "24H" && !date ? telemetryHistoryCache.get(`${complexId}:${ghId}`) : undefined);
+    return entry?.response;
   },
   async syncCurrent(complexId: string, ghId: string, force = false): Promise<TelemetrySnapshot> {
     const key = `${complexId}:${ghId}`;
@@ -854,16 +858,24 @@ export const telemetryService = {
     const range = options.range || "24H";
     const date = options.date || "";
     const key = `${complexId}:${ghId}:${range}:${date}`;
+    const now = Date.now();
+    const isLive24H = range === "24H" && !date;
+    const maxAgeMs = isLive24H ? 30_000 : 300_000; // Live 24H history expires after 30s to pick up newly completed 5-min buckets
+
     if (!options.force && telemetryHistoryCache.has(key)) {
-      return telemetryHistoryCache.get(key)!;
+      const entry = telemetryHistoryCache.get(key)!;
+      if (now - entry.timestamp < maxAgeMs) {
+        return entry.response;
+      }
     }
     const history = isDirectEsp32Enabled()
       ? await esp32Client.getTelemetryHistory(undefined, undefined, options.limit ?? 200, { range, date })
       : await operationalPythonClient.getTelemetryHistory(complexId, ghId, { limit: options.limit ?? 200 });
-    telemetryHistoryCache.set(key, history);
-    if (range === "24H" && !date) {
-      telemetryHistoryCache.set(`${complexId}:${ghId}`, history);
-      if (complexId) telemetryHistoryCache.set(`${complexId}:`, history);
+    const newEntry: HistoryCacheEntry = { response: history, timestamp: now };
+    telemetryHistoryCache.set(key, newEntry);
+    if (isLive24H) {
+      telemetryHistoryCache.set(`${complexId}:${ghId}`, newEntry);
+      if (complexId) telemetryHistoryCache.set(`${complexId}:`, newEntry);
     }
     return history;
   },
