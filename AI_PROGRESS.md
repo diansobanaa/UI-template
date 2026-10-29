@@ -1,6 +1,6 @@
 ## SP-064-FIX-TRIGGER-MODE-INITIALIZATION-EDIT-SCHEDULE — Perbaikan Inisialisasi Trigger Mode Pada Drawer Edit Schedule Fertigasi dan Well Pump
 - **Date**: 2026-10-29
-- **Git Commit**: `PENDING`
+- **Git Commit**: `4c7a847`
 - **Status**: COMPLETE & VERIFIED (BUILD PASS 0 ERRORS, 31/31 TRIGGER INIT TESTS PASS, WELL PUMP DRAWER PASS, E2E CONTRACT TESTS PASS, VITE PRODUCTION BUILD PASS).
 - **Objective**:
   1. Memperbaiki bug pada Web UI saat membuka drawer Edit Schedule:
