@@ -1045,6 +1045,11 @@ esp_err_t sensor_hal_poll(void) {
       }
 
       dht_err = dht22_read((gpio_num_t)dht_gpio, &dht_temp, &dht_hum);
+      if (dht_err != ESP_OK && is_dht_periodic_probe) {
+        /* On periodic probe after exhaustion, give 1 immediate retry after 2.5s before sleeping */
+        vTaskDelay(pdMS_TO_TICKS(2500));
+        dht_err = dht22_read((gpio_num_t)dht_gpio, &dht_temp, &dht_hum);
+      }
       if (dht_err == ESP_OK) {
         if (s_dht22_tracker.in_failure_episode || is_dht_periodic_probe) {
           ESP_LOGI(TAG, "[SENSOR_RETRY] DHT22 recovery successful");
@@ -1108,7 +1113,7 @@ esp_err_t sensor_hal_poll(void) {
       if (s_dht22_tracker.state == SENSOR_RETRY_STATE_RETRY_EXHAUSTED) {
         s_current_readings.dht22_state = SENSOR_STATE_RETRY_EXHAUSTED;
         s_has_valid_dht = false;
-      } else if (s_dht22_fail_streak >= 2 || !s_has_valid_dht) {
+      } else if (s_dht22_fail_streak >= 4 || !s_has_valid_dht) {
         s_has_valid_dht = false;
         if (dht_err == ESP_ERR_TIMEOUT) {
           s_current_readings.dht22_state = SENSOR_STATE_UNAVAILABLE;

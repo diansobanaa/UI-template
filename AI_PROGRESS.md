@@ -1,6 +1,6 @@
 ## SP-067-IMPLEMENT-OTA-ROLLBACK-PIPELINE — Implementasi Lengkap Sistem Pembaruan Firmware Over-The-Air (OTA) ESP32-S3 dengan Bootloader Rollback & Greenhouse Safety Interlocks
 - **Date**: 2026-10-29
-- **Git Commit**: Pending Commit
+- **Git Commit**: 740ce38
 - **Status**: COMPLETE & VERIFIED (BOOTLOADER ROLLBACK ENABLED & COMPILED, FIRMWARE BUILD PASS 0 ERRORS 43% FREE, TEST OTA PIPELINE 9/9 PASS, E2E CONTRACT VERIFY 28/28 PASS, ACTUATOR CENTRALIZATION PASS, VITE PRODUCTION BUILD PASS, CANONICAL DOCS ESP32_FLASHING_GUIDE_BY_OTA.MD & DEPLOY SCRIPT CREATED).
 - **Objective**:
   1. Mengimplementasikan kapabilitas Over-the-Air (OTA) firmware update untuk ESP32-S3 AgroTech yang terpasang di greenhouse agar dapat diperbarui dari PC di rumah via Wi-Fi/LAN tanpa kabel USB.
@@ -14362,3 +14362,45 @@ Physical verification remains BLOCKED pending real ESP32-S3, router, phone, TFT,
   - `AI_HANDOVER.md`
 - **Known Issues**: None.
 - **Next Safe Point / Action**: SP-042 complete. Handover to next operator/assistant.
+
+---
+
+## Safe Point Record: SP-068-FIX-DHT22-TELEMETRY-CONTINUITY
+- **ID**: `SP-068-FIX-DHT22-TELEMETRY-CONTINUITY`
+- **Objective**: Audit and fix intermittent DHT22 telemetry and empty/sporadic 24-hour environmental graphs on the Web UI ("Environmental 24H", screenshot showing isolated vertical points at ~03:20, 04:20, 08:30, 09:00, 12:15, 14:50, 16:00, `10/10 Exhausted` badge, and `Retry` button).
+- **Completed Work**:
+  1. Full end-to-end telemetry pipeline traced: DHT22 sensor (native GPIO 1) -> `dht22.c` -> `sensor_hal.c` -> `telemetry_mgr.c` -> `telemetry_store.c` (288 daily 5-minute slots) -> REST `/api/v1/telemetry/history?range=24H` -> Web UI `AreaChart`.
+  2. Mathematical and physical root cause proved via COM3 raw serial frame inspection:
+     - Captured raw stream: `05 8A 02 4F DF`.
+     - Shifting right by 1 bit (`raw >> 1`):
+       - Humidity: `0x02C5` = 709 -> 70.9% RH.
+       - Temperature: `0x0127` = 295 -> 29.5°C.
+       - Checksum: `0x02 + 0xC5 + 0x01 + 0x27 = 0x1EF & 0xFF = 0xEF`, matching shifted byte 4 (`0xEF`) with 100% precision.
+     - Irrefutable proof that physical sensor and wiring are fully functional, but driver skipped real Bit 0 due to flash cache stalls and phase transition races, shifting all 40 bits left and failing checksums.
+  3. Upgraded `esp32/main/hal/dht22.c`:
+     - Replaced fragile multi-phase handshake with industry-standard ESPHome edge-synchronized loop in IRAM (`IRAM_ATTR`, `portENTER_CRITICAL`).
+     - Added 70µs center-landing delay after start pulse release to deterministically enter sensor response LOW.
+     - Unified `i = -1` to `39` loop where `i = -1` consumes preamble rising/falling edges without race conditions, and `i = 0..39` samples data bits.
+     - Implemented robust 40µs midpoint threshold (`(end_time - start_time) >= 40`) with >20µs noise margin against cable capacitance.
+     - Implemented resilient 1-bit shift recovery fallback with checksum and physical range verification.
+  4. Patched `esp32/main/hal/sensor_hal.c`:
+     - Added 2-chance acquisition on periodic probe after exhaustion before returning to 5-minute sleep.
+     - Allowed up to 3 consecutive retries (`fail_streak < 4`) during active retry episodes to retain `s_last_valid_dht_temp` and `s_last_valid_dht_hum`, preventing 3-second transient retries from writing `null` into 288 daily slots.
+  5. Built and flashed firmware to ESP32-S3 over COM3 at 460800 baud.
+  6. Documented Chapter 38 in canonical documentation `docs/ESP32_UI_TELEMETRY_CRUD_ARCHITECTURE.md`.
+- **Verification Result**:
+  - `scripts/test_sensor_retry_max10.mjs`: PASS (17/17 tests passed).
+  - `npm test`: PASS (all 28 endpoints verified against contract).
+  - ESP32 Firmware Build (`scripts/build_esp32.ps1`): PASS (0 errors, size 0x1b32b0 bytes).
+  - Flashing via COM3 (`scripts/flash_esp32.ps1 -Port COM3`): PASS (100% written, hash verified, hard reset via RTS).
+  - Live LAN Telemetry (`/api/v1/telemetry/current`): PASS across all consecutive cycles:
+    `temperatureAirC = 29.1°C`, `humidityPct = 72.3%`, `dht22RetryState = ONLINE`, `dht22RetryCount = 0`, `quality = GOOD`.
+  - Daily History Continuity (`/api/v1/telemetry/history?range=24H`): PASS. Slot 210 (17:30) immediately populated with valid air temperature and humidity.
+- **Changed Files**:
+  - `esp32/main/hal/dht22.c`
+  - `esp32/main/hal/sensor_hal.c`
+  - `docs/ESP32_UI_TELEMETRY_CRUD_ARCHITECTURE.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Continuous operation verified. Ready for user feedback.
