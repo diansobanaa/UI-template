@@ -37,6 +37,7 @@
 #include "services/topology_pool.h"
 #include "services/transfer_mgr.h"
 #include "services/well_pump_mgr.h"
+#include "services/ota_mgr.h"
 #include "storage/recipe_storage.h"
 #include "storage/storage_mgr.h"
 
@@ -378,6 +379,9 @@ void app_main(void) {
 
   ESP_LOGI(TAG, "AgroTech ESP32-S3 Backend initialized. WiFi: %s",
            (wifi_err == ESP_OK) ? "ONLINE" : "OFFLINE MODE");
+
+  /* Initialize application health check for OTA verification & rollback */
+  ota_mgr_init_health_check();
 
   /* Trigger deferred power-loss recovery (lazy_start) for Well Pump &
    * Fan/Blower. This executes asynchronously in its own safe context once boot

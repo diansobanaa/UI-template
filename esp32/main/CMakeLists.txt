@@ -36,6 +36,7 @@ idf_component_register(
         "services/topology_pool.c"
         "services/calibration_mgr.c"
         "services/panel_button_mgr.c"
+        "services/ota_mgr.c"
         "http/http_server.c"
         "http/setup_handlers.c"
         "http/api_device_handlers.c"
@@ -75,4 +76,6 @@ idf_component_register(
         esp_timer
         esp_event
         spi_flash
+        app_update
+        bootloader_support
 )

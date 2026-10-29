@@ -1,3 +1,27 @@
+## SP-067-IMPLEMENT-OTA-ROLLBACK-PIPELINE — Implementasi Lengkap Sistem Pembaruan Firmware Over-The-Air (OTA) ESP32-S3 dengan Bootloader Rollback & Greenhouse Safety Interlocks
+- **Date**: 2026-10-29
+- **Git Commit**: Pending Commit
+- **Status**: COMPLETE & VERIFIED (BOOTLOADER ROLLBACK ENABLED & COMPILED, FIRMWARE BUILD PASS 0 ERRORS 43% FREE, TEST OTA PIPELINE 9/9 PASS, E2E CONTRACT VERIFY 28/28 PASS, ACTUATOR CENTRALIZATION PASS, VITE PRODUCTION BUILD PASS, CANONICAL DOCS ESP32_FLASHING_GUIDE_BY_OTA.MD & DEPLOY SCRIPT CREATED).
+- **Objective**:
+  1. Mengimplementasikan kapabilitas Over-the-Air (OTA) firmware update untuk ESP32-S3 AgroTech yang terpasang di greenhouse agar dapat diperbarui dari PC di rumah via Wi-Fi/LAN tanpa kabel USB.
+  2. Mengaktifkan fitur Bootloader Application Rollback (`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y`) sehingga firmware baru yang crash / hang / gagal konek Wi-Fi otomatis di-rollback kembali ke partisi firmware sebelumnya.
+  3. Membangun fail-safe pre-reboot teardown `actuator_hal_emergency_shutdown_all()` yang mematikan seluruh relay PCF8574 (0xFF) dan pin GPIO aktuator sebelum CPU me-restart.
+  4. Membangun modul `services/ota_mgr` yang mencakup:
+     - Proteksi autentikasi token Bearer admin (terhadap `api_key` di NVS).
+     - Interlock keselamatan greenhouse: menolak update jika fertigation/mixing aktif, transfer air aktif, pompa sumur menyala, atau safety alarm aktif.
+     - Validasi biner berjenjang: `esp_image_header_t` (magic 0xE9, target chip ESP32-S3), `esp_app_desc_t` (magic 0xABCD5432, project name `agrotech_esp32`), dan `esp_ota_end` SHA-256 integrity check.
+     - Streaming chunked upload langsung ke partisi flash pasif (`ota_0` atau `ota_1`).
+     - Engine health check pasca-boot: memantau kestabilan runtime selama 15 detik sebelum membatalkan rollback (`esp_ota_mark_app_valid_cancel_rollback`).
+  5. Membuat tool deployment otomatis PowerShell `scripts/deploy_ota.ps1` untuk PC rumah.
+  6. Menyusun panduan operasional kanonikal `docs/ESP32_FLASHING_GUIDE_BY_OTA.MD` dan mendaftarkan route di `contracts/UI_ESP32_OPENAPI.yaml`.
+- **Verification Results**:
+  1. OTA Pipeline Verification Suite (`scripts/test_ota_pipeline.mjs`): PASS 9/9 gates (100%).
+  2. E2E REST Contract Verification (`npm test`): PASS (All 28 endpoints verified).
+  3. Actuator Centralization Checks (`node scripts/test_actuator_centralization.mjs`): PASS.
+  4. Web UI Production Build (`npm run build`): PASS (Singlefile bundle `dist/index.html` 1,742.55 kB).
+  5. ESP-IDF Firmware Build (`scripts/build_esp32.ps1`): PASS (0 errors, binary size `0x1b3270` bytes, 43% partition free).
+  6. Bootloader Binary Check: PASS (`bootloader.bin` 0x5160 bytes, 36% free under 0x8000 offset, compiled with `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=1`).
+
 ## SP-066-FIX-WELL-PUMP-MANUAL-PRIORITY — Prioritas Mutlak Operasi Manual Well Pump Terhadap Jadwal Otomatis & Siklus Interval
 - **Date**: 2026-10-29
 - **Git Commit**: `13578b0`

@@ -84,6 +84,9 @@ esp_err_t actuator_hal_request_component(const char *component_id, bool on,
 /** Drive all compile-time actuator outputs inactive before full firmware init. */
 esp_err_t actuator_hal_bootstrap_safe_off(void);
 
+/** Force all compile-time and dynamic actuator outputs OFF before system restart/OTA. */
+esp_err_t actuator_hal_emergency_shutdown_all(void);
+
 /**
  * @brief Get current physical and logical state of an actuator.
  */
