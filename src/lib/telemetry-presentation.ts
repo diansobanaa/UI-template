@@ -18,6 +18,9 @@ export function formatMetricValue(val: number | string | null | undefined, metri
   const num = typeof val === "number" ? val : parseFloat(String(val));
   if (!Number.isFinite(num)) return "–";
 
+  if (metricId === "vpd") {
+    return num.toFixed(2);
+  }
   if (metricId === "light") {
     return num >= 100 ? Math.round(num).toLocaleString() : num.toFixed(1);
   }
@@ -58,7 +61,7 @@ function samplesForMetric(samples: TelemetrySample[], metricId: EnvironmentMetri
   return samples.filter((sample) => accepted.has(String(sample.metricId || "").toUpperCase()));
 }
 
-function sensorForMetric(metricId: EnvironmentMetric["id"]): string {
+export function sensorForMetric(metricId: EnvironmentMetric["id"] | string): string {
   switch (metricId) {
     case "temperature": return "DHT22";
     case "humidity": return "DHT22";
@@ -66,6 +69,7 @@ function sensorForMetric(metricId: EnvironmentMetric["id"]): string {
     case "light": return "BH1750";
     case "tank": return "Ultrasonic Level";
     case "fertigation": return "Distribution Flow";
+    case "vpd": return "DHT22 (VPD)";
     default: return "Sensor";
   }
 }
@@ -294,17 +298,23 @@ export function environmentMetrics(
   gh: Greenhouse,
   current?: TelemetrySnapshot | null,
   history?: TelemetryHistoryResponse | null,
-  deviceDate = deviceClock.getTime()
+  deviceDate = deviceClock.getTime(),
+  options?: EnvironmentMetricsOptions
 ): (EnvironmentMetric & { ranges: Record<RangeId, SeriesPoint[]>; source?: string; stale?: boolean })[] {
+  const historyItemsSamples = Array.isArray((history as any)?.items)
+    ? (history as any).items.flatMap((item: any) => item?.samples ?? [])
+    : [];
+
   const samples = [
     ...(history?.samples ?? []),
+    ...historyItemsSamples,
     ...(current?.samples ?? []),
   ].filter((sample, index, all) => all.findIndex((x) => x.componentId === sample.componentId && x.sequence === sample.sequence) === index);
 
   const historyRange = history?.range || "24H";
   const historySlots = history?.dailyHistory;
 
-  return METRIC_DEFS.map((spec) => {
+  const baseMetrics = METRIC_DEFS.map((spec) => {
     const currentValue = current ? currentForMetric(samples.length ? samples : (current.samples ?? []), spec.id, current) : null;
 
     const points24H = daily24hPoints(samples, spec.id, historyRange === "24H" ? historySlots : undefined, deviceDate, currentValue);
@@ -344,9 +354,465 @@ export function environmentMetrics(
       stale: current?.stale ?? history?.stale ?? true,
     };
   });
+
+  if (options?.includeVpd) {
+    const tempMetric = baseMetrics.find((m) => m.id === "temperature");
+    const humMetric = baseMetrics.find((m) => m.id === "humidity");
+    if (tempMetric && humMetric) {
+      const vpdMetric = deriveVpdEnvironmentMetric(tempMetric, humMetric, options.leafOffsetC);
+      return [...baseMetrics, vpdMetric];
+    }
+  }
+
+  return baseMetrics;
 }
 
 /** No fabricated fruit growth. Return only persisted observations supplied by the backend. */
 export function fruitDevFor(gh: Greenhouse): { label: string; count: number; weight: number }[] {
   return gh.fruitDevSeries ?? [];
+}
+
+// ============================================================================
+// AGRITECH ANALYTICS: VAPOR PRESSURE DEFICIT (VPD) CORE ENGINE
+// Standard: ASABE D497.7 / Tetens Formulation with Transpirational Leaf Offset
+// ============================================================================
+
+export interface VpdResult {
+  /** Leaf Vapor Pressure Deficit in kPa (accounts for canopy cooling offset, default -2.0°C) */
+  vpdLeafKpa: number | null;
+  /** Ambient Air Vapor Pressure Deficit in kPa (unadjusted for leaf temperature) */
+  vpdAirKpa: number | null;
+  /** Agronomic growth stage classification */
+  zone: 'danger_low' | 'propagation' | 'vegetative' | 'flowering' | 'danger_high';
+  /** Human-readable descriptive label of the microclimate zone */
+  zoneLabel: string;
+  /** Visual indicator color token (hex format for SVG and CSS styling) */
+  zoneColor: string;
+  /** Actionable agronomic recommendation for greenhouse climate actuators */
+  recommendation: string;
+}
+
+/** Standard default leaf canopy temperature depression under active transpiration */
+export const DEFAULT_LEAF_OFFSET_C = -2.0;
+
+/**
+ * Metadata definition for agronomic VPD target zones.
+ */
+export const VPD_ZONE_CONFIG: Record<
+  VpdResult['zone'],
+  {
+    min: number;
+    max: number;
+    label: string;
+    color: string;
+    recommendation: string;
+  }
+> = {
+  danger_low: {
+    min: 0,
+    max: 0.40,
+    label: "Danger (Low)",
+    color: "#38bdf8", // Neon Sky Cyan / Blue
+    recommendation: "High mold/fungal risk. Reduce humidity or increase greenhouse ventilation.",
+  },
+  propagation: {
+    min: 0.40,
+    max: 0.80,
+    label: "Propagation",
+    color: "#34d399", // Emerald Light
+    recommendation: "Optimal for clones, seedlings, and root system establishment.",
+  },
+  vegetative: {
+    min: 0.80,
+    max: 1.20,
+    label: "Vegetative",
+    color: "#10b981", // Cyber Emerald
+    recommendation: "Optimal for healthy canopy growth and strong stomatal conductance.",
+  },
+  flowering: {
+    min: 1.20,
+    max: 1.60,
+    label: "Flowering/Yield",
+    color: "#f59e0b", // Warm Amber
+    recommendation: "Optimal for generative flowering and calcium transpirational pull.",
+  },
+  danger_high: {
+    min: 1.60,
+    max: 99.0,
+    label: "Danger (High)",
+    color: "#f43f5e", // Crimson Rose
+    recommendation: "Severe transpiration stress. Stomata closing. Mist or humidify canopy.",
+  },
+};
+
+/**
+ * Calculates saturation vapor pressure (VP_sat) in kPa at a given temperature in °C
+ * using the standard ASABE D497.7 / Tetens formula:
+ * VP_sat(T) = 0.61078 * exp((17.27 * T) / (T + 237.3))
+ */
+export function calculateSaturationVaporPressure(tempC: number): number {
+  if (typeof tempC !== "number" || !Number.isFinite(tempC) || tempC <= -237.3) return NaN;
+  return 0.61078 * Math.exp((17.27 * tempC) / (tempC + 237.3));
+}
+
+/**
+ * Dew Point in Celsius via Magnus-Tetens Equation (FAO-56 standard).
+ */
+export function calculateDewPoint(
+  tempAirC: number | string | null | undefined,
+  humidityPct: number | string | null | undefined
+): number | null {
+  if (tempAirC === null || tempAirC === undefined || tempAirC === "" ||
+      humidityPct === null || humidityPct === undefined || humidityPct === "") {
+    return null;
+  }
+  const t = typeof tempAirC === "number" ? tempAirC : parseFloat(String(tempAirC));
+  const rh = typeof humidityPct === "number" ? humidityPct : parseFloat(String(humidityPct));
+  if (!Number.isFinite(t) || !Number.isFinite(rh) || rh <= 0 || rh > 100) return null;
+  const a = 17.27;
+  const b = 237.3;
+  const alpha = (a * t) / (b + t) + Math.log(rh / 100);
+  const dewPoint = (b * alpha) / (a - alpha);
+  return Number(dewPoint.toFixed(2));
+}
+
+/**
+ * Pure client-side derivation of Vapor Pressure Deficit (VPD in kPa)
+ * from Air Temperature and Relative Humidity.
+ *
+ * Adheres strictly to ASABE Standard D497.7 / Tetens formula with leaf canopy
+ * offset (defaults to -2.0°C).
+ */
+export function calculateVpd(
+  tempAirC: number | string | null | undefined,
+  humidityPct: number | string | null | undefined,
+  leafOffsetC: number = DEFAULT_LEAF_OFFSET_C
+): VpdResult | null {
+  if (tempAirC === null || tempAirC === undefined || tempAirC === "" ||
+      humidityPct === null || humidityPct === undefined || humidityPct === "") {
+    return null;
+  }
+
+  const tAir = typeof tempAirC === "number" ? tempAirC : parseFloat(String(tempAirC));
+  const rh = typeof humidityPct === "number" ? humidityPct : parseFloat(String(humidityPct));
+  const offset = typeof leafOffsetC === "number" && Number.isFinite(leafOffsetC) ? leafOffsetC : DEFAULT_LEAF_OFFSET_C;
+
+  if (!Number.isFinite(tAir) || !Number.isFinite(rh)) {
+    return null;
+  }
+
+  // Sensor physical range validation (DHT22 operating limits: -40°C to +80°C, 0% to 100% RH)
+  if (tAir < -40 || tAir > 80 || rh < 0 || rh > 100) {
+    return null;
+  }
+
+  const tLeaf = tAir + offset;
+  // Singularity guard against mathematical division by zero in Tetens denominator
+  if (tLeaf <= -237.3) {
+    return null;
+  }
+
+  const vpSatAir = calculateSaturationVaporPressure(tAir);
+  const vpAir = vpSatAir * (rh / 100);
+  const vpSatLeaf = calculateSaturationVaporPressure(tLeaf);
+
+  // Clamping prevents negative VPD under high humidity condensation conditions
+  const rawVpdLeaf = Math.max(0, vpSatLeaf - vpAir);
+  const rawVpdAir = Math.max(0, vpSatAir - vpAir);
+
+  // Rounded to standard agronomic display precision (2 decimal places)
+  const vpdLeafKpa = Number(rawVpdLeaf.toFixed(2));
+  const vpdAirKpa = Number(rawVpdAir.toFixed(2));
+
+  let zone: VpdResult['zone'];
+  if (vpdLeafKpa < 0.40) {
+    zone = 'danger_low';
+  } else if (vpdLeafKpa < 0.80) {
+    zone = 'propagation';
+  } else if (vpdLeafKpa < 1.20) {
+    zone = 'vegetative';
+  } else if (vpdLeafKpa <= 1.60) {
+    zone = 'flowering';
+  } else {
+    zone = 'danger_high';
+  }
+
+  const config = VPD_ZONE_CONFIG[zone];
+
+  return {
+    vpdLeafKpa,
+    vpdAirKpa,
+    zone,
+    zoneLabel: config.label,
+    zoneColor: config.color,
+    recommendation: config.recommendation,
+  };
+}
+
+// ============================================================================
+// 288-SLOT SERIES SYNCHRONIZATION & PIPELINE INTEGRATION
+// ============================================================================
+
+/**
+ * Derives a synchronized 288-slot Vapor Pressure Deficit (VPD in kPa) time series
+ * from concurrent Air Temperature and Humidity series points.
+ */
+export function deriveVpdSeries(
+  airTempPoints: SeriesPoint[],
+  humidityPoints: SeriesPoint[],
+  leafOffsetC: number = DEFAULT_LEAF_OFFSET_C
+): SeriesPoint[] {
+  if (!Array.isArray(airTempPoints) || !Array.isArray(humidityPoints)) {
+    return [];
+  }
+
+  const n = Math.max(airTempPoints.length, humidityPoints.length);
+  const result: SeriesPoint[] = new Array(n);
+  let prevVpdVal: number | null = null;
+
+  for (let i = 0; i < n; i++) {
+    const tPt = airTempPoints[i];
+    const hPt = humidityPoints[i];
+
+    const fallbackLabel = `${String(Math.floor((i * 5) / 60)).padStart(2, "0")}:${String((i * 5) % 60).padStart(2, "0")}`;
+    const label = tPt?.label || hPt?.label || fallbackLabel;
+    const slot = tPt?.slot ?? hPt?.slot ?? i;
+    const date = tPt?.date || hPt?.date || "";
+    const timestamp = tPt?.timestamp || hPt?.timestamp;
+    const sensorName = "DHT22 (VPD)";
+
+    const isUpcoming = tPt?.status === "Upcoming" || hPt?.status === "Upcoming";
+
+    let value: number | null = null;
+    let status = "No sample";
+    let quality = "UNAVAILABLE";
+
+    if (isUpcoming) {
+      status = "Upcoming";
+    } else {
+      const tVal = tPt?.value;
+      const hVal = hPt?.value;
+      const hasValidT = typeof tVal === "number" && Number.isFinite(tVal);
+      const hasValidH = typeof hVal === "number" && Number.isFinite(hVal);
+
+      if (hasValidT && hasValidH) {
+        const vpd = calculateVpd(tVal, hVal, leafOffsetC);
+        if (vpd && vpd.vpdLeafKpa !== null) {
+          value = vpd.vpdLeafKpa;
+          status = "Valid";
+          if (tPt?.quality === "BAD" || hPt?.quality === "BAD") {
+            quality = "BAD";
+          } else if (tPt?.quality === "UNCERTAIN" || hPt?.quality === "UNCERTAIN") {
+            quality = "UNCERTAIN";
+          } else {
+            quality = "GOOD";
+          }
+        }
+      }
+    }
+
+    let delta: number | null = null;
+    if (typeof value === "number" && Number.isFinite(value)) {
+      if (prevVpdVal !== null) {
+        delta = Number((value - prevVpdVal).toFixed(2));
+      }
+      prevVpdVal = value;
+    }
+
+    result[i] = {
+      label,
+      value,
+      slot,
+      date,
+      timestamp,
+      sensorName,
+      status,
+      quality,
+      delta,
+    };
+  }
+
+  return result;
+}
+
+/**
+ * Options for configuring environmental metric presentation.
+ */
+export interface EnvironmentMetricsOptions {
+  /** If true, appends the derived Vapor Pressure Deficit (VPD) metric as a 7th metric. Default: false. */
+  includeVpd?: boolean;
+  /** Canopy leaf temperature depression in °C. Default: -2.0°C. */
+  leafOffsetC?: number;
+}
+
+/**
+ * Derives a full EnvironmentMetric object for VPD from existing temperature and humidity metrics.
+ */
+export function deriveVpdEnvironmentMetric(
+  airTempMetric: EnvironmentMetric & { ranges: Record<RangeId, SeriesPoint[]>; source?: string; stale?: boolean },
+  humidityMetric: EnvironmentMetric & { ranges: Record<RangeId, SeriesPoint[]>; source?: string; stale?: boolean },
+  leafOffsetC: number = DEFAULT_LEAF_OFFSET_C
+): EnvironmentMetric & { ranges: Record<RangeId, SeriesPoint[]>; source?: string; stale?: boolean } {
+  const currentVpd = (airTempMetric.current !== null && humidityMetric.current !== null)
+    ? calculateVpd(airTempMetric.current, humidityMetric.current, leafOffsetC)?.vpdLeafKpa ?? null
+    : null;
+
+  const ranges: Record<RangeId, SeriesPoint[]> = {
+    "24H": deriveVpdSeries(airTempMetric.ranges["24H"] || [], humidityMetric.ranges["24H"] || [], leafOffsetC),
+    "7D": deriveVpdSeries(airTempMetric.ranges["7D"] || [], humidityMetric.ranges["7D"] || [], leafOffsetC),
+    "30D": deriveVpdSeries(airTempMetric.ranges["30D"] || [], humidityMetric.ranges["30D"] || [], leafOffsetC),
+  };
+
+  const stat = stats(ranges["24H"], currentVpd);
+
+  return {
+    id: "vpd" as any,
+    label: "Vapor Pressure Deficit",
+    unit: "kPa",
+    color: "#8b5cf6",
+    ...stat,
+    points: ranges["24H"],
+    ranges,
+    source: airTempMetric.source || humidityMetric.source || "UNAVAILABLE",
+    stale: Boolean(airTempMetric.stale || humidityMetric.stale),
+  };
+}
+
+// ============================================================================
+// STATISTICAL ENVELOPES & AGRONOMIC TARGET CORRIDORS
+// ============================================================================
+
+export interface StatEnvelope {
+  upper: (number | null)[];
+  center: (number | null)[];
+  lower: (number | null)[];
+}
+
+export interface TargetBand {
+  min: number;
+  max: number;
+  label: string;
+  color?: string;
+}
+
+/**
+ * GENERIC REFERENCE VALUES for UI guidance corridors only — not crop-specific,
+ * not used by any control logic. Verify against the grown crop / growth stage.
+ */
+export const AGRONOMIC_TARGET_BANDS: Record<string, TargetBand> = {
+  temperature: {
+    min: 20.0,
+    max: 28.0,
+    label: "Optimal Air Temp (20–28°C)",
+    color: "#16a34a",
+  },
+  waterTemperature: {
+    min: 18.0,
+    max: 24.0,
+    label: "Optimal Water Temp (18–24°C)",
+    color: "#06b6d4",
+  },
+  humidity: {
+    min: 60.0,
+    max: 80.0,
+    label: "Optimal Humidity (60–80%)",
+    color: "#0ea5e9",
+  },
+  vpd: {
+    min: 0.80,
+    max: 1.20,
+    label: "Optimal Vegetative VPD (0.8–1.2 kPa)",
+    color: "#10b981",
+  },
+  light: {
+    min: 10.0,
+    max: 45.0,
+    label: "Active Photosynthesis (10–45 klux)",
+    color: "#f59e0b",
+  },
+  tank: {
+    min: 40.0,
+    max: 90.0,
+    label: "Safe Operating Buffer (40–90%)",
+    color: "#6366f1",
+  },
+};
+
+/**
+ * Calculates rolling statistics envelopes (min, average, max) over a sliding window.
+ *
+ * @param points - Array of series data points.
+ * @param windowSize - Number of slots in the sliding window (default: 12, corresponding to 1 hour in 5-min intervals).
+ * @returns StatEnvelope containing upper (max), center (avg), and lower (min) arrays.
+ */
+export function calculateStatisticalEnvelopes(
+  points: SeriesPoint[],
+  windowSize = 12
+): StatEnvelope {
+  if (!Array.isArray(points)) return { upper: [], center: [], lower: [] };
+  const len = points.length;
+  const upper: (number | null)[] = new Array(len).fill(null);
+  const center: (number | null)[] = new Array(len).fill(null);
+  const lower: (number | null)[] = new Array(len).fill(null);
+
+  const win = typeof windowSize === "number" && Number.isFinite(windowSize) && windowSize > 0
+    ? Math.floor(windowSize)
+    : 12;
+
+  const half = Math.floor(win / 2);
+
+  for (let i = 0; i < len; i++) {
+    const pt = points[i];
+    if (pt?.status === "Upcoming") {
+      upper[i] = null;
+      center[i] = null;
+      lower[i] = null;
+      continue;
+    }
+
+    const windowVals: number[] = [];
+    const start = Math.max(0, i - half);
+    const end = Math.min(len - 1, i + half);
+
+    for (let j = start; j <= end; j++) {
+      const v = points[j]?.value;
+      if (typeof v === "number" && Number.isFinite(v)) {
+        windowVals.push(v);
+      }
+    }
+
+    if (windowVals.length > 0) {
+      const min = Math.min(...windowVals);
+      const max = Math.max(...windowVals);
+      const sum = windowVals.reduce((acc, cur) => acc + cur, 0);
+      const avg = sum / windowVals.length;
+
+      upper[i] = Number(max.toFixed(2));
+      center[i] = Number(avg.toFixed(2));
+      lower[i] = Number(min.toFixed(2));
+    }
+  }
+
+  return { upper, center, lower };
+}
+
+/**
+ * Retrieve the agronomic target band configuration for a given metric.
+ */
+export function getTargetBand(metricId: string): TargetBand | undefined {
+  return AGRONOMIC_TARGET_BANDS[metricId];
+}
+
+/**
+ * Checks if a telemetry value falls within the target band for that metric.
+ * Returns null if the value or target band is undefined/null.
+ */
+export function isWithinTargetBand(
+  value: number | null | undefined,
+  metricOrBand: string | TargetBand
+): boolean | null {
+  if (value === null || value === undefined || !Number.isFinite(value)) return null;
+  const band = typeof metricOrBand === "string" ? AGRONOMIC_TARGET_BANDS[metricOrBand] : metricOrBand;
+  if (!band) return null;
+  return value >= band.min && value <= band.max;
 }

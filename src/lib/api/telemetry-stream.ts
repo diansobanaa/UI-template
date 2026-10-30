@@ -19,6 +19,20 @@ import { updateComplexRuntime } from "@/lib/operational-state";
 import { useEffect, useState, useRef } from "react";
 
 export type TelemetryBatchListener = (batch: TelemetryStreamBatch) => void;
+export type BackfillState = "idle" | "in_progress" | "success" | "failed";
+export type BackfillListener = (status: BackfillState, history?: any) => void;
+
+export interface TelemetryStreamStatus {
+  isConnected: boolean;
+  isReconnecting: boolean;
+  isBackfilling: boolean;
+  backfillStatus: BackfillState;
+  lastBackfillTimestamp: number | null;
+  reconnectCount: number;
+  streamMode: string;
+  cadenceSec: number;
+  latestBatch: TelemetryStreamBatch | null;
+}
 
 class TelemetryStreamManager {
   private ws: WebSocket | null = null;
@@ -27,16 +41,32 @@ class TelemetryStreamManager {
   private backoffDelayMs = 2000;
   private readonly maxBackoffMs = 15000;
   private listeners = new Set<TelemetryBatchListener>();
+  private backfillListeners = new Set<BackfillListener>();
+  private connListeners = new Set<() => void>();
   private latestBatch: TelemetryStreamBatch | null = null;
   private streamMode = "IDLE";
   private cadenceSec = 10;
   private isConnected = false;
+  private isReconnecting = false;
+  private isBackfilling = false;
+  private backfillStatus: BackfillState = "idle";
+  private lastBackfillTimestamp: number | null = null;
+  private reconnectCount = 0;
+  private activeComplexId = "";
+  private activeGhId = "";
+  private activeRange = "24H";
 
   constructor() {
     if (typeof window !== "undefined") {
       // Connect on module initialization in browser environment
       this.connect();
     }
+  }
+
+  setActiveContext(complexId: string, ghId: string, range = "24H"): void {
+    this.activeComplexId = complexId;
+    this.activeGhId = ghId;
+    this.activeRange = range;
   }
 
   connect(): void {
@@ -56,6 +86,7 @@ class TelemetryStreamManager {
       this.ws.onopen = () => {
         this.isConnecting = false;
         this.isConnected = true;
+        this.isReconnecting = false;
         this.emitConnection();
         this.backoffDelayMs = 2000; // Reset backoff on successful connect
         try {
@@ -67,6 +98,9 @@ class TelemetryStreamManager {
 
         // 2. Synchronize device clock reference with authoritative RTC
         void deviceClock.syncFromDevice();
+
+        // 3. Immediately trigger historical backfill so missed data during offline period is recovered
+        void this.triggerHistoricalBackfill();
       };
     } catch {
       this.handleError();
@@ -195,10 +229,14 @@ class TelemetryStreamManager {
     });
   }
 
-  private connListeners = new Set<() => void>();
-
   private emitConnection(): void {
     this.connListeners.forEach((fn) => fn());
+  }
+
+  private emitBackfillStatus(status: BackfillState, history?: any): void {
+    this.backfillStatus = status;
+    this.backfillListeners.forEach((fn) => fn(status, history));
+    this.emitConnection();
   }
 
   subscribeConnection(fn: () => void): () => void {
@@ -208,14 +246,23 @@ class TelemetryStreamManager {
     };
   }
 
+  subscribeBackfill(fn: BackfillListener): () => void {
+    this.backfillListeners.add(fn);
+    return () => {
+      this.backfillListeners.delete(fn);
+    };
+  }
+
   private handleError(): void {
     this.isConnected = false;
+    this.isReconnecting = true;
     this.emitConnection();
     this.scheduleReconnect();
   }
 
   private handleClose(): void {
     this.isConnected = false;
+    this.isReconnecting = true;
     this.emitConnection();
     this.scheduleReconnect();
   }
@@ -228,8 +275,50 @@ class TelemetryStreamManager {
     this.reconnectTimeout = setTimeout(() => {
       this.reconnectTimeout = null;
       this.backoffDelayMs = Math.min(this.backoffDelayMs * 2, this.maxBackoffMs);
+      this.reconnectCount++;
       this.connect();
     }, this.backoffDelayMs);
+  }
+
+  async triggerHistoricalBackfill(complexId?: string, ghId?: string, range?: string, force = true): Promise<boolean> {
+    const cId = complexId || this.activeComplexId;
+    const gId = ghId || this.activeGhId;
+    const r = range || this.activeRange || "24H";
+    if (!cId || !gId) return false;
+
+    if (this.isBackfilling) return false;
+    this.isBackfilling = true;
+    this.emitBackfillStatus("in_progress");
+
+    try {
+      const history = await telemetryService.syncHistory(cId, gId, {
+        range: r as any,
+        limit: 200,
+        force,
+      });
+      this.isBackfilling = false;
+      this.lastBackfillTimestamp = Date.now();
+      this.emitBackfillStatus("success", history);
+      return true;
+    } catch {
+      // Retry once after 2s on transient network error
+      try {
+        await new Promise((res) => setTimeout(res, 2000));
+        const retryHistory = await telemetryService.syncHistory(cId, gId, {
+          range: r as any,
+          limit: 200,
+          force: true,
+        });
+        this.isBackfilling = false;
+        this.lastBackfillTimestamp = Date.now();
+        this.emitBackfillStatus("success", retryHistory);
+        return true;
+      } catch {
+        this.isBackfilling = false;
+        this.emitBackfillStatus("failed");
+        return false;
+      }
+    }
   }
 
   private async refreshCurrentSnapshot(): Promise<void> {
@@ -258,9 +347,14 @@ class TelemetryStreamManager {
     };
   }
 
-  getStatus(): { isConnected: boolean; streamMode: string; cadenceSec: number; latestBatch: TelemetryStreamBatch | null } {
+  getStatus(): TelemetryStreamStatus {
     return {
       isConnected: this.isConnected,
+      isReconnecting: this.isReconnecting,
+      isBackfilling: this.isBackfilling,
+      backfillStatus: this.backfillStatus,
+      lastBackfillTimestamp: this.lastBackfillTimestamp,
+      reconnectCount: this.reconnectCount,
       streamMode: this.streamMode,
       cadenceSec: this.cadenceSec,
       latestBatch: this.latestBatch,
@@ -271,12 +365,17 @@ class TelemetryStreamManager {
 export const telemetryStreamManager = new TelemetryStreamManager();
 
 /**
- * Hook for UI components to subscribe to the single WebSocket telemetry stream.
+ * Hook for UI components to subscribe to the single WebSocket telemetry stream and backfill events.
  */
-export function useTelemetryStream(onBatchReceived?: TelemetryBatchListener) {
-  const [status, setStatus] = useState(() => telemetryStreamManager.getStatus());
+export function useTelemetryStream(
+  onBatchReceived?: TelemetryBatchListener,
+  onBackfillComplete?: (history: any) => void
+) {
+  const [status, setStatus] = useState<TelemetryStreamStatus>(() => telemetryStreamManager.getStatus());
   const callbackRef = useRef(onBatchReceived);
   callbackRef.current = onBatchReceived;
+  const backfillCallbackRef = useRef(onBackfillComplete);
+  backfillCallbackRef.current = onBackfillComplete;
 
   useEffect(() => {
     const unsubscribe = telemetryStreamManager.subscribe((batch) => {
@@ -286,9 +385,16 @@ export function useTelemetryStream(onBatchReceived?: TelemetryBatchListener) {
     const unsubConn = telemetryStreamManager.subscribeConnection(() =>
       setStatus(telemetryStreamManager.getStatus())
     );
+    const unsubBackfill = telemetryStreamManager.subscribeBackfill((bfStatus, history) => {
+      setStatus(telemetryStreamManager.getStatus());
+      if (bfStatus === "success" && history) {
+        backfillCallbackRef.current?.(history);
+      }
+    });
     return () => {
       unsubscribe();
       unsubConn();
+      unsubBackfill();
     };
   }, []);
 

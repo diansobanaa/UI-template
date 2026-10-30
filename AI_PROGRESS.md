@@ -14478,3 +14478,54 @@ Physical verification remains BLOCKED pending real ESP32-S3, router, phone, TFT,
   - `AI_HANDOVER.md`
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Continuous operation verified. Handover to user.
+
+---
+
+## Safe Point Record: SP-070-TELEMETRY-HISTORICAL-RECOVERY-RECONNECT-BACKFILL
+- **ID**: `SP-070-TELEMETRY-HISTORICAL-RECOVERY-RECONNECT-BACKFILL`
+- **Objective**: Audit end-to-end telemetry pipeline and implement automatic historical backfill when Web UI connects or reconnects after PC sleep/disconnection, preserving 24-hour chart continuity without relying on Python backend or modifying physical ESP32 firmware.
+- **Completed Work**:
+  1. **End-to-End Hardware & Firmware Audit**:
+     - Verified ESP32-S3 (`192.168.0.105`) autonomously logs 288 5-minute RAM slots, persists them to MicroSD every 60s, and reloads them on boot.
+     - MicroSD log forensic inspection proved the gap between 01:50 and 08:25 on 2026-10-30 was caused by physical power loss (PC USB power turned off overnight; ESP32 rebooted at 08:29:31 WIB with reset reason `POWER_FAILURE: Brownout/power interruption`).
+     - Firmly confirmed physical firmware needs ZERO changes (Ponytail minimalism).
+  2. **Automatic Historical Backfill Engine (`TelemetryStreamManager`)**:
+     - Added `setActiveContext(complexId, ghId, range)` to track current targets.
+     - Configured WebSocket `ws.onopen` to automatically trigger `triggerHistoricalBackfill` with exponential backoff retry on every connect and reconnect.
+     - Merges live 1s streaming snapshots into the active slot without clobbering historical buckets.
+  3. **Visibility Synchronization & Stale-While-Revalidate**:
+     - Added `visibilitychange` listener in `src/app/page.tsx` and `src/app/greenhouse/[ghId]/page.tsx` to backfill missing buckets immediately when browser tab returns to foreground.
+     - Added 60s periodic sync timer for live 24H history.
+     - Removed blocking `if (cachedCurrent && cachedHistory) return;` cache freeze in `greenhouse/[ghId]/page.tsx`.
+  4. **Multi-Metric Historical Recovery**:
+     - Updated `src/lib/services.ts` and `src/lib/telemetry-presentation.ts` so snapshot items from `history.items` are mapped into `history.samples` with deduplication, providing 24H history for light (BH1750), tank level, and fertigation metrics.
+  5. **Enhanced Realtime Status & Chart Indicators**:
+     - Extended `RealtimeState` in `src/lib/realtime.ts` with `"backfilling"` and `"reconnecting"`.
+     - Updated `src/components/ui/LiveStatus.tsx` with dedicated badges for backfilling and reconnecting.
+     - Updated `src/components/ui/charts.tsx` with subtle cyan pulse badge during active backfill.
+  6. **Automated Verification**:
+     - Created `scripts/test_historical_recovery_backfill.mjs` verifying 7/7 gates.
+  7. **Canonical Documentation**:
+     - Added Section 41 to `docs/ESP32_UI_TELEMETRY_CRUD_ARCHITECTURE.md`.
+- **Verification Result**:
+  - `scripts/test_historical_recovery_backfill.mjs`: PASS (7/7 gates, 100%).
+  - `scripts/test_advanced_telemetry_chart.mjs`: PASS (8/8 gates, 100%).
+  - `scripts/test_agritech_analytics_math.mjs`: PASS (18/18 gates, 91 assertions).
+  - `scripts/test_m3_integration.mjs`: PASS (7/7 gates, 38 assertions).
+  - `npm test`: PASS (28 canonical OpenAPI endpoints, 26 C firmware handlers).
+  - `npm run build`: PASS (Exit Code 0, production singlefile bundle `dist/index.html` 1,791.38 kB).
+- **Changed Files**:
+  - `src/lib/realtime.ts`
+  - `src/components/ui/LiveStatus.tsx`
+  - `src/lib/api/telemetry-stream.ts`
+  - `src/lib/services.ts`
+  - `src/lib/telemetry-presentation.ts`
+  - `src/components/ui/charts.tsx`
+  - `src/app/page.tsx`
+  - `src/app/greenhouse/[ghId]/page.tsx`
+  - `scripts/test_historical_recovery_backfill.mjs`
+  - `docs/ESP32_UI_TELEMETRY_CRUD_ARCHITECTURE.md`
+  - `AI_PROGRESS.md`
+  - `AI_HANDOVER.md`
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Continuous operation verified. Ready for user feedback.

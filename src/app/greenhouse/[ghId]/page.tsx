@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate, useSearchParams, useParams } from "react-router-dom";
 import {
@@ -39,7 +39,7 @@ import {
 import { AppShell } from "@/components/layout/AppShell";
 import { SectionCard, ViewAllButton } from "@/components/ui/cards";
 import { Badge, Button, FieldError, Input, Label, Progress, StatusBadge, Textarea } from "@/components/ui/primitives";
-import { AreaChart, DualLineChart, Donut } from "@/components/ui/charts";
+import { AreaChart, DualLineChart, Donut, type ActiveOverlaySpec } from "@/components/ui/charts";
 import { GreenhouseArt } from "@/components/ui/GreenhouseArt";
 import { ConfirmDialog, Modal } from "@/components/ui/overlay";
 import { FertigationQueueDashboard } from "@/components/fertigation/FertigationQueueDashboard";
@@ -54,15 +54,26 @@ import { useDbVersion } from "@/lib/useDb";
 import { formatIndoDate, processCropCycle } from "@/lib/cropCycleProcessor";
 import { errorMessage } from "@/lib/errors";
 import { number, required } from "@/lib/validation";
-import { currentForMetric, environmentMetrics, formatMetricValue, fruitDevFor } from "@/lib/telemetry-presentation";
+import {
+  currentForMetric,
+  environmentMetrics,
+  formatMetricValue,
+  fruitDevFor,
+  calculateVpd,
+  calculateDewPoint,
+  deriveVpdSeries,
+  getTargetBand,
+  sensorForMetric,
+  type TargetBand,
+} from "@/lib/telemetry-presentation";
 import { delta, lux, n } from "@/lib/format";
 import { getCropTimelineConfig } from "@/lib/cropTimelineConfig";
 import type { RangeId } from "./range-types";
 import { greenhouseRealtimeState } from "@/lib/realtime";
 import { LiveStatus } from "@/components/ui/LiveStatus";
-import type { Greenhouse, LightingSchedule } from "@/lib/types";
+import type { EnvironmentMetric, Greenhouse, LightingSchedule, SeriesPoint } from "@/lib/types";
 import type { TelemetryHistoryResponse, TelemetrySnapshot } from "@/lib/api/contracts";
-import { useTelemetryStream } from "@/lib/api/telemetry-stream";
+import { useTelemetryStream, telemetryStreamManager } from "@/lib/api/telemetry-stream";
 import { CropCycleModals } from "@/components/ui/CropCycleModals";
 import { esp32Client } from "@/lib/api/esp32-client";
 import { AddLightingScheduleDrawer } from "@/components/schedule/AddLightingScheduleDrawer";
@@ -1064,6 +1075,338 @@ export function CropCycleTimeline({
   );
 }
 
+/* -------------------------------------------------------------------------- */
+/* Agritech Environmental Analytics: Matrix Grid & Microclimate Live Card     */
+/* -------------------------------------------------------------------------- */
+
+interface EnvironmentalMatrixGridProps {
+  metrics: (EnvironmentMetric & { ranges: Record<RangeId, SeriesPoint[]>; source?: string; stale?: boolean })[];
+  range: RangeId;
+  telemetrySnapshot?: TelemetrySnapshot | null;
+  selectedDate: string;
+  complexId: string;
+  ghId: string;
+  telemetryRetries?: any;
+  onInteractionChange?: (active: boolean) => void;
+  isBackfilling?: boolean;
+}
+
+export function EnvironmentalMatrixGrid({
+  metrics,
+  range,
+  telemetrySnapshot,
+  selectedDate,
+  complexId,
+  ghId,
+  telemetryRetries,
+  onInteractionChange,
+  isBackfilling,
+}: EnvironmentalMatrixGridProps) {
+  const [sharedHoverSlot, setSharedHoverSlot] = useState<number | null>(null);
+  const hoverTimeoutRef = useRef<number | null>(null);
+
+  const handleHoverSlotChange = useCallback((slot: number | null) => {
+    if (hoverTimeoutRef.current !== null) {
+      cancelAnimationFrame(hoverTimeoutRef.current);
+      hoverTimeoutRef.current = null;
+    }
+    if (slot === null) {
+      hoverTimeoutRef.current = requestAnimationFrame(() => {
+        setSharedHoverSlot(null);
+        hoverTimeoutRef.current = null;
+      });
+    } else {
+      setSharedHoverSlot(slot);
+    }
+  }, []);
+
+  return (
+    <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+      {metrics.map((item) => {
+        const itemPoints = (item as unknown as { ranges: Record<RangeId, typeof item.points> }).ranges[range];
+        const itemCurrent = currentForMetric(telemetrySnapshot?.samples ?? [], item.id, telemetrySnapshot) ?? item.current ?? null;
+        const displayVal = formatMetricValue(itemCurrent, item.id);
+        const Icon =
+          item.id === "temperature" || item.id === "waterTemperature"
+            ? Thermometer
+            : item.id === "humidity"
+            ? Droplets
+            : item.id === "light"
+            ? Sun
+            : item.id === "tank"
+            ? Waves
+            : Wind;
+
+        const sensorName = sensorForMetric(item.id);
+        const targetBand = getTargetBand(item.id);
+
+        return (
+          <div
+            key={`matrix-${item.id}`}
+            className="group/card relative rounded-2xl border border-white/10 bg-slate-900/60 p-1.5 shadow-2xl backdrop-blur-md transition-all duration-300 hover:border-white/20 hover:shadow-[0_0_20px_rgba(255,255,255,0.05)]"
+          >
+            {/* Specular Top Hairline Reflection */}
+            <div className="absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-white/15 to-transparent" />
+
+            {/* Inner Core Enclosure */}
+            <div className="flex flex-col justify-between rounded-xl border border-white/5 bg-[#05131b]/95 p-3.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.06)]">
+              {/* Card Header: Icon, Label, Current Reading & Sensor Badge */}
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <span
+                    className={`grid h-8 w-8 place-items-center rounded-lg ring-1 shadow-sm ${
+                      item.id === "temperature"
+                        ? "bg-red-500/15 text-red-300 ring-red-400/20"
+                        : item.id === "waterTemperature"
+                        ? "bg-cyan-500/15 text-cyan-300 ring-cyan-400/20"
+                        : item.id === "humidity"
+                        ? "bg-blue-500/15 text-blue-300 ring-blue-400/20"
+                        : item.id === "light"
+                        ? "bg-amber-500/15 text-amber-300 ring-amber-400/20"
+                        : item.id === "tank"
+                        ? "bg-violet-500/15 text-violet-300 ring-violet-400/20"
+                        : "bg-emerald-500/15 text-emerald-300 ring-emerald-400/20"
+                    }`}
+                  >
+                    <Icon className="h-4 w-4" />
+                  </span>
+                  <div>
+                    <div className="text-xs font-bold text-white tracking-tight">{item.label}</div>
+                    <div className="text-[10px] text-slate-400 font-mono">Sensor: {sensorName}</div>
+                  </div>
+                </div>
+
+                <div className="text-right">
+                  <div className="text-lg font-black text-white tracking-tight font-mono">
+                    {displayVal} <span className="text-xs font-medium text-slate-400 font-sans">{item.unit}</span>
+                  </div>
+                  <div className="text-[9px] text-slate-400 font-mono">
+                    {item.min !== null && item.max !== null
+                      ? `${formatMetricValue(item.min, item.id)} – ${formatMetricValue(item.max, item.id)}`
+                      : "–"}
+                  </div>
+                </div>
+              </div>
+
+              {/* Synchronized Environmental Area Chart */}
+              <div className="mt-2.5 h-[155px]">
+                <AreaChart
+                  points={itemPoints}
+                  color={item.color}
+                  height={155}
+                  unit={item.unit}
+                  metricId={item.id}
+                  metricLabel={item.label}
+                  sensorName={sensorName}
+                  targetBand={targetBand}
+                  showEnvelope={true}
+                  sharedHoverSlot={sharedHoverSlot}
+                  onHoverSlotChange={handleHoverSlotChange}
+                  selectedDate={selectedDate}
+                  enableTooltip={true}
+                  enableZoom={true}
+                  onInteractionChange={onInteractionChange}
+                  isBackfilling={isBackfilling}
+                />
+              </div>
+
+              {/* Card Footer: Timeline Milestone Range */}
+              <div className="mt-1 flex items-center justify-between border-t border-white/5 pt-1.5 text-[9px] text-slate-500 font-mono">
+                {range === "30D" ? (
+                  <>
+                    <span>-30d</span>
+                    <span>-20d</span>
+                    <span>-10d</span>
+                    <span>Today</span>
+                  </>
+                ) : range === "7D" ? (
+                  <>
+                    <span>-6d</span>
+                    <span>-4d</span>
+                    <span>-2d</span>
+                    <span>Today</span>
+                  </>
+                ) : (
+                  <>
+                    <span>00:00</span>
+                    <span>06:00</span>
+                    <span>12:00</span>
+                    <span>18:00</span>
+                    <span>23:59</span>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+interface MicroclimateVpdLiveCardProps {
+  tempAirC: number | null;
+  humidityPct: number | null;
+  waterTempC?: number | null;
+  source?: string;
+  stale?: boolean;
+}
+
+export function MicroclimateVpdLiveCard({
+  tempAirC,
+  humidityPct,
+  waterTempC,
+  source = "UNAVAILABLE",
+  stale = true,
+}: MicroclimateVpdLiveCardProps) {
+  const vpd = useMemo(() => calculateVpd(tempAirC, humidityPct, -2.0), [tempAirC, humidityPct]);
+  const dewPoint = useMemo(() => calculateDewPoint(tempAirC, humidityPct), [tempAirC, humidityPct]);
+
+  // Transpirational health assessment based on growth zone
+  const transpirationalHealth = useMemo(() => {
+    if (!vpd) return null;
+    switch (vpd.zone) {
+      case "danger_low":
+        return {
+          title: "Condensation Risk",
+          subtitle: "Transpiration suppressed. Mold & guttation hazard.",
+          tone: "text-sky-300",
+          badgeBg: "bg-sky-500/20 text-sky-300 ring-sky-400/30",
+        };
+      case "propagation":
+        return {
+          title: "Gentle Transpiration",
+          subtitle: "Minimal canopy stress. Optimal for clones/seedlings.",
+          tone: "text-emerald-300",
+          badgeBg: "bg-emerald-500/20 text-emerald-300 ring-emerald-400/30",
+        };
+      case "vegetative":
+        return {
+          title: "Optimal Stomatal Pull",
+          subtitle: "Balanced sap flow, robust biomass accumulation.",
+          tone: "text-emerald-400",
+          badgeBg: "bg-emerald-500/25 text-emerald-300 ring-emerald-400/40",
+        };
+      case "flowering":
+        return {
+          title: "High Generative Transpiration",
+          subtitle: "Strong transpirational pull for calcium & yield.",
+          tone: "text-amber-300",
+          badgeBg: "bg-amber-500/20 text-amber-300 ring-amber-400/30",
+        };
+      case "danger_high":
+        return {
+          title: "Desiccation Stress",
+          subtitle: "Severe water deficit. Stomata closing to prevent wilt.",
+          tone: "text-rose-400",
+          badgeBg: "bg-rose-500/20 text-rose-300 ring-rose-400/30",
+        };
+    }
+  }, [vpd]);
+
+  // 0.0 to 2.0 kPa visual position calculation
+  const gaugePercent =
+    vpd?.vpdLeafKpa !== null && vpd?.vpdLeafKpa !== undefined
+      ? Math.max(0, Math.min(100, (vpd.vpdLeafKpa / 2.0) * 100))
+      : null;
+
+  return (
+    <div className="mt-4 rounded-2xl border border-white/10 bg-slate-900/60 p-1.5 shadow-2xl backdrop-blur-md">
+      {/* Specular Top Hairline Reflection */}
+      <div className="absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-white/15 to-transparent" />
+
+      <div className="rounded-xl border border-white/5 bg-[#061822]/95 p-3.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.08)]">
+        {/* Header: Title and Microclimate Zone Badge */}
+        <div className="flex items-center justify-between border-b border-white/5 pb-2.5">
+          <div className="flex items-center gap-2">
+            <span className="grid h-7 w-7 place-items-center rounded-lg bg-emerald-500/15 text-emerald-400 ring-1 ring-emerald-400/20">
+              <Leaf className="h-4 w-4" />
+            </span>
+            <div>
+              <div className="text-xs font-bold text-white tracking-tight">Microclimate / Leaf VPD</div>
+              <div className="text-[9px] text-slate-400 font-mono">Estimated from DHT22 air temp + RH • leaf temp assumed air −2.0°C (no leaf sensor)</div>
+            </div>
+          </div>
+
+          {vpd && (
+            <span
+              className={`rounded-full px-2.5 py-0.5 text-[10px] font-extrabold ring-1 shadow-sm ${
+                transpirationalHealth?.badgeBg || "bg-emerald-500/20 text-emerald-400 ring-emerald-400/30"
+              }`}
+            >
+              ● {vpd.zoneLabel}
+            </span>
+          )}
+        </div>
+
+        {/* Main Numeric Readouts */}
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          <div className="rounded-lg bg-white/[0.03] p-2.5 border border-white/5">
+            <div className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">Leaf VPD</div>
+            <div className="mt-0.5 flex items-baseline gap-1">
+              <span className="text-2xl font-black text-white font-mono">
+                {vpd?.vpdLeafKpa !== null && vpd?.vpdLeafKpa !== undefined ? vpd.vpdLeafKpa.toFixed(2) : "–"}
+              </span>
+              <span className="text-[11px] font-medium text-slate-400">kPa</span>
+            </div>
+          </div>
+
+          <div className="rounded-lg bg-white/[0.03] p-2.5 border border-white/5">
+            <div className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">Air VPD / Dew Pt</div>
+            <div className="mt-0.5 flex items-baseline gap-1">
+              <span className="text-2xl font-black text-slate-200 font-mono">
+                {vpd?.vpdAirKpa !== null && vpd?.vpdAirKpa !== undefined ? vpd.vpdAirKpa.toFixed(2) : "–"}
+              </span>
+              <span className="text-[11px] font-medium text-slate-400">kPa</span>
+            </div>
+            <div className="text-[9px] text-slate-400 mt-0.5 font-mono">
+              Dew: {dewPoint !== null ? `${dewPoint.toFixed(1)}°C` : "–"}
+            </div>
+          </div>
+        </div>
+
+        {/* Agronomic 5-Zone Visual Range Gauge */}
+        <div className="mt-3">
+          <div className="flex items-center justify-between text-[9px] font-medium text-slate-400 mb-1 font-mono">
+            <span>0.0 kPa</span>
+            <span className="text-emerald-400 font-bold" title="Generic reference band — verify for your crop and growth stage">Ref. target: 0.8 – 1.2</span>
+            <span>2.0+ kPa</span>
+          </div>
+          <div className="relative h-2 w-full overflow-hidden rounded-full bg-slate-800">
+            {/* Multi-Zone Colored Track */}
+            <div className="flex h-full w-full">
+              <div className="w-[20%] bg-sky-500/70" title="Danger Low (0.0 - 0.4)" />
+              <div className="w-[20%] bg-emerald-400/70" title="Propagation (0.4 - 0.8)" />
+              <div className="w-[20%] bg-green-500" title="Vegetative (0.8 - 1.2)" />
+              <div className="w-[20%] bg-amber-500/80" title="Flowering (1.2 - 1.6)" />
+              <div className="w-[20%] bg-rose-500/80" title="Danger High (> 1.6)" />
+            </div>
+            {/* Needle Indicator */}
+            {gaugePercent !== null && (
+              <span
+                className="absolute top-1/2 h-3.5 w-1.5 -translate-y-1/2 rounded-full border border-white bg-white shadow-[0_0_8px_rgba(255,255,255,0.9)] transition-all duration-300"
+                style={{ left: `calc(${gaugePercent}% - 3px)` }}
+              />
+            )}
+          </div>
+        </div>
+
+        {/* Transpirational Status & Guidance */}
+        {transpirationalHealth && (
+          <div className="mt-3 rounded-lg border border-white/5 bg-white/[0.02] p-2 text-[10px]">
+            <div className={`font-bold ${transpirationalHealth.tone}`}>
+              {transpirationalHealth.title}
+            </div>
+            <div className="mt-0.5 text-slate-300 leading-relaxed">
+              {vpd?.recommendation || transpirationalHealth.subtitle}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function GreenhousePage() {
   return (
     <Suspense fallback={null}>
@@ -1105,6 +1448,9 @@ function GreenhouseContent() {
   const [metric, setMetric] = useState<(typeof METRIC_TABS)[number]["id"]>("temperature");
   const [chartViewMode, setChartViewMode] = useState<"matrix" | "single">("matrix");
   const [metricCarouselLocked, setMetricCarouselLocked] = useState(false);
+  const [selectedOverlays, setSelectedOverlays] = useState<string[]>([]);
+  const [showTargetBand, setShowTargetBand] = useState<boolean>(true);
+  const [showConfidenceEnvelope, setShowConfidenceEnvelope] = useState<boolean>(false);
   const [obsOpen, setObsOpen] = useState(false);
   const [obsDeleteTarget, setObsDeleteTarget] = useState<{ observationId: string; plantId: string } | null>(null);
   const [obsDeleting, setObsDeleting] = useState(false);
@@ -1158,8 +1504,7 @@ function GreenhouseContent() {
     if (cachedCurrent) setTelemetrySnapshot(cachedCurrent);
     if (cachedHistory) setTelemetryHistory(cachedHistory);
 
-    // Session cache guarantee: if already fetched in this session, do not call ESP32 again
-    if (cachedCurrent && cachedHistory) return;
+    // Stale-While-Revalidate: cached data is immediately shown above; background refresh updates it
 
     let cancelled = false;
     const refreshTelemetry = async () => {
@@ -1187,19 +1532,22 @@ function GreenhouseContent() {
     void refreshTelemetry();
   }, [complex?.id, gh?.id]);
 
-  // Realtime WebSocket stream subscription — updates latest telemetry in memory
-  const stream = useTelemetryStream(() => {
-    if (!complex?.id || !gh?.id) return;
-    const current = telemetryService.getCachedCurrent(complex.id, gh.id);
-    if (current) {
-      setTelemetrySnapshot(current);
-    }
-  });
-
+  // Active context registration for automatic historical backfill
   useEffect(() => {
-    if (!gh?.id) return;
-    void cropCycleService.syncCycleFromEsp32(gh.id);
-  }, [gh?.id]);
+    if (!complex?.id || !gh?.id) return;
+    telemetryStreamManager.setActiveContext(complex.id, gh.id, range);
+  }, [complex?.id, gh?.id, range]);
+
+  // Tab visibility change: backfill missing buckets when user returns to this tab
+  useEffect(() => {
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible" && complex?.id && gh?.id) {
+        void telemetryStreamManager.triggerHistoricalBackfill(complex.id, gh.id, range, true);
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibility);
+    return () => document.removeEventListener("visibilitychange", handleVisibility);
+  }, [complex?.id, gh?.id, range]);
 
   // 5-minute bucket slot tracker: ensures the 24-hour chart only refreshes when the 5-minute bucket changes
   // or when date changes, without recalculating or rebuilding the 288-point chart on every 1s realtime tick.
@@ -1211,6 +1559,55 @@ function GreenhouseContent() {
     }, 15000); // Check every 15s if we rolled into a new 5-minute bucket
     return () => window.clearInterval(interval);
   }, []);
+
+  // Periodic 24H history sync: continuously fetches newly completed 5-minute buckets from ESP32
+  useEffect(() => {
+    if (!complex?.id || !gh?.id) return;
+    if (range !== "24H" || selectedDate) return;
+
+    let cancelled = false;
+    const syncLatestHistory = async () => {
+      try {
+        const history = await telemetryService.syncHistory(complex.id, gh.id, {
+          range: "24H",
+          force: true,
+          limit: 200,
+        });
+        if (!cancelled && history) {
+          setTelemetryHistory(history);
+        }
+      } catch {
+        // retain existing state on error
+      }
+    };
+
+    const timer = window.setInterval(syncLatestHistory, 60000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [complex?.id, gh?.id, range, selectedDate, bucketSlotKey]);
+
+  // Realtime WebSocket stream subscription — updates latest telemetry in memory and auto-merges backfill
+  const stream = useTelemetryStream(
+    () => {
+      if (!complex?.id || !gh?.id) return;
+      const current = telemetryService.getCachedCurrent(complex.id, gh.id);
+      if (current) {
+        setTelemetrySnapshot(current);
+      }
+    },
+    (backfilledHistory) => {
+      if (backfilledHistory) {
+        setTelemetryHistory(backfilledHistory);
+      }
+    }
+  );
+
+  useEffect(() => {
+    if (!gh?.id) return;
+    void cropCycleService.syncCycleFromEsp32(gh.id);
+  }, [gh?.id]);
 
   const metrics = useMemo(
     () => (gh ? environmentMetrics(gh, telemetrySnapshot, telemetryHistory) : []),
@@ -1241,8 +1638,88 @@ function GreenhouseContent() {
     return () => window.clearInterval(timer);
   }, [metricCarouselLocked]);
 
+  // Agritech Microclimate Overlay Candidates & Active Overlays Spec
+  const OVERLAY_CANDIDATES = useMemo(
+    () => [
+      { id: "temperature", label: "Air Temp", unit: "°C", color: "#16a34a" },
+      { id: "humidity", label: "Humidity", unit: "%", color: "#0ea5e9" },
+      { id: "vpd", label: "Leaf VPD", unit: "kPa", color: "#8b5cf6" },
+      { id: "waterTemperature", label: "Water Temp", unit: "°C", color: "#06b6d4" },
+    ],
+    []
+  );
+
+  const availableOverlays = useMemo(
+    () => OVERLAY_CANDIDATES.filter((c) => c.id !== metric),
+    [OVERLAY_CANDIDATES, metric]
+  );
+
+  const tempMetric = metrics.find((m) => m.id === "temperature");
+  const waterTempMetric = metrics.find((m) => m.id === "waterTemperature");
+  const humMetric = metrics.find((m) => m.id === "humidity");
+
+  const activeOverlays = useMemo<ActiveOverlaySpec[]>(() => {
+    if (chartViewMode !== "single" || !active) return [];
+
+    const specs: ActiveOverlaySpec[] = [];
+    const primaryUnit = active.unit;
+
+    for (const oId of selectedOverlays) {
+      if (oId === "temperature" && tempMetric) {
+        specs.push({
+          metricId: "temperature",
+          label: "Air Temp",
+          color: "#16a34a",
+          unit: "°C",
+          useSecondaryAxis: primaryUnit !== "°C",
+          strokeDasharray: "5 3",
+          strokeWidth: 2.0,
+          points: (tempMetric as unknown as { ranges: Record<RangeId, typeof tempMetric.points> }).ranges[range] ?? [],
+        });
+      } else if (oId === "humidity" && humMetric) {
+        specs.push({
+          metricId: "humidity",
+          label: "Humidity",
+          color: "#0ea5e9",
+          unit: "%",
+          useSecondaryAxis: primaryUnit !== "%",
+          strokeDasharray: "4 3",
+          strokeWidth: 2.0,
+          points: (humMetric as unknown as { ranges: Record<RangeId, typeof humMetric.points> }).ranges[range] ?? [],
+        });
+      } else if (oId === "waterTemperature" && waterTempMetric) {
+        specs.push({
+          metricId: "waterTemperature",
+          label: "Water Temp",
+          color: "#06b6d4",
+          unit: "°C",
+          useSecondaryAxis: primaryUnit !== "°C",
+          strokeDasharray: "5 3",
+          strokeWidth: 2.0,
+          points: (waterTempMetric as unknown as { ranges: Record<RangeId, typeof waterTempMetric.points> }).ranges[range] ?? [],
+        });
+      } else if (oId === "vpd" && tempMetric && humMetric) {
+        const tempPts = (tempMetric as unknown as { ranges: Record<RangeId, typeof tempMetric.points> }).ranges[range] ?? [];
+        const humPts = (humMetric as unknown as { ranges: Record<RangeId, typeof humMetric.points> }).ranges[range] ?? [];
+        const vpdPts = deriveVpdSeries(tempPts, humPts);
+        specs.push({
+          metricId: "vpd",
+          label: "Leaf VPD",
+          color: "#8b5cf6",
+          unit: "kPa",
+          useSecondaryAxis: primaryUnit !== "kPa",
+          strokeDasharray: "3 3",
+          strokeWidth: 2.0,
+          points: vpdPts,
+        });
+      }
+    }
+    return specs;
+  }, [chartViewMode, selectedOverlays, active, tempMetric, humMetric, waterTempMetric, range]);
+
   const selectMetric = (id: (typeof METRIC_TABS)[number]["id"]) => {
     setMetric(id);
+    setSelectedOverlays((prev) => prev.filter((oId) => oId !== id));
     setMetricCarouselLocked(true);
   };
 
@@ -1606,7 +2083,12 @@ function GreenhouseContent() {
       detail: "Distribution telemetry",
     },
   ];
-  const ghRealtimeState = greenhouseRealtimeState(gh);
+  const baseRealtimeState = greenhouseRealtimeState(gh);
+  const ghRealtimeState = stream.isBackfilling
+    ? "backfilling"
+    : stream.isReconnecting
+    ? "reconnecting"
+    : baseRealtimeState;
 
   // Derived presentation data: no new/fabricated measurements are introduced.
   // These values are calculated only from the existing metric payload and telemetry.
@@ -2041,394 +2523,405 @@ function GreenhouseContent() {
                         key={item.id}
                         type="button"
                         onClick={() => selectMetric(item.id as (typeof METRIC_TABS)[number]["id"])}
-                        className={`group relative min-w-0 overflow-hidden rounded-xl border bg-[#0b222c] px-3.5 py-3 text-left transition ${item.id === metric
-                            ? "border-white/15 shadow-[0_8px_24px_rgba(0,0,0,.18)]"
-                            : "border-white/10 hover:border-white/15 hover:bg-[#0d2732]"
-                          }`}
+                        className={`group relative min-w-0 rounded-2xl p-1 text-left transition-all duration-300 ${
+                          item.id === metric
+                            ? "border border-emerald-400/30 bg-emerald-500/[0.06] shadow-[0_8px_24px_rgba(0,0,0,0.35),0_0_12px_rgba(16,185,129,0.15)] ring-1 ring-emerald-400/20"
+                            : "border border-white/10 bg-white/[0.02] hover:border-white/20 hover:bg-white/[0.04] shadow-[0_4px_16px_rgba(0,0,0,0.25)]"
+                        }`}
                       >
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="flex min-w-0 items-center gap-3">
-                            <span className={`grid h-11 w-11 shrink-0 place-items-center rounded-xl ${iconClass}`}>
-                              <Icon className="h-6 w-6" />
-                            </span>
-                            <div className="min-w-0">
-                              <div className="truncate text-[11px] font-medium text-slate-300">
-                                {item.id === "tank" ? "Tank Level" : item.label}
-                              </div>
-                              <div className="mt-1 flex items-baseline gap-1.5">
-                                {isFertigation ? (
-                                  <span className="text-[11px] font-semibold text-emerald-300">Next run {nextSchedule?.time ?? "–"}</span>
-                                ) : (
-                                  <>
-                                    <span className="text-[22px] font-bold tracking-tight text-white">{displayValue}</span>
-                                    <span className="text-[11px] font-medium text-slate-400">{displayUnit}</span>
-                                  </>
+                        {/* Specular Top Hairline Reflection */}
+                        <div className="absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-white/15 to-transparent" />
+                        <div className="flex flex-col justify-between h-full rounded-xl border border-white/5 bg-[#071822]/95 px-3.5 py-3 backdrop-blur-md shadow-[inset_0_1px_1px_rgba(255,255,255,0.08)]">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex min-w-0 items-center gap-3">
+                              <span className={`grid h-11 w-11 shrink-0 place-items-center rounded-xl ${iconClass}`}>
+                                <Icon className="h-6 w-6" />
+                              </span>
+                              <div className="min-w-0">
+                                <div className="truncate text-[11px] font-medium text-slate-300">
+                                  {item.id === "tank" ? "Tank Level" : item.label}
+                                </div>
+                                <div className="mt-1 flex items-baseline gap-1.5">
+                                  {isFertigation ? (
+                                    <span className="text-[11px] font-semibold text-emerald-300">Next run {nextSchedule?.time ?? "–"}</span>
+                                  ) : (
+                                    <>
+                                      <span className="text-[22px] font-bold tracking-tight text-white font-mono">{displayValue}</span>
+                                      <span className="text-[11px] font-medium text-slate-400">{displayUnit}</span>
+                                    </>
+                                  )}
+                                </div>
+                                {item.id === "tank" && <div className="mt-0.5 text-[10px] text-slate-400">Today</div>}
+                                {deltaValue !== null && (
+                                  <div className={`mt-2 flex items-center gap-1 text-[10px] font-semibold ${deltaValue >= 0 ? "text-emerald-400" : "text-blue-300"}`}>
+                                    {deltaValue >= 0 ? <TrendingUp className="h-3.5 w-3.5" /> : <TrendingDown className="h-3.5 w-3.5" />}
+                                    {deltaValue > 0 ? "+" : ""}{deltaValue} {item.id === "temperature" ? "°C" : "%"} <span className="font-normal text-slate-400">vs avg</span>
+                                  </div>
                                 )}
                               </div>
-                              {item.id === "tank" && <div className="mt-0.5 text-[10px] text-slate-500">Today</div>}
-                              {deltaValue !== null && (
-                                <div className={`mt-2 flex items-center gap-1 text-[10px] font-semibold ${deltaValue >= 0 ? "text-emerald-400" : "text-blue-300"}`}>
-                                  {deltaValue >= 0 ? <TrendingUp className="h-3.5 w-3.5" /> : <TrendingDown className="h-3.5 w-3.5" />}
-                                  {deltaValue > 0 ? "+" : ""}{deltaValue} {item.id === "temperature" ? "°C" : "%"} <span className="font-normal text-slate-500">vs avg</span>
-                                </div>
-                              )}
                             </div>
+                            {/* sensor_retry_max10 status badge & retry button */}
+                            {item.id === "temperature" && (
+                              <SensorRetryBadge
+                                sensorId="sensor_dht22"
+                                sensorLabel="DHT22 Air Temp"
+                                retryInfo={gh?.telemetry.sensorRetries?.dht22 ?? (telemetrySnapshot?.values?.dht22RetryState ? { state: telemetrySnapshot.values.dht22RetryState as any, retryCount: Number(telemetrySnapshot.values.dht22RetryCount ?? 0), maxRetries: 10 } : null)}
+                                hasValue={item.current !== null}
+                                complexId={complex?.id ?? ""}
+                                ghId={gh?.id ?? ""}
+                              />
+                            )}
+                            {item.id === "humidity" && (
+                              <SensorRetryBadge
+                                sensorId="sensor_dht22"
+                                sensorLabel="DHT22 Humidity"
+                                retryInfo={gh?.telemetry.sensorRetries?.dht22 ?? (telemetrySnapshot?.values?.dht22RetryState ? { state: telemetrySnapshot.values.dht22RetryState as any, retryCount: Number(telemetrySnapshot.values.dht22RetryCount ?? 0), maxRetries: 10 } : null)}
+                                hasValue={item.current !== null}
+                                complexId={complex?.id ?? ""}
+                                ghId={gh?.id ?? ""}
+                              />
+                            )}
+                            {item.id === "waterTemperature" && (
+                              <SensorRetryBadge
+                                sensorId="temp_ds18b20"
+                                sensorLabel="DS18B20 Water Temp"
+                                retryInfo={gh?.telemetry.sensorRetries?.ds18b20 ?? (telemetrySnapshot?.values?.ds18b20RetryState ? { state: telemetrySnapshot.values.ds18b20RetryState as any, retryCount: Number(telemetrySnapshot.values.ds18b20RetryCount ?? 0), maxRetries: 10 } : null)}
+                                hasValue={item.current !== null}
+                                complexId={complex?.id ?? ""}
+                                ghId={gh?.id ?? ""}
+                              />
+                            )}
+                            {item.id === "light" && (
+                              <SensorRetryBadge
+                                sensorId="sensor_light"
+                                sensorLabel="Light Sensor"
+                                retryInfo={gh?.telemetry.sensorRetries?.light ?? (telemetrySnapshot?.values?.lightRetryState ? { state: telemetrySnapshot.values.lightRetryState as any, retryCount: Number(telemetrySnapshot.values.lightRetryCount ?? 0), maxRetries: 10 } : null)}
+                                hasValue={item.current !== null}
+                                complexId={complex?.id ?? ""}
+                                ghId={gh?.id ?? ""}
+                              />
+                            )}
                           </div>
-                          {/* sensor_retry_max10 status badge & retry button */}
-                          {item.id === "temperature" && (
-                            <SensorRetryBadge
-                              sensorId="sensor_dht22"
-                              sensorLabel="DHT22 Air Temp"
-                              retryInfo={gh.telemetry.sensorRetries?.dht22 ?? (telemetrySnapshot?.values?.dht22RetryState ? { state: telemetrySnapshot.values.dht22RetryState as any, retryCount: Number(telemetrySnapshot.values.dht22RetryCount ?? 0), maxRetries: 10 } : null)}
-                              hasValue={item.current !== null}
-                              complexId={complex.id}
-                              ghId={gh.id}
-                            />
-                          )}
-                          {item.id === "humidity" && (
-                            <SensorRetryBadge
-                              sensorId="sensor_dht22"
-                              sensorLabel="DHT22 Humidity"
-                              retryInfo={gh.telemetry.sensorRetries?.dht22 ?? (telemetrySnapshot?.values?.dht22RetryState ? { state: telemetrySnapshot.values.dht22RetryState as any, retryCount: Number(telemetrySnapshot.values.dht22RetryCount ?? 0), maxRetries: 10 } : null)}
-                              hasValue={item.current !== null}
-                              complexId={complex.id}
-                              ghId={gh.id}
-                            />
-                          )}
-                          {item.id === "waterTemperature" && (
-                            <SensorRetryBadge
-                              sensorId="temp_ds18b20"
-                              sensorLabel="DS18B20 Water Temp"
-                              retryInfo={gh.telemetry.sensorRetries?.ds18b20 ?? (telemetrySnapshot?.values?.ds18b20RetryState ? { state: telemetrySnapshot.values.ds18b20RetryState as any, retryCount: Number(telemetrySnapshot.values.ds18b20RetryCount ?? 0), maxRetries: 10 } : null)}
-                              hasValue={item.current !== null}
-                              complexId={complex.id}
-                              ghId={gh.id}
-                            />
-                          )}
-                          {item.id === "light" && (
-                            <SensorRetryBadge
-                              sensorId="sensor_light"
-                              sensorLabel="Light Sensor"
-                              retryInfo={gh.telemetry.sensorRetries?.light ?? (telemetrySnapshot?.values?.lightRetryState ? { state: telemetrySnapshot.values.lightRetryState as any, retryCount: Number(telemetrySnapshot.values.lightRetryCount ?? 0), maxRetries: 10 } : null)}
-                              hasValue={item.current !== null}
-                              complexId={complex.id}
-                              ghId={gh.id}
-                            />
-                          )}
-                        </div>
-                        <div className="mt-2 h-[44px] overflow-hidden">
-                          <AreaChart points={itemPoints} color={item.color} height={44} compact={true} />
-                        </div>
-                        <div className="mt-1 text-[10px] font-medium text-slate-300 truncate">
-                          {item.min !== null && item.max !== null
-                            ? `${formatMetricValue(item.min, item.id)} – ${formatMetricValue(item.max, item.id)} ${item.id === "light" ? "klux" : item.unit}`
-                            : "–"}
+                          <div className="mt-2 h-[44px] overflow-hidden">
+                            <AreaChart points={itemPoints} color={item.color} height={44} compact={true} />
+                          </div>
+                          <div className="mt-1 text-[10px] font-medium text-slate-300 truncate font-mono">
+                            {item.min !== null && item.max !== null
+                              ? `${formatMetricValue(item.min, item.id)} – ${formatMetricValue(item.max, item.id)} ${item.id === "light" ? "klux" : item.unit}`
+                              : "–"}
+                          </div>
                         </div>
                       </button>
                     );
                   })}
                 </div>
 
-                {/* Environmental 24H */}
-                <div className="mt-5 rounded-2xl border border-white/10 bg-[#081b24] p-4 sm:p-5">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="flex min-w-0 items-center gap-3">
-                      <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-emerald-400/100/15 text-emerald-400 ring-1 ring-emerald-400/10">
-                        <Activity className="h-5 w-5" />
-                      </span>
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2.5">
-                          <h3 className="text-[17px] font-bold tracking-tight text-white">Environmental 24H</h3>
-                          {(metric === "temperature" || metric === "humidity") && (
-                            <SensorRetryBadge
-                              sensorId="sensor_dht22"
-                              sensorLabel="DHT22"
-                              retryInfo={gh.telemetry.sensorRetries?.dht22 ?? (telemetrySnapshot?.values?.dht22RetryState ? { state: telemetrySnapshot.values.dht22RetryState as any, retryCount: Number(telemetrySnapshot.values.dht22RetryCount ?? 0), maxRetries: 10 } : null)}
-                              hasValue={activeCurrent !== null}
-                              complexId={complex.id}
-                              ghId={gh.id}
-                            />
-                          )}
-                          {metric === "waterTemperature" && (
-                            <SensorRetryBadge
-                              sensorId="temp_ds18b20"
-                              sensorLabel="DS18B20"
-                              retryInfo={gh.telemetry.sensorRetries?.ds18b20 ?? (telemetrySnapshot?.values?.ds18b20RetryState ? { state: telemetrySnapshot.values.ds18b20RetryState as any, retryCount: Number(telemetrySnapshot.values.ds18b20RetryCount ?? 0), maxRetries: 10 } : null)}
-                              hasValue={activeCurrent !== null}
-                              complexId={complex.id}
-                              ghId={gh.id}
-                            />
-                          )}
-                          {metric === "light" && (
-                            <SensorRetryBadge
-                              sensorId="sensor_light"
-                              sensorLabel="Light"
-                              retryInfo={gh.telemetry.sensorRetries?.light ?? (telemetrySnapshot?.values?.lightRetryState ? { state: telemetrySnapshot.values.lightRetryState as any, retryCount: Number(telemetrySnapshot.values.lightRetryCount ?? 0), maxRetries: 10 } : null)}
-                              hasValue={activeCurrent !== null}
-                              complexId={complex.id}
-                              ghId={gh.id}
-                            />
-                          )}
-                        </div>
-                        <p className="mt-0.5 truncate text-[11px] text-slate-500">Temperature, Humidity, Light, Tank Level and Fertigation • {gh.code}</p>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <div className="flex overflow-hidden rounded-lg border border-white/10 bg-black/20 p-0.5">
-                        <button
-                          type="button"
-                          onClick={() => setChartViewMode("matrix")}
-                          className={`rounded-md px-3 py-1.5 text-[10px] font-semibold transition ${chartViewMode === "matrix"
-                              ? "bg-emerald-500 text-white shadow-sm"
-                              : "text-slate-400 hover:text-white"
-                            }`}
-                        >
-                          Matrix Grid
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setChartViewMode("single")}
-                          className={`rounded-md px-3 py-1.5 text-[10px] font-semibold transition ${chartViewMode === "single"
-                              ? "bg-emerald-500 text-white shadow-sm"
-                              : "text-slate-400 hover:text-white"
-                            }`}
-                        >
-                          Single Focus
-                        </button>
-                      </div>
-                      {chartViewMode === "single" && (
-                        <select
-                          value={metric}
-                          onChange={(e) => selectMetric(e.target.value as (typeof METRIC_TABS)[number]["id"])}
-                          className="h-9 rounded-lg border border-emerald-400/40 bg-[#0b252f] px-3 text-[11px] font-semibold text-white outline-none focus:border-emerald-400"
-                        >
-                          {METRIC_TABS.map((tab) => <option key={tab.id} value={tab.id}>{tab.label}</option>)}
-                        </select>
-                      )}
-                      <div className="flex overflow-hidden rounded-lg border border-white/10 bg-black/10 p-0.5">
-                        <button type="button" className="rounded-md bg-emerald-500 px-3 py-1.5 text-[10px] font-semibold text-white">● Live</button>
-                        <button type="button" className="rounded-md px-3 py-1.5 text-[10px] font-medium text-slate-300">Daily Avg</button>
-                      </div>
-                    </div>
-                  </div>
-
-                  {chartViewMode === "matrix" ? (
-                    <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-                      {metrics.map((item) => {
-                        const itemPoints = (item as unknown as { ranges: Record<RangeId, typeof item.points> }).ranges[range];
-                        const itemCurrent = currentForMetric(telemetrySnapshot?.samples ?? [], item.id, telemetrySnapshot) ?? item.current ?? null;
-                        const displayVal = formatMetricValue(itemCurrent, item.id);
-                        const Icon = item.id === "temperature" || item.id === "waterTemperature" ? Thermometer : item.id === "humidity" ? Droplets : item.id === "light" ? Sun : item.id === "tank" ? Waves : Wind;
-
-                        return (
-                          <div
-                            key={`matrix-${item.id}`}
-                            className="flex flex-col justify-between rounded-xl border border-white/8 bg-[#06171f] p-3.5 transition hover:border-white/15"
-                          >
-                            <div className="flex items-start justify-between gap-2">
-                              <div className="flex items-center gap-2">
-                                <span className={`grid h-8 w-8 place-items-center rounded-lg ring-1 ${item.id === "temperature" ? "bg-red-500/15 text-red-300 ring-red-400/20" :
-                                    item.id === "waterTemperature" ? "bg-cyan-500/15 text-cyan-300 ring-cyan-400/20" :
-                                      item.id === "humidity" ? "bg-blue-500/15 text-blue-300 ring-blue-400/20" :
-                                        item.id === "light" ? "bg-amber-500/15 text-amber-300 ring-amber-400/20" :
-                                          item.id === "tank" ? "bg-violet-500/15 text-violet-300 ring-violet-400/20" :
-                                            "bg-emerald-500/15 text-emerald-300 ring-emerald-400/20"
-                                  }`}>
-                                  <Icon className="h-4 w-4" />
-                                </span>
-                                <div>
-                                  <div className="text-xs font-bold text-white">{item.label}</div>
-                                  <div className="text-[10px] text-slate-400">Unit: {item.unit}</div>
-                                </div>
-                              </div>
-                              <div className="text-right">
-                                <div className="text-lg font-extrabold text-white">
-                                  {displayVal} <span className="text-xs font-medium text-slate-400">{item.unit}</span>
-                                </div>
-                                <div className="text-[9px] text-slate-400">
-                                  {item.min !== null && item.max !== null
-                                    ? `${formatMetricValue(item.min, item.id)} – ${formatMetricValue(item.max, item.id)}`
-                                    : "–"}
-                                </div>
-                              </div>
-                            </div>
-
-                            <div className="mt-2 h-[155px]">
-                              <AreaChart
-                                points={itemPoints}
-                                color={item.color}
-                                height={155}
-                                unit={item.unit}
-                                metricId={item.id}
-                                metricLabel={item.label}
-                                sensorName={
-                                  item.id === "temperature" || item.id === "humidity"
-                                    ? "DHT22"
-                                    : item.id === "waterTemperature"
-                                    ? "DS18B20"
-                                    : item.id === "light"
-                                    ? "BH1750"
-                                    : item.id === "tank"
-                                    ? "Ultrasonic Level"
-                                    : "Flow Meter"
-                                }
-                                selectedDate={selectedDate}
-                                enableTooltip={true}
-                                enableZoom={true}
-                                onInteractionChange={(activeInter) => {
-                                  if (activeInter) setMetricCarouselLocked(true);
-                                }}
+                {/* Environmental 24H Enclosure with Double-Bezel Luxury Glassmorphism */}
+                <div className="mt-5 rounded-[1.75rem] p-1.5 border border-white/10 bg-gradient-to-b from-white/[0.08] to-white/[0.02] shadow-[0_24px_48px_-12px_rgba(0,0,0,0.5)]">
+                  <div className="rounded-[calc(1.75rem-0.375rem)] border border-white/5 bg-[#071720]/95 backdrop-blur-xl p-4 sm:p-6 shadow-[inset_0_1px_1px_rgba(255,255,255,0.12)]">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="flex min-w-0 items-center gap-3">
+                        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-emerald-500/15 text-emerald-400 ring-1 ring-emerald-400/10">
+                          <Activity className="h-5 w-5" />
+                        </span>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2.5">
+                            <h3 className="text-[17px] font-bold tracking-tight text-white">Environmental 24H</h3>
+                            {(metric === "temperature" || metric === "humidity") && (
+                              <SensorRetryBadge
+                                sensorId="sensor_dht22"
+                                sensorLabel="DHT22"
+                                retryInfo={gh?.telemetry.sensorRetries?.dht22 ?? (telemetrySnapshot?.values?.dht22RetryState ? { state: telemetrySnapshot.values.dht22RetryState as any, retryCount: Number(telemetrySnapshot.values.dht22RetryCount ?? 0), maxRetries: 10 } : null)}
+                                hasValue={activeCurrent !== null}
+                                complexId={complex?.id ?? ""}
+                                ghId={gh?.id ?? ""}
                               />
+                            )}
+                            {metric === "waterTemperature" && (
+                              <SensorRetryBadge
+                                sensorId="temp_ds18b20"
+                                sensorLabel="DS18B20"
+                                retryInfo={gh?.telemetry.sensorRetries?.ds18b20 ?? (telemetrySnapshot?.values?.ds18b20RetryState ? { state: telemetrySnapshot.values.ds18b20RetryState as any, retryCount: Number(telemetrySnapshot.values.ds18b20RetryCount ?? 0), maxRetries: 10 } : null)}
+                                hasValue={activeCurrent !== null}
+                                complexId={complex?.id ?? ""}
+                                ghId={gh?.id ?? ""}
+                              />
+                            )}
+                            {metric === "light" && (
+                              <SensorRetryBadge
+                                sensorId="sensor_light"
+                                sensorLabel="Light"
+                                retryInfo={gh?.telemetry.sensorRetries?.light ?? (telemetrySnapshot?.values?.lightRetryState ? { state: telemetrySnapshot.values.lightRetryState as any, retryCount: Number(telemetrySnapshot.values.lightRetryCount ?? 0), maxRetries: 10 } : null)}
+                                hasValue={activeCurrent !== null}
+                                complexId={complex?.id ?? ""}
+                                ghId={gh?.id ?? ""}
+                              />
+                            )}
+                          </div>
+                          <p className="mt-0.5 truncate text-[11px] text-slate-500 font-mono">Temperature, Humidity, Light, Tank Level and Fertigation • {gh?.code}</p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <div className="flex overflow-hidden rounded-lg border border-white/10 bg-black/20 p-0.5">
+                          <button
+                            type="button"
+                            onClick={() => setChartViewMode("matrix")}
+                            className={`rounded-md px-3 py-1.5 text-[10px] font-semibold transition ${chartViewMode === "matrix"
+                                ? "bg-emerald-500 text-white shadow-sm"
+                                : "text-slate-400 hover:text-white"
+                              }`}
+                          >
+                            Matrix Grid
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setChartViewMode("single")}
+                            className={`rounded-md px-3 py-1.5 text-[10px] font-semibold transition ${chartViewMode === "single"
+                                ? "bg-emerald-500 text-white shadow-sm"
+                                : "text-slate-400 hover:text-white"
+                              }`}
+                          >
+                            Single Focus
+                          </button>
+                        </div>
+                        {chartViewMode === "single" && (
+                          <select
+                            value={metric}
+                            onChange={(e) => selectMetric(e.target.value as (typeof METRIC_TABS)[number]["id"])}
+                            className="h-9 rounded-lg border border-emerald-400/40 bg-[#0b252f] px-3 text-[11px] font-semibold text-white outline-none focus:border-emerald-400 font-mono"
+                          >
+                            {METRIC_TABS.map((tab) => <option key={tab.id} value={tab.id}>{tab.label}</option>)}
+                          </select>
+                        )}
+                        <div className="flex overflow-hidden rounded-lg border border-white/10 bg-black/10 p-0.5">
+                          <button type="button" className="rounded-md bg-emerald-500 px-3 py-1.5 text-[10px] font-semibold text-white">● Live</button>
+                          <button type="button" className="rounded-md px-3 py-1.5 text-[10px] font-medium text-slate-300">Daily Avg</button>
+                        </div>
+                      </div>
+                    </div>
+
+                    {chartViewMode === "matrix" ? (
+                      <EnvironmentalMatrixGrid
+                        metrics={metrics as any}
+                        range={range}
+                        telemetrySnapshot={telemetrySnapshot}
+                        selectedDate={selectedDate}
+                        complexId={complex?.id ?? ""}
+                        ghId={gh?.id ?? ""}
+                        onInteractionChange={(activeInter) => {
+                          if (activeInter) setMetricCarouselLocked(true);
+                        }}
+                        isBackfilling={stream.isBackfilling}
+                      />
+                    ) : (
+                      <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
+                        <div className="min-w-0 rounded-2xl border border-white/10 bg-slate-900/60 p-1.5 shadow-2xl backdrop-blur-md">
+                          <div className="flex flex-col justify-between h-full rounded-xl border border-white/5 bg-[#06171f]/95 p-3.5 backdrop-blur-md shadow-[inset_0_1px_1px_rgba(255,255,255,0.08)]">
+                            {/* Multi-Series Overlay & Guidance Control Bar */}
+                            <div className="mb-3 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-white/5 bg-[#030e14]/60 px-3 py-2">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                                  Overlays:
+                                </span>
+                                {availableOverlays.map((candidate) => {
+                                  const isSelected = selectedOverlays.includes(candidate.id);
+                                  return (
+                                    <button
+                                      key={`overlay-pill-${candidate.id}`}
+                                      type="button"
+                                      onClick={() => {
+                                        setSelectedOverlays((prev) =>
+                                          prev.includes(candidate.id)
+                                            ? prev.filter((id) => id !== candidate.id)
+                                            : [...prev, candidate.id]
+                                        );
+                                      }}
+                                      className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-semibold transition cursor-pointer ${
+                                        isSelected
+                                          ? "shadow-sm ring-1"
+                                          : "border border-white/10 bg-white/5 text-slate-400 hover:border-white/20 hover:text-white"
+                                      }`}
+                                      style={
+                                        isSelected
+                                          ? {
+                                              backgroundColor: `${candidate.color}22`,
+                                              borderColor: `${candidate.color}66`,
+                                              color: "#ffffff",
+                                              boxShadow: `0 0 10px ${candidate.color}22`,
+                                            }
+                                          : undefined
+                                      }
+                                    >
+                                      <span
+                                        className="h-1.5 w-1.5 rounded-full"
+                                        style={{ backgroundColor: candidate.color }}
+                                      />
+                                      <span>{candidate.label}</span>
+                                      <span className="text-[9px] opacity-70">({candidate.unit})</span>
+                                    </button>
+                                  );
+                                })}
+                                {selectedOverlays.length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setSelectedOverlays([])}
+                                    className="ml-1 text-[9px] font-medium text-slate-400 hover:text-white underline cursor-pointer"
+                                  >
+                                    Clear
+                                  </button>
+                                )}
+                              </div>
+
+                              <div className="flex items-center gap-1.5">
+                                {active && getTargetBand(active.id) && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setShowTargetBand((v) => !v)}
+                                    className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[10px] font-semibold transition cursor-pointer ${
+                                      showTargetBand
+                                        ? "border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 shadow-sm"
+                                        : "border border-white/10 bg-white/5 text-slate-400 hover:text-white"
+                                    }`}
+                                    title="Toggle Agronomic Target Corridor"
+                                  >
+                                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                                    <span>Target Band</span>
+                                  </button>
+                                )}
+
+                                <button
+                                  type="button"
+                                  onClick={() => setShowConfidenceEnvelope((v) => !v)}
+                                  className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[10px] font-semibold transition cursor-pointer ${
+                                    showConfidenceEnvelope
+                                      ? "border border-teal-500/40 bg-teal-500/15 text-teal-300 shadow-sm"
+                                      : "border border-white/10 bg-white/5 text-slate-400 hover:text-white"
+                                  }`}
+                                  title="Toggle Statistical Min/Avg/Max Confidence Ribbon"
+                                >
+                                  <span className="h-1.5 w-1.5 rounded-full bg-teal-400" />
+                                  <span>Confidence Ribbon</span>
+                                </button>
+                              </div>
                             </div>
 
-                            <div className="mt-1 flex items-center justify-between border-t border-white/5 pt-1.5 text-[9px] text-slate-500">
-                              {range === "30D" ? (
-                                <>
-                                  <span>-30d</span>
-                                  <span>-20d</span>
-                                  <span>-10d</span>
-                                  <span>Today</span>
-                                </>
-                              ) : range === "7D" ? (
-                                <>
-                                  <span>-6d</span>
-                                  <span>-4d</span>
-                                  <span>-2d</span>
-                                  <span>Today</span>
-                                </>
-                              ) : (
-                                <>
-                                  <span>00:00</span>
-                                  <span>06:00</span>
-                                  <span>12:00</span>
-                                  <span>18:00</span>
-                                  <span>23:59</span>
-                                </>
+                            <div className="flex items-center justify-between px-1 text-[10px] text-slate-400">
+                              <span>{active ? (active.unit === "°C" ? "°C" : active.unit) : ""}</span>
+                              <span className="font-mono">{range === "30D" ? "30 Days (90 pts)" : range === "7D" ? "7 Days (168 pts)" : selectedDate ? `Date: ${selectedDate}` : "24 Hours"}</span>
+                            </div>
+                            <div className="mt-1 h-[245px]">
+                              {active && (
+                                <AreaChart
+                                  key={`${gh?.id ?? ""}-${metric}-${range}-${selectedDate}`}
+                                  points={activePoints}
+                                  color={active.color || "#22d3a1"}
+                                  height={245}
+                                  unit={active.unit}
+                                  metricId={active.id}
+                                  metricLabel={active.label}
+                                  sensorName={sensorForMetric(active.id)}
+                                  activeOverlays={activeOverlays}
+                                  targetBand={showTargetBand ? getTargetBand(active.id) : undefined}
+                                  showEnvelope={showConfidenceEnvelope}
+                                  multiSeries={metrics.map((m) => ({
+                                    id: m.id,
+                                    label: m.label,
+                                    unit: m.unit,
+                                    color: m.color,
+                                    points: (m as unknown as { ranges: Record<RangeId, typeof m.points> }).ranges[range],
+                                    sensorName: sensorForMetric(m.id),
+                                  }))}
+                                  events={chartEvents}
+                                  selectedDate={selectedDate}
+                                  enableTooltip={true}
+                                  enableZoom={true}
+                                  onInteractionChange={(activeInter) => {
+                                    if (activeInter) setMetricCarouselLocked(true);
+                                  }}
+                                  isBackfilling={stream.isBackfilling}
+                                />
                               )}
                             </div>
+                            <div className="mt-1 grid grid-cols-6 text-[9px] text-slate-500 font-mono">
+                              {range === "30D"
+                                ? ['-30d', '-24d', '-18d', '-12d', '-6d', 'Today'].map((t) => <span key={t}>{t}</span>)
+                                : range === "7D"
+                                  ? ['-6d', '-5d', '-4d', '-3d', '-2d', 'Today'].map((t) => <span key={t}>{t}</span>)
+                                  : ['00:00', '04:00', '08:00', '12:00', '16:00', '20:00'].map((t) => <span key={t}>{t}</span>)}
+                            </div>
                           </div>
-                        );
-                      })}
-                    </div>
-                  ) : (
-                    <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,1fr)_300px]">
-                      <div className="min-w-0 rounded-xl border border-white/5 bg-[#06171f] p-3">
-                        <div className="flex items-center justify-between px-1 text-[10px] text-slate-400">
-                          <span>{active.unit === "°C" ? "°C" : active.unit}</span>
-                          <span>{range === "30D" ? "30 Days (90 pts)" : range === "7D" ? "7 Days (168 pts)" : selectedDate ? `Date: ${selectedDate}` : "24 Hours"}</span>
                         </div>
-                        <div className="mt-1 h-[245px]">
-                          <AreaChart
-                            key={`${gh.id}-${metric}-${range}-${selectedDate}`}
-                            points={activePoints}
-                            color="#22d3a1"
-                            height={245}
-                            unit={active.unit}
-                            metricId={active.id}
-                            metricLabel={active.label}
-                            sensorName={
-                              active.id === "temperature" || active.id === "humidity"
-                                ? "DHT22"
-                                : active.id === "waterTemperature"
-                                ? "DS18B20"
-                                : active.id === "light"
-                                ? "BH1750"
-                                : active.id === "tank"
-                                ? "Ultrasonic Level"
-                                : "Flow Meter"
-                            }
-                            multiSeries={metrics.map((m) => ({
-                              id: m.id,
-                              label: m.label,
-                              unit: m.unit,
-                              color: m.color,
-                              points: (m as unknown as { ranges: Record<RangeId, typeof m.points> }).ranges[range],
-                              sensorName:
-                                m.id === "temperature" || m.id === "humidity"
-                                  ? "DHT22"
-                                  : m.id === "waterTemperature"
-                                  ? "DS18B20"
-                                  : m.id === "light"
-                                  ? "BH1750"
-                                  : m.id === "tank"
-                                  ? "Ultrasonic Level"
-                                  : "Flow Meter",
-                            }))}
-                            events={chartEvents}
-                            selectedDate={selectedDate}
-                            enableTooltip={true}
-                            enableZoom={true}
-                            onInteractionChange={(activeInter) => {
-                              if (activeInter) setMetricCarouselLocked(true);
-                            }}
+
+                        {/* Live Profile Panel & Microclimate VPD Card */}
+                        <div className="flex flex-col gap-3">
+                          <div className="relative overflow-hidden rounded-2xl border border-white/10 bg-[#071a22] p-5 shadow-2xl backdrop-blur-md">
+                            <div className="absolute inset-0 bg-[radial-gradient(circle_at_85%_15%,rgba(30,100,79,.22),transparent_45%),radial-gradient(circle_at_20%_85%,rgba(16,185,129,.10),transparent_42%)]" />
+                            <div className="relative z-10">
+                              <div className="flex items-center gap-2">
+                                <Sprout className="h-6 w-6 text-emerald-400" />
+                                <div>
+                                  <div className="text-[17px] font-bold text-white">Live Profile</div>
+                                  <div className="text-[10px] text-slate-400">Current Reading</div>
+                                </div>
+                              </div>
+
+                              <div className="mt-7 flex items-end gap-1.5">
+                                <span className="text-[46px] font-extrabold leading-none tracking-tight text-white font-mono">
+                                  {formatMetricValue(activeCurrent, active?.id)}
+                                </span>
+                                {activeCurrent !== null && <span className="pb-1 text-sm font-medium text-slate-300 font-sans">{active?.unit}</span>}
+                              </div>
+                              <div className="mt-2 flex items-center gap-2 text-[11px] font-semibold text-emerald-400">
+                                <span className="grid h-5 w-5 place-items-center rounded-full bg-emerald-500/15">✓</span>
+                                Feels stable
+                              </div>
+
+                              {activePosition !== null && active && (
+                                <>
+                                  <div className="mt-7 h-2 rounded-full bg-slate-700/80">
+                                    <div className="relative h-full rounded-full bg-emerald-400" style={{ width: `${activePosition}%` }}>
+                                      <span className="absolute right-0 top-1/2 h-4 w-4 -translate-y-1/2 rounded-full border-2 border-white bg-emerald-500 shadow-[0_0_16px_rgba(52,211,153,.55)]" />
+                                    </div>
+                                  </div>
+                                  <div className="mt-2 flex justify-between text-[10px] font-medium text-slate-400 font-mono">
+                                    <span>{formatMetricValue(active.min, active.id)}</span><span>{formatMetricValue(active.max, active.id)}</span>
+                                  </div>
+                                  <div className="mt-2 text-[12px] text-slate-300"><span className="font-bold text-white">{activePosition.toFixed(0)}%</span> through today's observed range</div>
+                                </>
+                              )}
+
+                              <div className="mb-2 text-[10px] uppercase tracking-[0.12em] text-slate-500 font-mono">
+                                Telemetry {telemetrySnapshot?.source ?? "UNAVAILABLE"}{telemetrySnapshot?.stale ? " • STALE/HISTORY" : " • LIVE"}
+                              </div>
+
+                              <div className="mt-7 border-t border-white/10 pt-4">
+                                <div className="text-[11px] text-slate-400">Compared with 24H Average</div>
+                                <div className="mt-2 flex items-center gap-2">
+                                  {activeVsAverage !== null && active ? (
+                                    <>
+                                      {activeVsAverage >= 0 ? <TrendingUp className="h-5 w-5 text-emerald-400" /> : <TrendingDown className="h-5 w-5 text-sky-300" />}
+                                      <span className="text-[18px] font-bold text-emerald-400 font-mono">{activeVsAverage >= 0 ? "+" : ""}{activeVsAverage.toFixed(active.id === "temperature" ? 1 : 0)} {active.unit}</span>
+                                    </>
+                                  ) : (
+                                    <span className="text-sm font-semibold text-slate-300">{gh?.fertigationState}</span>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Microclimate / Leaf VPD Live Diagnostic Card (Feature 14) */}
+                          <MicroclimateVpdLiveCard
+                            tempAirC={currentForMetric(telemetrySnapshot?.samples ?? [], "temperature", telemetrySnapshot) ?? tempMetric?.current ?? null}
+                            humidityPct={currentForMetric(telemetrySnapshot?.samples ?? [], "humidity", telemetrySnapshot) ?? humMetric?.current ?? null}
+                            waterTempC={currentForMetric(telemetrySnapshot?.samples ?? [], "waterTemperature", telemetrySnapshot) ?? waterTempMetric?.current ?? null}
+                            source={telemetrySnapshot?.source}
+                            stale={telemetrySnapshot?.stale}
                           />
                         </div>
-                        <div className="mt-1 grid grid-cols-6 text-[9px] text-slate-500">
-                          {range === "30D"
-                            ? ['-30d', '-24d', '-18d', '-12d', '-6d', 'Today'].map((t) => <span key={t}>{t}</span>)
-                            : range === "7D"
-                              ? ['-6d', '-5d', '-4d', '-3d', '-2d', 'Today'].map((t) => <span key={t}>{t}</span>)
-                              : ['00:00', '04:00', '08:00', '12:00', '16:00', '20:00'].map((t) => <span key={t}>{t}</span>)}
-                        </div>
                       </div>
-
-                      <div className="relative overflow-hidden rounded-xl border border-white/10 bg-[#071a22] p-5">
-                        <div className="absolute inset-0 bg-[radial-gradient(circle_at_85%_15%,rgba(30,100,79,.22),transparent_45%),radial-gradient(circle_at_20%_85%,rgba(16,185,129,.10),transparent_42%)]" />
-                        <div className="relative z-10">
-                          <div className="flex items-center gap-2">
-                            <Sprout className="h-6 w-6 text-emerald-400" />
-                            <div>
-                              <div className="text-[17px] font-bold text-white">Live Profile</div>
-                              <div className="text-[10px] text-slate-400">Current Reading</div>
-                            </div>
-                          </div>
-
-                          <div className="mt-7 flex items-end gap-1.5">
-                            <span className="text-[46px] font-extrabold leading-none tracking-tight text-white">
-                              {formatMetricValue(activeCurrent, active.id)}
-                            </span>
-                            {activeCurrent !== null && <span className="pb-1 text-sm font-medium text-slate-300">{active.unit}</span>}
-                          </div>
-                          <div className="mt-2 flex items-center gap-2 text-[11px] font-semibold text-emerald-400">
-                            <span className="grid h-5 w-5 place-items-center rounded-full bg-emerald-500/15">✓</span>
-                            Feels stable
-                          </div>
-
-                          {activePosition !== null && (
-                            <>
-                              <div className="mt-7 h-2 rounded-full bg-slate-700/80">
-                                <div className="relative h-full rounded-full bg-emerald-400" style={{ width: `${activePosition}%` }}>
-                                  <span className="absolute right-0 top-1/2 h-4 w-4 -translate-y-1/2 rounded-full border-2 border-white bg-emerald-500 shadow-[0_0_16px_rgba(52,211,153,.55)]" />
-                                </div>
-                              </div>
-                              <div className="mt-2 flex justify-between text-[10px] font-medium text-slate-400">
-                                <span>{formatMetricValue(active.min, active.id)}</span><span>{formatMetricValue(active.max, active.id)}</span>
-                              </div>
-                              <div className="mt-2 text-[12px] text-slate-300"><span className="font-bold text-white">{activePosition.toFixed(0)}%</span> through today's observed range</div>
-                            </>
-                          )}
-
-                          <div className="mb-2 text-[10px] uppercase tracking-[0.12em] text-slate-500">
-                            Telemetry {telemetrySnapshot?.source ?? "UNAVAILABLE"}{telemetrySnapshot?.stale ? " • STALE/HISTORY" : " • LIVE"}
-                          </div>
-
-                          <div className="mt-7 border-t border-white/10 pt-4">
-                            <div className="text-[11px] text-slate-400">Compared with 24H Average</div>
-                            <div className="mt-2 flex items-center gap-2">
-                              {activeVsAverage !== null ? (
-                                <>
-                                  {activeVsAverage >= 0 ? <TrendingUp className="h-5 w-5 text-emerald-400" /> : <TrendingDown className="h-5 w-5 text-sky-300" />}
-                                  <span className="text-[18px] font-bold text-emerald-400">{activeVsAverage >= 0 ? "+" : ""}{activeVsAverage.toFixed(active.id === "temperature" ? 1 : 0)} {active.unit}</span>
-                                </>
-                              ) : (
-                                <span className="text-sm font-semibold text-slate-300">{gh.fertigationState}</span>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  )}
+                    )}
+                  </div>
                 </div>
 
                 {/* Environmental 24H Overview */}

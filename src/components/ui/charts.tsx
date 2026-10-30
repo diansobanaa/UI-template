@@ -2,8 +2,15 @@
 
 import { useId, useState, useRef, useCallback, useEffect, useMemo } from "react";
 import type { SeriesPoint } from "@/lib/types";
-import { formatMetricValue } from "@/lib/telemetry-presentation";
+import {
+  formatMetricValue,
+  calculateStatisticalEnvelopes,
+  type TargetBand,
+  type StatEnvelope,
+} from "@/lib/telemetry-presentation";
 import { ZoomIn, ZoomOut, RotateCcw, ChevronLeft, ChevronRight, Clock, Droplets, Activity } from "lucide-react";
+
+export type { TargetBand, StatEnvelope };
 
 export interface ChartEventMarker {
   time: string; // "12:15"
@@ -25,6 +32,17 @@ export interface MultiSeriesSpec {
   sensorName?: string;
 }
 
+export interface ActiveOverlaySpec {
+  metricId: string;
+  label: string;
+  color: string;
+  points: SeriesPoint[];
+  unit: string;
+  useSecondaryAxis?: boolean;
+  strokeDasharray?: string;
+  strokeWidth?: number;
+}
+
 export interface AreaChartProps {
   points: SeriesPoint[];
   color?: string;
@@ -37,12 +55,149 @@ export interface AreaChartProps {
   metricLabel?: string;
   sensorName?: string;
   multiSeries?: MultiSeriesSpec[];
+  activeOverlays?: ActiveOverlaySpec[];
+  targetBand?: TargetBand;
+  showEnvelope?: boolean;
+  sharedHoverSlot?: number | null;
+  onHoverSlotChange?: (slot: number | null) => void;
   events?: ChartEventMarker[];
   enableZoom?: boolean;
   enableTooltip?: boolean;
   selectedDate?: string;
+  isBackfilling?: boolean;
   onInteractionChange?: (active: boolean) => void;
   className?: string;
+}
+
+export interface SegmentResult {
+  linePath: string;
+  areaPath: string;
+  isSingle: boolean;
+  singlePt: { origIdx: number; value: number };
+}
+
+/**
+ * Groups continuous series points into discrete segments preserving outage gaps.
+ * An outage gap exceeding maxGap (default: 2 slots) produces a clean visual break without false interpolation.
+ */
+export function computeSegmentPaths(
+  points: SeriesPoint[],
+  visibleStart: number,
+  visibleEnd: number,
+  mapX: (slotIdx: number) => number,
+  mapY: (val: number) => number,
+  baselineY: number,
+  maxGap = 2
+): SegmentResult[] {
+  const validPts: { origIdx: number; value: number }[] = [];
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i];
+    const idx = p.slot ?? i;
+    if (idx >= visibleStart && idx <= visibleEnd && typeof p.value === "number" && Number.isFinite(p.value)) {
+      validPts.push({ origIdx: idx, value: p.value });
+    }
+  }
+
+  const segments: Array<Array<{ origIdx: number; value: number }>> = [];
+  let curSeg: Array<{ origIdx: number; value: number }> = [];
+
+  for (let i = 0; i < validPts.length; i++) {
+    const pt = validPts[i];
+    if (curSeg.length === 0) {
+      curSeg.push(pt);
+    } else {
+      const prev = curSeg[curSeg.length - 1];
+      if (pt.origIdx - prev.origIdx <= maxGap) {
+        curSeg.push(pt);
+      } else {
+        segments.push(curSeg);
+        curSeg = [pt];
+      }
+    }
+  }
+  if (curSeg.length > 0) {
+    segments.push(curSeg);
+  }
+
+  return segments.map((seg) => {
+    const linePath = seg
+      .map((p, i) => `${i === 0 ? "M" : "L"} ${mapX(p.origIdx).toFixed(1)} ${mapY(p.value).toFixed(1)}`)
+      .join("");
+    const firstX = mapX(seg[0].origIdx).toFixed(1);
+    const lastX = mapX(seg[seg.length - 1].origIdx).toFixed(1);
+    const areaPath = `${linePath} L ${lastX} ${baselineY.toFixed(1)} L ${firstX} ${baselineY.toFixed(1)} Z`;
+    return {
+      linePath,
+      areaPath,
+      isSingle: seg.length === 1,
+      singlePt: seg[0],
+    };
+  });
+}
+
+/**
+ * Constructs an SVG closed polygon path (M ... L ... L ... Z) for statistical confidence ribbons.
+ * Handles sensor outage gaps and upcoming slots by generating disjoint sub-polygons.
+ */
+export function buildEnvelopeRibbonPath(
+  envelope: StatEnvelope | null | undefined,
+  points: SeriesPoint[],
+  visibleStart: number,
+  visibleEnd: number,
+  mapX: (slot: number) => number,
+  mapY: (val: number) => number
+): string {
+  if (!envelope || !envelope.upper || !envelope.lower) return "";
+  const n = points.length;
+  if (n === 0) return "";
+
+  const segments: string[] = [];
+  let curSlots: number[] = [];
+
+  const start = Math.max(0, visibleStart);
+  const end = Math.min(n - 1, visibleEnd);
+
+  for (let i = start; i <= end; i++) {
+    const u = envelope.upper[i];
+    const l = envelope.lower[i];
+    const hasData =
+      typeof u === "number" &&
+      Number.isFinite(u) &&
+      typeof l === "number" &&
+      Number.isFinite(l);
+
+    if (hasData) {
+      curSlots.push(i);
+    } else {
+      if (curSlots.length >= 2) {
+        segments.push(renderRibbonSegment(curSlots, envelope, mapX, mapY));
+      }
+      curSlots = [];
+    }
+  }
+
+  if (curSlots.length >= 2) {
+    segments.push(renderRibbonSegment(curSlots, envelope, mapX, mapY));
+  }
+
+  return segments.join(" ");
+}
+
+function renderRibbonSegment(
+  slots: number[],
+  envelope: StatEnvelope,
+  mapX: (slot: number) => number,
+  mapY: (val: number) => number
+): string {
+  const upperCoords = slots.map(
+    (s, idx) => `${idx === 0 ? "M " : " L "}${mapX(s).toFixed(1)} ${mapY(envelope.upper[s] as number).toFixed(1)}`
+  );
+  const lowerCoords = [...slots]
+    .reverse()
+    .map(
+      (s) => ` L ${mapX(s).toFixed(1)} ${mapY(envelope.lower[s] as number).toFixed(1)}`
+    );
+  return `${upperCoords.join("")}${lowerCoords.join("")} Z`;
 }
 
 /* ---------------------------- AreaChart --------------------------- */
@@ -59,10 +214,16 @@ export function AreaChart({
   metricLabel,
   sensorName,
   multiSeries,
+  activeOverlays,
+  targetBand,
+  showEnvelope = false,
+  sharedHoverSlot,
+  onHoverSlotChange,
   events,
   enableZoom = true,
   enableTooltip = true,
   selectedDate,
+  isBackfilling = false,
   onInteractionChange,
   className = "",
 }: AreaChartProps) {
@@ -71,10 +232,14 @@ export function AreaChart({
   const svgRef = useRef<SVGSVGElement>(null);
 
   const isCompact = compact || height <= 60;
+  const hasSecondaryAxis =
+    !isCompact &&
+    Boolean(activeOverlays?.some((o) => o.useSecondaryAxis && o.points && o.points.length > 0));
+
   const W = 1000;
   const H = 260;
   const padL = isCompact ? 2 : 46;
-  const padR = isCompact ? 2 : 14;
+  const padR = isCompact ? 2 : hasSecondaryAxis ? 48 : 14;
   const padT = isCompact ? 2 : 16;
   const padB = isCompact ? 2 : 28;
   const plotW = W - padL - padR;
@@ -87,9 +252,11 @@ export function AreaChart({
   const [zoomRange, setZoomRange] = useState<[number, number] | null>(null);
   const [activePreset, setActivePreset] = useState<"1H" | "3H" | "6H" | "12H" | "24H" | null>(null);
 
-  // Hover & Crosshair State
-  const [hoverSlot, setHoverSlot] = useState<number | null>(null);
+  // Controlled vs Uncontrolled Hover Crosshair State
+  const [localHoverSlot, setLocalHoverSlot] = useState<number | null>(null);
+  const effectiveHoverSlot = sharedHoverSlot !== undefined ? sharedHoverSlot : localHoverSlot;
   const [pointerPx, setPointerPx] = useState<{ x: number; y: number } | null>(null);
+  const lastEmittedSlotRef = useRef<number | null>(null);
 
   // Drag-to-Select State
   const [dragStartSlot, setDragStartSlot] = useState<number | null>(null);
@@ -104,7 +271,7 @@ export function AreaChart({
     ? 287
     : Math.max(1, totalSlots - 1);
 
-  // Check valid points across the whole dataset
+  // Check valid points across the whole primary dataset
   const allValidPoints = useMemo(() => {
     return points
       .map((p, i) => ({ ...p, origIdx: p.slot ?? i }))
@@ -145,7 +312,7 @@ export function AreaChart({
     [padL, padR, plotW, visibleStart, visibleEnd]
   );
 
-  // Determine Y domain from visible points (fallback to allValidPoints)
+  // Primary Y Domain Calculation
   const effectivePointsForY = visibleValidPoints.length > 0 ? visibleValidPoints : allValidPoints;
   const { min, max } = useMemo(() => {
     if (effectivePointsForY.length === 0) return { min: 0, max: 10 };
@@ -168,38 +335,109 @@ export function AreaChart({
     [padT, plotH, min, max]
   );
 
-  // Group visible continuous points into segments so gaps are physically preserved
-  const segmentPaths = useMemo(() => {
-    const maxGap = isDaily288 ? 2 : 2;
-    const segments: Array<Array<typeof allValidPoints[0]>> = [];
-    let curSeg: Array<typeof allValidPoints[0]> = [];
-
-    for (let i = 0; i < visibleValidPoints.length; i++) {
-      const pt = visibleValidPoints[i];
-      if (curSeg.length === 0) {
-        curSeg.push(pt);
-      } else {
-        const prev = curSeg[curSeg.length - 1];
-        if (pt.origIdx - prev.origIdx <= maxGap) {
-          curSeg.push(pt);
-        } else {
-          segments.push(curSeg);
-          curSeg = [pt];
-        }
+  // Secondary Y Domain Calculation for Overlays
+  const secondaryValidPoints = useMemo(() => {
+    if (!hasSecondaryAxis || !activeOverlays) return [];
+    const pts: { origIdx: number; value: number }[] = [];
+    for (const ov of activeOverlays) {
+      if (ov.useSecondaryAxis && ov.points) {
+        ov.points.forEach((p, i) => {
+          const idx = p.slot ?? i;
+          if (typeof p.value === "number" && Number.isFinite(p.value)) {
+            pts.push({ origIdx: idx, value: p.value });
+          }
+        });
       }
     }
-    if (curSeg.length > 0) {
-      segments.push(curSeg);
-    }
+    return pts;
+  }, [hasSecondaryAxis, activeOverlays]);
 
-    return segments.map((seg) => {
-      const linePath = seg.map((p, i) => `${i === 0 ? "M" : "L"}${x(p.origIdx).toFixed(1)},${y(p.value).toFixed(1)}`).join(" ");
-      const firstX = x(seg[0].origIdx).toFixed(1);
-      const lastX = x(seg[seg.length - 1].origIdx).toFixed(1);
-      const areaPath = `${linePath} L${lastX},${(H - padB).toFixed(1)} L${firstX},${(H - padB).toFixed(1)} Z`;
-      return { linePath, areaPath, isSingle: seg.length === 1, singlePt: seg[0] };
-    });
-  }, [visibleValidPoints, isDaily288, x, y, H, padB]);
+  const visibleSecondaryPoints = useMemo(() => {
+    return secondaryValidPoints.filter((p) => p.origIdx >= visibleStart && p.origIdx <= visibleEnd);
+  }, [secondaryValidPoints, visibleStart, visibleEnd]);
+
+  const effectiveSecondaryPoints =
+    visibleSecondaryPoints.length > 0 ? visibleSecondaryPoints : secondaryValidPoints;
+
+  const { secMin, secMax } = useMemo(() => {
+    if (!hasSecondaryAxis || effectiveSecondaryPoints.length === 0) {
+      return { secMin: 0, secMax: 100 };
+    }
+    const vals = effectiveSecondaryPoints.map((p) => p.value);
+    let vMin = Math.min(...vals);
+    let vMax = Math.max(...vals);
+    if (vMax === vMin) {
+      vMax += 1;
+      vMin -= 1;
+    }
+    const pad = (vMax - vMin) * 0.12 || 1;
+    return {
+      secMin: Math.floor(vMin - pad),
+      secMax: Math.ceil(vMax + pad),
+    };
+  }, [hasSecondaryAxis, effectiveSecondaryPoints]);
+
+  const ySec = useCallback(
+    (v: number) => padT + (1 - (v - secMin) / Math.max(1, secMax - secMin)) * plotH,
+    [padT, plotH, secMin, secMax]
+  );
+
+  const fmtSecY = useCallback(
+    (v: number) => {
+      if (Math.abs(v) >= 1000) return `${Math.round(v / 100) / 10}k`;
+      if (secMax - secMin < 3) return v.toFixed(2);
+      return `${Math.round(v * 10) / 10}`;
+    },
+    [secMin, secMax]
+  );
+
+  // Group visible continuous points into segments so gaps are physically preserved
+  const segmentPaths = useMemo(() => {
+    return computeSegmentPaths(points, visibleStart, visibleEnd, x, y, H - padB, 2);
+  }, [points, visibleStart, visibleEnd, x, y, H, padB]);
+
+  // Moving statistical envelopes for confidence ribbon
+  const envelope = useMemo(() => {
+    if (!showEnvelope || isCompact) return null;
+    return calculateStatisticalEnvelopes(points, 12);
+  }, [showEnvelope, isCompact, points]);
+
+  const envelopeRibbonPath = useMemo(() => {
+    if (!showEnvelope || !envelope || isCompact) return "";
+    return buildEnvelopeRibbonPath(envelope, points, visibleStart, visibleEnd, x, y);
+  }, [showEnvelope, envelope, isCompact, points, visibleStart, visibleEnd, x, y]);
+
+  // Agronomic target corridor geometry
+  const targetCorridor = useMemo(() => {
+    if (!targetBand || isCompact) return null;
+    const bMin = Math.min(targetBand.min, targetBand.max);
+    const bMax = Math.max(targetBand.min, targetBand.max);
+
+    const yTopRaw = y(bMax);
+    const yBottomRaw = y(bMin);
+
+    const bandTop = Math.max(padT, Math.min(H - padB, yTopRaw));
+    const bandBottom = Math.max(padT, Math.min(H - padB, yBottomRaw));
+    const bandHeight = Math.max(0, bandBottom - bandTop);
+
+    const isVisible = bandHeight > 0;
+    const showTopLine = yTopRaw >= padT && yTopRaw <= H - padB;
+    const showBottomLine = yBottomRaw >= padT && yBottomRaw <= H - padB;
+    const bandColor = targetBand.color || "#10b981";
+
+    return {
+      bandTop,
+      bandBottom,
+      bandHeight,
+      isVisible,
+      showTopLine,
+      showBottomLine,
+      yTopRaw,
+      yBottomRaw,
+      bandColor,
+      label: targetBand.label,
+    };
+  }, [targetBand, isCompact, y, padT, H, padB]);
 
   // Milestone labels on X-axis (adaptive to zoom window)
   const milestones = useMemo(() => {
@@ -208,7 +446,6 @@ export function AreaChart({
 
     if (isDaily288) {
       if (!zoomRange || span >= 240) {
-        // Standard full 24H milestones
         return [
           { slot: 0, label: "00:00" },
           { slot: 48, label: "04:00" },
@@ -220,7 +457,6 @@ export function AreaChart({
         ].filter((m) => m.slot >= visibleStart && m.slot <= visibleEnd);
       }
 
-      // Dynamic granular milestones for zoomed 24H view
       const step = span <= 15 ? 3 : span <= 36 ? 6 : span <= 80 ? 12 : 24;
       const res: { slot: number; label: string }[] = [];
       const firstSlot = Math.ceil(visibleStart / step) * step;
@@ -267,8 +503,7 @@ export function AreaChart({
     const spanMap = { "1H": 12, "3H": 36, "6H": 72, "12H": 144 };
     const span = spanMap[preset];
 
-    // Center around hoverSlot, or the last available measured point, or current time
-    let targetSlot = hoverSlot;
+    let targetSlot = effectiveHoverSlot;
     if (targetSlot === null) {
       const last = allValidPoints[allValidPoints.length - 1];
       targetSlot = last ? last.origIdx : 144;
@@ -286,7 +521,8 @@ export function AreaChart({
   const resetZoom = () => {
     setZoomRange(null);
     setActivePreset("24H");
-    setHoverSlot(null);
+    setLocalHoverSlot(null);
+    onHoverSlotChange?.(null);
   };
 
   const pan = (deltaSlots: number) => {
@@ -331,8 +567,13 @@ export function AreaChart({
     }
 
     if (enableTooltip) {
-      setHoverSlot(slot);
+      setLocalHoverSlot(slot);
       setPointerPx({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+
+      if (slot !== lastEmittedSlotRef.current) {
+        lastEmittedSlotRef.current = slot;
+        onHoverSlotChange?.(slot);
+      }
     }
   };
 
@@ -381,8 +622,12 @@ export function AreaChart({
 
   const handlePointerLeave = () => {
     if (!isDragging) {
-      setHoverSlot(null);
+      setLocalHoverSlot(null);
       setPointerPx(null);
+      if (lastEmittedSlotRef.current !== null) {
+        lastEmittedSlotRef.current = null;
+        onHoverSlotChange?.(null);
+      }
       handleInteractionEnd();
     }
   };
@@ -392,13 +637,17 @@ export function AreaChart({
     if (isCompact) return;
     if (e.key === "ArrowRight") {
       e.preventDefault();
-      setHoverSlot((prev) => Math.min(visibleEnd, (prev ?? visibleStart) + 1));
+      const next = Math.min(visibleEnd, (effectiveHoverSlot ?? visibleStart) + 1);
+      setLocalHoverSlot(next);
+      onHoverSlotChange?.(next);
     } else if (e.key === "ArrowLeft") {
       e.preventDefault();
-      setHoverSlot((prev) => Math.max(visibleStart, (prev ?? visibleStart) - 1));
+      const prev = Math.max(visibleStart, (effectiveHoverSlot ?? visibleStart) - 1);
+      setLocalHoverSlot(prev);
+      onHoverSlotChange?.(prev);
     } else if (e.key === "+" || e.key === "=") {
       e.preventDefault();
-      pan(0); // trigger zoom in
+      pan(0);
     } else if (e.key === "-") {
       e.preventDefault();
     } else if (e.key === "Escape" || e.key.toLowerCase() === "r") {
@@ -411,29 +660,29 @@ export function AreaChart({
   // Empty state handling
   if (allValidPoints.length === 0) {
     return (
-      <div className={`flex w-full items-center justify-center rounded-xl border border-dashed border-slate-700/40 text-xs text-slate-400 ${className}`} style={{ height }}>
+      <div
+        className={`flex w-full items-center justify-center rounded-xl border border-dashed border-slate-700/40 text-xs text-slate-400 ${className}`}
+        style={{ height }}
+      >
         No measured telemetry available.
       </div>
     );
   }
 
-  // Active point for primary series at hoverSlot
-  const activePt = hoverSlot !== null ? points[hoverSlot] : null;
+  // Active point for primary series at effectiveHoverSlot
+  const activePt = effectiveHoverSlot !== null ? points[effectiveHoverSlot] : null;
   const lastPoint = allValidPoints[allValidPoints.length - 1];
 
-  // Tooltip dynamic boundary calculation
-  const containerW = containerRef.current?.clientWidth || 600;
-  const isRightSide = hoverSlot !== null && x(hoverSlot) > W * 0.55;
-  const tooltipLeft = hoverSlot !== null ? (x(hoverSlot) / W) * containerW : 0;
-
-  // Matching event marker if hoverSlot is near an event
+  // Matching event marker if effectiveHoverSlot is near an event
   const matchingEvent = useMemo(() => {
-    if (!events || hoverSlot === null) return null;
-    const targetTime = points[hoverSlot]?.label;
-    return events.find((ev) => ev.time === targetTime || (ev.slot !== undefined && Math.abs(ev.slot - hoverSlot) <= 1));
-  }, [events, hoverSlot, points]);
+    if (!events || effectiveHoverSlot === null) return null;
+    const targetTime = points[effectiveHoverSlot]?.label;
+    return events.find(
+      (ev) => ev.time === targetTime || (ev.slot !== undefined && Math.abs(ev.slot - effectiveHoverSlot) <= 1)
+    );
+  }, [events, effectiveHoverSlot, points]);
 
-  // Bare compact sparkline mode (100% backward compatible for metric cards)
+  // Bare compact sparkline mode (100% backward compatible for dashboard carousel thumbnails)
   if (isCompact) {
     return (
       <svg viewBox={`0 0 ${W} ${H}`} className="w-full" style={{ height }} preserveAspectRatio="none">
@@ -471,13 +720,13 @@ export function AreaChart({
       ref={containerRef}
       tabIndex={0}
       onKeyDown={handleKeyDown}
-      className={`relative flex flex-col justify-between select-none outline-none focus:ring-1 focus:ring-emerald-500/30 rounded-xl ${className}`}
+      className={`group relative flex flex-col justify-between select-none outline-none rounded-2xl border border-white/10 bg-slate-900/40 p-2 shadow-2xl backdrop-blur-md transition-all duration-300 focus:ring-1 focus:ring-emerald-500/40 ${className}`}
       style={{ height }}
       aria-label="Environmental Telemetry Interactive Chart"
     >
       {/* Top Header / Interactive Range Toolbar */}
       {enableZoom && isDaily288 && (
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-1.5 px-1 text-[10px]">
+        <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1.5 px-1 text-[10px]">
           <div className="flex items-center gap-1">
             <span className="font-semibold text-slate-400 text-[10px] uppercase tracking-wider">Zoom:</span>
             {(["1H", "3H", "6H", "12H", "24H"] as const).map((r) => {
@@ -489,7 +738,7 @@ export function AreaChart({
                   onClick={() => applyPreset(r)}
                   className={`cursor-pointer rounded px-2 py-0.5 font-bold transition ${
                     isSelected
-                      ? "bg-emerald-500 text-white shadow-sm"
+                      ? "bg-emerald-500 text-white shadow-sm ring-1 ring-emerald-400/50"
                       : "bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white"
                   }`}
                 >
@@ -498,6 +747,13 @@ export function AreaChart({
               );
             })}
           </div>
+
+          {isBackfilling && (
+            <div className="flex items-center gap-1.5 rounded-full bg-cyan-500/10 px-2.5 py-0.5 text-[9px] font-semibold text-cyan-300 ring-1 ring-cyan-500/30 animate-pulse">
+              <span className="h-1.5 w-1.5 rounded-full bg-cyan-400"></span>
+              <span>Syncing 24H history...</span>
+            </div>
+          )}
 
           <div className="flex items-center gap-1">
             {zoomRange && (
@@ -529,15 +785,15 @@ export function AreaChart({
                 </button>
               </>
             )}
-            <span className="text-[10px] font-medium text-slate-400">
+            <span className="text-[10px] font-medium text-slate-400 font-mono">
               {zoomRange ? `${points[visibleStart]?.label} – ${points[visibleEnd]?.label}` : "Full 24H"}
             </span>
           </div>
         </div>
       )}
 
-      {/* Main SVG Chart */}
-      <div className="relative flex-1 w-full overflow-hidden">
+      {/* Inner Core: Obsidian display viewport with specular inner edge highlight */}
+      <div className="relative flex-1 w-full overflow-visible rounded-xl border border-white/5 bg-[#051119]/80 shadow-[inset_0_1px_1px_rgba(255,255,255,0.08)]">
         <svg
           ref={svgRef}
           viewBox={`0 0 ${W} ${H}`}
@@ -550,46 +806,158 @@ export function AreaChart({
           onWheel={handleWheel}
         >
           <defs>
+            {/* 1. Multi-stop Primary Area Curve Gradient */}
             <linearGradient id={`grad-${gradId}`} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor={color} stopOpacity="0.28" />
-              <stop offset="100%" stopColor={color} stopOpacity="0.02" />
+              <stop offset="0%" stopColor={color} stopOpacity="0.36" />
+              <stop offset="25%" stopColor={color} stopOpacity="0.20" />
+              <stop offset="70%" stopColor={color} stopOpacity="0.04" />
+              <stop offset="100%" stopColor={color} stopOpacity="0.00" />
             </linearGradient>
+
+            {/* 2. Specular Top Hairline Reflection */}
+            <linearGradient id={`specular-top-${gradId}`} x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0%" stopColor="#ffffff" stopOpacity="0.00" />
+              <stop offset="20%" stopColor="#ffffff" stopOpacity="0.25" />
+              <stop offset="50%" stopColor="#ffffff" stopOpacity="0.45" />
+              <stop offset="80%" stopColor="#ffffff" stopOpacity="0.25" />
+              <stop offset="100%" stopColor="#ffffff" stopOpacity="0.00" />
+            </linearGradient>
+
+            {/* 3. Radial Opacity Gridline Mask */}
+            <radialGradient id={`grid-radial-mask-${gradId}`} cx="50%" cy="50%" r="55%" fx="50%" fy="50%">
+              <stop offset="0%" stopColor="#ffffff" stopOpacity="0.40" />
+              <stop offset="55%" stopColor="#ffffff" stopOpacity="0.20" />
+              <stop offset="85%" stopColor="#ffffff" stopOpacity="0.06" />
+              <stop offset="100%" stopColor="#ffffff" stopOpacity="0.01" />
+            </radialGradient>
+            <mask id={`grid-mask-${gradId}`}>
+              <rect x={padL} y={padT} width={plotW} height={plotH} fill={`url(#grid-radial-mask-${gradId})`} />
+            </mask>
+
+            {/* 4. Active Crosshair Glow Filter */}
+            <filter id={`glow-${gradId}`} x="-50%" y="-50%" width="200%" height="200%">
+              <feGaussianBlur stdDeviation="3" result="blur" />
+              <feColorMatrix type="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 1.8 0" result="glow" />
+              <feMerge>
+                <feMergeNode in="glow" />
+                <feMergeNode in="SourceGraphic" />
+              </feMerge>
+            </filter>
           </defs>
 
-          {/* Horizontal Y-Gridlines & Labels */}
-          {Array.from({ length: yTicks + 1 }, (_, i) => {
-            const v = min + ((max - min) / yTicks) * i;
-            return (
-              <g key={i}>
-                <line x1={padL} x2={W - padR} y1={y(v)} y2={y(v)} stroke="#1e293b" strokeWidth="1" strokeDasharray="3 3" opacity="0.6" />
-                <text x={padL - 8} y={y(v) + 4} textAnchor="end" fontSize="11" fill="#94a3b8">
-                  {fmtY(v)}
+          {/* Gridlines wrapped in Radial Mask */}
+          <g mask={`url(#grid-mask-${gradId})`}>
+            {Array.from({ length: yTicks + 1 }, (_, i) => {
+              const v = min + ((max - min) / yTicks) * i;
+              return (
+                <line
+                  key={`hgrid-${i}`}
+                  x1={padL}
+                  x2={W - padR}
+                  y1={y(v)}
+                  y2={y(v)}
+                  stroke="#38bdf8"
+                  strokeWidth="1"
+                  strokeDasharray="3 3"
+                  strokeOpacity="0.35"
+                />
+              );
+            })}
+            {milestones.map((m) => (
+              <line
+                key={`vgrid-${m.slot}`}
+                x1={x(m.slot)}
+                x2={x(m.slot)}
+                y1={padT}
+                y2={H - padB}
+                stroke="#38bdf8"
+                strokeWidth="1"
+                strokeDasharray="2 4"
+                strokeOpacity="0.30"
+              />
+            ))}
+          </g>
+
+          {/* Specular Top Hairline */}
+          <line
+            x1={padL}
+            x2={W - padR}
+            y1={padT}
+            y2={padT}
+            stroke={`url(#specular-top-${gradId})`}
+            strokeWidth="1"
+          />
+
+          {/* Agronomic Target Corridor (Guidance Shaded Band & Dashed Boundaries) */}
+          {targetCorridor && targetCorridor.isVisible && (
+            <g className="agronomic-target-corridor pointer-events-none">
+              <rect
+                x={padL}
+                y={targetCorridor.bandTop}
+                width={plotW}
+                height={targetCorridor.bandHeight}
+                fill={targetCorridor.bandColor}
+                fillOpacity="0.06"
+                rx="2"
+              />
+              {targetCorridor.showTopLine && (
+                <line
+                  x1={padL}
+                  x2={W - padR}
+                  y1={targetCorridor.yTopRaw}
+                  y2={targetCorridor.yTopRaw}
+                  stroke={targetCorridor.bandColor}
+                  strokeWidth="1.2"
+                  strokeDasharray="4 4"
+                  strokeOpacity="0.60"
+                />
+              )}
+              {targetCorridor.showBottomLine && (
+                <line
+                  x1={padL}
+                  x2={W - padR}
+                  y1={targetCorridor.yBottomRaw}
+                  y2={targetCorridor.yBottomRaw}
+                  stroke={targetCorridor.bandColor}
+                  strokeWidth="1.2"
+                  strokeDasharray="4 4"
+                  strokeOpacity="0.60"
+                />
+              )}
+              {targetCorridor.bandHeight > 16 && (
+                <text
+                  x={W - padR - 8}
+                  y={Math.min(H - padB - 6, Math.max(padT + 12, targetCorridor.yTopRaw + 12))}
+                  textAnchor="end"
+                  fontSize="9"
+                  fontWeight="600"
+                  fill={targetCorridor.bandColor}
+                  opacity="0.75"
+                  className="font-mono tracking-tight"
+                >
+                  {targetCorridor.label}
                 </text>
-              </g>
-            );
-          })}
+              )}
+            </g>
+          )}
 
-          {/* Vertical Milestone Guides */}
-          {milestones.map((m) => (
-            <line
-              key={`vgrid-${m.slot}`}
-              x1={x(m.slot)}
-              x2={x(m.slot)}
-              y1={padT}
-              y2={H - padB}
-              stroke="#1e293b"
-              strokeWidth="1"
-              strokeDasharray="2 4"
-              opacity="0.5"
+          {/* Statistical Confidence Ribbon (Closed Polygon Path) */}
+          {showEnvelope && envelopeRibbonPath && (
+            <path
+              d={envelopeRibbonPath}
+              fill={color}
+              fillOpacity="0.10"
+              stroke="none"
+              vectorEffect="non-scaling-stroke"
             />
-          ))}
+          )}
 
-          {/* Shaded Area per Continuous Segment */}
+          {/* Primary Series Shaded Area per Continuous Segment */}
           {segmentPaths.map((sp, idx) => (
             <path key={`area-${idx}`} d={sp.areaPath} fill={`url(#grad-${gradId})`} />
           ))}
 
-          {/* Trend Curve per Continuous Segment */}
+          {/* Primary Series Trend Curve per Continuous Segment */}
           {segmentPaths.map((sp, idx) =>
             sp.isSingle ? (
               <circle key={`dot-${idx}`} cx={x(sp.singlePt.origIdx)} cy={y(sp.singlePt.value)} r="3" fill={color} />
@@ -607,6 +975,49 @@ export function AreaChart({
             )
           )}
 
+          {/* Secondary Multi-Series Physical Overlay Curves */}
+          {!isCompact &&
+            activeOverlays?.map((ov) => {
+              const ovSegments = computeSegmentPaths(
+                ov.points,
+                visibleStart,
+                visibleEnd,
+                x,
+                ov.useSecondaryAxis ? ySec : y,
+                H - padB,
+                2
+              );
+
+              return (
+                <g key={`overlay-${ov.metricId}`}>
+                  {ovSegments.map((sp, idx) =>
+                    sp.isSingle ? (
+                      <circle
+                        key={`ov-dot-${ov.metricId}-${idx}`}
+                        cx={x(sp.singlePt.origIdx)}
+                        cy={ov.useSecondaryAxis ? ySec(sp.singlePt.value) : y(sp.singlePt.value)}
+                        r="3.2"
+                        fill={ov.color}
+                      />
+                    ) : (
+                      <path
+                        key={`ov-line-${ov.metricId}-${idx}`}
+                        d={sp.linePath}
+                        fill="none"
+                        stroke={ov.color}
+                        strokeWidth={ov.strokeWidth ?? 2.0}
+                        strokeDasharray={ov.strokeDasharray}
+                        strokeLinejoin="round"
+                        strokeLinecap="round"
+                        vectorEffect="non-scaling-stroke"
+                        opacity="0.95"
+                      />
+                    )
+                  )}
+                </g>
+              );
+            })}
+
           {/* Fertigation Event Markers along timeline */}
           {events &&
             events.map((ev, idx) => {
@@ -615,7 +1026,16 @@ export function AreaChart({
               const evX = x(targetSlot);
               return (
                 <g key={`ev-${idx}`} className="cursor-pointer">
-                  <line x1={evX} x2={evX} y1={padT} y2={H - padB} stroke="#10b981" strokeWidth="1.2" strokeDasharray="2 2" opacity="0.8" />
+                  <line
+                    x1={evX}
+                    x2={evX}
+                    y1={padT}
+                    y2={H - padB}
+                    stroke="#10b981"
+                    strokeWidth="1.2"
+                    strokeDasharray="2 2"
+                    opacity="0.8"
+                  />
                   <polygon
                     points={`${evX},${padT - 2} ${evX - 4},${padT - 8} ${evX + 4},${padT - 8}`}
                     fill="#10b981"
@@ -641,27 +1061,73 @@ export function AreaChart({
             </g>
           )}
 
-          {/* Active Hover Crosshair Line */}
-          {enableTooltip && hoverSlot !== null && hoverSlot >= visibleStart && hoverSlot <= visibleEnd && (
-            <g pointerEvents="none">
-              <line
-                x1={x(hoverSlot)}
-                x2={x(hoverSlot)}
-                y1={padT}
-                y2={H - padB}
-                stroke="#38bdf8"
-                strokeWidth="1.5"
-                strokeDasharray="3 3"
-                opacity="0.9"
-              />
-              {activePt && typeof activePt.value === "number" && (
-                <g>
-                  <circle cx={x(hoverSlot)} cy={y(activePt.value)} r="7" fill={color} fillOpacity="0.3" />
-                  <circle cx={x(hoverSlot)} cy={y(activePt.value)} r="4" fill={color} stroke="#ffffff" strokeWidth="2" />
-                </g>
-              )}
-            </g>
-          )}
+          {/* Synchronized Hover Crosshair Line and Specular Pulse Indicators */}
+          {enableTooltip &&
+            effectiveHoverSlot !== null &&
+            effectiveHoverSlot >= visibleStart &&
+            effectiveHoverSlot <= visibleEnd && (
+              <g pointerEvents="none">
+                <line
+                  x1={x(effectiveHoverSlot)}
+                  x2={x(effectiveHoverSlot)}
+                  y1={padT}
+                  y2={H - padB}
+                  stroke="#38bdf8"
+                  strokeWidth="1.5"
+                  strokeDasharray="3 3"
+                  strokeOpacity="0.9"
+                />
+
+                {/* Primary Series Indicator Dot */}
+                {activePt && typeof activePt.value === "number" && (
+                  <g>
+                    <circle
+                      cx={x(effectiveHoverSlot)}
+                      cy={y(activePt.value)}
+                      r="8"
+                      fill={color}
+                      fillOpacity="0.4"
+                      filter={`url(#glow-${gradId})`}
+                    />
+                    <circle
+                      cx={x(effectiveHoverSlot)}
+                      cy={y(activePt.value)}
+                      r="3.5"
+                      fill="#ffffff"
+                      stroke={color}
+                      strokeWidth="2.5"
+                    />
+                  </g>
+                )}
+
+                {/* Secondary Overlay Indicator Dots */}
+                {!isCompact &&
+                  activeOverlays?.map((ov) => {
+                    const ovPt = ov.points[effectiveHoverSlot];
+                    if (!ovPt || typeof ovPt.value !== "number" || !Number.isFinite(ovPt.value)) return null;
+                    const ovY = ov.useSecondaryAxis ? ySec(ovPt.value) : y(ovPt.value);
+                    return (
+                      <g key={`ov-active-dot-${ov.metricId}`}>
+                        <circle
+                          cx={x(effectiveHoverSlot)}
+                          cy={ovY}
+                          r="6.5"
+                          fill={ov.color}
+                          fillOpacity="0.35"
+                        />
+                        <circle
+                          cx={x(effectiveHoverSlot)}
+                          cy={ovY}
+                          r="3"
+                          fill="#ffffff"
+                          stroke={ov.color}
+                          strokeWidth="2"
+                        />
+                      </g>
+                    );
+                  })}
+              </g>
+            )}
 
           {/* Latest Measured Sample Indicator (Pulse) */}
           {lastPoint && lastPoint.origIdx >= visibleStart && lastPoint.origIdx <= visibleEnd && (
@@ -669,6 +1135,61 @@ export function AreaChart({
               <circle cx={x(lastPoint.origIdx)} cy={y(lastPoint.value)} r="7" fill={color} fillOpacity="0.25" />
               <circle cx={x(lastPoint.origIdx)} cy={y(lastPoint.value)} r="4" fill={color} stroke="#fff" strokeWidth="1.8" />
             </g>
+          )}
+
+          {/* Horizontal Y-Axis Labels (Left) */}
+          {Array.from({ length: yTicks + 1 }, (_, i) => {
+            const v = min + ((max - min) / yTicks) * i;
+            return (
+              <text
+                key={`pri-y-tick-${i}`}
+                x={padL - 8}
+                y={y(v) + 4}
+                textAnchor="end"
+                fontSize="11"
+                fill="#94a3b8"
+                fontWeight="500"
+              >
+                {fmtY(v)}
+              </text>
+            );
+          })}
+
+          {/* Right-Aligned Secondary Y-Axis Ticks */}
+          {hasSecondaryAxis &&
+            Array.from({ length: yTicks + 1 }, (_, i) => {
+              const secVal = secMin + ((secMax - secMin) / yTicks) * i;
+              const yPos = padT + (1 - i / yTicks) * plotH;
+              const firstSecOverlay = activeOverlays?.find((o) => o.useSecondaryAxis);
+              const tickColor = firstSecOverlay?.color || "#94a3b8";
+
+              return (
+                <text
+                  key={`sec-y-tick-${i}`}
+                  x={W - padR + 8}
+                  y={yPos + 4}
+                  textAnchor="start"
+                  fontSize="11"
+                  fill={tickColor}
+                  fontWeight="500"
+                >
+                  {fmtSecY(secVal)}
+                </text>
+              );
+            })}
+
+          {/* Secondary Metric Unit Indicator in Top-Right */}
+          {hasSecondaryAxis && (
+            <text
+              x={W - padR + 8}
+              y={padT - 2}
+              textAnchor="start"
+              fontSize="11"
+              fontWeight="600"
+              fill={activeOverlays?.find((o) => o.useSecondaryAxis)?.color || "#cbd5e1"}
+            >
+              {activeOverlays?.find((o) => o.useSecondaryAxis)?.unit || ""}
+            </text>
           )}
 
           {/* X-Axis Milestone Labels */}
@@ -686,7 +1207,7 @@ export function AreaChart({
             </text>
           ))}
 
-          {/* Metric Unit Indicator in Top-Left */}
+          {/* Primary Metric Unit Indicator in Top-Left */}
           {unit && (
             <text x={padL - 8} y={padT - 2} textAnchor="end" fontSize="11" fontWeight="600" fill="#cbd5e1">
               {unit}
@@ -694,89 +1215,151 @@ export function AreaChart({
           )}
         </svg>
 
-        {/* Informative Floating Tooltip (Boundary Clamped & Glassmorphic) */}
-        {enableTooltip && hoverSlot !== null && hoverSlot >= visibleStart && hoverSlot <= visibleEnd && (
-          <div
-            className="pointer-events-none absolute z-30 min-w-[230px] max-w-[310px] rounded-xl border border-white/20 bg-[#071822]/95 p-3 shadow-2xl backdrop-blur-md transition-all duration-75 text-white"
-            style={{
-              top: "8px",
-              ...(isRightSide
-                ? { right: `${Math.max(10, containerW - tooltipLeft + 12)}px` }
-                : { left: `${Math.max(10, tooltipLeft + 12)}px` }),
-            }}
-          >
-            {/* Header: Timestamp, Date & Data Status */}
-            <div className="flex items-center justify-between border-b border-white/10 pb-2 text-[11px]">
-              <div className="flex items-center gap-1.5 font-bold text-slate-200">
-                <Clock className="h-3.5 w-3.5 text-emerald-400" />
-                <span>{activePt?.label || points[hoverSlot]?.label}</span>
-                <span className="text-slate-400 font-normal">
-                  • {activePt?.date || selectedDate || "Today"}
-                </span>
-              </div>
-              <span
-                className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${
-                  activePt?.value !== null && typeof activePt?.value === "number"
-                    ? "bg-emerald-500/20 text-emerald-400 ring-1 ring-emerald-400/30"
-                    : activePt?.status === "Upcoming"
-                    ? "bg-slate-700/40 text-slate-400"
-                    : "bg-amber-500/20 text-amber-300 ring-1 ring-amber-400/30"
-                }`}
-              >
-                {activePt?.value !== null && typeof activePt?.value === "number"
-                  ? "Valid"
-                  : activePt?.status || "No sample"}
-              </span>
-            </div>
+        {/* Informative Floating Tooltip (Dynamic Viewport Boundary Clamping & Luxury Glassmorphism) */}
+        {(() => {
+          if (
+            !enableTooltip ||
+            effectiveHoverSlot === null ||
+            effectiveHoverSlot < visibleStart ||
+            effectiveHoverSlot > visibleEnd
+          ) {
+            return null;
+          }
 
-            {/* Primary Focus Series Reading */}
-            <div className="mt-2.5 rounded-lg bg-white/5 p-2 border border-white/5">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <span className="h-2.5 w-2.5 rounded-full ring-2 ring-white/20" style={{ backgroundColor: color }} />
-                  <span className="text-[12px] font-bold text-white">{metricLabel || "Measured Telemetry"}</span>
+          const TOOLTIP_WIDTH = 270;
+          const MARGIN = 10;
+          const containerW = containerRef.current?.clientWidth || 600;
+          const hoverSvgX = x(effectiveHoverSlot);
+          const hoverPxX = (hoverSvgX / W) * containerW;
+
+          const fitsOnRight = hoverPxX + 14 + TOOLTIP_WIDTH <= containerW - MARGIN;
+          const fitsOnLeft = hoverPxX - 14 - TOOLTIP_WIDTH >= MARGIN;
+
+          let computedLeft: number;
+          if (fitsOnRight) {
+            computedLeft = hoverPxX + 14;
+          } else if (fitsOnLeft) {
+            computedLeft = hoverPxX - 14 - TOOLTIP_WIDTH;
+          } else {
+            computedLeft = Math.max(
+              MARGIN,
+              Math.min(
+                containerW - TOOLTIP_WIDTH - MARGIN,
+                hoverSvgX > W * 0.55 ? MARGIN : containerW - TOOLTIP_WIDTH - MARGIN
+              )
+            );
+          }
+
+          const isCompactHeight = height <= 180;
+          const overlayItems =
+            activeOverlays && activeOverlays.length > 0
+              ? activeOverlays.filter((o) => o.metricId !== metricId)
+              : [];
+          const multiSeriesItems =
+            multiSeries && multiSeries.length > 0
+              ? multiSeries.filter((s) => s.id !== metricId)
+              : [];
+
+          return (
+            <div
+              className={`pointer-events-none absolute z-40 w-[270px] max-w-[calc(100%-20px)] rounded-xl border border-white/15 bg-[#071822]/95 shadow-[inset_0_1px_1px_rgba(255,255,255,0.15),0_12px_32px_rgba(0,0,0,0.6)] backdrop-blur-xl transition-all duration-75 text-white ${
+                isCompactHeight ? "p-2.5 top-1" : "p-3 top-2"
+              }`}
+              style={{ left: `${Math.round(computedLeft)}px` }}
+            >
+              {/* Tooltip Header: Timestamp, Date & Data Status */}
+              <div className="flex items-center justify-between border-b border-white/10 pb-2 text-[11px]">
+                <div className="flex items-center gap-1.5 font-bold text-slate-200">
+                  <Clock className="h-3.5 w-3.5 text-emerald-400" />
+                  <span>{activePt?.label || points[effectiveHoverSlot]?.label}</span>
+                  <span className="text-slate-400 font-normal">
+                    • {activePt?.date || selectedDate || "Today"}
+                  </span>
                 </div>
-                <span className="text-[10px] text-slate-400 font-mono">
-                  {activePt?.sensorName || sensorName || "Sensor"}
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[9px] font-bold ${
+                    activePt?.value !== null && typeof activePt?.value === "number"
+                      ? "bg-emerald-500/20 text-emerald-400 ring-1 ring-emerald-400/30"
+                      : activePt?.status === "Upcoming"
+                      ? "bg-slate-700/40 text-slate-400"
+                      : "bg-amber-500/20 text-amber-300 ring-1 ring-amber-400/30"
+                  }`}
+                >
+                  {activePt?.value !== null && typeof activePt?.value === "number"
+                    ? "Valid"
+                    : activePt?.status || "No sample"}
                 </span>
               </div>
-              <div className="mt-1 flex items-baseline justify-between">
-                <div className="text-[18px] font-black tracking-tight text-white">
-                  {activePt?.value !== null && typeof activePt?.value === "number" ? (
-                    `${formatMetricValue(activePt.value, metricId)} ${unit}`
-                  ) : (
-                    <span className="text-sm font-semibold text-slate-400">No sample</span>
+
+              {/* Primary Focus Metric Reading */}
+              <div className="mt-2 rounded-lg bg-white/[0.04] p-2 border border-white/5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <span
+                      className="h-2.5 w-2.5 rounded-full ring-2 ring-white/20 shadow-sm"
+                      style={{ backgroundColor: color }}
+                    />
+                    <span className="text-[12px] font-bold text-white tracking-tight">
+                      {metricLabel || "Measured Telemetry"}
+                    </span>
+                  </div>
+                  <span className="text-[10px] text-slate-400 font-mono">
+                    {activePt?.sensorName || sensorName || "Sensor"}
+                  </span>
+                </div>
+                <div className="mt-1 flex items-baseline justify-between">
+                  <div className="text-[18px] font-black tracking-tight text-white font-mono">
+                    {activePt?.value !== null && typeof activePt?.value === "number" ? (
+                      `${formatMetricValue(activePt.value, metricId)} ${unit}`
+                    ) : (
+                      <span className="text-sm font-semibold text-slate-400 font-sans">No sample</span>
+                    )}
+                  </div>
+                  {typeof activePt?.delta === "number" && (
+                    <span
+                      className={`text-[11px] font-bold ${
+                        activePt.delta > 0
+                          ? "text-emerald-400"
+                          : activePt.delta < 0
+                          ? "text-sky-400"
+                          : "text-slate-400"
+                      }`}
+                    >
+                      {activePt.delta > 0 ? `+${activePt.delta}` : activePt.delta} {unit}{" "}
+                      {activePt.delta > 0 ? "▲" : activePt.delta < 0 ? "▼" : "•"}
+                    </span>
                   )}
                 </div>
-                {typeof activePt?.delta === "number" && (
-                  <span
-                    className={`text-[11px] font-bold ${
-                      activePt.delta > 0
-                        ? "text-emerald-400"
-                        : activePt.delta < 0
-                        ? "text-sky-400"
-                        : "text-slate-400"
-                    }`}
-                  >
-                    {activePt.delta > 0 ? `+${activePt.delta}` : activePt.delta} {unit}{" "}
-                    {activePt.delta > 0 ? "▲" : activePt.delta < 0 ? "▼" : "•"}
-                  </span>
-                )}
               </div>
-            </div>
 
-            {/* Synchronized Multi-Series Telemetry (when multiSeries is supplied) */}
-            {multiSeries && multiSeries.length > 0 && (
-              <div className="mt-2 space-y-1.5 border-t border-white/10 pt-2">
-                <div className="text-[9px] uppercase tracking-wider text-slate-400 font-semibold">
-                  Synchronized Telemetry
-                </div>
-                {multiSeries
-                  .filter((s) => s.id !== metricId)
-                  .map((s) => {
-                    const sPt = s.points[hoverSlot];
+              {/* Synchronized Multi-Series & Overlay Readings */}
+              {(overlayItems.length > 0 || multiSeriesItems.length > 0) && (
+                <div className="mt-2 space-y-1.5 border-t border-white/10 pt-2">
+                  <div className="text-[9px] uppercase tracking-wider text-slate-400 font-semibold">
+                    Synchronized Telemetry
+                  </div>
+                  {overlayItems.map((ov) => {
+                    const ovPt = ov.points[effectiveHoverSlot];
                     return (
-                      <div key={s.id} className="flex items-center justify-between text-[11px]">
+                      <div key={`tip-ov-${ov.metricId}`} className="flex items-center justify-between text-[11px]">
+                        <div className="flex items-center gap-1.5 truncate">
+                          <span className="h-2 w-2 rounded-full shrink-0" style={{ backgroundColor: ov.color }} />
+                          <span className="text-slate-300 truncate">{ov.label}</span>
+                        </div>
+                        <span className="font-semibold text-white ml-2 shrink-0 font-mono">
+                          {ovPt?.value !== null && typeof ovPt?.value === "number" ? (
+                            `${formatMetricValue(ovPt.value, ov.metricId)} ${ov.unit}`
+                          ) : (
+                            <span className="text-[10px] text-slate-500 font-sans">No sample</span>
+                          )}
+                        </span>
+                      </div>
+                    );
+                  })}
+                  {multiSeriesItems.map((s) => {
+                    const sPt = s.points[effectiveHoverSlot];
+                    return (
+                      <div key={`tip-ms-${s.id}`} className="flex items-center justify-between text-[11px]">
                         <div className="flex items-center gap-1.5 truncate">
                           <span className="h-2 w-2 rounded-full shrink-0" style={{ backgroundColor: s.color }} />
                           <span className="text-slate-300 truncate">{s.label}</span>
@@ -784,38 +1367,39 @@ export function AreaChart({
                             <span className="text-[9px] text-slate-500 font-mono">({s.sensorName})</span>
                           )}
                         </div>
-                        <span className="font-semibold text-white ml-2 shrink-0">
+                        <span className="font-semibold text-white ml-2 shrink-0 font-mono">
                           {sPt?.value !== null && typeof sPt?.value === "number" ? (
                             `${formatMetricValue(sPt.value, s.id)} ${s.unit}`
                           ) : (
-                            <span className="text-[10px] text-slate-500">No sample</span>
+                            <span className="text-[10px] text-slate-500 font-sans">No sample</span>
                           )}
                         </span>
                       </div>
                     );
                   })}
-              </div>
-            )}
-
-            {/* Fertigation Event Section (if matched) */}
-            {matchingEvent && (
-              <div className="mt-2.5 rounded-lg border border-emerald-400/30 bg-emerald-950/40 p-2 text-white">
-                <div className="flex items-center justify-between text-[10px]">
-                  <div className="flex items-center gap-1 font-bold text-emerald-400">
-                    <Droplets className="h-3 w-3" />
-                    <span>{matchingEvent.title}</span>
-                  </div>
-                  <span className="rounded bg-emerald-500/20 px-1 py-0.5 text-[9px] font-semibold uppercase text-emerald-300">
-                    {matchingEvent.status || "Event"}
-                  </span>
                 </div>
-                {matchingEvent.details && (
-                  <div className="mt-1 text-[10px] text-slate-300">{matchingEvent.details}</div>
-                )}
-              </div>
-            )}
-          </div>
-        )}
+              )}
+
+              {/* Fertigation Event Alert Section */}
+              {matchingEvent && (
+                <div className="mt-2 rounded-lg border border-emerald-400/30 bg-emerald-950/40 p-2 text-white shadow-[inset_0_1px_0_rgba(16,185,129,0.2)]">
+                  <div className="flex items-center justify-between text-[10px]">
+                    <div className="flex items-center gap-1 font-bold text-emerald-400">
+                      <Droplets className="h-3 w-3" />
+                      <span>{matchingEvent.title}</span>
+                    </div>
+                    <span className="rounded bg-emerald-500/20 px-1 py-0.5 text-[9px] font-semibold uppercase text-emerald-300">
+                      {matchingEvent.status || "Event"}
+                    </span>
+                  </div>
+                  {matchingEvent.details && (
+                    <div className="mt-1 text-[10px] text-slate-300">{matchingEvent.details}</div>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })()}
       </div>
     </div>
   );
@@ -861,7 +1445,16 @@ export function DualLineChart({
         const v = aMin + (aMax - aMin) * t;
         return (
           <g key={t}>
-            <line x1={padL} x2={W - padR} y1={ya(v)} y2={ya(v)} stroke="#eef1f6" strokeWidth="1" />
+            <line
+              x1={padL}
+              x2={W - padR}
+              y1={ya(v)}
+              y2={ya(v)}
+              stroke="#334155"
+              strokeWidth="1"
+              strokeDasharray="3 3"
+              strokeOpacity="0.35"
+            />
             <text x={padL - 8} y={ya(v) + 4} textAnchor="end" fontSize="12" fill="#94a3b8">
               {Math.round(v)}
             </text>
@@ -875,8 +1468,8 @@ export function DualLineChart({
       <path d={pathFor((i) => ya(points[i].a))} fill="none" stroke={colorA} strokeWidth="2" vectorEffect="non-scaling-stroke" />
       {points.map((p, i) => (
         <g key={i}>
-          <circle cx={x(i)} cy={ya(p.a)} r="3.2" fill={colorA} stroke="#fff" strokeWidth="1.4" />
-          <circle cx={x(i)} cy={yb(p.b)} r="3.2" fill={colorB} stroke="#fff" strokeWidth="1.4" />
+          <circle cx={x(i)} cy={ya(p.a)} r="3.5" fill={colorA} stroke="#ffffff" strokeWidth="1.6" />
+          <circle cx={x(i)} cy={yb(p.b)} r="3.5" fill={colorB} stroke="#ffffff" strokeWidth="1.6" />
         </g>
       ))}
       {points.map((p, i) => (
@@ -911,7 +1504,7 @@ export function Donut({
   return (
     <div className="relative" style={{ width: size, height: size }}>
       <svg width={size} height={size} className="-rotate-90">
-        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="#eef1f6" strokeWidth={stroke} />
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="#1e293b" strokeWidth={stroke} strokeOpacity="0.6" />
         {segments.map((s, i) => {
           const len = (s.value / sum) * c;
           const el = (
@@ -933,8 +1526,8 @@ export function Donut({
         })}
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center">
-        <span className="text-2xl font-bold text-slate-900">{total}</span>
-        <span className="text-xs text-slate-400">{label}</span>
+        <span className="text-2xl font-black tracking-tight text-white">{total}</span>
+        <span className="text-[11px] font-medium uppercase tracking-wider text-slate-400">{label}</span>
       </div>
     </div>
   );

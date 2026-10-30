@@ -2141,3 +2141,178 @@ Detailed analysis revealed the exact frontend mechanism:
    - An active 60-second polling effect runs while viewing the live 24H range, automatically pulling newly completed 5-minute buckets from the ESP32 into `telemetryHistory`.
 4. **Safe Field Resolution (`src/lib/telemetry-presentation.ts`)**:
    - `hSlot.temperatureAirC ?? hSlot.temperatureC ?? null` ensures seamless backward and forward compatibility.
+
+
+---
+
+# 40. High-End Agritech Analytics & Client-Side Microclimate Presentation Architecture (Milestone 3 / SP-M3-001)
+
+## 40.1 Background & Agronomic Rationale
+The Web UI Environmental 24H telemetry presentation provides agronomists, commercial growers, and greenhouse operators with instant visibility into crop microclimates. While ESP32 firmware remains the physical runtime authority, advanced agritech analytics—specifically Vapor Pressure Deficit (VPD), moving statistical confidence envelopes, crop target corridors, and multi-series comparisons—are derived entirely on the client side. This guarantees 100% invariance of ESP32 firmware, NVS storage layouts, and REST API contracts (`contracts/UI_ESP32_OPENAPI.yaml`).
+
+1. **Vapor Pressure Deficit (VPD) Formulation**:
+   - Calculated client-side using the ASABE Standard D497.7 / Tetens formula with transpirational canopy temperature offset:
+     $$VP_{sat}(T) = 0.61078 \times \exp\left(\frac{17.27 \times T}{T + 237.3}\right)$$
+     $$VP_{air} = VP_{sat}(T_{air}) \times \frac{RH}{100}$$
+     $$VPD_{leaf} = \max\left(0, VP_{sat}(T_{air} + \Delta T_{leaf}) - VP_{air}\right)$$
+   - Default leaf temperature depression: $\Delta T_{leaf} = -2.0^\circ\text{C}$ under active transpiration.
+   - Singularity protection: Denominator singularity guard ($T_{leaf} \le -237.3^\circ\text{C}$) and physical domain clamping ($[-40, 80]^\circ\text{C}$, $[0, 100]\% RH$).
+   - Clamping prevents negative VPD under high humidity condensation conditions.
+2. **Dew Point & Condensation Risk**:
+   - Calculated via the Magnus-Tetens approximation ($a = 17.27, b = 237.7^\circ\text{C}$):
+     $$\gamma(T, RH) = \frac{a \times T}{b + T} + \ln\left(\frac{RH}{100}\right)$$
+     $$T_{dew} = \frac{b \times \gamma(T, RH)}{a - \gamma(T, RH)}$$
+   - Critical condensation risk triggered when canopy safety margin $\Delta T = T_{air} - T_{dew} < 2.0^\circ\text{C}$.
+3. **Agronomic Growth Zone Classification**:
+   - `danger_low` ($< 0.40$ kPa): Transpiration suppressed; mold, mildew, and guttation hazard.
+   - `propagation` ($0.40 - 0.80$ kPa): Minimal canopy stress; optimal for clones, seedlings, and unrooted cuttings.
+   - `vegetative` ($0.80 - 1.20$ kPa): Optimal stomatal pull, balanced sap flow, and robust biomass accumulation.
+   - `flowering` ($1.20 - 1.60$ kPa): High transpirational pull for calcium mobility, flower set, and generative fruit development.
+   - `danger_high` ($> 1.60$ kPa): Severe water deficit; stomata closing to prevent desiccation and wilting.
+
+## 40.2 Synchronized 288-Slot Series Generation & Pipeline Integration
+1. **24H Clock Alignment**:
+   - Derived VPD time series points are generated synchronously across all 288 5-minute slots ($288 \times 5\text{ min} = 24\text{ hours}$) matching the device RTC clock.
+   - Unelapsed future slots strictly contain `null` without false interpolation, forward projection, or zero clamping.
+2. **Dynamic Covariance**:
+   - When Air Temperature rises and Relative Humidity falls diurnally, client-side VPD reflects instantaneous physical changes in atmospheric evaporative demand.
+   - Points inherit sensor status (`Valid`, `No sample`, `Upcoming`) and quality tracking (`GOOD`, `UNCERTAIN`, `BAD`). Non-interpolated slot-to-slot deltas are maintained.
+
+## 40.3 Interactive Multi-Series Overlay Engine & Dual Y-Axis Normalization
+1. **Single Focus Multi-Series Overlays (Feature 11)**:
+   - Operators can toggle secondary series pills (`[● Air Temp]`, `[● Humidity]`, `[● Leaf VPD]`, `[● Water Temp]`) directly onto the primary chart canvas.
+   - Toggling an overlay pill dynamically constructs an `ActiveOverlaySpec` passed to `<AreaChart>`.
+2. **Deterministic Dual Y-Axis Scaling**:
+   - Primary Left Y-Axis: Governed by the active primary metric's physical unit (e.g. °C, %, klux, L).
+   - Secondary Right Y-Axis: Activated automatically if and only if an active overlay's physical unit differs from the primary unit:
+     $$\text{useSecondaryAxis} \iff \text{overlay.unit} \neq \text{active.unit}$$
+   - When active, the chart allocates right padding (`padR = 48`), renders right tick labels with unit annotation, and maps overlay coordinates via normalized domain transformation ($ySec(v)$).
+   - Metrics sharing the same physical unit (e.g. Air Temp °C and Water Temp °C) share the primary left Y-axis directly, allowing growers to inspect thermal root-zone vs canopy gradients on the same physical scale.
+3. **Overlay Stroke Differentiation**:
+   - Primary Series: Solid line (`strokeWidth="2.4"`) with translucent liquid area gradient fill.
+   - Secondary Overlays: Distinct dashed curves (`strokeWidth="2.0"`, `strokeDasharray="4 3"` for humidity, `"3 3"` for VPD, `"5 3"` for water temp) with zero area fill to maintain visual clarity.
+
+## 40.4 Statistical Distribution Ribbons & Agronomic Target Corridors
+1. **Moving Statistical Confidence Envelopes (Feature 11)**:
+   - Rolling moving statistics envelopes (min, average, max over a 12-slot / 1-hour window) are calculated via `calculateStatisticalEnvelopes`.
+   - Rendered as semi-transparent distribution ribbons via closed SVG polygon paths ($M \dots L \dots Z$) directly underneath the primary trend curve.
+   - Disjoint sensor outage gaps and upcoming slots are preserved by rendering disjoint sub-polygons.
+2. **Agronomic Target Corridors**:
+   - Target corridors for each metric are defined in `AGRONOMIC_TARGET_BANDS` (e.g. Air Temp: 20–28°C, Water Temp: 18–24°C, Humidity: 60–80%, VPD: 0.8–1.2 kPa).
+   - Rendered as dashed horizontal bands with subtle background fills, giving growers immediate visual feedback on whether microclimate parameters remain within optimal biological operating corridors.
+
+## 40.5 Cross-Card Matrix Grid Synchronized Crosshair Scrubbing (Feature 12)
+1. **Coordinated Crosshair Time Locking**:
+   - In Matrix Grid view (`chartViewMode === "matrix"`), all 6 environmental panels (`Air Temperature`, `Water Temperature`, `Humidity`, `Light`, `Water/Tank Level`, `Fertigation`) coordinate `sharedHoverSlot`.
+   - Hovering or scrubbing across any individual chart synchronizes the vertical crosshair line and active point dot at the exact same 5-minute time slot across all 6 panels simultaneously.
+2. **Jitter-Free Card Gutter Transitions & Re-render Isolation**:
+   - Encapsulated into the `EnvironmentalMatrixGrid` component in both `src/app/page.tsx` and `src/app/greenhouse/[ghId]/page.tsx`.
+   - Pointer events use `requestAnimationFrame` debouncing to eliminate 1-frame flickering when sweeping cursors across card gutters.
+   - State isolation inside `EnvironmentalMatrixGrid` ensures high-frequency hover events do not re-render the surrounding page tree, maintaining 60 FPS fluidity.
+
+## 40.6 High-End Luxury Dark Glassmorphism Styling & Double-Bezel Architecture (Features 10 & 13)
+1. **Machined Hardware Metaphor**:
+   - Summary metric cards, Environmental 24H enclosures, and matrix grid cards employ a concentric double-bezel (Doppelrand) architecture:
+     - **Outer Chassis (Shell)**: Concentric outer radius (`rounded-2xl` or `rounded-[1.75rem]`), hairline border (`border border-white/10`), subtle ambient shadow (`shadow-[0_24px_48px_-12px_rgba(0,0,0,0.5)]`), and padding (`p-1` to `p-1.5`).
+     - **Specular Top Highlight**: Hairline specular reflection (`h-[1px] bg-gradient-to-r from-transparent via-white/15 to-transparent`).
+     - **Inner Core**: Machined dark glass plate (`bg-[#071720]/95` or `bg-[#06171f]/95`), concentric inner radius (`rounded-xl` or `rounded-[calc(1.75rem-0.375rem)]`), backdrop blur (`backdrop-blur-xl`), and specular inner highlight (`shadow-[inset_0_1px_1px_rgba(255,255,255,0.08)]`).
+2. **Anti-Pattern Elimination**:
+   - Banned cheap AI defaults: flat 1px gray borders, over-saturated blue/purple neon glows, unstyled card-in-card soup, and layout shifts during hover.
+   - Clean agency typography: font-mono for high-precision telemetry readouts, font-sans for metric labels.
+
+## 40.7 Live Profile Microclimate / Leaf VPD Diagnostic Station (Feature 14)
+1. **Real-Time Agronomic Diagnostic Station**:
+   - Integrated `MicroclimateVpdLiveCard` into the Live Profile panel on both the Complex Overview and Greenhouse Detail views.
+   - Displays real-time Leaf VPD (in kPa) alongside ambient Air VPD and Dew Point (°C).
+   - Transpirational Health Status badge dynamically assessed across the 5 agronomic growth zones.
+   - Agronomic 5-Zone Visual Range Bar: 0.0 to 2.0+ kPa colored track with an illuminated needle pin indicator positioned at $(VPD_{leaf} / 2.0) \times 100\%$.
+   - Contextual agronomic guidance and actionable actuator recommendations (e.g. ventilation, misting, heating).
+
+## 40.8 Comprehensive Automated Verification Results
+The architecture has been empirically verified across all tiers:
+1. `npm run build`: Exit Code 0 (Singlefile production bundle `dist/index.html` 1,787.82 kB built with zero TypeScript compilation errors).
+2. `npm run test`: Exit Code 0 (All 28 OpenAPI endpoints verified, all 26 C firmware handlers verified).
+3. `node scripts/test_agritech_analytics_math.mjs`: Exit Code 0 (All 18 gates passed, 91 assertions verified).
+4. `node scripts/test_advanced_telemetry_chart.mjs`: Exit Code 0 (All 8 gates passed, 100% verified).
+5. `node scripts/test_challenger_m2_1_adversarial.mjs`: Exit Code 0 (All 8 adversarial suites passed, 139 assertions verified).
+6. `node scripts/test_challenger_m2_2_adversarial.mjs`: Exit Code 0 (All 6 adversarial suites passed, 40,066 assertions verified).
+7. Git diff check on `esp32/` and `contracts/UI_ESP32_OPENAPI.yaml`: Confirmed 0 modifications (strict invariance preserved).
+
+
+# 41. Historical Telemetry Recovery Engine, WebSocket Reconnect Backfill, and 24-Hour Chart Continuity
+
+## 41.1 Architectural Principle: ESP32 Autonomous Runtime Authority
+1. **Autonomous Firmware Execution**:
+   - The ESP32 microcontroller operates as the autonomous physical authority. Sampling of all greenhouse sensors (DHT22 air temperature & humidity, DS18B20 water temperature, BH1750 ambient light lux, hydrostatic tank level, FS400A pulse flow meter) occurs at fixed runtime intervals inside `telemetry_mgr.c` regardless of whether any Web UI client, PC, or WebSocket subscriber is connected.
+   - Sensor samples are aggregated into 288 5-minute RAM buckets (`s_daily_history` in `telemetry_store.c`) spanning midnight (00:00:00) to 23:55:00 of the current day.
+   - Buckets are persisted to MicroSD storage (`/sdcard/tlm_%08d.dat`) every 60 seconds and restored into RAM automatically upon boot via `telemetry_store_load_recent_history()`.
+2. **Zero Dependency on Web UI or Python Backend**:
+   - The Web UI is strictly a monitoring and supervisory surface. Its lifecycle (closing browser tabs, PC entering sleep mode, network disconnections) does NOT inhibit or throttle ESP32 data logging.
+   - Telemetry recovery operates directly between the React Web UI and ESP32 REST/WebSocket endpoints (`/api/v1/telemetry/history?range=24H`), without introducing any external dependency on the optional Python backend.
+
+## 41.2 Root Cause Analysis: Reconnect Telemetry Gap vs Power Interruption
+During forensic hardware and network audit:
+1. **Physical Power Interruption (Overnight PC Sleep)**:
+   - When the host PC went to sleep overnight, the USB port powering the development board lost VBUS power.
+   - At `2026-10-30T01:29:31Z` (08:29:31 WIB), when the PC was powered on, the ESP32 booted with reset reason `POWER_FAILURE: Brownout/power interruption`.
+   - The gap between 01:50 and 08:25 was a genuine physical outage (zero sensor samples were recorded because the device was unpowered).
+2. **Web UI Reconnect Deficiency (Fixed in SP-070)**:
+   - Previously, when the browser tab reopened or the WebSocket reconnected, `telemetry-stream.ts` only requested `/api/v1/telemetry/current`.
+   - The Web UI did not fetch `/api/v1/telemetry/history?range=24H` on reconnect. Consequently, if the ESP32 *had* been continuously running, the UI would fail to fetch historical buckets recorded during the disconnection window until an explicit hard page refresh.
+   - Furthermore, `src/app/greenhouse/[ghId]/page.tsx` contained an early return (`if (cachedCurrent && cachedHistory) return;`) that permanently blocked revalidation of historical telemetry if cache entries existed from session storage.
+
+## 41.3 Automatic Historical Backfill Engine (`TelemetryStreamManager`)
+In `src/lib/api/telemetry-stream.ts`:
+1. **Active Context Tracking**:
+   - `telemetryStreamManager.setActiveContext(complexId, ghId, range)` dynamically tracks the active complex, greenhouse, and time range.
+2. **Automatic Backfill on Socket Connect & Reconnect**:
+   - `ws.onopen` handler now immediately calls `triggerHistoricalBackfill(activeComplexId, activeGhId, activeRange)`.
+   - Fetches `/api/v1/telemetry/history?range=24H&force=true` with an automatic retry queue (2 attempts with exponential backoff on transient network failures).
+   - Upon successful response, notifies all registered `BackfillListener` callbacks with `(status: "success", history: TelemetryHistoryResponse)`.
+3. **Stream Merging without Race Conditions**:
+   - Backfilled historical buckets are loaded into `telemetryService.historyCache`.
+   - High-frequency 1s WebSocket stream ticks update the current active bucket slot in memory (`currentSlot = Math.floor(minuteOfDay / 5)`), updating the live dot and latest metrics without overwriting or resetting past historical buckets.
+
+## 41.4 Tab Visibility Synchronization & Stale-While-Revalidate
+1. **Visibility Change Listener**:
+   - In both `src/app/page.tsx` and `src/app/greenhouse/[ghId]/page.tsx`, an event listener for `document.visibilityState === "visible"` triggers `telemetryStreamManager.triggerHistoricalBackfill(complex.id, gh.id, range, true)`.
+   - When a grower switches tabs or wakes a mobile device from background sleep, missing buckets recorded during the background period are backfilled instantly.
+2. **60-Second Periodic Refresh**:
+   - A dedicated 60-second periodic background timer synchronizes completed 5-minute buckets from ESP32 into the 288-slot chart array.
+3. **Removal of Cache Freeze**:
+   - The blocking check `if (cachedCurrent && cachedHistory) return;` was replaced with Stale-While-Revalidate: cached history is displayed immediately to prevent layout shift, and background revalidation refreshes new buckets seamlessly.
+
+## 41.5 Strict Gap Preservation & Anti-Interpolation Invariants
+1. **Authentic Missing Data Representation**:
+   - Under no circumstances does the frontend perform synthetic linear interpolation across unrecorded time intervals.
+   - If the ESP32 was unpowered or a sensor was physically disconnected, the corresponding 5-minute slots retain `avg: null, count: 0`.
+   - SVG charting paths cleanly break across null slots, rendering missing data gaps accurately to the operator.
+2. **Deterministic Time Alignment**:
+   - X-axis timestamps are derived directly from the slot index: $	ext{minuteOfDay} = 	ext{slot} 	imes 5$.
+   - Time alignment is strictly identical across ESP32 firmware, REST payloads, and browser presentation.
+
+## 41.6 Multi-Metric Historical Extraction
+In `src/lib/services.ts` and `src/lib/telemetry-presentation.ts`:
+1. Snapshot items from `history.items` are mapped into `history.samples` so all metrics (ambient light BH1750, water tank level, and fertigation metrics) enjoy identical 24H historical recovery alongside temperature and humidity.
+2. Deduplication logic ensures timestamps from multiple snapshots or overlapping backfill responses are uniquely merged.
+
+## 41.7 Realtime Status Badges & Backfill Visual Indicators
+1. **`RealtimeState` Enumeration**:
+   - Expanded in `src/lib/realtime.ts` to include `"backfilling"` and `"reconnecting"`.
+2. **`LiveStatus` Badge**:
+   - `"backfilling"`: Pulsing cyan badge with spinning sync icon and label `"Sinkronisasi histori telemetry ESP32 sedang berlangsung..."`.
+   - `"reconnecting"`: Amber warning badge with reconnect indicator.
+   - `"live"`: Steady emerald badge with live pulsing beacon.
+3. **Chart Sync Badge**:
+   - `<AreaChart>` and `<EnvironmentalMatrixGrid>` accept `isBackfilling?: boolean`, rendering an unobtrusive cyan badge (`Syncing 24H history...`) in the top zoom toolbar while backfill is running.
+
+## 41.8 Empirical Verification
+Verified by automated test suite `scripts/test_historical_recovery_backfill.mjs`:
+- Gate 1: 288-slot 5-minute bucket structure & slot math (PASS).
+- Gate 2: Gap preservation without synthetic interpolation (PASS).
+- Gate 3: Live stream snapshot merging into active slot (PASS).
+- Gate 4: Zoom preset slot coverage: 1H (12), 3H (36), 6H (72), 12H (144), 24H (288) (PASS).
+- Gate 5: Multi-metric extraction for light, tank level, and fertigation (PASS).
+- Gate 6: Realtime status state transitions (PASS).
+- Gate 7: Idempotent backfill and timestamp deduplication (PASS).
+- Production build: `npm run build` compiled singlefile bundle `dist/index.html` (1,791.38 kB) with 0 errors.
