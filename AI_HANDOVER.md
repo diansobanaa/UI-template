@@ -3,7 +3,7 @@
 ## Status
 COMPLETE & VERIFIED (HISTORICAL TELEMETRY BACKFILL ENGINE IMPLEMENTED ON WEBSOCKET CONNECT/RECONNECT, VISIBILITY CHANGE AUTO-SYNC CONFIGURED, STALE-WHILE-REVALIDATE ENABLED, 288-SLOT CONTINUITY & GAP PRESERVATION VERIFIED, MULTI-METRIC SAMPLES EXTRACTED, PRODUCTION BUILD PASS 0 ERRORS, ALL 7 BACKFILL TEST GATES PASS, ALL CONTRACT & INTEGRATION TESTS 100% PASS).
 **Safe Point**: `SP-070`
-**Git Commit**: (Pending commit)
+**Git Commit**: aa8c685
 
 ### 1. Root-Cause Analysis
 - **Symptom**: User reported that when PC / Web UI is turned off while ESP32 stays powered and continues sampling, upon reopening the Web UI the 24H telemetry chart displayed empty gaps (e.g. data at 00:00–01:30, empty gap until 08:30–09:00, then data resumed).

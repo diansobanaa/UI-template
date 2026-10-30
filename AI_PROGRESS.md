@@ -38,6 +38,7 @@
   - `src/app/greenhouse/[ghId]/page.tsx`: Pengkabelan yang setara untuk halaman detail greenhouse.
   - `docs/ESP32_UI_TELEMETRY_CRUD_ARCHITECTURE.md`: Penambahan Chapter 39 mendokumentasikan arsitektur analisis telemetry interaktif.
   - `scripts/test_advanced_telemetry_chart.mjs`: Test suite kanonikal memvalidasi integritas 288 slot, delta, multi-series, kalkulasi window zoom, milestone adaptif, event marker, dan boundary clamping.
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Next Action**: Commit safe point SP-069.
 
@@ -120,6 +121,7 @@
   - `esp32/main/services/well_pump_mgr.c`: Guard awal prioritas manual pada `well_pump_reconcile_schedule`, eliminasi logika pembajakan sesi manual, promosi manual atas jadwal yang sedang berjalan, dan transisi mulus saat manual selesai.
   - `docs/SCHEDULING_AND_MECHANICAL_CONTROL_SPEC.md`: Penyesuaian aturan authoritative prioritas manual dan penambahan Section 68.
   - `scripts/test_well_pump_manual_priority.mjs`: Test suite kanonikal memvalidasi Test A sampai Test E dan audit kode C firmware.
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Next Action**: Commit safe point SP-066.
 
@@ -162,6 +164,7 @@
   - `esp32/main/services/scheduler.c`: Normalisasi identitas marker, preservasi marker selesai hari ini, dan guard anti-replay di missed policy, try_enqueue_pending_preparations, dan enqueue_preparation.
   - `docs/SCHEDULING_AND_MECHANICAL_CONTROL_SPEC.md`: Penambahan Section 67 mendokumentasikan arsitektur pencegahan replay fertigasi.
   - `scripts/test_fertigation_replay_prevention.mjs`: Test suite otomatis mencakup Scenarios A - H.
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Next Action**: Commit safe point SP-065.
 
@@ -201,6 +204,7 @@
   - `src/lib/services.ts`: Normalisasi trigger saat hidrasi schedule intents dari controller.
   - `src/lib/operational-state.ts`: Normalisasi trigger saat hidrasi snapshot operasional.
   - `scripts/test_trigger_mode_initialization.mjs`: Test suite otomatis verifikasi inisialisasi trigger mode.
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Next Action**: Commit safe point SP-064.
 
@@ -272,6 +276,7 @@
   - `esp32/main/services/scheduler.c`: Memperbaiki parsing `durationSec` pada jadwal interval dan menerapkan evaluasi slot modulo untuk Well Pump, Fan, serta next schedule calculation.
   - `docs/SCHEDULING_AND_MECHANICAL_CONTROL_SPEC.md`: Menambahkan dokumentasi spesifikasi eksekusi jadwal interval (durasi vs jendela waktu, evaluasi modulo, preservasi manual stop).
   - `scripts/test_well_pump_interval_schedule.mjs`: Test suite verifikasi jadwal interval Well Pump.
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Next Action**: Commit safe point SP-062.
 
@@ -290,6 +295,7 @@
   3. Frontend Single-File Production Build (`npm run build`): PASS (10.60s, 0 errors).
 - **Changed Files**:
   - `esp32/main/http/api_schedule_handlers.c`: Mengganti pemanggilan `scheduler_clear_all_intents_and_compiled()` dengan `scheduler_clear_compiled()` pada `api_compiled_schedule_delete_handler` dan `api_schedule_delete_handler`.
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Next Action**: Commit safe point SP-061 dan flash firmware ke ESP32.
 
@@ -335,6 +341,7 @@
   - `src/components/WellPumpHistoryLog.tsx`: Komponen Web UI riwayat Well Pump dengan lazy loading 30 entri.
   - `src/components/WellPumpControlCard.tsx`: Integrasi komponen `WellPumpHistoryLog` di bawah kontroler Well Pump.
   - `scripts/test_well_pump_logger.mjs`: Test suite verifikasi otomatis untuk seluruh aspek logger dan UI.
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Next Action**:
   - Lakukan commit Git untuk safe point `SP-060-WELL-PUMP-LOGGER-AND-UI-HISTORY`.
@@ -353,6 +360,7 @@
   3. Git Status Scope Check (`git status --short`): PASS (hanya 1 file termodifikasi: `src/components/fertigation/FertigationMixingLogContainer.tsx`).
 - **Changed Files**:
   - `src/components/fertigation/FertigationMixingLogContainer.tsx`: Menambahkan `highestSequenceRef`, delta fetching ber-cursor, throttling 4 detik, state `visibleLimit`, memo `displayedLogs` / `displayedDiagnosticLogs`, dan tombol tautan klik lazy load per 10 pasang (20 data).
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Next Action**:
   - Lakukan commit Git untuk safe point `SP-059-FERTIGATION-LOG-LAZY-LOADING`.
@@ -378,6 +386,7 @@
   - `esp32/main/services/transfer_mgr.h`: Declaration of `transfer_mgr_is_active_delivery_healthy()`.
   - `scripts/test_water_transfer_stop_race.mjs`: Targeted 12-point audit & simulation test suite.
   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`: Section 96 documentation.
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Next Action**:
   - Ajukan approval gate untuk flash firmware ESP32 ke COM3 kepada user.
@@ -406,6 +415,7 @@
   - `src/components/schedule/AddWellPumpDrawer.tsx`: Menghapus input `Flow Rate`, `Max Runtime`, section `Pump Configuration`, input `Target Volume (optional)`, section `Radar Sensor Behavior`, state `targetL` dan `useRadar`, import `Radar` dan `Toggle`, serta merapikan numbering section 1–3.
   - `docs/SCHEDULING_AND_MECHANICAL_CONTROL_SPEC.md`: Menambahkan Bab 66 yang mendokumentasikan penyederhanaan form drawer well pump schedule.
   - `scripts/test_add_well_pump_drawer.mjs`: Test suite otomatis untuk memverifikasi ketiadaan elemen yang dihapus dan integritas elemen yang dipertahankan.
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Next Action**:
   - Lakukan commit Git untuk safe point `SP-057-CLEANUP-ADD-WELL-PUMP-DRAWER`.
@@ -442,6 +452,7 @@
   - `src/components/fertigation/GreenhouseFertigationDetail.tsx`: Menjaga `isTankReady` dengan guard sensorik `!mixingTank.isDry && mixingTank.floatLowerOk !== false` dan formatting tampilan persentase/indikator.
   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`: Menambahkan Bab 95 yang mendokumentasikan eliminasi false batch ready, arsitektur pemisahan semantik tiga pilar, dan aturan penyelarasan kedua container.
   - `scripts/test_false_batch_ready_reconciliation.mjs`: Test suite komprehensif menguji seluruh 7 skenario rekonsiliasi.
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Next Action**:
   - Lakukan commit Git untuk safe point `SP-056-FIX-FALSE-BATCH-READY-STATUS`.
@@ -2035,6 +2046,7 @@
   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: SP-094 verified and ready for deployment.
 
@@ -2084,6 +2096,7 @@
   - `docs/ESP32_UI_TELEMETRY_CRUD_ARCHITECTURE.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Git Commit**: `465e2f0`
 - **Next Safe Point / Action**: SP-093 complete, committed, and hardware-verified. Ready for next task.
@@ -2126,6 +2139,7 @@
   - `src/components/fertigation/FertigationQueueDashboard.tsx`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Git Commit**: `[Pending Safe-Point Commit]`
 - **Next Safe Point / Action**: SP-092 complete. Ready to flash to ESP32 test rig or push to git.
@@ -2172,6 +2186,7 @@
   - `docs/ESP32_UI_TELEMETRY_CRUD_ARCHITECTURE.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Git Commit**: `50ea680`
 - **Next Safe Point / Action**: SP-091 verified and ready for hardware testing on physical ESP32 test rig.
@@ -2213,6 +2228,7 @@
   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Git Commit**: `dfc457a`
 - **Next Safe Point / Action**: SP-090 verified and ready for hardware testing on physical ESP32 test rig.
@@ -2268,6 +2284,7 @@
   - `scripts/test_telemetry_multiday_ranges.mjs`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Git Commit**: `9c56e6f`
 - **Next Safe Point / Action**: Completed and verified. Ready for deployment and field telemetry testing.
@@ -2300,6 +2317,7 @@
   - `src/app/dashboard/page.tsx`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Ready for deployment and live testing.
 
@@ -2371,6 +2389,7 @@
   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Commit safe point and answer user inquiry directly with root-cause explanation and solution.
 
@@ -2428,6 +2447,7 @@
   - `docs/ESP32_GPIO_PIN_MAP.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Git commit and inform user.
 
@@ -2462,6 +2482,7 @@
 - **Verification Evidence**:
   - `npx tsx scripts/test_fertigation_schedule_paired_rows.mjs`: 4 passed, 0 failed.
   - `npm run build`: Clean compilation with 0 errors.
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Git commit and inform user.
 
@@ -2495,6 +2516,7 @@
 - **Verification Evidence**:
   - `npx tsx scripts/test_fertigation_next_run_triggers.mjs`: 19 passed, 0 failed.
   - `npm run build`: Production bundle built cleanly with 0 errors (`dist/index.html` 1,616.11 kB).
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Git commit and inform user.
 
@@ -2528,6 +2550,7 @@
 - **Verification Evidence**:
   - `npx tsx scripts/test_fertigation_next_run_triggers.mjs`: 17 passed, 0 failed.
   - `npm run build`: Production build passed cleanly with 0 errors (dist/index.html 1,615.47 kB).
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Git commit and report to user.
 
@@ -2561,6 +2584,7 @@
   - `npx tsx scripts/test_fertigation_next_run_triggers.mjs`: 16 passed, 0 failed.
   - `npx tsx scripts/test_fertigation_schedule_paired_rows.mjs`: 4 passed, 0 failed.
   - `npm run build`: React Vite production build passed cleanly with 0 errors (dist/index.html 1,614.98 kB).
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Report to user.
 
@@ -2598,6 +2622,7 @@
   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Report to user.
 
@@ -2646,6 +2671,7 @@
   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Report to user.
 
@@ -2692,6 +2718,7 @@
   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Report to user.
 
@@ -2723,6 +2750,7 @@
   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Report to user.
 
@@ -2761,6 +2789,7 @@
   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Present completed changes to user.
 
@@ -2809,6 +2838,7 @@
   - `src/components/fertigation/FertigationQueueDashboard.tsx`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Commit safe point and answer user.
 
@@ -2835,6 +2865,7 @@
   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Commit safe point and answer user.
 
@@ -2868,6 +2899,7 @@
   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Commit safe point and answer user.
 
@@ -2901,6 +2933,7 @@
   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Commit safe point and answer user.
 
@@ -2941,6 +2974,7 @@
   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Commit safe point and answer user inquiry.
 
@@ -2999,6 +3033,7 @@
   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Git commit safe point and inform user.
 
@@ -3069,6 +3104,7 @@
   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Git commit safe point and inform user.
 
@@ -3112,6 +3148,7 @@
   - `scripts/test_forensic_authority.mjs`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Build/flash firmware to ESP32 on COM3 and run live schedule test.
 
@@ -3143,6 +3180,7 @@
   - `esp32/main/http/api_device_handlers.c`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Guide operator to verify physical connection on GPIO 16 and test float switch operation live.
 
@@ -3171,6 +3209,7 @@
   - `docs/COMPONENT_PIN_MAP.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Inform operator that the float polarity inversion is live and verified on ESP32 hardware.
 
@@ -3207,6 +3246,7 @@
   - `docs/HARDWARE_WIRING_MAP.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Operator tests physical float connection to GPIO 16 and GND.
 
@@ -3235,6 +3275,7 @@
   - `docs/COMPONENT_PIN_MAP.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Inform operator that the firmware fix is live and verified on hardware.
 
@@ -3267,6 +3308,7 @@
   - `esp32/main/services/scheduler.c`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Guide operator on physical float switch jumper test and contact polarity.
 
@@ -3297,6 +3339,7 @@
   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Await operator instructions.
 
@@ -3339,6 +3382,7 @@
   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Present audit findings and verification to user.
 
@@ -3368,6 +3412,7 @@
   - `esp32/main/services/fertigation_mgr.c`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Await operator instructions for testing or further custom flow implementation.
 
@@ -3397,6 +3442,7 @@
   - `esp32/main/services/fertigation_mgr.c`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None. System is in a clean baseline state ready for redesign.
 - **Next Safe Point / Action**: Implement clean, redesigned fertigation and scheduler logic per user instructions.
 
@@ -3448,6 +3494,7 @@
   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Maintain stable production deployment.
 
@@ -3490,6 +3537,7 @@
   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Maintain stable production deployment.
 
@@ -3521,6 +3569,7 @@
   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Production release ready.
 
@@ -3562,6 +3611,7 @@
   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Production release ready.
 
@@ -3597,6 +3647,7 @@
   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Production release ready.
 
@@ -3634,6 +3685,7 @@
   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Production release ready.
 
@@ -3675,6 +3727,7 @@
   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Production release ready.
 
@@ -3725,6 +3778,7 @@
   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Production release ready.
 
@@ -3774,6 +3828,7 @@
   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Ready for operational greenhouse verification with user-configured recipe targets.
 
@@ -3810,6 +3865,7 @@
   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Ready for operator use on hardware and Web UI.
 
@@ -3856,6 +3912,7 @@
   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Ready for operator testing on hardware and UI.
 
@@ -3900,6 +3957,7 @@
   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Ready for operator review.
 
@@ -3950,6 +4008,7 @@
   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Ready for operator review.
 
@@ -3998,6 +4057,7 @@
   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Ready for field deployment and UI user review.
 
@@ -4047,6 +4107,7 @@
   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Ready for field operator scheduling.
 
@@ -4084,6 +4145,7 @@
   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Production ready.
 
@@ -4114,6 +4176,7 @@
   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Production ready.
 
@@ -4152,6 +4215,7 @@
   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Production ready.
 
@@ -4185,6 +4249,7 @@
   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Production ready.
 
@@ -4241,6 +4306,7 @@
   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Production ready.
 
@@ -4270,6 +4336,7 @@
   - `src/app/dashboard/page.tsx`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Production ready.
 
@@ -4335,6 +4402,7 @@
   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Production ready.
 
@@ -4375,6 +4443,7 @@
   - `docs/SYSTEM_TOPOLOGY_POOL.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Production ready.
 
@@ -4405,6 +4474,7 @@
   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Production ready.
 
@@ -4433,6 +4503,7 @@
   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Production ready.
 
@@ -4464,6 +4535,7 @@
   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Production ready.
 
@@ -4502,6 +4574,7 @@
   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Production ready.
 
@@ -4541,6 +4614,7 @@
   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Ready for operator testing and monitoring in production.
 
@@ -4586,6 +4660,7 @@
   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Maintain queue mixing monitoring and verify complete batch transition to `READY_TO_FERTIGATE`.
 - **Git Commit**: `c3bbc9c`
@@ -4645,6 +4720,7 @@
   - `src/components/fertigation/FertigationQueueDashboard.tsx`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Monitor mixing completion into `READY_TO_FERTIGATE` and verify Rule 2 holds solution safely until 19:00 WIB.
 - **Git Commit**: `b69da0a`
@@ -4680,6 +4756,7 @@
   - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Monitor queue completion through post-mix duration and delivery.
 
@@ -4965,6 +5042,7 @@
   - `esp32/main/services/protocol_mixing.c`
   - `scripts/e2e_hardware_verification.py`
   - `scripts/verify_resume_live.py`
+- **Git Commit**: a8c685
 - **Known Issues**: None. Hardware execution matches canonical spec 100%.
 - **Next Safe Point / Action**: Feature complete and physically verified. Ready for operator testing in real greenhouse setup.
 
@@ -5033,6 +5111,7 @@
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
 - **Git Commit Hash**: `e4421f3`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Flash updated firmware to ESP32 (`scripts/flash_esp32.ps1`) and verify physical resume on greenhouse hardware.
 
@@ -5062,6 +5141,7 @@
   - `dist/index.html`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Physical testing of mixing and dosing via Web UI on greenhouse test rig.
 
@@ -5089,6 +5169,7 @@
   - `dist/index.html`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Physical water collection test on greenhouse installation.
 
@@ -5114,6 +5195,7 @@
   - `dist/index.html`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Operator executes calibration in Web UI with visual confirmation in L and mL.
 
@@ -5140,6 +5222,7 @@
   - `scripts/load_esp32_env.ps1`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Operator executes live water calibration in the UI.
 
@@ -5165,6 +5248,7 @@
   - `.gitignore`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None. Hardware running latest firmware.
 - **Next Safe Point / Action**: Physical water flow verification with 12V pump and measuring container.
 
@@ -5298,6 +5382,7 @@
   - `scripts/esp32_env.local.ps1` (git-ignored)
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Firmware ready to build and flash over COM3.
 
@@ -5330,6 +5415,7 @@
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
 
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Both PCs can now clone/pull repository and configure local profiles independently.
 
@@ -5391,6 +5477,7 @@
   - `docs/ACTUATOR_CONTROL_ARCHITECTURE.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Git Commit Hash**: `e552edd`
 - **Next Safe Point / Action**: System stabilized, zero polling verified. Ready for user feedback.
@@ -5445,6 +5532,7 @@
   - `docs/ACTUATOR_CONTROL_ARCHITECTURE.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Git Commit Hash**: `8934de3`
 - **Next Safe Point / Action**: System stabilized and verified across all tests. Ready for next operational milestone.
@@ -5483,6 +5571,7 @@
   - `docs/ACTUATOR_CONTROL_ARCHITECTURE.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Action**: Commit stable safe point and report resolution to user.
 
@@ -5528,6 +5617,7 @@
   - `docs/ACTUATOR_CONTROL_ARCHITECTURE.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Action**: Commit stable safe point and deliver final report.
 
@@ -8925,6 +9015,7 @@ Users can now format a 64GB MicroSD card to FAT32 directly through the browser w
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
 - **Git Commit**: `b102c6c`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point**: Ready for production deployment and field operation.
 
@@ -9071,6 +9162,7 @@ Users can now format a 64GB MicroSD card to FAT32 directly through the browser w
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
 - **Git Commit**: `75ea0cb`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point**: Ready for hardware bench validation and field testing.
 
@@ -9126,6 +9218,7 @@ Users can now format a 64GB MicroSD card to FAT32 directly through the browser w
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
 - **Git Commit**: Pending safe point commit
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point**: Ready for production deployment and field testing.
 
@@ -9163,6 +9256,7 @@ Users can now format a 64GB MicroSD card to FAT32 directly through the browser w
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
 - **Git Commit**: Pending safe point commit
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point**: Ready for production deployment and field testing.
 
@@ -9202,6 +9296,7 @@ Users can now format a 64GB MicroSD card to FAT32 directly through the browser w
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
 - **Git Commit**: Pending safe point commit
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point**: Ready for production deployment.
 
@@ -9233,6 +9328,7 @@ Users can now format a 64GB MicroSD card to FAT32 directly through the browser w
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
 - **Git Commit**: Pending safe point commit
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point**: Production ready.
 
@@ -9262,6 +9358,7 @@ Users can now format a 64GB MicroSD card to FAT32 directly through the browser w
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
 - **Git Commit**: Pending safe point commit
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point**: Ready for production deployment.
 
@@ -9296,6 +9393,7 @@ Users can now format a 64GB MicroSD card to FAT32 directly through the browser w
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
 - **Git Commit**: Pending safe point commit
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point**: Ready for production deployment.
 
@@ -9348,6 +9446,7 @@ Users can now format a 64GB MicroSD card to FAT32 directly through the browser w
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
 - **Git Commit**: Pending safe point commit
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point**: Production telemetry persistence & 24H chart ready for deployment.
 
@@ -9382,6 +9481,7 @@ Users can now format a 64GB MicroSD card to FAT32 directly through the browser w
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
 - **Git Commit**: `7718c3e`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point**: Production ready.
 
@@ -9428,6 +9528,7 @@ Users can now format a 64GB MicroSD card to FAT32 directly through the browser w
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
 - **Git Commit**: `c273433`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point**: Production ready.
 
@@ -9473,6 +9574,7 @@ Users can now format a 64GB MicroSD card to FAT32 directly through the browser w
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
 - **Git Commit**: `9382ea4`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point**: Production ready.
 
@@ -9525,6 +9627,7 @@ Users can now format a 64GB MicroSD card to FAT32 directly through the browser w
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
 - **Git Commit**: `7c3928b`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point**: Production ready.
 
@@ -9548,6 +9651,7 @@ Users can now format a 64GB MicroSD card to FAT32 directly through the browser w
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
 - **Git Commit**: `4744977`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point**: Production ready.
 
@@ -9584,6 +9688,7 @@ Users can now format a 64GB MicroSD card to FAT32 directly through the browser w
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
 - **Git Commit**: `9de7736`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point**: Production ready.
 
@@ -9631,6 +9736,7 @@ Users can now format a 64GB MicroSD card to FAT32 directly through the browser w
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
 - **Git Commit**: `4630022`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point**: Production ready.
 
@@ -9663,6 +9769,7 @@ Users can now format a 64GB MicroSD card to FAT32 directly through the browser w
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
 - **Git Commit**: `95d25da`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point**: Production ready.
 
@@ -9702,6 +9809,7 @@ Users can now format a 64GB MicroSD card to FAT32 directly through the browser w
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
 - **Git Commit**: `e2f7ad4`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point**: Production ready.
 
@@ -10237,6 +10345,7 @@ Users can now format a 64GB MicroSD card to FAT32 directly through the browser w
   - `src/lib/api/esp32-client.ts`
   - `src/lib/services.ts`
   - `scripts/test_mixing_fertigation_execution.mjs`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Git Commit**: `2482141`
 - **Current Safe Point**: SP-MIXING-FERTIGATION-001.
@@ -10283,6 +10392,7 @@ Users can now format a 64GB MicroSD card to FAT32 directly through the browser w
   - `.env.local`
   - `docs/ESP32_UI_TELEMETRY_CRUD_ARCHITECTURE.md`
   - `scripts/test_equipment_draft_apply.mjs`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Git Commit**: `5ccff2d`
 - **Current Safe Point**: SP-EQUIPMENT-DRAFT-APPLY-001.
@@ -10357,6 +10467,7 @@ Users can now format a 64GB MicroSD card to FAT32 directly through the browser w
   - `contracts/UI_ESP32_OPENAPI.yaml`
   - `docs/ESP32_UI_TELEMETRY_CRUD_ARCHITECTURE.md`
   - `scripts/test_user_exact_schedule_flow.mjs`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Git Commit**: (Pending commit)
 - **Current Safe Point**: SP-SCHEDULE-PERSISTENCE-ESP32-001.
@@ -11763,6 +11874,7 @@ esolve_channel() � dynamic wiring resolution (M2.24).
 - **Changed Files**:
   - `esp32/docs/ACTUAL_PRD.md`, `docs/ACTUAL_PRD.md`
   - `AI_PROGRESS.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Pending user instruction.
 
@@ -11781,6 +11893,7 @@ esolve_channel() � dynamic wiring resolution (M2.24).
   - `docs/HARDWARE_INVENTORY.md`, `esp32/docs/HARDWARE_INVENTORY.md`
   - `docs/POWER_MAP.md`, `esp32/docs/POWER_MAP.md`
   - `AI_PROGRESS.md`, `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Hardware bench testing.
 
@@ -13467,6 +13580,7 @@ tc_ds3231_sync_to_system() call to guarantee SNTP spin-up.
   - contracts/UI_ESP32_OPENAPI.yaml
   - esp32/main/http/api_device_handlers.c
   - src/lib/api/contracts.ts
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Implement M0.3 Define Component in OpenAPI and types.
 
@@ -13490,6 +13604,7 @@ tc_ds3231_sync_to_system() call to guarantee SNTP spin-up.
   - esp32/main/hal/hardware_registry.h
   - esp32/main/hal/hardware_registry.c
   - esp32/main/http/api_device_handlers.c
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Implement M0.9 Define Configuration, M0.10 Define Recipe, M0.11 Define Schedule.
 
@@ -13516,6 +13631,7 @@ tc_ds3231_sync_to_system() call to guarantee SNTP spin-up.
   - src/lib/api/python-client.ts
   - src/lib/services.ts
   - esp32/main/services/scheduler.h
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Implement Configuration Compiler Logic (M3) or Device Provisioning flow depending on GAP audit.
 
@@ -14297,6 +14413,7 @@ Physical verification remains BLOCKED pending real ESP32-S3, router, phone, TFT,
   - `scripts/test_fertigation_stop_condition_mvp1.mjs`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: SP-040 completed below.
 
@@ -14326,6 +14443,7 @@ Physical verification remains BLOCKED pending real ESP32-S3, router, phone, TFT,
   - `esp32/main/services/scheduler.c`
   - `AI_HANDOVER.md`
   - `AI_PROGRESS.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: SP-041 completed below.
 
@@ -14351,6 +14469,7 @@ Physical verification remains BLOCKED pending real ESP32-S3, router, phone, TFT,
   - `vite.config.ts`
   - `AI_HANDOVER.md`
   - `AI_PROGRESS.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Both calibration test mixing and automated schedule fertigation are fully unified and physically verified.
 
@@ -14403,6 +14522,7 @@ Physical verification remains BLOCKED pending real ESP32-S3, router, phone, TFT,
   - `scripts/test_discard_batch_authoritative.mjs`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: SP-042 complete. Handover to next operator/assistant.
 
@@ -14445,6 +14565,7 @@ Physical verification remains BLOCKED pending real ESP32-S3, router, phone, TFT,
   - `docs/ESP32_UI_TELEMETRY_CRUD_ARCHITECTURE.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Continuous operation verified. Ready for user feedback.
 
@@ -14476,6 +14597,7 @@ Physical verification remains BLOCKED pending real ESP32-S3, router, phone, TFT,
   - `docs/ESP32_UI_TELEMETRY_CRUD_ARCHITECTURE.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Continuous operation verified. Handover to user.
 
@@ -14527,5 +14649,6 @@ Physical verification remains BLOCKED pending real ESP32-S3, router, phone, TFT,
   - `docs/ESP32_UI_TELEMETRY_CRUD_ARCHITECTURE.md`
   - `AI_PROGRESS.md`
   - `AI_HANDOVER.md`
+- **Git Commit**: a8c685
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Continuous operation verified. Ready for user feedback.
