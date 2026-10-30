@@ -3,7 +3,7 @@
 ## Status
 COMPLETE & VERIFIED (DHCP IP RESILIENCE HARDENED, CONTEXT FALLBACK & EAGER BACKFILL ENABLED IN TELEMETRY STREAM MANAGER, STALE-WHILE-REVALIDATE ENABLED ON RANGE SWITCHING & MOUNT, 100% 24H DATA CONTINUITY VERIFIED ON PHYSICAL ESP32 & PROXY, ZERO SYNTHETIC INTERPOLATION, PRODUCTION SINGLE-FILE BUILD PASS 0 ERRORS).
 **Safe Point**: `SP-071`
-**Git Commit**: Pending
+**Git Commit**: 67ed4e8
 
 ### 1. Root-Cause Analysis
 - **Symptom**: User observed that after PC was turned off between 11:35 and 13:35 while the ESP32 stayed on, upon reopening the Web UI the 24H chart showed data from 08:25 to 11:35, then a blank gap from 11:35 to 13:35, with only a solitary green dot at 13:35.

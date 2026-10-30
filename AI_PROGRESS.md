@@ -6094,7 +6094,7 @@
   - `npm run build`: PASS (Vite singlefile production bundle built cleanly).
   - `npm test`: PASS (28 OpenAPI endpoints, 26 C handlers, REST mock server E2E).
 - **Changed Files**: `esp32/main/hal/sensor_hal.c`, `esp32/main/http/api_device_handlers.c`, `src/lib/telemetry-presentation.ts`, `src/lib/api/telemetry-stream.ts`, `src/lib/api/esp32-client.ts`.
-- **Git Commit**: Pending commit.
+- **Git Commit**: 67ed4e8 commit.
 - **Next Action**: Repository is at a stable, verified safe point.
 
 ## SP-CALIBRATION-MIXING-TEST-001
@@ -6129,7 +6129,7 @@
   - `npm test`: PASS (28 OpenAPI endpoints, 26 C handlers, REST mock server E2E).
   - `npx tsc --noEmit`: PASS (0 errors).
 - **Changed Files**: `esp32/main/services/protocol_mixing.h`, `esp32/main/services/protocol_mixing.c`, `esp32/main/services/calibration_mgr.h`, `esp32/main/services/calibration_mgr.c`, `esp32/main/http/api_calibration_handlers.c`, `contracts/UI_ESP32_OPENAPI.yaml`, `UI_ESP32_OPENAPI.yaml`, `src/lib/api/contracts.ts`, `src/lib/api/esp32-client.ts`, `src/lib/services.ts`, `src/components/calibration/TestMixingModal.tsx`, `src/app/calibration/page.tsx`, `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`, `scripts/test_calibration_mixing_test.mjs`.
-- **Git Commit**: Pending commit.
+- **Git Commit**: 67ed4e8 commit.
 - **Next Action**: Repository is at a stable, verified safe point.
 
 ## SP-SCHEDULE-TIMELINE-PARITY-001
