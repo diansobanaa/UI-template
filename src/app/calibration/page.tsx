@@ -82,21 +82,10 @@ function CalibrationContent() {
   const complexes = complexService.list();
   const rawComplexId = (params.get("complex") ?? "").trim();
   const complex = (rawComplexId ? complexes.find((c) => c.id === rawComplexId) : null) ?? complexes[0];
-  if (!complex) {
-    return (
-      <AppShell>
-        <div className="flex flex-col items-center justify-center p-12 text-center">
-          <SlidersHorizontal className="h-12 w-12 text-slate-400 mb-4 animate-pulse" />
-          <h2 className="text-lg font-semibold text-slate-900">Belum ada Complex Terkonfigurasi</h2>
-          <p className="text-sm text-slate-500 mt-1">Silakan konfigurasi atau hubungkan ESP32 Complex terlebih dahulu.</p>
-        </div>
-      </AppShell>
-    );
-  }
-  const ghs = greenhouseService.byComplex(complex.id);
+  const ghs = complex ? greenhouseService.byComplex(complex.id) : [];
   const ghId = params.get("gh") ?? "";
   const gh = ghId ? greenhouseService.get(ghId) : undefined;
-  const realtimeState = complexRealtimeState(complex, ghs);
+  const realtimeState = complex ? complexRealtimeState(complex, ghs) : "offline";
 
   const [category, setCategory] = useState("all");
   const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null);
@@ -135,7 +124,7 @@ function CalibrationContent() {
       }
     });
     return () => { cancelled = true; };
-  }, [complex.id]);
+  }, [complex?.id]);
 
   const devices = authoritativeDevices
     .filter((d) => {
@@ -191,6 +180,18 @@ function CalibrationContent() {
   const deviceHistory = device
     ? history.filter((h) => h.device === compId || h.device === shortName(device) || h.device === device.name)
     : [];
+
+  if (!complex) {
+    return (
+      <AppShell>
+        <div className="flex flex-col items-center justify-center p-12 text-center">
+          <SlidersHorizontal className="h-12 w-12 text-slate-400 mb-4 animate-pulse" />
+          <h2 className="text-lg font-semibold text-slate-900">Belum ada Complex Terkonfigurasi</h2>
+          <p className="text-sm text-slate-500 mt-1">Silakan konfigurasi atau hubungkan ESP32 Complex terlebih dahulu.</p>
+        </div>
+      </AppShell>
+    );
+  }
 
   return (
     <AppShell complexId={complex.id}>

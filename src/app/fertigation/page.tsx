@@ -65,12 +65,10 @@ function FertigationContent() {
     }
   }, [rawComplexId, complex, toast]);
 
-  if (!complex) return null;
-
-  const ghs = greenhouseService.byComplex(complex.id);
+  const ghs = complex ? greenhouseService.byComplex(complex.id) : [];
   const selectedGhId = params.get("gh") ?? "";
   const selectedGh = selectedGhId ? greenhouseService.get(selectedGhId) : undefined;
-  const realtimeState = complexRealtimeState(complex, ghs);
+  const realtimeState = complex ? complexRealtimeState(complex, ghs) : "offline";
 
   // Modal dialog states
   const [manualOpen, setManualOpen] = useState(false);
@@ -94,12 +92,12 @@ function FertigationContent() {
 
   useEffect(() => {
     let active = true;
-    fertigationService.getDynamicDosingPumps(complex.id).then((dynPumps) => {
+    if (complex?.id) fertigationService.getDynamicDosingPumps(complex.id).then((dynPumps) => {
       if (active && dynPumps && dynPumps.length > 0) {
         setPumps(dynPumps);
       }
     });
-    fertigationService.dosingLastCalibration(complex.id).then((calStr) => {
+    if (complex?.id) fertigationService.dosingLastCalibration(complex.id).then((calStr) => {
       if (active && calStr) {
         setLastCalibration(calStr);
       }
@@ -107,7 +105,7 @@ function FertigationContent() {
     return () => {
       active = false;
     };
-  }, [complex.id]);
+  }, [complex?.id]);
 
   /* ---------------------------- Actions ---------------------------- */
 
@@ -132,6 +130,7 @@ function FertigationContent() {
   };
 
   const handleEmergencyStop = async () => {
+    if (!complex) return;
     setStopping(true);
     try {
       await fertigationService.emergencyStop(complex.id);
@@ -145,6 +144,7 @@ function FertigationContent() {
   };
 
   const handleResume = async () => {
+    if (!complex) return;
     setResuming(true);
     try {
       await fertigationService.resume(complex.id);
@@ -158,6 +158,7 @@ function FertigationContent() {
   };
 
   const handleSync = async () => {
+    if (!complex) return;
     setSyncing(true);
     try {
       await fertigationService.syncEsp32(complex.id);
@@ -259,6 +260,8 @@ function FertigationContent() {
       toast(errorMessage(e), "error");
     }
   };
+
+  if (!complex) return null;
 
   return (
     <AppShell complexId={complex.id}>

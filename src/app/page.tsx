@@ -1417,13 +1417,12 @@ function GreenhouseContent() {
   const complexes = complexService.list();
   const rawComplexId = (params.get("complex") ?? "").trim();
   const complex = (rawComplexId ? complexes.find((c) => c.id === rawComplexId) : null) ?? complexes.at(0);
-  if (!complex) return null;
-  const ghs = greenhouseService.byComplex(complex.id);
+  const ghs = complex ? greenhouseService.byComplex(complex.id) : [];
   const ghId = params.get("gh") ?? routeGhId;
-  const gh = ghId ? greenhouseService.get(ghId) : undefined;
-  if (!gh) return null;
+  const gh = (ghId ? greenhouseService.get(ghId) : undefined) ?? ghs[0];
 
   const handleResume = async () => {
+    if (!complex) return;
     setResuming(true);
     try {
       await fertigationService.resume(complex.id);
@@ -1437,6 +1436,7 @@ function GreenhouseContent() {
   };
 
   const handleEmergencyStop = async () => {
+    if (!complex || !gh) return;
     setStopping(true);
     try {
       await fertigationService.emergencyStop(complex.id);
@@ -1449,10 +1449,10 @@ function GreenhouseContent() {
     }
   };
 
-  const idx = Math.max(0, ghs.findIndex((g) => g.id === gh.id));
+  const idx = Math.max(0, ghs.findIndex((g) => g.id === gh?.id));
   const prevGh = ghs[(idx - 1 + ghs.length) % ghs.length];
   const nextGh = ghs[(idx + 1) % ghs.length];
-  const go = (id: string) => router(`/greenhouse/${id}?complex=${complex.id}`, { replace: true });
+  const go = (id: string) => router(complex ? `/greenhouse/${id}?complex=${complex.id}` : `/greenhouse/${id}`, { replace: true });
   const [range, setRange] = useState<RangeId>("24H");
   const [selectedDate, setSelectedDate] = useState<string>("");
   const [metric, setMetric] = useState<(typeof METRIC_TABS)[number]["id"]>("temperature");
@@ -1542,7 +1542,7 @@ function GreenhouseContent() {
     return () => {
       cancelled = true;
     };
-  }, [complex.id, gh.id]);
+  }, [complex?.id, gh?.id]);
 
   // Active context registration for automatic historical backfill
   useEffect(() => {
@@ -1847,6 +1847,7 @@ function GreenhouseContent() {
       detail: "Distribution telemetry",
     },
   ];
+  if (!complex || !gh) return null;
   const baseRealtimeState = greenhouseRealtimeState(gh);
   const ghRealtimeState = streamStatus.isBackfilling
     ? "backfilling"
