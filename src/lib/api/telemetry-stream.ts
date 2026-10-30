@@ -15,7 +15,7 @@ import { esp32Client } from "./esp32-client";
 import type { TelemetrySnapshot, TelemetryStreamBatch } from "./contracts";
 import { telemetryService } from "@/lib/services";
 import { deviceClock } from "@/lib/device-clock";
-import { updateComplexRuntime } from "@/lib/operational-state";
+import { updateComplexRuntime, getOperationalSnapshot } from "@/lib/operational-state";
 import { useEffect, useState, useRef } from "react";
 
 export type TelemetryBatchListener = (batch: TelemetryStreamBatch) => void;
@@ -64,9 +64,18 @@ class TelemetryStreamManager {
   }
 
   setActiveContext(complexId: string, ghId: string, range = "24H"): void {
+    const contextChanged =
+      this.activeComplexId !== complexId ||
+      this.activeGhId !== ghId ||
+      this.activeRange !== range;
+
     this.activeComplexId = complexId;
     this.activeGhId = ghId;
     this.activeRange = range;
+
+    if (complexId && ghId && (contextChanged || !this.lastBackfillTimestamp)) {
+      void this.triggerHistoricalBackfill(complexId, ghId, range, true);
+    }
   }
 
   connect(): void {
@@ -281,9 +290,22 @@ class TelemetryStreamManager {
   }
 
   async triggerHistoricalBackfill(complexId?: string, ghId?: string, range?: string, force = true): Promise<boolean> {
-    const cId = complexId || this.activeComplexId;
-    const gId = ghId || this.activeGhId;
+    let cId = complexId || this.activeComplexId;
+    let gId = ghId || this.activeGhId;
     const r = range || this.activeRange || "24H";
+
+    if (!cId || !gId) {
+      try {
+        const snap = getOperationalSnapshot();
+        if (!cId && snap.complexes.length > 0) {
+          cId = snap.complexes[0].id;
+        }
+        if (!gId && snap.greenhouses.length > 0) {
+          gId = snap.greenhouses[0].id;
+        }
+      } catch {}
+    }
+
     if (!cId || !gId) return false;
 
     if (this.isBackfilling) return false;

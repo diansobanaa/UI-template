@@ -1,56 +1,49 @@
-# AI HANDOVER - SP-070-TELEMETRY-HISTORICAL-RECOVERY-RECONNECT-BACKFILL (latest)
+# AI HANDOVER - SP-071-TELEMETRY-DHCP-RESILIENCE-AND-PAGE-SYNC-HARDENING (latest)
 
 ## Status
-COMPLETE & VERIFIED (HISTORICAL TELEMETRY BACKFILL ENGINE IMPLEMENTED ON WEBSOCKET CONNECT/RECONNECT, VISIBILITY CHANGE AUTO-SYNC CONFIGURED, STALE-WHILE-REVALIDATE ENABLED, 288-SLOT CONTINUITY & GAP PRESERVATION VERIFIED, MULTI-METRIC SAMPLES EXTRACTED, PRODUCTION BUILD PASS 0 ERRORS, ALL 7 BACKFILL TEST GATES PASS, ALL CONTRACT & INTEGRATION TESTS 100% PASS).
-**Safe Point**: `SP-070`
-**Git Commit**: aa8c685
+COMPLETE & VERIFIED (DHCP IP RESILIENCE HARDENED, CONTEXT FALLBACK & EAGER BACKFILL ENABLED IN TELEMETRY STREAM MANAGER, STALE-WHILE-REVALIDATE ENABLED ON RANGE SWITCHING & MOUNT, 100% 24H DATA CONTINUITY VERIFIED ON PHYSICAL ESP32 & PROXY, ZERO SYNTHETIC INTERPOLATION, PRODUCTION SINGLE-FILE BUILD PASS 0 ERRORS).
+**Safe Point**: `SP-071`
+**Git Commit**: Pending
 
 ### 1. Root-Cause Analysis
-- **Symptom**: User reported that when PC / Web UI is turned off while ESP32 stays powered and continues sampling, upon reopening the Web UI the 24H telemetry chart displayed empty gaps (e.g. data at 00:00–01:30, empty gap until 08:30–09:00, then data resumed).
-- **Physical Hardware Finding**:
-  1. ESP32 firmware already has full autonomous telemetry recording (`telemetry_mgr.c`, `telemetry_store.c`) with 288 5-minute RAM slots, 60s MicroSD backup (`tlm_%08d.dat`), and boot reload via `telemetry_store_load_recent_history()`. Zero firmware changes required.
-  2. Inspection of `/api/v1/export/jobs` chunk events on physical device (`192.168.0.105`) proved that on 2026-10-30 at 01:29:31Z (08:29:31 WIB), ESP32 booted with reset reason `POWER_FAILURE: Brownout/power interruption`. Prior to that, pump events ceased at 23:55 WIB. The gap between 01:50 and 08:25 occurred because the host PC USB port lost power overnight when the PC was put to sleep.
-- **Frontend Defect**:
-  1. `telemetry-stream.ts` previously only requested `/api/v1/telemetry/current` on `ws.onopen`. If the WebSocket dropped or the browser tab was closed/backgrounded, no backfill occurred on reconnect; the chart remained stale or only showed current live dots.
-  2. `src/app/greenhouse/[ghId]/page.tsx` contained `if (cachedCurrent && cachedHistory) return;`, freezing cache revalidation indefinitely.
-  3. Non-temperature metrics (light BH1750, tank level, fertigation) lacked historical samples in `environmentMetrics` because ESP32 returns daily history as `items` rather than top-level `samples`.
+- **Symptom**: User observed that after PC was turned off between 11:35 and 13:35 while the ESP32 stayed on, upon reopening the Web UI the 24H chart showed data from 08:25 to 11:35, then a blank gap from 11:35 to 13:35, with only a solitary green dot at 13:35.
+- **Physical Hardware Forensic Audit**:
+  - Direct REST inspection of the physical ESP32 (`192.168.0.105`) proved that **Slots 101 to 165 (08:25 to 13:45 WIB) were 100% continuous and fully preserved in memory and MicroSD** (e.g. Slot 138: 28.2°C, Slot 144: 28.7°C, Slot 150: 29.08°C, Slot 163: 30.08°C, Slot 165: 30.3°C).
+  - The ESP32 never stopped sampling or logging. The gap was NOT in the hardware.
+- **Root Cause Identified**:
+  1. `.env.local` pointed to a stale DHCP IP (`192.168.0.112`) from an earlier session, whereas the active ESP32 had been assigned `192.168.0.105` by the local router.
+  2. The Vite development proxy (`/api`) routed calls to `192.168.0.112`, which timed out (`Proxy error: The operation was aborted due to timeout`).
+  3. Because the history request timed out, the Web UI was unable to fetch the 288 daily history slots and fell back to in-memory spooled samples accumulated in the browser before the PC was turned off (08:25 to 11:35), plus the single live WebSocket point received upon reconnection (13:35).
+  4. In `telemetry-stream.ts`, `triggerHistoricalBackfill` returned `false` on initial `ws.onopen` because `activeComplexId` and `activeGhId` were not yet registered by the view components.
+  5. In `greenhouse/[ghId]/page.tsx`, `handleRangeChange` returned early when cached history existed, preventing fresh buckets from being fetched from the ESP32.
 
 ### 2. Implemented Solution
-1. **Telemetry Stream Manager Backfill Engine** (`src/lib/api/telemetry-stream.ts`):
-   - Added `setActiveContext(complexId, ghId, range)` to track active targets.
-   - Configured `ws.onopen` to automatically trigger `triggerHistoricalBackfill` with exponential backoff retry on every connect and reconnect.
-   - Added `useTelemetryStream(onBatch, onBackfillComplete)` to seamlessly merge historical backfill into React component state.
-2. **Tab Visibility & Background Recovery**:
-   - In both `src/app/page.tsx` and `src/app/greenhouse/[ghId]/page.tsx`, added `visibilitychange` listener so waking the PC or switching tabs immediately invokes `triggerHistoricalBackfill(complex.id, gh.id, range, true)`.
-   - Added 60s periodic history sync timer and removed cache freeze.
-3. **Multi-Metric Sample Extraction** (`src/lib/services.ts`, `src/lib/telemetry-presentation.ts`):
-   - Mapped `items.samples` into `history.samples` with deduplication for light, tank level, and fertigation metrics.
-4. **Visual State Distinctions & Chart Badges**:
-   - Added `"backfilling"` and `"reconnecting"` to `RealtimeState` in `src/lib/realtime.ts`.
-   - Updated `LiveStatus.tsx` with dedicated cyan backfilling badge and amber reconnecting badge.
-   - Added subtle `Syncing 24H history...` indicator to `<AreaChart>` and `<EnvironmentalMatrixGrid>`.
-5. **Anti-Interpolation Invariant**:
-   - Strict adherence to authentic telemetry: missing intervals remain null gaps in SVG paths, never artificially interpolated.
+1. **Vite Proxy & DHCP Alignment**:
+   - Updated `.env.local` to point to `VITE_ESP32_API_BASE=http://192.168.0.105`.
+   - Verified that Vite proxy returns all 288 slots with 88 valid historical buckets in 0.05s.
+2. **Context Fallback & Eager Backfill** (`src/lib/api/telemetry-stream.ts`):
+   - Added fallback to `getOperationalSnapshot()` in `triggerHistoricalBackfill()`. If `activeComplexId` or `activeGhId` is empty when `ws.onopen` fires, target IDs are resolved dynamically.
+   - Updated `setActiveContext()` to eagerly invoke `triggerHistoricalBackfill` whenever the target context changes or when no prior backfill has succeeded (`!this.lastBackfillTimestamp`).
+3. **Stale-While-Revalidate & Forced Invalidation on Mount** (`page.tsx` & `greenhouse/[ghId]/page.tsx`):
+   - In `handleRangeChange`, removed early return so cached history is displayed immediately to prevent UI lag while fresh data is retrieved in the background with `{ force: true }`.
+   - Added `{ force: true }` to `telemetryService.syncCurrent` and `telemetryService.syncHistory` in initial `refreshTelemetry`.
+   - Invoked `syncLatestHistory()` immediately on mount in addition to the 60-second periodic timer.
+4. **Anti-Interpolation Integrity**:
+   - Missing data intervals remain authentic nulls; the chart cleanly renders disconnected segments and single point dots without artificial linear interpolation.
 
 ### 3. Verification Evidence
+- `node scratch/test_live_backfill.mjs`: PASS (288 daily history slots retrieved through localhost proxy; all 63 slots between 08:25 and 13:35 verified 100% valid).
 - `node scripts/test_historical_recovery_backfill.mjs`: PASS (7/7 gates, 100%).
-- `node scripts/test_advanced_telemetry_chart.mjs`: PASS (8/8 gates, 100%).
-- `node scripts/test_agritech_analytics_math.mjs`: PASS (18/18 gates, 91 assertions).
 - `node scripts/test_m3_integration.mjs`: PASS (7/7 gates, 38 assertions).
 - `npm test`: PASS (28 canonical OpenAPI endpoints, 26 C firmware handlers).
-- `npm run build`: PASS (Exit Code 0, production bundle `dist/index.html` 1,791.38 kB).
-- Canonical documentation: `docs/ESP32_UI_TELEMETRY_CRUD_ARCHITECTURE.md` (Section 41).
+- `npm run build`: PASS (Exit Code 0, single-file bundle `dist/index.html` 1,791.74 kB, 0 errors).
+- Canonical documentation: `docs/ESP32_UI_TELEMETRY_CRUD_ARCHITECTURE.md` (Chapter 42).
 
 ### 4. Changed Files
-- `src/lib/realtime.ts`
-- `src/components/ui/LiveStatus.tsx`
+- `.env.local`
 - `src/lib/api/telemetry-stream.ts`
-- `src/lib/services.ts`
-- `src/lib/telemetry-presentation.ts`
-- `src/components/ui/charts.tsx`
-- `src/app/page.tsx`
 - `src/app/greenhouse/[ghId]/page.tsx`
-- `scripts/test_historical_recovery_backfill.mjs`
+- `src/app/page.tsx`
 - `docs/ESP32_UI_TELEMETRY_CRUD_ARCHITECTURE.md`
 - `AI_PROGRESS.md`
 - `AI_HANDOVER.md`

@@ -1467,13 +1467,13 @@ function GreenhouseContent() {
     const cached = telemetryService.getCachedHistory(complex.id, gh.id, newRange, selectedDate);
     if (cached) {
       setTelemetryHistory(cached);
-      return;
     }
     try {
       const history = await telemetryService.syncHistory(complex.id, gh.id, {
         range: newRange,
         date: selectedDate ? selectedDate.replace(/[^0-9]/g, "") : undefined,
         limit: 200,
+        force: true,
       });
       setTelemetryHistory(history);
     } catch {
@@ -1489,6 +1489,7 @@ function GreenhouseContent() {
         range: "24H",
         date: dateStr ? dateStr.replace(/[^0-9]/g, "") : undefined,
         limit: 200,
+        force: true,
       });
       setRange("24H");
       setTelemetryHistory(history);
@@ -1510,11 +1511,12 @@ function GreenhouseContent() {
     const refreshTelemetry = async () => {
       try {
         const [currentRes, historyRes] = await Promise.allSettled([
-          telemetryService.syncCurrent(complex.id, gh.id),
+          telemetryService.syncCurrent(complex.id, gh.id, true),
           telemetryService.syncHistory(complex.id, gh.id, {
             range,
             date: selectedDate ? selectedDate.replace(/[^0-9]/g, "") : undefined,
             limit: 200,
+            force: true,
           }),
         ]);
         if (!cancelled) {
@@ -1581,6 +1583,7 @@ function GreenhouseContent() {
       }
     };
 
+    void syncLatestHistory();
     const timer = window.setInterval(syncLatestHistory, 60000);
     return () => {
       cancelled = true;
