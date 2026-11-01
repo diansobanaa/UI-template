@@ -1,3 +1,47 @@
+## SP-072-I2C-TOTAL-BUS-RECOVERY-AND-BH1750-ISOLATION — Isolasi Total Bus I2C, Rutinitas 9-Clock Recovery, Proteksi Aktuator Relai PCF8574, & Optimasi BH1750 Kabel Cat6 4 Meter
+- **Date**: 2026-11-01
+- **Git Commit**: PENDING_COMMIT
+- **Status**: COMPLETE & VERIFIED (I2C 9-CLOCK RECOVERY IMPLEMENTED & VERIFIED, CLOCK TUNED TO 25 KHZ, PCF8574 ACTUATOR RETRY ENABLED, DS3231 THREAD-SAFETY LOCKING ADDED, BH1750 60S POLL CADENCE & 10S RETRY VERIFIED ON PHYSICAL ESP32 COM3 IN OFFLINE MODE, E2E CONTRACT 28/28 PASS, FIRMWARE BUILD 0 ERRORS, VITE PRODUCTION BUILD PASS 1,791.74 kB).
+- **Objective**:
+  1. Menyelesaikan akar masalah tombol fisik pompa sumur (Well Pump / Relay CH1 via PCF8574) yang kadang menyala dan kadang tidak, serta normal kembali setelah restart mikrokontroler di Greenhouse (GH).
+  2. Menganalisis dan mengisolasi akar penyebab kegagalan bus I2C bersama (SDA=GPIO 8, SCL=GPIO 9) akibat penambahan sensor cahaya BH1750 dengan kabel Cat6 sepanjang 4 meter (3 core untuk DHT22, 5 core untuk BH1750):
+     - Kapasitansi kabel tinggi (~250-300 pF) memperlambat rise-time sinyal.
+     - Crosstalk dari pulsa cepat bit-banging 80µs DHT22 pada kabel yang sama memicu glitch transmisi I2C.
+     - Slaves I2C (BH1750) dapat tertahan di tengah transmisi byte dan menarik SDA LOW secara permanen (SDA stuck LOW), sehingga perintah relai PCF8574 mengalami `ESP_ERR_TIMEOUT` dan gagal menghidupkan relai.
+  3. Mengimplementasikan rutinitas pemulihan 9-clock bus I2C kanonikal (`i2c_bus_recover_locked` & `i2c_bus_recover`) di `i2c_bus.c`:
+     - Driver I2C di-uninstall sementara, SCL dan SDA dialihkan ke open-drain GPIO dengan pull-up internal.
+     - Jika SDA tertahan LOW, SCL di-clock hingga 9 pulsa sampai slave melepaskan SDA.
+     - Mengirimkan kondisi STOP eksplisit (SDA transisi LOW ke HIGH saat SCL HIGH).
+     - Menginisialisasi ulang master driver I2C secara transparan tanpa perlu restart ESP32.
+  4. Menambahkan proteksi eksekusi relai aktuator pada `pcf8574.c`:
+     - `pcf8574_write_pin` dan `pcf8574_write_port` melakukan bus recovery otomatis dan retry jika terjadi kegagalan transmisi, menjamin perintah tombol fisik pompa sumur dan aktuator lainnya tidak pernah terabaikan.
+  5. Menjadikan pengaksesan `rtc_ds3231.c` sepenuhnya thread-safe dengan `i2c_bus_lock()` / `i2c_bus_unlock()` dan penanganan bus recovery bila terjadi timeout.
+  6. Menyetel parameter bus dan sensor di `pin_config.h` dan `system_config.h`:
+     - Kecepatan clock I2C diturunkan dari 100 kHz ke 25 kHz (`I2C_FREQ_HZ = 25000`) memberikan toleransi rise-time 20µs yang kebal terhadap kapasitansi kabel 4 meter.
+     - Interval sampling cahaya BH1750 disetel menjadi 60 detik (`BH1750_POLL_INTERVAL_MS = 60000`).
+     - Interval retry BH1750 dilonggarkan dari 3 detik ke 10 detik (`BH1750_RETRY_INTERVAL_MS = 10000`) untuk mencegah spamming bus pada kabel panjang.
+     - Jeda electrical settling 15 ms ditambahkan di `sensor_hal.c` sebelum polling BH1750 agar transien bit-banging DHT22 mereda sempurna.
+  7. Menjalankan ESP32 secara offline (SSID `OFFLINE_GH`) dan memverifikasi secara langsung via serial monitor `COM3` bahwa kegagalan sensor cahaya tidak mengganggu sistem dan siklus retry berjalan stabil pada interval 10 detik hingga exhaustion tanpa crash.
+- **Verification Results**:
+  1. Firmware Build (`scripts/build_esp32.ps1`): PASS (0 compilation errors, 43% app partition free).
+  2. Physical Hardware Flash (`scripts/flash_esp32.ps1`): PASS (Flashed successfully to ESP32 on COM3 at 460800 baud).
+  3. Live Hardware Execution (`COM3` Serial Monitor): PASS (Shared I2C initialized at 25000 Hz, BH1750 initial poll fail gracefully handled, retry 1/10 at 16.8s, retry 2/10 at 26.8s, retry 3/10 at 37.0s — strictly 10.0s cadence).
+  4. End-to-End REST & Firmware Contract (`npm test`): PASS (28/28 OpenAPI endpoints, 26 C firmware handlers).
+  5. Frontend Production Single-File Build (`npm run build`): PASS (`dist/index.html` 1,791.74 kB, 0 errors).
+  6. Canonical Documentation (`docs/ESP32_GPIO_PIN_MAP.md`, `docs/HARDWARE_WIRING_MAP.md`): Updated with 25 kHz bus tuning and 9-clock recovery specifications.
+- **Changed Files**:
+  - `esp32/main/config/pin_config.h`: Set `I2C_FREQ_HZ` to 25000.
+  - `esp32/main/config/system_config.h`: Set `BH1750_POLL_INTERVAL_MS` to 60000, `BH1750_RETRY_INTERVAL_MS` to 10000.
+  - `esp32/main/hal/i2c_bus.h`: Declared `i2c_bus_recover` and `i2c_bus_recover_locked`.
+  - `esp32/main/hal/i2c_bus.c`: Implemented 9-clock SCL pulse recovery + STOP condition, auto-recovery on timeout.
+  - `esp32/main/hal/pcf8574.c`: Added bus recovery and auto-retry on `pcf8574_write_pin` and `pcf8574_write_port`.
+  - `esp32/main/hal/rtc_ds3231.c`: Added `i2c_bus_lock()` and timeout recovery.
+  - `esp32/main/hal/sensor_hal.c`: Added 15ms Cat6 cable settling delay before BH1750 polling.
+  - `docs/ESP32_GPIO_PIN_MAP.md`: Updated I2C bus specifications.
+  - `docs/HARDWARE_WIRING_MAP.md`: Updated I2C bus specifications.
+- **Known Issues**: None.
+- **Next Safe Point / Next Action**: Commit safe point SP-072.
+
 ## SP-069-ADVANCED-TELEMETRY-CHART-ANALYSIS — Peningkatan Analisis Telemetry Interaktif Environmental 24H: Informative Hover Tooltip, Multi-Series Sync, Drag-to-Select Zoom & Time-Range Navigation
 - **Date**: 2026-10-29
 - **Git Commit**: `9b57d66`

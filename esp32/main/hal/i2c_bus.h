@@ -72,6 +72,22 @@ bool i2c_bus_lock(TickType_t wait_ticks);
  */
 void i2c_bus_unlock(void);
 
+/**
+ * @brief Force 9-clock I2C bus recovery sequence (handles stuck slave SDA).
+ * Safe to call from any thread; acquires I2C mutex.
+ * 
+ * @return ESP_OK on success, error code otherwise
+ */
+esp_err_t i2c_bus_recover(void);
+
+/**
+ * @brief Force 9-clock I2C bus recovery sequence while holding the I2C mutex.
+ * For internal use by I2C transactions that encounter bus lockup.
+ * 
+ * @return ESP_OK on success, error code otherwise
+ */
+esp_err_t i2c_bus_recover_locked(void);
+
 #ifdef __cplusplus
 }
 #endif

@@ -1,5 +1,6 @@
 #include "hal/pcf8574.h"
 #include "hal/i2c_bus.h"
+#include "config/pin_config.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -93,12 +94,17 @@ esp_err_t pcf8574_write_pin(uint8_t pin, uint8_t level)
     if (pin > 7) {
         return ESP_ERR_INVALID_ARG;
     }
-    if (!s_available) {
-        return ESP_ERR_INVALID_STATE;
-    }
 
     if (xSemaphoreTake(s_pcf_mutex, portMAX_DELAY) != pdTRUE) {
         return ESP_ERR_TIMEOUT;
+    }
+
+    if (!s_available) {
+        /* Auto-probe / re-init in case bus recovered or device plugged in */
+        if (pcf8574_init(I2C_PORT_NUM, s_pcf_addr) != ESP_OK) {
+            xSemaphoreGive(s_pcf_mutex);
+            return ESP_ERR_INVALID_STATE;
+        }
     }
 
     if (level) {
@@ -109,8 +115,15 @@ esp_err_t pcf8574_write_pin(uint8_t pin, uint8_t level)
 
     esp_err_t err = i2c_bus_write_byte(s_pcf_addr, s_shadow_port);
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to write PCF8574 pin %d -> %d (port=0x%02X, err=%s)",
+        ESP_LOGW(TAG, "Failed to write PCF8574 pin %d -> %d (port=0x%02X, err=%s). Triggering bus recovery and retry...",
                  pin, level, s_shadow_port, esp_err_to_name(err));
+        i2c_bus_recover();
+        err = i2c_bus_write_byte(s_pcf_addr, s_shadow_port);
+        if (err == ESP_OK) {
+            ESP_LOGI(TAG, "PCF8574 pin %d write retry succeeded (port=0x%02X)", pin, s_shadow_port);
+        } else {
+            ESP_LOGE(TAG, "PCF8574 pin %d write retry failed: %s", pin, esp_err_to_name(err));
+        }
     }
 
     xSemaphoreGive(s_pcf_mutex);
@@ -136,16 +149,30 @@ esp_err_t pcf8574_read_pin(uint8_t pin, uint8_t *out_level)
 
 esp_err_t pcf8574_write_port(uint8_t byte_val)
 {
-    if (!s_available) {
-        return ESP_ERR_INVALID_STATE;
-    }
-
     if (xSemaphoreTake(s_pcf_mutex, portMAX_DELAY) != pdTRUE) {
         return ESP_ERR_TIMEOUT;
     }
 
+    if (!s_available) {
+        if (pcf8574_init(I2C_PORT_NUM, s_pcf_addr) != ESP_OK) {
+            xSemaphoreGive(s_pcf_mutex);
+            return ESP_ERR_INVALID_STATE;
+        }
+    }
+
     s_shadow_port = byte_val;
     esp_err_t err = i2c_bus_write_byte(s_pcf_addr, s_shadow_port);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Failed to write PCF8574 port 0x%02X (err=%s). Triggering bus recovery and retry...",
+                 s_shadow_port, esp_err_to_name(err));
+        i2c_bus_recover();
+        err = i2c_bus_write_byte(s_pcf_addr, s_shadow_port);
+        if (err == ESP_OK) {
+            ESP_LOGI(TAG, "PCF8574 write port retry succeeded (0x%02X)", s_shadow_port);
+        } else {
+            ESP_LOGE(TAG, "PCF8574 write port retry failed: %s", esp_err_to_name(err));
+        }
+    }
 
     xSemaphoreGive(s_pcf_mutex);
     return err;

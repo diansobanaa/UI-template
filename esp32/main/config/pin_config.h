@@ -66,7 +66,7 @@ extern "C" {
 #define PIN_I2C_SDA 8
 #define PIN_I2C_SCL 9
 #define I2C_PORT_NUM 0 /* I2C_NUM_0 */
-#define I2C_FREQ_HZ 100000
+#define I2C_FREQ_HZ 25000 /* 25 kHz Standard Mode - noise margin & rise time for 4-meter Cat6 extension */
 
 #define I2C_ADDR_DS3231 0x68
 #define I2C_ADDR_PCF8574 0x20

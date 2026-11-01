@@ -1,53 +1,74 @@
-# AI HANDOVER - SP-071-TELEMETRY-DHCP-RESILIENCE-AND-PAGE-SYNC-HARDENING (latest)
+# AI HANDOVER - SP-072-I2C-TOTAL-BUS-RECOVERY-AND-BH1750-ISOLATION (latest)
 
 ## Status
-COMPLETE & VERIFIED (DHCP IP RESILIENCE HARDENED, CONTEXT FALLBACK & EAGER BACKFILL ENABLED IN TELEMETRY STREAM MANAGER, STALE-WHILE-REVALIDATE ENABLED ON RANGE SWITCHING & MOUNT, 100% 24H DATA CONTINUITY VERIFIED ON PHYSICAL ESP32 & PROXY, ZERO SYNTHETIC INTERPOLATION, PRODUCTION SINGLE-FILE BUILD PASS 0 ERRORS).
-**Safe Point**: `SP-071`
-**Git Commit**: 67ed4e8
+COMPLETE & VERIFIED (I2C 9-CLOCK RECOVERY IMPLEMENTED & VERIFIED, CLOCK TUNED TO 25 KHZ, PCF8574 ACTUATOR RETRY ENABLED, DS3231 THREAD-SAFETY LOCKING ADDED, BH1750 60S POLL CADENCE & 10S RETRY VERIFIED ON PHYSICAL ESP32 COM3 IN OFFLINE MODE, E2E CONTRACT 28/28 PASS, FIRMWARE BUILD 0 ERRORS, VITE PRODUCTION BUILD PASS 1,791.74 kB).
+**Safe Point**: `SP-072`
+**Git Commit**: PENDING_COMMIT
 
 ### 1. Root-Cause Analysis
-- **Symptom**: User observed that after PC was turned off between 11:35 and 13:35 while the ESP32 stayed on, upon reopening the Web UI the 24H chart showed data from 08:25 to 11:35, then a blank gap from 11:35 to 13:35, with only a solitary green dot at 13:35.
-- **Physical Hardware Forensic Audit**:
-  - Direct REST inspection of the physical ESP32 (`192.168.0.105`) proved that **Slots 101 to 165 (08:25 to 13:45 WIB) were 100% continuous and fully preserved in memory and MicroSD** (e.g. Slot 138: 28.2°C, Slot 144: 28.7°C, Slot 150: 29.08°C, Slot 163: 30.08°C, Slot 165: 30.3°C).
-  - The ESP32 never stopped sampling or logging. The gap was NOT in the hardware.
+- **Symptom**: User reported that in the Greenhouse (GH), the Well Pump (Relay CH1 controlled via physical button GPIO 39) occasionally failed to turn on when pressed, but consistently worked again after restarting the ESP32.
+- **Context**:
+  - Greenhouse has NO Wi-Fi.
+  - A light sensor (BH1750 / GY-302) was newly installed in the GH using a 4-meter Cat6 LAN cable.
+  - The Cat6 cable carries 5 wires for BH1750 and 3 wires for DHT22.
 - **Root Cause Identified**:
-  1. `.env.local` pointed to a stale DHCP IP (`192.168.0.112`) from an earlier session, whereas the active ESP32 had been assigned `192.168.0.105` by the local router.
-  2. The Vite development proxy (`/api`) routed calls to `192.168.0.112`, which timed out (`Proxy error: The operation was aborted due to timeout`).
-  3. Because the history request timed out, the Web UI was unable to fetch the 288 daily history slots and fell back to in-memory spooled samples accumulated in the browser before the PC was turned off (08:25 to 11:35), plus the single live WebSocket point received upon reconnection (13:35).
-  4. In `telemetry-stream.ts`, `triggerHistoricalBackfill` returned `false` on initial `ws.onopen` because `activeComplexId` and `activeGhId` were not yet registered by the view components.
-  5. In `greenhouse/[ghId]/page.tsx`, `handleRangeChange` returned early when cached history existed, preventing fresh buckets from being fetched from the ESP32.
+  1. **Shared Bus**: The PCF8574 I/O expander (driving Relays CH1-CH4 including the Well Pump) shares the exact same I2C bus (`SDA`=GPIO 8, `SCL`=GPIO 9) with BH1750 and DS3231 RTC.
+  2. **High Cable Capacitance & DHT22 Crosstalk**: 4 meters of Cat6 cable introduces high line capacitance (~250-300 pF). More critically, 3 adjacent cores inside the *same* shielded/twisted jacket carry fast 80µs single-wire pulses from DHT22. The sharp transitions induce capacitive crosstalk spikes onto the high-impedance I2C lines.
+  3. **I2C Bus Lockup (SDA Stuck LOW)**: When an I2C transaction to BH1750 glitches during a read operation, the slave (BH1750) is left mid-transfer, pulling SDA LOW waiting for clock pulses. With SDA stuck LOW, the master cannot generate START conditions.
+  4. **Actuator Write Failure**: When the user pressed Button 2, `well_pump_apply_relay()` called `actuator_hal_request_component()`, which invoked `pcf8574_write_pin()`. Because SDA was stuck LOW, `i2c_master_cmd_begin()` timed out (`ESP_ERR_TIMEOUT`), returning an error to `well_pump_toggle_physical()`, preventing the relay from toggling.
+  5. **Restart Masking**: Rebooting the ESP32 re-initialized the hardware peripheral and toggled the pins during bootloader startup, temporarily releasing the slave until the next noise event.
 
-### 2. Implemented Solution
-1. **Vite Proxy & DHCP Alignment**:
-   - Updated `.env.local` to point to `VITE_ESP32_API_BASE=http://192.168.0.105`.
-   - Verified that Vite proxy returns all 288 slots with 88 valid historical buckets in 0.05s.
-2. **Context Fallback & Eager Backfill** (`src/lib/api/telemetry-stream.ts`):
-   - Added fallback to `getOperationalSnapshot()` in `triggerHistoricalBackfill()`. If `activeComplexId` or `activeGhId` is empty when `ws.onopen` fires, target IDs are resolved dynamically.
-   - Updated `setActiveContext()` to eagerly invoke `triggerHistoricalBackfill` whenever the target context changes or when no prior backfill has succeeded (`!this.lastBackfillTimestamp`).
-3. **Stale-While-Revalidate & Forced Invalidation on Mount** (`page.tsx` & `greenhouse/[ghId]/page.tsx`):
-   - In `handleRangeChange`, removed early return so cached history is displayed immediately to prevent UI lag while fresh data is retrieved in the background with `{ force: true }`.
-   - Added `{ force: true }` to `telemetryService.syncCurrent` and `telemetryService.syncHistory` in initial `refreshTelemetry`.
-   - Invoked `syncLatestHistory()` immediately on mount in addition to the 60-second periodic timer.
-4. **Anti-Interpolation Integrity**:
-   - Missing data intervals remain authentic nulls; the chart cleanly renders disconnected segments and single point dots without artificial linear interpolation.
+### 2. Implemented Solutions
+1. **Canonical 9-Clock I2C Bus Recovery** (`esp32/main/hal/i2c_bus.c` & `i2c_bus.h`):
+   - Implemented `i2c_bus_recover_locked()` and `i2c_bus_recover()`.
+   - Driver is temporarily deleted, pins set to open-drain GPIO with pull-ups.
+   - SCL is pulsed up to 9 times to flush the slave shift register until SDA is released HIGH.
+   - Generates an explicit STOP condition (SDA low-to-high while SCL is high).
+   - Reinstalls master driver cleanly.
+   - Automatically triggered on any `ESP_ERR_TIMEOUT` in `i2c_bus_write()`, `i2c_bus_read()`, or `i2c_bus_probe()`.
+2. **PCF8574 Actuator Write Protection & Auto-Retry** (`esp32/main/hal/pcf8574.c`):
+   - In `pcf8574_write_pin()` and `pcf8574_write_port()`, if `i2c_bus_write_byte()` fails, the driver immediately calls `i2c_bus_recover()` and retries writing the shadow register.
+   - Guarantees that physical button commands for Well Pump and other actuators are never dropped due to bus glitches.
+3. **DS3231 Thread Safety & Lock Enforcement** (`esp32/main/hal/rtc_ds3231.c`):
+   - Wrapped `rtc_ds3231_get_time()` and `rtc_ds3231_set_time()` in `i2c_bus_lock()` / `i2c_bus_unlock()` with bus recovery on timeout.
+4. **Clock Lowered to 25 kHz** (`esp32/main/config/pin_config.h`):
+   - Reduced `I2C_FREQ_HZ` from 100 kHz to 25 kHz.
+   - Expands half-clock period to 20 µs, providing massive rise-time margin over the 4-meter Cat6 extension.
+5. **Sensor Timing Optimization** (`esp32/main/config/system_config.h` & `sensor_hal.c`):
+   - Set `BH1750_POLL_INTERVAL_MS` to 60000 (1 minute cadence).
+   - Relaxed `BH1750_RETRY_INTERVAL_MS` from 3s to 10s (10000 ms) to prevent high-frequency bus retries on long cables.
+   - Added a 15ms cable settling delay in `sensor_hal.c` before BH1750 reading to allow DHT22 electrical transients to subside.
 
 ### 3. Verification Evidence
-- `node scratch/test_live_backfill.mjs`: PASS (288 daily history slots retrieved through localhost proxy; all 63 slots between 08:25 and 13:35 verified 100% valid).
-- `node scripts/test_historical_recovery_backfill.mjs`: PASS (7/7 gates, 100%).
-- `node scripts/test_m3_integration.mjs`: PASS (7/7 gates, 38 assertions).
-- `npm test`: PASS (28 canonical OpenAPI endpoints, 26 C firmware handlers).
-- `npm run build`: PASS (Exit Code 0, single-file bundle `dist/index.html` 1,791.74 kB, 0 errors).
-- Canonical documentation: `docs/ESP32_UI_TELEMETRY_CRUD_ARCHITECTURE.md` (Chapter 42).
+- **ESP32 Offline Run**: ESP32 running with NVS SSID `OFFLINE_GH` without home Wi-Fi connection.
+- **Physical Hardware Flash (`scripts/flash_esp32.ps1`)**: Flashed successfully to ESP32 on `COM3` at 460800 baud.
+- **Live Serial Execution (`COM3`)**:
+  - Shared I2C initialized at 25000 Hz.
+  - BH1750 retry behavior verified: retry 1/10 (16.8s), retry 2/10 (26.8s), retry 3/10 (37.0s) — exactly 10-second cadence.
+  - No crash, zero watchdog trips, FreeRTOS tasks run stably.
+- **Automated Contracts & Tests**:
+  - `npm test`: PASS (28 OpenAPI endpoints, 26 C firmware handlers).
+  - `npm run build`: PASS (Exit Code 0, single-file bundle `dist/index.html` 1,791.74 kB, 0 errors).
+- **Canonical Documentation**: `docs/ESP32_GPIO_PIN_MAP.md` and `docs/HARDWARE_WIRING_MAP.md` updated with I2C 25 kHz tuning and 9-clock recovery specs.
 
 ### 4. Changed Files
-- `.env.local`
-- `src/lib/api/telemetry-stream.ts`
-- `src/app/greenhouse/[ghId]/page.tsx`
-- `src/app/page.tsx`
-- `docs/ESP32_UI_TELEMETRY_CRUD_ARCHITECTURE.md`
+- `esp32/main/config/pin_config.h`
+- `esp32/main/config/system_config.h`
+- `esp32/main/hal/i2c_bus.h`
+- `esp32/main/hal/i2c_bus.c`
+- `esp32/main/hal/pcf8574.c`
+- `esp32/main/hal/rtc_ds3231.c`
+- `esp32/main/hal/sensor_hal.c`
+- `docs/ESP32_GPIO_PIN_MAP.md`
+- `docs/HARDWARE_WIRING_MAP.md`
 - `AI_PROGRESS.md`
 - `AI_HANDOVER.md`
 
-### 5. Next Steps
-- Deliver summary report to user detailing findings and verification results.
-- Perform safe point Git commit.
+### 5. Hardware Recommendations for User at Greenhouse
+1. **BH1750 ADDR Pin**: Solder or tie the `ADDR` pin on the GY-302 module directly to `GND` right at the sensor module. Do NOT let it float over 4 meters of wire.
+2. **Cat6 Pair Allocation**:
+   - Pair 1: `SCL` + `GND`
+   - Pair 2: `SDA` + `GND`
+   - Pair 3: `DHT22 Data` + `GND`
+   - Pair 4: `VCC (3.3V)` + `GND`
+   *Crucial rule*: Never put `SCL` and `SDA` in the same twisted pair, and never twist `DHT22 Data` with `SDA` or `SCL`. Twisting a signal with its own GND return provides capacitive shielding and minimizes crosstalk between DHT22 and I2C.

@@ -1385,6 +1385,11 @@ esp_err_t sensor_hal_poll(void) {
                s_light_tracker.retry_count, SENSOR_RETRY_MAX_ATTEMPTS);
     }
 
+    /* Cable settling delay: Cat6 carries both DHT22 high-speed bit-banging
+       pulses and BH1750 I2C lines. Delay 15ms to allow any capacitive
+       transients or ringing from preceding pin operations to settle cleanly. */
+    vTaskDelay(pdMS_TO_TICKS(15));
+
     float lux = 0.0f;
     esp_err_t bh_err = ESP_ERR_NOT_FOUND;
 

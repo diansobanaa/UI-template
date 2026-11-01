@@ -58,6 +58,10 @@ esp_err_t rtc_ds3231_get_time(struct tm *timeinfo)
         return ESP_ERR_INVALID_STATE;
     }
 
+    if (!i2c_bus_lock(pdMS_TO_TICKS(100))) {
+        return ESP_ERR_TIMEOUT;
+    }
+
     uint8_t data[7];
     i2c_cmd_handle_t cmd = i2c_cmd_link_create();
     i2c_master_start(cmd);
@@ -74,8 +78,14 @@ esp_err_t rtc_ds3231_get_time(struct tm *timeinfo)
 
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Failed to read time from DS3231: %s", esp_err_to_name(err));
+        if (err == ESP_ERR_TIMEOUT) {
+            i2c_bus_recover_locked();
+        }
+        i2c_bus_unlock();
         return err;
     }
+
+    i2c_bus_unlock();
 
     timeinfo->tm_sec  = bcd2dec(data[0] & 0x7F);
     timeinfo->tm_min  = bcd2dec(data[1] & 0x7F);
@@ -93,6 +103,10 @@ esp_err_t rtc_ds3231_set_time(const struct tm *timeinfo)
 {
     if (!s_ds3231_available || timeinfo == NULL) {
         return ESP_ERR_INVALID_STATE;
+    }
+
+    if (!i2c_bus_lock(pdMS_TO_TICKS(100))) {
+        return ESP_ERR_TIMEOUT;
     }
 
     uint8_t data[7];
@@ -120,7 +134,12 @@ esp_err_t rtc_ds3231_set_time(const struct tm *timeinfo)
         ESP_LOGI(TAG, "DS3231 time updated successfully.");
     } else {
         ESP_LOGE(TAG, "Failed to write time to DS3231: %s", esp_err_to_name(err));
+        if (err == ESP_ERR_TIMEOUT) {
+            i2c_bus_recover_locked();
+        }
     }
+
+    i2c_bus_unlock();
     return err;
 }
 
