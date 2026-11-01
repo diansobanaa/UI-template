@@ -1,6 +1,6 @@
 ## SP-072-I2C-TOTAL-BUS-RECOVERY-AND-BH1750-ISOLATION — Isolasi Total Bus I2C, Rutinitas 9-Clock Recovery, Proteksi Aktuator Relai PCF8574, & Optimasi BH1750 Kabel Cat6 4 Meter
 - **Date**: 2026-11-01
-- **Git Commit**: PENDING_COMMIT
+- **Git Commit**: `1cdced2`
 - **Status**: COMPLETE & VERIFIED (I2C 9-CLOCK RECOVERY IMPLEMENTED & VERIFIED, CLOCK TUNED TO 25 KHZ, PCF8574 ACTUATOR RETRY ENABLED, DS3231 THREAD-SAFETY LOCKING ADDED, BH1750 60S POLL CADENCE & 10S RETRY VERIFIED ON PHYSICAL ESP32 COM3 IN OFFLINE MODE, E2E CONTRACT 28/28 PASS, FIRMWARE BUILD 0 ERRORS, VITE PRODUCTION BUILD PASS 1,791.74 kB).
 - **Objective**:
   1. Menyelesaikan akar masalah tombol fisik pompa sumur (Well Pump / Relay CH1 via PCF8574) yang kadang menyala dan kadang tidak, serta normal kembali setelah restart mikrokontroler di Greenhouse (GH).

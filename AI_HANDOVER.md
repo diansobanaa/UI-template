@@ -3,7 +3,7 @@
 ## Status
 COMPLETE & VERIFIED (I2C 9-CLOCK RECOVERY IMPLEMENTED & VERIFIED, CLOCK TUNED TO 25 KHZ, PCF8574 ACTUATOR RETRY ENABLED, DS3231 THREAD-SAFETY LOCKING ADDED, BH1750 60S POLL CADENCE & 10S RETRY VERIFIED ON PHYSICAL ESP32 COM3 IN OFFLINE MODE, E2E CONTRACT 28/28 PASS, FIRMWARE BUILD 0 ERRORS, VITE PRODUCTION BUILD PASS 1,791.74 kB).
 **Safe Point**: `SP-072`
-**Git Commit**: PENDING_COMMIT
+**Git Commit**: 1cdced2
 
 ### 1. Root-Cause Analysis
 - **Symptom**: User reported that in the Greenhouse (GH), the Well Pump (Relay CH1 controlled via physical button GPIO 39) occasionally failed to turn on when pressed, but consistently worked again after restarting the ESP32.
