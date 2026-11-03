@@ -1,0 +1,8 @@
+key,type,encoding,value
+agrotech,namespace,,
+dev_id,data,string,esp32-gh-01
+cplx_id,data,string,complex-01
+sta_ssid,data,string,OFFLINE_GH
+sta_pass,data,string,dummy12345
+prov_pop,data,string,EGYNYMT8
+hostname,data,string,esp32-esp32-gh-01

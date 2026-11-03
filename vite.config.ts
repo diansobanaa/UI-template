@@ -13,11 +13,12 @@ function pythonBackendPlugin() {
       const client = new net.Socket();
       client.setTimeout(600);
       client.on("connect", () => {
-        client.destroy();
+        client.end();
         console.log("[vite] Python backend already active on port 8090.");
       });
       client.on("error", () => {
-        client.destroy();
+        if (client.destroyed) return;
+        try { client.destroy(); } catch {}
         console.log("[vite] Launching Python backend (python -m backend.server)...");
         backendProcess = spawn("python", ["-m", "backend.server"], {
           cwd: __dirname,
@@ -57,6 +58,11 @@ export default defineConfig(({ mode }) => {
     plugins,
     build: {
       cssCodeSplit: false,
+    },
+    preview: {
+      host: true,
+      port: 4173,
+      allowedHosts: true,
     },
     server: {
       host: true,
