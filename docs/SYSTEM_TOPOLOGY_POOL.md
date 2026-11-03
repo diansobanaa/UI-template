@@ -438,3 +438,15 @@ If an ESP32's IP changes, its deviceId and topology identity remain unchanged. O
 Hardcoded-IP Ban
 
 A specific ESP32 IP is never a software default. Examples in tests or documentation must use placeholders or inject runtime values. A committed .env.example must not contain a concrete ESP32 IP. Development overrides may supply an operator-selected IP at runtime without converting that value into source-level or firmware-level identity.
+
+13.1 Interactive Bootstrap Discovery Implementation
+
+The UI bootstrap lifecycle enforces complete decoupling from static IP environment variables:
+1. **Zero-Config Build (`VITE_ESP32_API_BASE=""`):**
+   - The production singlefile bundle (`dist/index.html`) contains no baked-in ESP32 IP addresses.
+2. **First-Boot & Disconnect Presentation (`OperationalSetupState` via `OperationalHydrator`):**
+   - If no IP is stored in `localStorage` (`agrotech_bootstrap_ips`) or the stored IP cannot be reached, `OperationalHydrator` immediately surfaces `OperationalSetupState` presenting a dedicated "Connect to ESP32" interface.
+   - Operators can enter any active controller IP or click a previously stored IP hint.
+   - Probing validates `/api/v1/health` and `/api/v1/topology-pool`. Upon a valid response, the IP is stored into the browser's locator cache and the full operational state is hydrated directly without page reload.
+3. **In-App Reconnection & Diagnostics (`EquipmentConnectionBanner`):**
+   - Accessible on `/equipment` (Hardware Management), operators can view the currently connected ESP32 endpoint, test alternative IP addresses, or switch controllers on-the-fly.

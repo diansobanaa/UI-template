@@ -3,6 +3,7 @@ import ReactDOM from "react-dom/client";
 import { HashRouter } from "react-router-dom";
 import App from "./App";
 import { OperationalHydrator } from "@/components/OperationalHydrator";
+import "./app/globals.css";
 
 document.title = "Chat GPT - AgroTech — Smart Greenhouse System";
 

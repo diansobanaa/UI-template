@@ -9,6 +9,7 @@ import { InstalledComponent, SupportedComponentDefinition } from "@/lib/types/eq
 import { InstalledComponentsList } from "@/components/ui/equipment/InstalledComponentsList";
 import { SupportedCatalogList } from "@/components/ui/equipment/SupportedCatalogList";
 import { SupportedEquipmentChecklist } from "@/components/ui/equipment/SupportedEquipmentChecklist";
+import { EquipmentConnectionBanner } from "@/components/ui/equipment/EquipmentConnectionBanner";
 import { ComplexSwitcher } from "@/components/layout/bits";
 
 export default function EquipmentPage() {
@@ -75,6 +76,8 @@ function EquipmentContent() {
             <ComplexSwitcher complexId={complexId} complexes={availableComplexes} />
           </div>
         </div>
+
+        <EquipmentConnectionBanner onRehydrate={() => loadData(true)} />
 
       {deployment && (
         <div className={`rounded-xl border p-4 ${deployment.status === "ACTIVE" || deployment.status === "ROLLED_BACK" ? "border-emerald-500/20 bg-emerald-500/5" : deployment.status === "CANDIDATE_STAGED" ? "border-amber-500/20 bg-amber-500/5" : "border-rose-500/20 bg-rose-500/5"}`}>

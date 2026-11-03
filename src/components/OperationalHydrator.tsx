@@ -9,6 +9,7 @@ import {
   getOperationalSnapshot,
   getOperationalAuthorityState,
   subscribeOperationalState,
+  getOperationalStateVersion,
 } from "@/lib/operational-state";
 import { OperationalSetupState } from "@/components/OperationalSetupState";
 import { ConnectionMonitor } from "@/components/ConnectionMonitor";
@@ -17,12 +18,14 @@ export function OperationalHydrator({ children }: { children: ReactNode }) {
   const location = useLocation();
   const [loaded, setLoaded] = useState(isOperationalLoaded());
   const [error, setError] = useState<Error | null>(getOperationalLoadError());
+  const [, setVersion] = useState(getOperationalStateVersion());
 
   useEffect(() => {
     // 1. Subscribe to operational state updates
     const unsubscribe = subscribeOperationalState(() => {
       setLoaded(isOperationalLoaded());
       setError(getOperationalLoadError());
+      setVersion(getOperationalStateVersion());
     });
 
     // 2. Immediately trigger AJAX hydration on initial load

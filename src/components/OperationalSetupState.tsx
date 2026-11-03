@@ -6,7 +6,12 @@ import {
   getOperationalTopologyMetadata,
   getOperationalSnapshot,
 } from "@/lib/operational-state";
-import { getStoredBootstrapIps, getActiveBootstrapIp, extractHostFromEndpoint } from "@/lib/bootstrap-address";
+import {
+  getStoredBootstrapIps,
+  getActiveBootstrapIp,
+  extractHostFromEndpoint,
+  clearStoredBootstrapIps,
+} from "@/lib/bootstrap-address";
 
 export function OperationalSetupState({
   title,
@@ -118,26 +123,38 @@ export function OperationalSetupState({
               </div>
 
               {storedHints.length > 0 && (
-                <div className="mt-3 flex items-center gap-2 text-xs text-slate-400">
-                  <span>Stored hints:</span>
-                  <div className="flex flex-wrap gap-1.5">
-                    {storedHints.map((hint) => {
-                      const host = extractHostFromEndpoint(hint);
-                      return (
-                        <button
-                          key={hint}
-                          type="button"
-                          onClick={() => {
-                            setInputIp(host);
-                            setConnectError(null);
-                          }}
-                          className="rounded bg-white/5 px-2 py-0.5 font-mono text-[11px] text-emerald-300 hover:bg-white/10 cursor-pointer"
-                        >
-                          {host}
-                        </button>
-                      );
-                    })}
+                <div className="mt-3 flex items-center justify-between text-xs text-slate-400">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span>Stored hints:</span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {storedHints.map((hint) => {
+                        const host = extractHostFromEndpoint(hint);
+                        return (
+                          <button
+                            key={hint}
+                            type="button"
+                            onClick={() => {
+                              setInputIp(host);
+                              setConnectError(null);
+                            }}
+                            className="rounded bg-white/5 px-2 py-0.5 font-mono text-[11px] text-emerald-300 hover:bg-white/10 cursor-pointer"
+                          >
+                            {host}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearStoredBootstrapIps();
+                      setInputIp("");
+                    }}
+                    className="text-[11px] text-slate-500 hover:text-slate-300 underline ml-2 shrink-0 cursor-pointer"
+                  >
+                    Hapus riwayat
+                  </button>
                 </div>
               )}
 

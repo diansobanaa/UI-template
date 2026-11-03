@@ -14740,3 +14740,43 @@ Physical verification remains BLOCKED pending real ESP32-S3, router, phone, TFT,
 - **Git Commit**: Pending
 - **Known Issues**: None.
 - **Next Safe Point / Action**: Git commit and handover to user.
+
+
+---
+
+## Safe Point Record: SP-072-DYNAMIC-BOOTSTRAP-IP-DISCOVERY-AND-DECOUPLING
+- **ID**: SP-072-DYNAMIC-BOOTSTRAP-IP-DISCOVERY-AND-DECOUPLING
+- **Date**: 2026-11-03
+- **Objective**: Eliminate hardcoded controller IP addresses from environment configuration and production build bundles, enforce interactive ESP32 controller IP bootstrap and recovery via OperationalHydrator and OperationalSetupState, and surface in-app controller switching on Hardware Management.
+- **Completed Work**:
+  1. **Decoupled Environment & Bundle from Hardcoded IP**:
+     - Cleared VITE_ESP32_API_BASE= in .env.local.
+     - Verified with Select-String that the compiled single-file bundle dist/index.html has zero occurrences of baked-in IP addresses.
+  2. **Top-Level Styling Guarantees**:
+     - Imported ./app/globals.css in src/main.tsx to ensure styling is applied even on the initial bootstrap view before App is mounted.
+  3. **Reactive Re-render on Authority Transitions**:
+     - In src/components/OperationalHydrator.tsx, subscribed to getOperationalStateVersion() so that authority transitions (e.g., from BOOTSTRAP_FAILED to READY when the user connects to an ESP32) immediately trigger React re-renders without requiring a page refresh.
+  4. **IP Discovery History Clearing**:
+     - In src/components/OperationalSetupState.tsx, added a Hapus riwayat button to allow operators to purge stale IP hints from browser localStorage (grotech_bootstrap_ips).
+  5. **In-App Endpoint Switching**:
+     - Mounted EquipmentConnectionBanner on /equipment (src/app/equipment/page.tsx), enabling operators to inspect the active endpoint and switch or test controller IPs directly from the running web interface.
+  6. **Canonical Documentation**:
+     - Updated docs/SYSTEM_TOPOLOGY_POOL.md with Section 13.1 detailing interactive bootstrap discovery and zero-config builds.
+- **Verification Result**:
+  - 
+pm test: PASS (28 canonical OpenAPI endpoints, 26 C firmware handlers).
+  - 
+pm run build: PASS (Singlefile bundle dist/index.html compiled in 10.07s, 0 errors).
+  - dist/index.html IP check: PASS (zero occurrences of hardcoded IP addresses).
+- **Changed Files**:
+  - .env.local
+  - src/main.tsx
+  - src/components/OperationalHydrator.tsx
+  - src/components/OperationalSetupState.tsx
+  - src/app/equipment/page.tsx
+  - docs/SYSTEM_TOPOLOGY_POOL.md
+  - AI_PROGRESS.md
+  - AI_HANDOVER.md
+- **Git Commit**: Pending
+- **Known Issues**: None.
+- **Next Safe Point / Action**: Await user instructions.
