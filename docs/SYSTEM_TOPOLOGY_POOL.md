@@ -450,3 +450,14 @@ The UI bootstrap lifecycle enforces complete decoupling from static IP environme
    - Probing validates `/api/v1/health` and `/api/v1/topology-pool`. Upon a valid response, the IP is stored into the browser's locator cache and the full operational state is hydrated directly without page reload.
 3. **In-App Reconnection & Diagnostics (`EquipmentConnectionBanner`):**
    - Accessible on `/equipment` (Hardware Management), operators can view the currently connected ESP32 endpoint, test alternative IP addresses, or switch controllers on-the-fly.
+
+13.2 Remote Client Access & Reverse Proxy Architecture (Tailscale / Mobile VPN)
+
+When accessing the AgroTech Web UI from a remote device (e.g. mobile phone connected via Tailscale VPN or remote subnet):
+1. **Routing Boundary Isolation:**
+   - Remote mobile clients cannot resolve local `.local` mDNS hostnames (`esp32-esp32-gh-01.local`) nor route packets directly to greenhouse private LAN IP ranges (`192.168.0.x`).
+   - If client-side code attempts direct connections to private LAN IPs, the mobile browser hangs on connection timeouts and hydration falls back to an error state.
+2. **Reverse Proxy Enforcement (`isRemoteHost`):**
+   - When the Web UI detects access from a non-local origin (`hostname !== "localhost"` and `hostname !== "127.0.0.1"`), all HTTP REST and WebSocket telemetry streams are rewritten to target `window.location.origin` (`/api/*`).
+   - The host server (Vite dev server / Nginx / reverse proxy) acts as the single gateway bridge, securely relaying requests over the local greenhouse Wi-Fi/Ethernet to the ESP32 controller and returning responses back to the remote client.
+   - Any absolute LAN IP discovered in `localStorage` or topology pool payloads is intercepted by `resolveUrl()` and redirected through the proxy origin, preventing client-side network leakage.

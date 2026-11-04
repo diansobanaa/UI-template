@@ -99,8 +99,14 @@ export function getOperationalAuthorityState(): OperationalAuthorityState {
 
 async function probeControllerEndpoint(endpoint: string, timeoutMs = 3000): Promise<SystemTopologyPool | null> {
   try {
-    const cleanEndpoint = normalizeBootstrapEndpoint(endpoint);
+    let cleanEndpoint = normalizeBootstrapEndpoint(endpoint);
     if (!cleanEndpoint) return null;
+
+    // Remote / Tailscale access: redirect direct LAN/mDNS probes through Vite proxy origin
+    const isRemote = typeof window !== "undefined" && window.location.hostname !== "localhost" && window.location.hostname !== "127.0.0.1";
+    if (isRemote && typeof window !== "undefined" && window.location.origin && !cleanEndpoint.startsWith(window.location.origin)) {
+      cleanEndpoint = window.location.origin;
+    }
 
     // Fast health probe check if available
     try {
@@ -173,11 +179,23 @@ async function doHydrateOperationalState(providedIp?: string): Promise<void> {
       poolHash?: string;
     }> = {};
 
-    // 1. Determine candidate bootstrap endpoints (provided IP > stored locator hints > active > env)
+    // 1. Determine candidate bootstrap endpoints
     const candidates: string[] = [];
+    const isRemote = typeof window !== "undefined" && window.location.origin && window.location.hostname !== "localhost" && window.location.hostname !== "127.0.0.1";
+
+    // Remote / Tailscale client access (e.g. mobile phone via 100.x.x.x):
+    // The phone cannot directly reach local 192.168.0.x, so route via the host's Vite proxy origin first
+    if (isRemote) {
+      const hostOrigin = normalizeBootstrapEndpoint(window.location.origin);
+      if (hostOrigin && !candidates.includes(hostOrigin)) candidates.push(hostOrigin);
+    }
     if (providedIp) {
       const norm = normalizeBootstrapEndpoint(providedIp);
-      if (norm) candidates.push(norm);
+      if (norm && !candidates.includes(norm)) candidates.push(norm);
+    }
+    if (ESP32_API_BASE) {
+      const norm = normalizeBootstrapEndpoint(ESP32_API_BASE);
+      if (norm && !candidates.includes(norm)) candidates.push(norm);
     }
     for (const ip of getStoredBootstrapIps()) {
       if (!candidates.includes(ip)) candidates.push(ip);
@@ -185,10 +203,6 @@ async function doHydrateOperationalState(providedIp?: string): Promise<void> {
     const currentActive = getActiveEsp32Endpoint();
     if (currentActive && !candidates.includes(currentActive)) {
       candidates.push(currentActive);
-    }
-    if (ESP32_API_BASE) {
-      const norm = normalizeBootstrapEndpoint(ESP32_API_BASE);
-      if (norm && !candidates.includes(norm)) candidates.push(norm);
     }
 
     let activeSeed = "";

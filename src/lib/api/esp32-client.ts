@@ -55,9 +55,10 @@ export class Esp32Client {
   constructor(private readonly config: HardwarePortConfig) {}
 
   private path(path: string): string {
-    let baseUrl = this.config.esp32BaseUrl;
+    const isRemoteHost = typeof window !== "undefined" && window.location.hostname !== "localhost" && window.location.hostname !== "127.0.0.1";
+    let baseUrl = isRemoteHost && typeof window !== "undefined" ? window.location.origin : this.config.esp32BaseUrl;
     if (!baseUrl && typeof window !== "undefined") {
-      baseUrl = getActiveBootstrapIp() || undefined;
+      baseUrl = isRemoteHost ? window.location.origin : (getActiveBootstrapIp() || undefined);
     }
     if (this.config.directEsp32Enabled && baseUrl) {
       return `${baseUrl.replace(/\/$/, "")}${path}`;
@@ -311,7 +312,10 @@ export class Esp32Client {
     onClose?: (event: CloseEvent) => void
   ): WebSocket {
     const wsProtocol = typeof window !== "undefined" && window.location.protocol === "https:" ? "wss:" : "ws:";
-    const hostOrUrl = this.config.esp32BaseUrl || (typeof window !== "undefined" ? window.location.host : "localhost");
+    const isRemoteHost = typeof window !== "undefined" && window.location.hostname !== "localhost" && window.location.hostname !== "127.0.0.1";
+    const hostOrUrl = (isRemoteHost && typeof window !== "undefined")
+      ? window.location.host
+      : (this.config.esp32BaseUrl || (typeof window !== "undefined" ? window.location.host : "localhost"));
     const cleanBase = hostOrUrl.replace(/^https?:\/\//, "").replace(/\/$/, "");
     const url = `${wsProtocol}//${cleanBase}/api/v1/telemetry/stream`;
     const ws = new WebSocket(url);

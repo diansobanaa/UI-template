@@ -1,3 +1,38 @@
+## SP-074-REMOTE-TAILSCALE-REVERSE-PROXY-AND-MOBILE-HYDRATION-RESILIENCE — Eliminasi Timeout Hydration Remote Mobile Tailscale, Stale Process Reset, & Absolute IP Proxy Rewriting
+- **Date**: 2026-11-04
+- **Git Commit**: `84f33c5`
+- **Status**: COMPLETE & VERIFIED (Vite Proxy Dynamic mDNS Target Verified, Remote Origin Priority in Operational Hydration Active, Absolute LAN IP Leakage Prevented via resolveUrl, Telemetry WebSocket Proxy Verified, MicroSD Hardware Diagnosis Confirmed 0x108, E2E Contract 28/28 PASS, Type Check 0 Errors).
+- **Objective**:
+  1. Menyelesaikan masalah akses Web UI dari perangkat mobile (iPhone) via jaringan VPN Tailscale (`100.104.85.70:5173`) yang mengalami stuck di *"Memuat Ekosistem Greenhouse..."* lalu jatuh ke halaman *"Connect to Controller"*.
+  2. Mendiagnosis dan memperbaiki akar penyebab kegagalan:
+     - Proses Vite dev server lama (PID 12780) berjalan sejak Nov 3 dengan cache target proxy usang (`192.168.0.101`). Menghentikan proses usang dan meluncurkan ulang dev server dengan target proxy `http://esp32-esp32-gh-01.local`.
+     - Klien remote (HP via seluler/Tailscale) tidak dapat menjangkau IP privat LAN greenhouse (`192.168.0.x`) atau domain mDNS `.local` secara langsung. Koneksi langsung dari browser HP mengalami connection timeout berulang.
+  3. Mengimplementasikan perlindungan routing reverse proxy (`isRemoteHost`):
+     - Di `src/lib/operational-state.ts`: Menempatkan `window.location.origin` sebagai kandidat bootstrap teratas untuk klien remote dan membungkus `probeControllerEndpoint` agar mengalir melalui origin proxy host.
+     - Di `src/lib/api/backend-client.ts`: Memperbarui `resolveUrl` dan `setActiveEsp32Endpoint` untuk mencegat URL absolut LAN privat (`192.168.x.x` / `.local`) dan menulis ulang rute ke `window.location.origin` (`/api/*`).
+     - Di `src/lib/api/esp32-client.ts`: Mengarahkan `path()` dan WebSocket telemetry stream (`createTelemetryWebSocket`) ke proxy host origin saat remote.
+  4. Mendiagnosis masalah MicroSD Card tidak terdeteksi pada controller ESP32 di greenhouse:
+     - Error code `MOUNT_FAILED_ESP_ERR_INVALID_RESPONSE` (`0x108`) memastikan bahwa kegagalan bersifat fisik/kelistrikan (modul EasyWare EP000094 memerlukan VCC 5V dari rail buck converter, kabel MISO GPIO 13 / CS GPIO 48, atau kontak kartu kotor/longgar).
+- **Verification Results**:
+  1. Proxy Verification via Tailscale (`http://100.104.85.70:5173`):
+     - `/api/v1/health`: HTTP 200 OK (`deviceId: esp32-gh-01`, `complexId: complex-01`).
+     - `/api/v1/topology-pool`: HTTP 200 OK (Contract hash valid, 1 complex, 1 greenhouse).
+     - `/api/v1/status`: HTTP 200 OK (Full telemetry, water temp 23.4°C).
+     - `/api/v1/configuration`: HTTP 200 OK (15 components loaded).
+     - `/api/v1/schedule-intents`: HTTP 200 OK (3 wellPump routines loaded).
+  2. Automated Contract Verification (`npm test`): PASS (28 canonical endpoints in OpenAPI, 26 C firmware handlers registered).
+  3. Static Typing (`npx tsc --noEmit`): PASS (0 errors).
+- **Changed Files**:
+  - `src/lib/api/backend-client.ts`: Added `isRemoteHost` routing to `defaultConfig`, `setActiveEsp32Endpoint`, and `resolveUrl`.
+  - `src/lib/api/esp32-client.ts`: Added `isRemoteHost` handling in `path()` and `createTelemetryWebSocket`.
+  - `src/lib/operational-state.ts`: Prioritized `window.location.origin` as first bootstrap candidate and secured `probeControllerEndpoint`.
+  - `docs/SYSTEM_TOPOLOGY_POOL.md`: Added Section 13.2 documenting remote access and reverse proxy architecture.
+  - `AI_PROGRESS.md`: Recorded safe point SP-074.
+  - `AI_HANDOVER.md`: Updated handover for SP-074.
+- **Known Issues**:
+  - MicroSD card pada ESP32 di greenhouse memerlukan penyesuaian fisik (tegangan VCC 5V, pin MISO/CS, atau pembersihan kartu).
+- **Next Safe Point / Next Action**: Commit safe point SP-074.
+
 ## SP-072-I2C-TOTAL-BUS-RECOVERY-AND-BH1750-ISOLATION — Isolasi Total Bus I2C, Rutinitas 9-Clock Recovery, Proteksi Aktuator Relai PCF8574, & Optimasi BH1750 Kabel Cat6 4 Meter
 - **Date**: 2026-11-01
 - **Git Commit**: `1cdced2`

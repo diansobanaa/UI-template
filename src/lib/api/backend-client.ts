@@ -35,9 +35,11 @@ export class ApiRequestError extends Error {
 
 export const DEFAULT_API_TOKEN = "agrotech-secret-key";
 
+const isRemoteHost = typeof window !== "undefined" && window.location.hostname !== "localhost" && window.location.hostname !== "127.0.0.1";
+
 export const defaultConfig: HardwarePortConfig = {
   pythonBaseUrl: PYTHON_API_BASE,
-  esp32BaseUrl: ESP32_API_BASE || (typeof window !== "undefined" ? getActiveBootstrapIp() || undefined : undefined),
+  esp32BaseUrl: isRemoteHost ? window.location.origin : (ESP32_API_BASE || (typeof window !== "undefined" ? getActiveBootstrapIp() || undefined : undefined)),
   requestTimeoutMs: Number(env.VITE_API_TIMEOUT_MS ?? 15000),
   token: env.VITE_API_TOKEN || (typeof window !== "undefined" ? localStorage.getItem("agrotech_api_token") : null) || DEFAULT_API_TOKEN,
   directEsp32Enabled: env.VITE_ENABLE_DIRECT_ESP32 !== "false",
@@ -48,7 +50,11 @@ export const isDirectEsp32Enabled = (): boolean =>
 
 export function setActiveEsp32Endpoint(endpoint: string): void {
   const normalized = endpoint.trim().replace(/\/+$/, "");
-  defaultConfig.esp32BaseUrl = normalized || undefined;
+  if (isRemoteHost && typeof window !== "undefined" && normalized && !normalized.startsWith(window.location.origin)) {
+    defaultConfig.esp32BaseUrl = window.location.origin;
+  } else {
+    defaultConfig.esp32BaseUrl = normalized || undefined;
+  }
   defaultConfig.directEsp32Enabled = Boolean(normalized) && import.meta.env.VITE_ENABLE_DIRECT_ESP32 !== "false";
 }
 
@@ -58,9 +64,21 @@ export function getActiveEsp32Endpoint(): string | undefined {
 
 
 function resolveUrl(path: string, config: HardwarePortConfig = defaultConfig): string {
-  if (/^https?:\/\//i.test(path)) return path;
+  if (/^https?:\/\//i.test(path)) {
+    if (isRemoteHost && typeof window !== "undefined" && !path.startsWith(window.location.origin)) {
+      try {
+        const u = new URL(path);
+        return `${window.location.origin}${u.pathname}${u.search}`;
+      } catch {
+        // fallback to original path
+      }
+    }
+    return path;
+  }
   let esp32Url = config.esp32BaseUrl;
-  if (!esp32Url && typeof window !== "undefined") {
+  if (isRemoteHost && typeof window !== "undefined") {
+    esp32Url = window.location.origin;
+  } else if (!esp32Url && typeof window !== "undefined") {
     esp32Url = getActiveBootstrapIp() || undefined;
     if (esp32Url) {
       config.esp32BaseUrl = esp32Url;
