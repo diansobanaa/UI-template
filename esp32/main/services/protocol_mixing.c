@@ -344,12 +344,18 @@ esp_err_t mixing_pool_init_cache(void)
 
     for (size_t p = 0; p < 2; ++p) {
         if (p == 0 && !microsd_hal_is_mounted()) continue;
+        bool is_sd = (p == 0);
+        if (is_sd) microsd_hal_lock();
         FILE *f = fopen(paths[p], "rb");
-        if (!f) continue;
+        if (!f) {
+            if (is_sd) microsd_hal_unlock();
+            continue;
+        }
         found_any_file = true;
         memset(&temp, 0, sizeof(temp));
         size_t n = fread(&temp, 1, sizeof(temp), f);
         fclose(f);
+        if (is_sd) microsd_hal_unlock();
         if (n == sizeof(temp) &&
             temp.magic == MIXING_POOL_MAGIC &&
             temp.version == MIXING_POOL_VERSION) {
@@ -416,16 +422,20 @@ esp_err_t mixing_pool_save(const mixing_pool_t *pool)
     portEXIT_CRITICAL(&s_pool_spinlock);
 
     if (microsd_hal_is_mounted()) {
+        microsd_hal_lock();
         FILE *f = fopen(MIXING_POOL_FILE, "wb");
+        size_t written = 0;
         if (f) {
-            size_t written = fwrite(&s_disk_pool_buf, 1, sizeof(s_disk_pool_buf), f);
+            written = fwrite(&s_disk_pool_buf, 1, sizeof(s_disk_pool_buf), f);
+            fflush(f);
             fclose(f);
-            if (written == sizeof(s_disk_pool_buf)) {
-                portENTER_CRITICAL(&s_pool_spinlock);
-                s_pool_storage_has_file = true;
-                portEXIT_CRITICAL(&s_pool_spinlock);
-                return ESP_OK;
-            }
+        }
+        microsd_hal_unlock();
+        if (written == sizeof(s_disk_pool_buf)) {
+            portENTER_CRITICAL(&s_pool_spinlock);
+            s_pool_storage_has_file = true;
+            portEXIT_CRITICAL(&s_pool_spinlock);
+            return ESP_OK;
         }
     }
 
@@ -493,7 +503,9 @@ esp_err_t mixing_pool_delete(void)
 
     if (had_file) {
         if (microsd_hal_is_mounted()) {
+            microsd_hal_lock();
             unlink(MIXING_POOL_FILE);
+            microsd_hal_unlock();
         }
         unlink(MIXING_POOL_FALLBACK_FILE);
         ESP_LOGI(TAG, "Mixing checkpoint pool unlinked and deleted.");
@@ -582,6 +594,12 @@ esp_err_t mixing_pool_get_status_json(cJSON **out_json)
 static bool validate_gh_component_assignment(const char *gh_id, const char *component_id, const char *role_desc, char *err_msg, size_t err_len)
 {
     if (!gh_id || !gh_id[0] || !component_id || !component_id[0]) return true;
+    /* Shared Mixing Pond Pump (PCF8574 P3, 220V AC branched for GH 1 & GH 2):
+     * always allowed for any GH target regardless of legacy single-GH assignment. */
+    if (strcasecmp(component_id, "pump_mixing") == 0 ||
+        strcasecmp(component_id, "mixing_pump") == 0) {
+        return true;
+    }
     hw_component_info_t *comp_info = (hw_component_info_t *)malloc(sizeof(hw_component_info_t));
     if (!comp_info) return true;
     bool ok = true;
@@ -814,8 +832,38 @@ mixing_result_t protocol_mixing(const mixing_protocol_config_t *config)
     memset(&job_actuators, 0, sizeof(job_actuators));
     job_actuators.channel_count = config->channel_count;
 
-    if (config->routing_valve_id[0] != '\0') {
-        if (acquire_scoped_actuator(&job_actuators.routing_valve, config->routing_valve_id, ACTUATOR_MAX_COUNT) != ESP_OK ||
+    /* Option A (Inlet Routing Solenoid Valves): route shared raw/dosing inlet
+     * into Mixing Tank GH 1 (valve_gh1) or Mixing Tank GH 2 (valve_gh2).
+     * Enforce strict mutual exclusion so both inlet valves are NEVER open together. */
+    const char *routing_valve_id = config->routing_valve_id[0]
+                                       ? config->routing_valve_id
+                                       : (hardware_registry_is_gh2(config->gh_id)
+                                              ? "valve_gh2"
+                                              : "valve_gh1");
+    if (routing_valve_id && routing_valve_id[0] != '\0') {
+        actuator_id_t valve_fallback = ACTUATOR_MAX_COUNT;
+        actuator_id_t other_valve = ACTUATOR_MAX_COUNT;
+        if (strcasecmp(routing_valve_id, "valve_gh1") == 0 ||
+            strcasecmp(routing_valve_id, "solenoid_gh1") == 0 ||
+            strcasecmp(routing_valve_id, "VALVE_GH1") == 0) {
+            valve_fallback = ACTUATOR_VALVE_GH1;
+            other_valve = ACTUATOR_VALVE_GH2;
+        } else if (strcasecmp(routing_valve_id, "valve_gh2") == 0 ||
+                   strcasecmp(routing_valve_id, "solenoid_gh2") == 0 ||
+                   strcasecmp(routing_valve_id, "VALVE_GH2") == 0) {
+            valve_fallback = ACTUATOR_VALVE_GH2;
+            other_valve = ACTUATOR_VALVE_GH1;
+        }
+
+        /* Mutual exclusion guard: guarantee opposite GH inlet valve is CLOSED */
+        if (other_valve != ACTUATOR_MAX_COUNT && actuator_hal_get_state(other_valve)) {
+            const char *other_id = (other_valve == ACTUATOR_VALVE_GH2) ? "valve_gh2" : "valve_gh1";
+            ESP_LOGW(TAG, "Mutual exclusion: closing opposite inlet valve '%s' before opening '%s'",
+                     other_id, routing_valve_id);
+            (void)actuator_hal_force_off_component(other_id);
+        }
+
+        if (acquire_scoped_actuator(&job_actuators.routing_valve, routing_valve_id, valve_fallback) != ESP_OK ||
             set_scoped_actuator_state(&job_actuators.routing_valve, true) != ESP_OK) {
             result.status = MIXING_RESULT_ACTUATOR_ERROR;
             result.error_code = mixing_status_to_string(result.status);
@@ -823,7 +871,7 @@ mixing_result_t protocol_mixing(const mixing_protocol_config_t *config)
             result.final_phase = MIXING_PHASE_ERROR;
             snprintf(result.message, sizeof(result.message),
                      "Failed to acquire/open routing valve '%.20s' for GH '%.16s'.",
-                     config->routing_valve_id, config->gh_id);
+                     routing_valve_id, config->gh_id);
             stop_job_scoped_actuators(&job_actuators);
             return result;
         }

@@ -309,6 +309,7 @@ const STATUS_MAP: Record<string, { label: string; tone: BadgeTone; pulse?: boole
   distribution: { label: "Distribution", tone: "blue" },
   waiting: { label: "Waiting", tone: "amber" },
   idle: { label: "Idle", tone: "gray" },
+  standby: { label: "Standby", tone: "gray" },
   active: { label: "Active", tone: "green" },
   due: { label: "Due", tone: "amber" },
   calibrated: { label: "Calibrated", tone: "green" },

@@ -61,7 +61,7 @@ esp_err_t handler_post_alarm_resolve(httpd_req_t *req) {
 
     bool is_tamper = (strcmp(code_buf, "TAMPER_LOOP_OPEN") == 0 ||
                       (alarm_id_buf[0] && strcmp(alarm_id_buf, "TAMPER_LOOP_OPEN") == 0));
-    if (!is_tamper && (alarm_id_buf[0] || !code_buf[0])) {
+    if (!is_tamper && !alarm_id_buf[0] && !code_buf[0]) {
         if (safety_monitor_is_tamper_latched()) {
             is_tamper = true;
         }
@@ -82,10 +82,17 @@ esp_err_t handler_post_alarm_resolve(httpd_req_t *req) {
             );
         }
     } else {
+        esp_err_t err = ESP_OK;
         if (alarm_id_buf[0]) {
-            (void)alarm_mgr_resolve_by_id(alarm_id_buf);
+            err = alarm_mgr_resolve_by_id(alarm_id_buf);
         } else if (code_buf[0]) {
-            (void)alarm_mgr_resolve(code_buf, NULL);
+            err = alarm_mgr_resolve(code_buf, NULL);
+        }
+        if (err == ESP_ERR_INVALID_STATE) {
+            return http_send_error(
+                req, 409, "ESTOP_LATCHED",
+                "Emergency Stop masih terkunci. Tekan Resume System terlebih dahulu sebelum menutup alarm.", NULL
+            );
         }
     }
 

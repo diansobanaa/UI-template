@@ -40,11 +40,11 @@ This document specifies the exact mapping from the physical pins of each discret
 | Component | Physical Pin | Pin Function | ESP32 GPIO / Power Rail | Interface | Direction | Active Level | Status |
 |:---|:---:|:---|:---|:---:|:---:|:---:|:---:|
 | **ST7735 TFT** | **LED** | Backlight Anode | **3.3V DC Rail** | DC Power | Power Input | 3.3V Constant ON | **VERIFIED** |
-| **ST7735 TFT** | **SCK** | SPI Bus Clock | **ESP32 GPIO 11** (Left-17) | SPI Clock | Input (from MCU) | SPI Mode 0 (Rising) | **VERIFIED** |
-| **ST7735 TFT** | **SDA** | SPI Master Out (MOSI) | **ESP32 GPIO 12** (Left-18) | SPI MOSI | Input (from MCU) | Serial Data | **VERIFIED** |
+| **ST7735 TFT** | **SCK** | Dedicated SPI3 Clock (4 MHz) | **ESP32 GPIO 7** (Left-7) | SPI3 Clock | Input (from MCU) | SPI Mode 0 (Rising) | **VERIFIED** |
+| **ST7735 TFT** | **SDA** | Dedicated SPI3 Master Out (MOSI) | **ESP32 GPIO 1** (Right-4) | SPI3 MOSI | Input (from MCU) | Serial Data | **VERIFIED** |
 | **ST7735 TFT** | **A0** | Data / Command Select | **ESP32 GPIO 21** (Right-18) | Control Line | Input (from MCU) | High=Data, Low=Cmd | **VERIFIED** |
 | **ST7735 TFT** | **RESET** | Hardware Reset | **ESP32 GPIO 42** (Right-6) | Control Line | Input (from MCU) | Active-LOW (0=Reset) | **VERIFIED** |
-| **ST7735 TFT** | **CS** | Display Chip Select | **ESP32 GPIO 14** (Left-20) | SPI CS | Input (from MCU) | Active-LOW (0=Select)| **VERIFIED** |
+| **ST7735 TFT** | **CS** | Display Chip Select | **ESP32 GPIO 14** (Left-20) | SPI3 CS | Input (from MCU) | Active-LOW (0=Select)| **VERIFIED** |
 | **ST7735 TFT** | **GND** | Ground | **ESP32 GND** | Ground Return | Power Ground | 0V Reference | **VERIFIED** |
 | **ST7735 TFT** | **VCC** | Power Supply (3.3V) | **3.3V DC Rail** (ESP32 3V3) | DC Power | Power Input | 3.3V DC Nominal | **VERIFIED** |
 
@@ -54,19 +54,19 @@ This document specifies the exact mapping from the physical pins of each discret
 - **Physical Module:** 6-Pin Standalone MicroSD Adapter Breakout Board with onboard 3.3V LDO regulator and level converter circuit.
 - **Card Support:** Micro SD Card, Micro SDHC (high-speed card).
 - **Mounting:** 4 x M2 screw holes (2.2 mm hole diameter).
-- **Bus:** Shared SPI2_HOST with ST7735 display.
+- **Bus:** Dedicated `SPI2_HOST` (1 MHz, physically isolated from ST7735 TFT on `SPI3_HOST` per SP-079).
 - **Power Requirement:** 4.5V ~ 5.5V DC (wired to **5V DC Rail**, NOT to 3.3V, to avoid LDO dropout).
 
 | Component | Physical Pin | Pin Function | ESP32 GPIO / Power Rail | Interface | Direction | Active Level | Status |
 |:---|:---:|:---|:---|:---:|:---:|:---:|:---:|
-| **MicroSD Adapter** | **CS** | Chip Select | **ESP32 GPIO 48** (Right-16) | SPI CS | Input (from MCU) | Active-LOW (0=Select)| **VERIFIED READY** |
-| **MicroSD Adapter** | **SCK** | SPI Clock | **ESP32 GPIO 11** (Left-17) | SPI SCK | Input (from MCU) | SPI Mode 0 | **VERIFIED READY** |
-| **MicroSD Adapter** | **MOSI** | SPI Master Out | **ESP32 GPIO 12** (Left-18) | SPI MOSI | Input (from MCU) | Serial Data In | **VERIFIED READY** |
-| **MicroSD Adapter** | **MISO** | SPI Master In | **ESP32 GPIO 13** (Left-19) | SPI MISO | Output (to MCU) | Serial Data Out | **VERIFIED READY** |
-| **MicroSD Adapter** | **VCC** | Power Supply (4.5V~5.5V)| **5V DC Rail** (LM2596 OUT+) | DC Power | Power Input | 5.05V DC Regulated | **VERIFIED READY** |
-| **MicroSD Adapter** | **GND** | Power Ground | **ESP32 GND** (Signal GND_LV) | Ground | Ground Return | 0V Reference | **VERIFIED READY** |
+| **MicroSD Adapter** | **CS** | Chip Select | **ESP32 GPIO 16** (Left-9) | SPI2 CS | Input (from MCU) | Active-LOW (0=Select)| **VERIFIED** |
+| **MicroSD Adapter** | **SCK** | SPI Clock | **ESP32 GPIO 11** (Left-17) | SPI2 SCK | Input (from MCU) | SPI Mode 0 | **VERIFIED** |
+| **MicroSD Adapter** | **MOSI** | SPI Master Out | **ESP32 GPIO 12** (Left-18) | SPI2 MOSI | Input (from MCU) | Serial Data In | **VERIFIED** |
+| **MicroSD Adapter** | **MISO** | SPI Master In | **ESP32 GPIO 13** (Left-19) | SPI2 MISO | Output (to MCU) | Serial Data Out | **VERIFIED** |
+| **MicroSD Adapter** | **VCC** | Power Supply (4.5V~5.5V)| **5V DC Rail** (LM2596 OUT+) | DC Power | Power Input | 5.05V DC Regulated | **VERIFIED** |
+| **MicroSD Adapter** | **GND** | Power Ground | **ESP32 GND** (Signal GND_LV) | Ground | Ground Return | 0V Reference | **VERIFIED** |
 
-*Note: GPIO 48 is also connected to the onboard WS2812 DIN line. The firmware implements an explicit WS2812 clear routine (transmitting 24 zero-bits) at boot and immediately following any SPI MicroSD Card mount attempts, guaranteeing the onboard RGB LED remains extinguished/dark rather than stuck in high-intensity white illumination. High-voltage protection: Onboard level converter and LDO protect MicroSD Card from 5V logic.*
+*Note (SP-079): MicroSD CS was migrated from GPIO 48 (onboard WS2812 DIN) to clean GPIO 16 (Left-9), and TFT ST7735 was isolated onto `SPI3_HOST` (SCK=GPIO 7, MOSI=GPIO 1). Firmware clears both GPIO 48 and GPIO 38 WS2812 LEDs at boot.*
 
 ---
 
@@ -93,10 +93,14 @@ This document specifies the exact mapping from the physical pins of each discret
 | Component | Physical Pin | Pin Function | Driven By / Power Rail | Interface | Direction | Active Level | Status |
 |:---|:---:|:---|:---|:---:|:---:|:---:|:---:|
 | **4-Ch Relay** | **GND** | Module Ground | **ESP32 GND & 5V PSU GND** | Common Ground | Ground Return | 0V Reference | **VERIFIED** |
-| **4-Ch Relay** | **IN1** | Channel 1 Opto Trigger | **PCF8574 Pin P0** (I2C 0x20) | Digital Logic | Input (from Expander) | Active-LOW (0V=ON) | **VERIFIED (Well Pump AC 220V)** |
-| **4-Ch Relay** | **IN2** | Channel 2 Opto Trigger | **PCF8574 Pin P1** (I2C 0x20) | Digital Logic | Input (from Expander) | Active-LOW (0V=ON) | **VERIFIED (Distribution Pump AC 220V)** |
-| **4-Ch Relay** | **IN3** | Channel 3 Opto Trigger | **PCF8574 Pin P2** (I2C 0x20) | Digital Logic | Input (from Expander) | Active-LOW (0V=ON) | **VERIFIED SAFE (Greenhouse Lighting 220V AC, Manual-ON Only)** |
-| **4-Ch Relay** | **IN4** | Channel 4 Opto Trigger | **PCF8574 Pin P3** (I2C 0x20) | Digital Logic | Input (from Expander) | Active-LOW (0V=ON) | **VERIFIED SAFE (Mixing Pond Pumps 220V)** |
+| **4-Ch/8-Ch Relay** | **IN1** | Channel 1 Opto Trigger | **PCF8574 Pin P0** (I2C 0x20) | Digital Logic | Input (from Expander) | Active-LOW (0V=ON) | **VERIFIED (Well Pump AC 220V)** |
+| **4-Ch/8-Ch Relay** | **IN2** | Channel 2 Opto Trigger | **PCF8574 Pin P1** (I2C 0x20) | Digital Logic | Input (from Expander) | Active-LOW (0V=ON) | **VERIFIED (Fertigation Pump GH 1 AC 220V)** |
+| **4-Ch/8-Ch Relay** | **IN3** | Channel 3 Opto Trigger | **PCF8574 Pin P2** (I2C 0x20) | Digital Logic | Input (from Expander) | Active-LOW (0V=ON) | **CONFIGURED (Fertigation Pump GH 2 AC 220V)** |
+| **4-Ch/8-Ch Relay** | **IN4** | Channel 4 Opto Trigger | **PCF8574 Pin P3** (I2C 0x20) | Digital Logic | Input (from Expander) | Active-LOW (0V=ON) | **VERIFIED SAFE (Mixing Pond Pump 220V)** |
+| **4-Ch/8-Ch Relay** | **IN5** | Channel 5 Opto Trigger | **PCF8574 Pin P4** (I2C 0x20) | Digital Logic | Input (from Expander) | Active-LOW (0V=ON) | **CONFIGURED (Greenhouse Lighting 220V AC)** |
+| **4-Ch/8-Ch Relay** | **IN6** | Channel 6 Opto Trigger | **PCF8574 Pin P5** (I2C 0x20, ex-GPIO 7) | Digital Logic | Input (from Expander) | Active-LOW (0V=ON) | **CONFIGURED (Greenhouse Blower Fan)** |
+| **4-Ch/8-Ch Relay** | **IN7** | Channel 7 Opto Trigger | **PCF8574 Pin P6** (I2C 0x20) | Digital Logic | Input (from Expander) | Active-LOW (0V=ON) | **CONFIGURED (Solenoid Valve GH 1)** |
+| **4-Ch/8-Ch Relay** | **IN8** | Channel 8 Opto Trigger | **PCF8574 Pin P7** (I2C 0x20) | Digital Logic | Input (from Expander) | Active-LOW (0V=ON) | **CONFIGURED (Solenoid Valve GH 2)** |
 | **4-Ch Relay** | **VCC** | Optocoupler Anode Supply| **+5V DC Rail** | DC Power | Power Input | 5.0V DC Nominal | **VERIFIED** |
 | **4-Ch Relay** | **JD-VCC** | Relay Coil Power | *Bridged to VCC via Jumper* | DC Power | Power Input | 5.0V DC (via Jumper)| **VERIFIED** |
 
@@ -123,7 +127,7 @@ This document specifies the exact mapping from the physical pins of each discret
 | **MOSFET #3** | **GND** | Logic Ground Return | **ESP32 GND** (Common Ground) | Ground Return | Return to MCU | 0V Ground | **VERIFIED** |
 | **MOSFET #3** | **VIN+ / VIN-**| DC Power Input Terminals | 12V DC Rail from PSU 1 | DC Power Rail | Power Supply | 12V DC & GND_12V | **VERIFIED** |
 | **MOSFET #3** | **OUT+ / OUT-**| DC Load Terminals | Dosing Pump B (pH/Buffer) | DC Load Switch | Power Output | Switched 12V DC | **VERIFIED** |
-| **MOSFET #4** | **TRIG-PWM** | Gate Trigger / PWM Input | **ESP32 GPIO 7** (Left-7) | Digital Logic | Input (from MCU) | Active-HIGH (3.3V=ON, 0V=OFF) | **VERIFIED READY (Greenhouse Blower Fans, Deferred Hardware)** |
+| **MOSFET #4** | **TRIG-PWM** | *LIBERATED SPARE* | **ESP32 GPIO 7** (Left-7, ex-Blower Fan) | Digital Logic | Spare | N/A | **SPARE (Blower Fan moved to PCF8574 P5)** |
 | **MOSFET #4** | **GND** | Logic Ground Return | **ESP32 GND** (Common Ground) | Ground Return | Return to MCU | 0V Ground | **VERIFIED** |
 | **MOSFET #4** | **VIN+ / VIN-**| DC Power Input Terminals | 12V DC Rail from PSU 1 | DC Power Rail | Power Supply | 12V DC & GND_12V | **VERIFIED** |
 | **MOSFET #4** | **OUT+ / OUT-**| DC Load Terminals | Solder-ready terminals for Greenhouse Blower Fans | DC Load Switch | Power Output | Switched 12V DC | **SOLDER-READY (DEFERRED HARDWARE)** |
@@ -151,23 +155,26 @@ This document specifies the exact mapping from the physical pins of each discret
 
 | Component | Physical Pin | Pin Function / Operational Role | ESP32 GPIO / Power Rail | Interface | Direction | Active Level | Status |
 |:---|:---:|:---|:---|:---:|:---:|:---:|:---:|
-| **Lower Float** | Terminal A | Reed Switch Contact A (Safety Interlock) | **ESP32 GPIO 10** (Left-16) | Dry Contact In | Input | Open/HIGH=1 (OK/Water Present), Closed to GND=0 (DRY/Trip) | **VERIFIED SAFE (CLEAN GPIO)** |
-| **Lower Float** | Terminal B | Reed Switch Contact B | **ESP32 GND** | Ground Return | Ground | 0V Reference | **VERIFIED SAFE** |
+| **Lower Float GH 1** | Terminal A | Reed Switch Contact A (Safety Interlock) | **ESP32 GPIO 10** (Left-16) | Dry Contact In | Input | Closed to GND=0 (OK), Open/HIGH=1 (DRY) | **VERIFIED SAFE (CLEAN GPIO)** |
+| **Lower Float GH 1** | Terminal B | Reed Switch Contact B | **ESP32 GND** | Ground Return | Ground | 0V Reference | **VERIFIED SAFE** |
+| **Lower Float GH 2** | Terminal A | Reed Switch Contact A (GH 2 Level) | **ESP32 GPIO 2** (Right-5) | Dry Contact In | Input | Closed to GND=0 (OK), Open/HIGH=1 (DRY) | **CONFIGURED** |
+| **Lower Float GH 2** | Terminal B | Reed Switch Contact B | **ESP32 GND** | Ground Return | Ground | 0V Reference | **CONFIGURED** |
 | **Button 1 (MODE)** | Terminal 1 | **TFT Display Screen Switch** (Cycles Screens)| **ESP32 GPIO 0** (Right-14) | Tactile Switch | Input | Active-LOW (0=Push) | **ACCEPTABLE CAVEAT** |
 | **Button 1 (MODE)** | Terminal 2 | Ground Return | **ESP32 GND** | Ground Return | Ground | 0V Reference | **VERIFIED** |
 | **Button 2 (MAN A)**| Terminal 1 | **Manual Well Pump Toggle** (5-Min Auto-Off)  | **ESP32 GPIO 39** (Right-9) | Tactile Switch | Input | Active-LOW (0=Push) | **VERIFIED SAFE** |
 | **Button 2 (MAN A)**| Terminal 2 | Ground Return | **ESP32 GND** | Ground Return | Ground | 0V Reference | **VERIFIED** |
 | **Button Lighting** | Terminal 1 | **Manual Greenhouse Lighting Toggle** | **ESP32 GPIO 46** (Left-14) | Tactile Switch | Input | Active-LOW (0=Push) | **VERIFIED SAFE (PULL-UP)** |
 | **Button Lighting** | Terminal 2 | Ground Return | **ESP32 GND** | Ground Return | Ground | 0V Reference | **VERIFIED** |
-| **DHT22 / AM2302** | DATA | **Greenhouse Temp & Humidity Data** | **ESP32 GPIO 1** (Right-4) | Digital Single-Wire | Input/Output | Single-Wire Bus (DHT22) | **VERIFIED SAFE (GPIO 1)** |
-| **DHT22 / AM2302** | GND  | Ground Return | **ESP32 GND** | Ground Return | Ground | 0V Reference | **VERIFIED** |
+| **GY-SHT31 GH 1** | SDA / SCL / ADR→GND | **Greenhouse 1 Temp & Humidity** | **ESP32 GPIO 8 / 9** (Shared I2C) | I2C Bus (`0x44`) | Bi-directional | I2C Bus (SHT31-D) | **CONFIGURED (GH 1 @ 0x44)** |
+| **GY-SHT31 GH 2** | SDA / SCL / ADR→3.3V | **Greenhouse 2 Temp & Humidity** | **ESP32 GPIO 8 / 9** (Shared I2C) | I2C Bus (`0x45`) | Bi-directional | I2C Bus (SHT31-D) | **CONFIGURED (GH 2 @ 0x45)** |
+| **ST7735 TFT (SPI3 MOSI)** | **SDA / MOSI** | **Dedicated TFT SPI3 Data** | **ESP32 GPIO 1** (Right-4) | SPI3 MOSI | Output | 3.3V Logic | **VERIFIED (SP-079, ex-DHT22)** |
 | **Defective Silicon** | N/A | **Physically Damaged Header Pin** | **ESP32 GPIO 41** (Right-7) | N/A | High-Z | High-Z / Broken | **ABANDONED (FATAL FORBIDDEN)** |
 
 *Button & Sensor Functional Rules:*
 - **Button 1 (GPIO 0):** Advances ST7735 display to the next diagnostic view on each press (Diagnostic $\to$ Sensors $\to$ Actuators $\to$ Network/Time). Disconnected from old Auto/Manual mode toggle.
 - **Button 2 (GPIO 39):** Manual toggle for Deep Well Pump. State 1 (OFF $\to$ ON) starts a non-blocking 5-minute software timer. State 2 (ON $\to$ OFF) shuts down immediately and cancels the timer. If 5 minutes elapses, automatically turns OFF. Strictly blocked if Lower Float is DRY (`PIN_IN_FLOAT_LOWER` = 1) or Emergency Stop is latched.
 - **Button Lighting (GPIO 46):** Manual toggle for Greenhouse Lighting. Configured with internal pull-up (HIGH when open). Pressing momentarily triggers a single toggle event through the central `actuator_hal_request(ACTUATOR_GH_LIGHT)` path. Debounced, held press does not repeatedly toggle.
-- **GPIO 1 (Clean Native):** Dedicated to DHT22 / AM2302 single-wire environmental sensor input (air temp & RH). Migrated from physically damaged GPIO 41.
+- **GPIO 1 (TFT SPI3 MOSI):** Reassigned from retired DHT22 to dedicated ST7735 `SPI3_HOST` MOSI (SP-079).
 - **GPIO 41:** Permanently abandoned in firmware. Header pin physically fried due to past reverse-polarity / overvoltage. Do not connect.
 
 ---
@@ -181,7 +188,7 @@ This document specifies the exact mapping from the physical pins of each discret
 | **ZJ-B1 (DN15)** | **Yellow** | Hall Pulse Output | **ESP32 GPIO 15** (Left-8) | Pulse Counter | Output (to MCU) | 3.3V Divided Pulse | **UNVERIFIED (CALIBRATION REQUIRED)** |
 | **FS400A (G1")** | **Red** | Power Input (5V) | **+5V DC Rail** | DC Power | Power Input | 5V DC Nominal | **VERIFIED SAFE** |
 | **FS400A (G1")** | **Black** | Sensor Ground | **ESP32 GND** | Ground Return | Ground | 0V Reference | **VERIFIED SAFE** |
-| **FS400A (G1")** | **Yellow** | Purged / Liberated Pin | **ESP32 GPIO 16** (Left-9) | Spare GPIO | Input/Output | 3.3V Logic | **PURGED (SPARE GPIO)** |
+| **FS400A (G1")** | **Yellow** | Purged (Reassigned to MicroSD CS) | **ESP32 GPIO 16** (Left-9) | SPI2 CS | Output | 3.3V Logic | **PURGED (GPIO 16 = MICROSD CS)** |
 
 *Sensor Roles & Specifications:*
 - **ZJ-B1:** Inline raw water flow meter installed on the transfer line from Raw Water source to Mixing Tank. Range: 1–25 L/min, pressure $\le$ 1.75 MPa. Pulse calibration is currently **UNVERIFIED / CALIBRATION REQUIRED**; actual transferred volume is accumulated to evaluate `actualVolumeMl >= targetVolumeMl` once calibrated.
@@ -210,18 +217,22 @@ This document specifies the exact mapping from the physical pins of each discret
 
 ---
 
-### 2.12. Environmental Sensor: DHT22 / AM2302
+### 2.12. Environmental Sensor: GY-SHT31 (SHT31-D, I2C)
 
 | Component | Physical Pin | Pin Function | ESP32 GPIO / Power Rail | Interface | Direction | Active Level / Protocol | Status |
 |:---|:---:|:---|:---|:---:|:---:|:---:|:---:|
-| **DHT22** | **VCC** | Supply Voltage (3.3V–5V) | **3V3 Rail / 5V Rail** | DC Power | Power Input | 3.3V–5V DC | **VERIFIED** |
-| **DHT22** | **DATA / OUT** | Single-Wire Serial Data | **ESP32 GPIO 1** (Right-4) | Single-Wire Bus | Bi-directional | Digital Single-Wire (40-bit) | **VERIFIED SAFE (GPIO 1)** |
-| **DHT22** | **GND** | Sensor Ground | **ESP32 GND** | Common Ground | Ground Return | 0V Reference | **VERIFIED** |
+| **GY-SHT31** | **VIN** | Supply Voltage (2.5V–5V) | **3V3 Rail** (or 5V) | DC Power | Power Input | 3.3V DC Recommended | **CONFIGURED** |
+| **GY-SHT31** | **GND** | Sensor Ground | **ESP32 GND** | Common Ground | Ground Return | 0V Reference | **CONFIGURED** |
+| **GY-SHT31** | **SCL** | I2C Clock (10kΩ pull-up onboard) | **ESP32 GPIO 9** (Left-15) | I2C Bus | Input | 3.3V Open-Drain (25 kHz) | **CONFIGURED** |
+| **GY-SHT31** | **SDA / SAA** | I2C Data (10kΩ pull-up onboard) | **ESP32 GPIO 8** (Left-12) | I2C Bus | Bi-directional | 3.3V Open-Drain (25 kHz) | **CONFIGURED** |
+| **GY-SHT31** | **ADR** | I2C Address Select (`0x44`/`0x45`) | **GND** (Default `0x44`) | Address Pin | Input | GND = `0x44`, VCC = `0x45` | **CONFIGURED** |
+| **GY-SHT31** | **RST** | Hardware Reset (Active-LOW) | *NC / Leave Floating* | Reset Pin | Input | Active-LOW | **NOT USED** |
+| **GY-SHT31** | **ALR** | Hardware Alert Output | *NC / Leave Floating* | Alert Pin | Output | Threshold Alert | **NOT USED** |
 
 *Notes:*
-- Purchased module includes onboard pull-up resistor; external resistor/capacitor not required.
-- Ambient environmental monitoring: Temperature (-40°C to +80°C, ±0.5°C), Humidity (0–100% RH, ±2% RH).
-- Non-blocking FreeRTOS polling at minimum 3-second interval with checksum validation and timeout detection.
+- Replaces DHT22 / AM2302 (which freed **GPIO 1** as a clean spare native GPIO).
+- Sensirion SHT31-D specifications: Temperature (-40°C to +125°C, ±0.3°C), Humidity (0–100% RH, ±2% RH), 16-bit resolution + CRC-8 validation.
+- Shares the I2C bus (`GPIO 8/9`, 25 kHz) with DS3231 RTC (`0x68`), PCF8574 (`0x20`), and BH1750 (`0x23`). Use `VIN = 3.3V` when connected directly to ESP32 GPIO 8/9 because the module has onboard 10kΩ pull-ups to `VIN`.
 
 ---
 

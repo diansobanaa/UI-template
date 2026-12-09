@@ -426,7 +426,9 @@ function ComplexOverviewContent() {
                     <Cpu className="h-3.5 w-3.5 text-slate-400" /> ESP32 {c.esp32.online ? "online" : "offline"} • FW: {c.esp32.firmwareVersion || "v1.0.0"} • CFG: v{c.esp32.configVersion} • {c.esp32.hardwareModel || "Unknown HW"}
                   </span>
                   <span className="h-3 w-px bg-white/10" />
-                  <span>{ghs.length} greenhouses</span>
+                  <span className={ghs.length > 2 ? "font-semibold text-amber-300" : ""}>
+                    {ghs.length}/2 GH hardware slots
+                  </span>
                   <span className="h-3 w-px bg-white/10" />
                   <span>Area: {ghs.reduce((sum, g) => sum + (g.areaM2 || 0), 0).toLocaleString("en-US")} m²</span>
                   <span className="h-3 w-px bg-white/10" />
@@ -550,6 +552,41 @@ function ComplexOverviewContent() {
               {ghError}
             </div>
           )}
+          {(() => {
+            const targetId = addGhFor || complexes[0]?.id || "";
+            const existingCount = targetId ? greenhouseService.byComplex(targetId).length : 0;
+            if (existingCount === 0) {
+              return (
+                <div className="rounded-lg border border-emerald-200 bg-emerald-50/90 px-3.5 py-2.5 text-xs text-emerald-900">
+                  <div className="font-semibold">Auto-Binding Hardware — Zona 1 (GH 1)</div>
+                  <div className="mt-0.5 text-emerald-800">
+                    Otomatis terhubung ke <span className="font-mono font-semibold">GY-SHT31 0x44</span>, Pompa Fertigasi <span className="font-mono font-semibold">PCF8574 P1</span>, Valve Inlet <span className="font-mono font-semibold">P6</span>, dan Float Tangki <span className="font-mono font-semibold">GPIO 10</span>.
+                  </div>
+                </div>
+              );
+            }
+            if (existingCount === 1) {
+              return (
+                <div className="rounded-lg border border-sky-200 bg-sky-50/90 px-3.5 py-2.5 text-xs text-sky-900">
+                  <div className="font-semibold">Auto-Binding Hardware — Zona 2 (GH 2)</div>
+                  <div className="mt-0.5 text-sky-800">
+                    Otomatis terhubung ke <span className="font-mono font-semibold">GY-SHT31 0x45</span> (Standby jika belum terpasang), Pompa Fertigasi <span className="font-mono font-semibold">PCF8574 P2</span>, Valve Inlet <span className="font-mono font-semibold">P7</span>, Float <span className="font-mono font-semibold">GPIO 2</span>, dan Mixing Pump Shared <span className="font-mono font-semibold">P3</span>.
+                  </div>
+                </div>
+              );
+            }
+            return (
+              <div className="rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-950">
+                <div className="flex items-center gap-1.5 font-semibold text-amber-900">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                  Kapasitas Hardware 1 ESP32 Penuh ({existingCount}/2 GH)
+                </div>
+                <div className="mt-1 text-amber-800 leading-relaxed">
+                  Konfigurasi hardware saat ini (<span className="font-mono">PCF8574 0x20</span> + <span className="font-mono">GY-SHT31 0x44 &amp; 0x45</span>) mendukung maksimal 2 Greenhouse secara langsung. Penambahan GH ke-{existingCount + 1} memerlukan ekspansi <span className="font-mono">PCF8574 0x21</span> &amp; <span className="font-mono">TCA9548A</span> atau unit ESP32 tambahan.
+                </div>
+              </div>
+            );
+          })()}
           <div>
             <Label required>Complex</Label>
             {complexes.length > 1 ? (

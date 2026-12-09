@@ -35,11 +35,23 @@ static inline bool is_pcf8574_actuator(actuator_id_t id, uint8_t *out_pcf_pin)
         case ACTUATOR_DIST_PUMP:
             if (out_pcf_pin) *out_pcf_pin = PCF_PIN_RELAY_CH2;
             return true;
-        case ACTUATOR_GH_LIGHT:
+        case ACTUATOR_DIST_PUMP_GH2:
             if (out_pcf_pin) *out_pcf_pin = PCF_PIN_RELAY_CH3;
             return true;
         case ACTUATOR_MIXING_PUMP:
             if (out_pcf_pin) *out_pcf_pin = PCF_PIN_RELAY_CH4;
+            return true;
+        case ACTUATOR_GH_LIGHT:
+            if (out_pcf_pin) *out_pcf_pin = PCF_PIN_RELAY_CH5;
+            return true;
+        case ACTUATOR_BLOWER_FAN:
+            if (out_pcf_pin) *out_pcf_pin = PCF_PIN_RELAY_CH6;
+            return true;
+        case ACTUATOR_VALVE_GH1:
+            if (out_pcf_pin) *out_pcf_pin = PCF_PIN_RELAY_CH7;
+            return true;
+        case ACTUATOR_VALVE_GH2:
+            if (out_pcf_pin) *out_pcf_pin = PCF_PIN_RELAY_CH8;
             return true;
         default:
             return false;
@@ -54,13 +66,13 @@ static inline bool is_pcf8574_component(const char *component_id, uint8_t *out_p
         return true;
     }
     if (strcasecmp(component_id, "pump_dist") == 0 || strcasecmp(component_id, "DIST_PUMP") == 0 ||
-        strcasecmp(component_id, "DISTRIBUTION_PUMP") == 0 || strcasecmp(component_id, "pump_distribution") == 0) {
+        strcasecmp(component_id, "DISTRIBUTION_PUMP") == 0 || strcasecmp(component_id, "pump_distribution") == 0 ||
+        strcasecmp(component_id, "pump_fert_gh1") == 0) {
         if (out_pcf_pin) *out_pcf_pin = PCF_PIN_RELAY_CH2;
         return true;
     }
-    if (strcasecmp(component_id, "gh_lighting") == 0 || strcasecmp(component_id, "lighting") == 0 ||
-        strcasecmp(component_id, "GH_LIGHT") == 0 || strcasecmp(component_id, "gh_light") == 0 ||
-        strcasecmp(component_id, "light") == 0) {
+    if (strcasecmp(component_id, "pump_dist_gh2") == 0 || strcasecmp(component_id, "pump_fert_gh2") == 0 ||
+        strcasecmp(component_id, "DIST_PUMP_GH2") == 0) {
         if (out_pcf_pin) *out_pcf_pin = PCF_PIN_RELAY_CH3;
         return true;
     }
@@ -69,21 +81,45 @@ static inline bool is_pcf8574_component(const char *component_id, uint8_t *out_p
         if (out_pcf_pin) *out_pcf_pin = PCF_PIN_RELAY_CH4;
         return true;
     }
+    if (strcasecmp(component_id, "gh_lighting") == 0 || strcasecmp(component_id, "lighting") == 0 ||
+        strcasecmp(component_id, "GH_LIGHT") == 0 || strcasecmp(component_id, "gh_light") == 0 ||
+        strcasecmp(component_id, "light") == 0) {
+        if (out_pcf_pin) *out_pcf_pin = PCF_PIN_RELAY_CH5;
+        return true;
+    }
+    if (strcasecmp(component_id, "fan_blower") == 0 || strcasecmp(component_id, "blower_fan") == 0 ||
+        strcasecmp(component_id, "BLOWER_FAN") == 0 || strcasecmp(component_id, "blower") == 0) {
+        if (out_pcf_pin) *out_pcf_pin = PCF_PIN_RELAY_CH6;
+        return true;
+    }
+    if (strcasecmp(component_id, "valve_gh1") == 0 || strcasecmp(component_id, "solenoid_gh1") == 0 ||
+        strcasecmp(component_id, "VALVE_GH1") == 0) {
+        if (out_pcf_pin) *out_pcf_pin = PCF_PIN_RELAY_CH7;
+        return true;
+    }
+    if (strcasecmp(component_id, "valve_gh2") == 0 || strcasecmp(component_id, "solenoid_gh2") == 0 ||
+        strcasecmp(component_id, "VALVE_GH2") == 0) {
+        if (out_pcf_pin) *out_pcf_pin = PCF_PIN_RELAY_CH8;
+        return true;
+    }
     return false;
 }
 
 static actuator_descriptor_t s_actuators[ACTUATOR_MAX_COUNT] = {
-    [ACTUATOR_WELL_PUMP]       = { .name = "Well Pump",        .gpio = PIN_OUT_WELL_PUMP,       .state = false, .owner = ACTUATOR_OWNER_NONE, .active_level = RELAY_ACTIVE_LEVEL },
-    [ACTUATOR_DIST_PUMP]       = { .name = "Dist Pump",        .gpio = PIN_OUT_DIST_PUMP,       .state = false, .owner = ACTUATOR_OWNER_NONE, .active_level = RELAY_ACTIVE_LEVEL },
-    [ACTUATOR_RAW_SUBMERSIBLE] = { .name = "Raw Submersible",  .gpio = PIN_OUT_RAW_SUBMERSIBLE, .state = false, .owner = ACTUATOR_OWNER_NONE, .active_level = RAW_SUBMERSIBLE_ACTIVE_LEVEL },
-    [ACTUATOR_DOSING_A]        = { .name = "Dosing Pump A",    .gpio = PIN_OUT_DOSING_A,        .state = false, .owner = ACTUATOR_OWNER_NONE, .active_level = DOSING_ACTIVE_LEVEL },
-    [ACTUATOR_DOSING_B]        = { .name = "Dosing Pump B",    .gpio = PIN_OUT_DOSING_B,        .state = false, .owner = ACTUATOR_OWNER_NONE, .active_level = DOSING_ACTIVE_LEVEL },
-    [ACTUATOR_COOLING_FAN]     = { .name = "Cooling Fan (PSU Direct)", .gpio = -1,                      .state = false, .owner = ACTUATOR_OWNER_NONE, .active_level = 0 },
-    [ACTUATOR_BLOWER_FAN]      = { .name = "Blower Fan",       .gpio = PIN_OUT_BLOWER_FAN,      .state = false, .owner = ACTUATOR_OWNER_NONE, .active_level = BLOWER_ACTIVE_LEVEL },
-    [ACTUATOR_MIXING_PUMP]     = { .name = "Mixing Pump",      .gpio = PIN_OUT_MIXING_PUMP,     .state = false, .owner = ACTUATOR_OWNER_NONE, .active_level = RELAY_ACTIVE_LEVEL },
-    [ACTUATOR_GH_LIGHT]        = { .name = "Greenhouse Lighting", .gpio = PIN_OUT_GH_LIGHT,    .state = false, .owner = ACTUATOR_OWNER_NONE, .active_level = LIGHTING_ACTIVE_LEVEL },
-    [ACTUATOR_ERROR_LAMP]      = { .name = "Error Lamp",       .gpio = PIN_OUT_ERROR_LAMP,      .state = false, .owner = ACTUATOR_OWNER_NONE, .active_level = RELAY_ACTIVE_LEVEL },
-    [ACTUATOR_BUZZER]          = { .name = "Alarm Buzzer",     .gpio = PIN_OUT_BUZZER,          .state = false, .owner = ACTUATOR_OWNER_NONE, .active_level = BUZZER_ACTIVE_LEVEL },
+    [ACTUATOR_WELL_PUMP]       = { .name = "Well Pump",          .gpio = PIN_OUT_WELL_PUMP,       .state = false, .owner = ACTUATOR_OWNER_NONE, .active_level = RELAY_ACTIVE_LEVEL },
+    [ACTUATOR_DIST_PUMP]       = { .name = "Fertigation GH 1",   .gpio = PIN_OUT_DIST_PUMP,       .state = false, .owner = ACTUATOR_OWNER_NONE, .active_level = RELAY_ACTIVE_LEVEL },
+    [ACTUATOR_DIST_PUMP_GH2]   = { .name = "Fertigation GH 2",   .gpio = PIN_OUT_DIST_PUMP_GH2,   .state = false, .owner = ACTUATOR_OWNER_NONE, .active_level = RELAY_ACTIVE_LEVEL },
+    [ACTUATOR_RAW_SUBMERSIBLE] = { .name = "Raw Submersible",    .gpio = PIN_OUT_RAW_SUBMERSIBLE, .state = false, .owner = ACTUATOR_OWNER_NONE, .active_level = RAW_SUBMERSIBLE_ACTIVE_LEVEL },
+    [ACTUATOR_DOSING_A]        = { .name = "Dosing Pump A",      .gpio = PIN_OUT_DOSING_A,        .state = false, .owner = ACTUATOR_OWNER_NONE, .active_level = DOSING_ACTIVE_LEVEL },
+    [ACTUATOR_DOSING_B]        = { .name = "Dosing Pump B",      .gpio = PIN_OUT_DOSING_B,        .state = false, .owner = ACTUATOR_OWNER_NONE, .active_level = DOSING_ACTIVE_LEVEL },
+    [ACTUATOR_COOLING_FAN]     = { .name = "Cooling Fan (PSU Direct)", .gpio = -1,                .state = false, .owner = ACTUATOR_OWNER_NONE, .active_level = 0 },
+    [ACTUATOR_BLOWER_FAN]      = { .name = "Blower Fan",         .gpio = PIN_OUT_BLOWER_FAN,      .state = false, .owner = ACTUATOR_OWNER_NONE, .active_level = BLOWER_ACTIVE_LEVEL },
+    [ACTUATOR_MIXING_PUMP]     = { .name = "Mixing Pump",        .gpio = PIN_OUT_MIXING_PUMP,     .state = false, .owner = ACTUATOR_OWNER_NONE, .active_level = RELAY_ACTIVE_LEVEL },
+    [ACTUATOR_GH_LIGHT]        = { .name = "Greenhouse Lighting",.gpio = PIN_OUT_GH_LIGHT,        .state = false, .owner = ACTUATOR_OWNER_NONE, .active_level = LIGHTING_ACTIVE_LEVEL },
+    [ACTUATOR_VALVE_GH1]       = { .name = "Solenoid Valve GH 1",.gpio = PIN_OUT_VALVE_GH1,       .state = false, .owner = ACTUATOR_OWNER_NONE, .active_level = RELAY_ACTIVE_LEVEL },
+    [ACTUATOR_VALVE_GH2]       = { .name = "Solenoid Valve GH 2",.gpio = PIN_OUT_VALVE_GH2,       .state = false, .owner = ACTUATOR_OWNER_NONE, .active_level = RELAY_ACTIVE_LEVEL },
+    [ACTUATOR_ERROR_LAMP]      = { .name = "Error Lamp",         .gpio = PIN_OUT_ERROR_LAMP,      .state = false, .owner = ACTUATOR_OWNER_NONE, .active_level = RELAY_ACTIVE_LEVEL },
+    [ACTUATOR_BUZZER]          = { .name = "Alarm Buzzer",       .gpio = PIN_OUT_BUZZER,          .state = false, .owner = ACTUATOR_OWNER_NONE, .active_level = BUZZER_ACTIVE_LEVEL },
 };
 
 static bool s_emergency_stop_latched = false;
@@ -168,6 +204,7 @@ esp_err_t actuator_hal_bootstrap_safe_off(void)
     } outputs[] = {
         { PIN_OUT_WELL_PUMP, RELAY_ACTIVE_LEVEL },
         { PIN_OUT_DIST_PUMP, RELAY_ACTIVE_LEVEL },
+        { PIN_OUT_DIST_PUMP_GH2, RELAY_ACTIVE_LEVEL },
         { PIN_OUT_RAW_SUBMERSIBLE, RAW_SUBMERSIBLE_ACTIVE_LEVEL },
         { PIN_OUT_DOSING_A, DOSING_ACTIVE_LEVEL },
         { PIN_OUT_DOSING_B, DOSING_ACTIVE_LEVEL },
@@ -175,6 +212,8 @@ esp_err_t actuator_hal_bootstrap_safe_off(void)
         { PIN_OUT_BLOWER_FAN, BLOWER_ACTIVE_LEVEL },
         { PIN_OUT_MIXING_PUMP, RELAY_ACTIVE_LEVEL },
         { PIN_OUT_GH_LIGHT, LIGHTING_ACTIVE_LEVEL },
+        { PIN_OUT_VALVE_GH1, RELAY_ACTIVE_LEVEL },
+        { PIN_OUT_VALVE_GH2, RELAY_ACTIVE_LEVEL },
         { PIN_OUT_BUZZER, BUZZER_ACTIVE_LEVEL },
         { PIN_OUT_ERROR_LAMP, RELAY_ACTIVE_LEVEL },
     };

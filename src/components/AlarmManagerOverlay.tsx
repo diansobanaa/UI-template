@@ -80,7 +80,11 @@ export function AlarmManagerOverlay() {
 
   const operationalComplexes = getOperationalSnapshot().complexes;
   const targets = getControllerTargets(operationalComplexes);
-  const endpoint = targets[0]?.endpoint || (isDirectEsp32Enabled() ? getActiveEsp32Endpoint() : undefined);
+  const isProxyOrigin =
+    typeof window !== "undefined" &&
+    (window.location.port === "5173" || window.location.port === "3000");
+  const rawEndpoint = targets[0]?.endpoint || (isDirectEsp32Enabled() ? getActiveEsp32Endpoint() : undefined);
+  const endpoint = isProxyOrigin ? undefined : rawEndpoint;
   const isControllerOffline =
     targets.length > 0 &&
     targets.every((t) =>
@@ -158,10 +162,47 @@ export function AlarmManagerOverlay() {
     setIsActionLoading(true);
     setResolveError(null);
     try {
-      await esp32Client.acknowledgeAlarm(alarmId, { endpoint });
+      try {
+        await esp32Client.acknowledgeAlarm(alarmId, { endpoint, timeoutMs: 5000 });
+      } catch (firstErr) {
+        if (endpoint) {
+          await esp32Client.acknowledgeAlarm(alarmId, { timeoutMs: 5000 });
+        } else {
+          throw firstErr;
+        }
+      }
       await fetchAlarms();
-    } catch (e) {
+    } catch (e: unknown) {
       console.error("Failed to acknowledge alarm:", e);
+      const err = e as { message?: string };
+      setResolveError(err?.message || "Gagal acknowledge alarm. Periksa koneksi ke controller.");
+      setTimeout(() => setResolveError(null), 6000);
+    } finally {
+      setIsActionLoading(false);
+    }
+  };
+
+  const handleResumeAndClose = async (alarmId?: string, code?: string) => {
+    setIsActionLoading(true);
+    setResolveError(null);
+    try {
+      const cmdId =
+        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID()
+          : `resume-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
+      await esp32Client.postCommand(cmdId, "RESUME_SYSTEM", { source: "WEB_UI" });
+      await new Promise((r) => setTimeout(r, 300));
+      try {
+        await esp32Client.resolveAlarm(alarmId, code, { endpoint, timeoutMs: 5000 });
+      } catch {
+        // RESUME_SYSTEM may have already cleared the alarm
+      }
+      await fetchAlarms();
+    } catch (e: unknown) {
+      console.error("Failed to resume from Emergency Stop:", e);
+      const err = e as { message?: string };
+      setResolveError(err?.message || "Gagal melepas Emergency Stop. Periksa kondisi fisik dan koneksi controller.");
+      setTimeout(() => setResolveError(null), 6000);
     } finally {
       setIsActionLoading(false);
     }
@@ -171,12 +212,25 @@ export function AlarmManagerOverlay() {
     setIsActionLoading(true);
     setResolveError(null);
     try {
-      await esp32Client.resolveAlarm(alarmId, code, { endpoint });
+      try {
+        await esp32Client.resolveAlarm(alarmId, code, { endpoint, timeoutMs: 5000 });
+      } catch (firstErr) {
+        if (endpoint) {
+          await esp32Client.resolveAlarm(alarmId, code, { timeoutMs: 5000 });
+        } else {
+          throw firstErr;
+        }
+      }
       await fetchAlarms();
     } catch (e: unknown) {
       console.error("Failed to resolve alarm:", e);
       const err = e as { message?: string };
-      const msg = err?.message || "Gagal menutup alarm. Pastikan kawat loop fisik telah terhubung normal.";
+      const isEstop = code === "EMERGENCY_STOP_LATCHED" || code === "EMERGENCY_STOP_ACTIVE";
+      const msg =
+        err?.message ||
+        (isEstop
+          ? "Alarm E-Stop hanya bisa ditutup setelah menekan Resume / Reset E-Stop di panel utama."
+          : "Gagal menutup alarm. Pastikan kawat loop fisik telah terhubung normal.");
       setResolveError(msg);
       setTimeout(() => setResolveError(null), 6000);
     } finally {
@@ -186,11 +240,23 @@ export function AlarmManagerOverlay() {
 
   const handleSilence = async (silence: boolean) => {
     setIsActionLoading(true);
+    setResolveError(null);
     try {
-      await esp32Client.silenceAlarm(silence, { endpoint });
+      try {
+        await esp32Client.silenceAlarm(silence, { endpoint, timeoutMs: 5000 });
+      } catch (firstErr) {
+        if (endpoint) {
+          await esp32Client.silenceAlarm(silence, { timeoutMs: 5000 });
+        } else {
+          throw firstErr;
+        }
+      }
       await fetchAlarms();
-    } catch (e) {
+    } catch (e: unknown) {
       console.error("Failed to silence buzzer:", e);
+      const err = e as { message?: string };
+      setResolveError(err?.message || "Gagal membungkam buzzer.");
+      setTimeout(() => setResolveError(null), 6000);
     } finally {
       setIsActionLoading(false);
     }
@@ -510,6 +576,15 @@ export function AlarmManagerOverlay() {
                           className="px-3 py-1 bg-red-600 hover:bg-red-500 text-white text-xs font-semibold rounded shadow transition"
                         >
                           Acknowledge
+                        </button>
+                      ) : alarm.code === "EMERGENCY_STOP_ACTIVE" || alarm.code === "EMERGENCY_STOP_LATCHED" ? (
+                        <button
+                          onClick={() => handleResumeAndClose(alarm.id, alarm.code)}
+                          disabled={isActionLoading}
+                          className="px-3 py-1 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold rounded shadow transition flex items-center gap-1"
+                        >
+                          <CheckCircle className="w-3 h-3" />
+                          Lepas E-Stop & Tutup (Resume)
                         </button>
                       ) : (
                         <button

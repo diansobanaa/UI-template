@@ -391,6 +391,7 @@ static cJSON *build_current_json_from_snap(const char *greenhouse_id,
   cJSON *actuators = cJSON_AddObjectToObject(root, "actuators");
   cJSON_AddBoolToObject(actuators, "wellPump", snap->well_pump_on);
   cJSON_AddBoolToObject(actuators, "distPump", snap->dist_pump_on);
+  cJSON_AddBoolToObject(actuators, "distPumpGh2", snap->dist_pump_gh2_on);
   cJSON_AddBoolToObject(actuators, "rawSubmersible", snap->raw_submersible_on);
   cJSON_AddBoolToObject(actuators, "mixingPump", snap->mixing_pump_on);
   cJSON_AddBoolToObject(actuators, "dosingA", snap->dosing_a_on);
@@ -399,33 +400,56 @@ static cJSON *build_current_json_from_snap(const char *greenhouse_id,
   cJSON_AddBoolToObject(actuators, "blowerFan", snap->blower_fan_on);
   cJSON_AddBoolToObject(actuators, "lighting", snap->lighting_on);
   cJSON_AddBoolToObject(actuators, "ghLighting", snap->lighting_on);
+  cJSON_AddBoolToObject(actuators, "valveGh1", snap->valve_gh1_on);
+  cJSON_AddBoolToObject(actuators, "valveGh2", snap->valve_gh2_on);
+
+  const bool is_gh2 = hardware_registry_is_gh2(greenhouse_id);
+  const bool gh_temp_valid = is_gh2 ? snap->temp_gh2_valid : snap->temp_valid;
+  const float gh_temp_c = is_gh2 ? snap->temperature_gh2_c : snap->temperature_c;
+  const bool gh_hum_valid = is_gh2 ? snap->humidity_gh2_valid : snap->humidity_valid;
+  const float gh_hum_pct = is_gh2 ? snap->humidity_gh2_pct : snap->humidity_pct;
+  const bool gh_float_ok = is_gh2 ? snap->float_lower_gh2_ok : snap->float_lower_ok;
 
   cJSON *values = cJSON_AddObjectToObject(root, "values");
-  if (snap->temp_valid) {
-    cJSON_AddNumberToObject(values, "temperatureC", snap->temperature_c);
-    cJSON_AddNumberToObject(values, "temperatureAirC", snap->temperature_c);
+  if (gh_temp_valid) {
+    cJSON_AddNumberToObject(values, "temperatureC", gh_temp_c);
+    cJSON_AddNumberToObject(values, "temperatureAirC", gh_temp_c);
   } else {
     cJSON_AddNullToObject(values, "temperatureC");
     cJSON_AddNullToObject(values, "temperatureAirC");
+  }
+  if (snap->temp_gh2_valid) {
+    cJSON_AddNumberToObject(values, "temperatureAirGh2C", snap->temperature_gh2_c);
+  } else {
+    cJSON_AddNullToObject(values, "temperatureAirGh2C");
   }
   if (snap->temp_water_valid)
     cJSON_AddNumberToObject(values, "temperatureWaterC",
                             snap->temperature_water_c);
   else
     cJSON_AddNullToObject(values, "temperatureWaterC");
-  if (snap->humidity_valid)
-    cJSON_AddNumberToObject(values, "humidityPct", snap->humidity_pct);
+  if (gh_hum_valid)
+    cJSON_AddNumberToObject(values, "humidityPct", gh_hum_pct);
   else
     cJSON_AddNullToObject(values, "humidityPct");
+  if (snap->humidity_gh2_valid)
+    cJSON_AddNumberToObject(values, "humidityGh2Pct", snap->humidity_gh2_pct);
+  else
+    cJSON_AddNullToObject(values, "humidityGh2Pct");
   if (snap->light_valid)
     cJSON_AddNumberToObject(values, "lightLux", snap->light_lux);
   else
     cJSON_AddNullToObject(values, "lightLux");
-  cJSON_AddNumberToObject(values, "waterLevelPct", snap->water_level_pct);
+  cJSON_AddNumberToObject(values, "waterLevelPct", gh_float_ok ? 100.0f : 0.0f);
   cJSON_AddBoolToObject(values, "floatLowerOk", snap->float_lower_ok);
   cJSON_AddNumberToObject(values, "floatLowerRawPin",
                           (double)gpio_get_level(PIN_IN_FLOAT_LOWER));
   cJSON_AddNumberToObject(values, "floatLowerGpio", (double)PIN_IN_FLOAT_LOWER);
+  cJSON_AddBoolToObject(values, "floatLowerGh2Ok", snap->float_lower_gh2_ok);
+  cJSON_AddNumberToObject(values, "floatLowerGh2RawPin",
+                          (double)gpio_get_level(PIN_IN_FLOAT_LOWER_GH2));
+  cJSON_AddNumberToObject(values, "floatLowerGh2Gpio",
+                          (double)PIN_IN_FLOAT_LOWER_GH2);
   cJSON_AddNumberToObject(values, "flowRateLpm", snap->flow_rate_lpm);
   cJSON_AddNumberToObject(values, "totalLiters", snap->total_liters);
 
@@ -503,43 +527,50 @@ static cJSON *build_history_snapshot_json(const char *greenhouse_id,
     cJSON_AddNullToObject(s_water, "value");
   cJSON_AddItemToArray(samples, s_water);
 
-  /* DHT22 Air Temperature */
+  const bool is_gh2_ram = hardware_registry_is_gh2(greenhouse_id);
+  const bool ram_temp_valid = is_gh2_ram ? snap->temp_gh2_valid : snap->temp_valid;
+  const float ram_temp_c = is_gh2_ram ? snap->temperature_gh2_c : snap->temperature_c;
+  const bool ram_hum_valid = is_gh2_ram ? snap->humidity_gh2_valid : snap->humidity_valid;
+  const float ram_hum_pct = is_gh2_ram ? snap->humidity_gh2_pct : snap->humidity_pct;
+  const bool ram_float_ok = is_gh2_ram ? snap->float_lower_gh2_ok : snap->float_lower_ok;
+
+  /* GY-SHT31 Air Temperature (GH 1 = 0x44, GH 2 = 0x45) */
   cJSON *s_temp = cJSON_CreateObject();
-  cJSON_AddStringToObject(s_temp, "componentId", "sensor_dht22");
+  cJSON_AddStringToObject(s_temp, "componentId", is_gh2_ram ? "sensor_sht31_gh2" : "sensor_dht22");
   cJSON_AddStringToObject(s_temp, "metricId", "TEMPERATURE");
   if (greenhouse_id && greenhouse_id[0])
     cJSON_AddStringToObject(s_temp, "ghId", greenhouse_id);
   cJSON_AddStringToObject(s_temp, "deviceTimestamp", snap->timestamp);
   cJSON_AddStringToObject(s_temp, "source", "TEMPERATURE");
   cJSON_AddStringToObject(s_temp, "unit", "C");
-  cJSON_AddStringToObject(s_temp, "quality", snap->temp_valid ? "GOOD" : "BAD");
-  cJSON_AddStringToObject(s_temp, "measurementType", snap->temp_valid ? "MEASURED" : "UNAVAILABLE");
-  if (snap->temp_valid)
-    cJSON_AddNumberToObject(s_temp, "value", snap->temperature_c);
+  cJSON_AddStringToObject(s_temp, "quality", ram_temp_valid ? "GOOD" : "BAD");
+  cJSON_AddStringToObject(s_temp, "measurementType", ram_temp_valid ? "MEASURED" : "UNAVAILABLE");
+  if (ram_temp_valid)
+    cJSON_AddNumberToObject(s_temp, "value", ram_temp_c);
   else
     cJSON_AddNullToObject(s_temp, "value");
   cJSON_AddItemToArray(samples, s_temp);
 
-  /* DHT22 Humidity */
+  /* GY-SHT31 Humidity (GH 1 = 0x44, GH 2 = 0x45) */
   cJSON *s_hum = cJSON_CreateObject();
-  cJSON_AddStringToObject(s_hum, "componentId", "sensor_dht22_hum");
+  cJSON_AddStringToObject(s_hum, "componentId", is_gh2_ram ? "sensor_sht31_gh2_hum" : "sensor_dht22_hum");
   cJSON_AddStringToObject(s_hum, "metricId", "HUMIDITY");
   if (greenhouse_id && greenhouse_id[0])
     cJSON_AddStringToObject(s_hum, "ghId", greenhouse_id);
   cJSON_AddStringToObject(s_hum, "deviceTimestamp", snap->timestamp);
   cJSON_AddStringToObject(s_hum, "source", "HUMIDITY");
   cJSON_AddStringToObject(s_hum, "unit", "%");
-  cJSON_AddStringToObject(s_hum, "quality", snap->humidity_valid ? "GOOD" : "BAD");
-  cJSON_AddStringToObject(s_hum, "measurementType", snap->humidity_valid ? "MEASURED" : "UNAVAILABLE");
-  if (snap->humidity_valid)
-    cJSON_AddNumberToObject(s_hum, "value", snap->humidity_pct);
+  cJSON_AddStringToObject(s_hum, "quality", ram_hum_valid ? "GOOD" : "BAD");
+  cJSON_AddStringToObject(s_hum, "measurementType", ram_hum_valid ? "MEASURED" : "UNAVAILABLE");
+  if (ram_hum_valid)
+    cJSON_AddNumberToObject(s_hum, "value", ram_hum_pct);
   else
     cJSON_AddNullToObject(s_hum, "value");
   cJSON_AddItemToArray(samples, s_hum);
 
-  /* Float Lower Level Switch */
+  /* Float Lower Level Switch (GH 1 = GPIO 10, GH 2 = GPIO 2) */
   cJSON *s_float = cJSON_CreateObject();
-  cJSON_AddStringToObject(s_float, "componentId", "float_lower");
+  cJSON_AddStringToObject(s_float, "componentId", is_gh2_ram ? "float_lower_gh2" : "float_lower");
   cJSON_AddStringToObject(s_float, "metricId", "LEVEL");
   if (greenhouse_id && greenhouse_id[0])
     cJSON_AddStringToObject(s_float, "ghId", greenhouse_id);
@@ -548,13 +579,14 @@ static cJSON *build_history_snapshot_json(const char *greenhouse_id,
   cJSON_AddStringToObject(s_float, "unit", "state");
   cJSON_AddStringToObject(s_float, "quality", "GOOD");
   cJSON_AddStringToObject(s_float, "measurementType", "MEASURED");
-  cJSON_AddNumberToObject(s_float, "value", snap->float_lower_ok ? 1 : 0);
+  cJSON_AddNumberToObject(s_float, "value", ram_float_ok ? 1 : 0);
   cJSON_AddItemToArray(samples, s_float);
 
   /* Actuators */
   cJSON *actuators = cJSON_AddObjectToObject(root, "actuators");
   cJSON_AddBoolToObject(actuators, "wellPump", snap->well_pump_on);
   cJSON_AddBoolToObject(actuators, "distPump", snap->dist_pump_on);
+  cJSON_AddBoolToObject(actuators, "distPumpGh2", snap->dist_pump_gh2_on);
   cJSON_AddBoolToObject(actuators, "rawSubmersible", snap->raw_submersible_on);
   cJSON_AddBoolToObject(actuators, "mixingPump", snap->mixing_pump_on);
   cJSON_AddBoolToObject(actuators, "dosingA", snap->dosing_a_on);
@@ -563,30 +595,48 @@ static cJSON *build_history_snapshot_json(const char *greenhouse_id,
   cJSON_AddBoolToObject(actuators, "blowerFan", snap->blower_fan_on);
   cJSON_AddBoolToObject(actuators, "lighting", snap->lighting_on);
   cJSON_AddBoolToObject(actuators, "ghLighting", snap->lighting_on);
+  cJSON_AddBoolToObject(actuators, "valveGh1", snap->valve_gh1_on);
+  cJSON_AddBoolToObject(actuators, "valveGh2", snap->valve_gh2_on);
 
-  /* Values summary */
+  /* Values summary (GH-aware when greenhouse_id maps to GH 2) */
+  const bool is_gh2 = hardware_registry_is_gh2(greenhouse_id);
+  const bool gh_temp_valid = is_gh2 ? snap->temp_gh2_valid : snap->temp_valid;
+  const float gh_temp_c = is_gh2 ? snap->temperature_gh2_c : snap->temperature_c;
+  const bool gh_hum_valid = is_gh2 ? snap->humidity_gh2_valid : snap->humidity_valid;
+  const float gh_hum_pct = is_gh2 ? snap->humidity_gh2_pct : snap->humidity_pct;
+  const bool gh_float_ok = is_gh2 ? snap->float_lower_gh2_ok : snap->float_lower_ok;
+
   cJSON *values = cJSON_AddObjectToObject(root, "values");
-  if (snap->temp_valid) {
-    cJSON_AddNumberToObject(values, "temperatureC", snap->temperature_c);
-    cJSON_AddNumberToObject(values, "temperatureAirC", snap->temperature_c);
+  if (gh_temp_valid) {
+    cJSON_AddNumberToObject(values, "temperatureC", gh_temp_c);
+    cJSON_AddNumberToObject(values, "temperatureAirC", gh_temp_c);
   } else {
     cJSON_AddNullToObject(values, "temperatureC");
     cJSON_AddNullToObject(values, "temperatureAirC");
   }
+  if (snap->temp_gh2_valid)
+    cJSON_AddNumberToObject(values, "temperatureAirGh2C", snap->temperature_gh2_c);
+  else
+    cJSON_AddNullToObject(values, "temperatureAirGh2C");
   if (snap->temp_water_valid)
     cJSON_AddNumberToObject(values, "temperatureWaterC", snap->temperature_water_c);
   else
     cJSON_AddNullToObject(values, "temperatureWaterC");
-  if (snap->humidity_valid)
-    cJSON_AddNumberToObject(values, "humidityPct", snap->humidity_pct);
+  if (gh_hum_valid)
+    cJSON_AddNumberToObject(values, "humidityPct", gh_hum_pct);
   else
     cJSON_AddNullToObject(values, "humidityPct");
+  if (snap->humidity_gh2_valid)
+    cJSON_AddNumberToObject(values, "humidityGh2Pct", snap->humidity_gh2_pct);
+  else
+    cJSON_AddNullToObject(values, "humidityGh2Pct");
   if (snap->light_valid)
     cJSON_AddNumberToObject(values, "lightLux", snap->light_lux);
   else
     cJSON_AddNullToObject(values, "lightLux");
-  cJSON_AddNumberToObject(values, "waterLevelPct", snap->water_level_pct);
+  cJSON_AddNumberToObject(values, "waterLevelPct", gh_float_ok ? 100.0f : 0.0f);
   cJSON_AddBoolToObject(values, "floatLowerOk", snap->float_lower_ok);
+  cJSON_AddBoolToObject(values, "floatLowerGh2Ok", snap->float_lower_gh2_ok);
   cJSON_AddNumberToObject(values, "flowRateLpm", snap->flow_rate_lpm);
   cJSON_AddNumberToObject(values, "totalLiters", snap->total_liters);
 
@@ -725,17 +775,28 @@ cJSON *telemetry_mgr_build_stream_batch_json(const char *greenhouse_id,
       cJSON_AddNumberToObject(sample_obj, "humidityPct", item->humidity_pct);
     else
       cJSON_AddNullToObject(sample_obj, "humidityPct");
+    if (item->temp_gh2_valid)
+      cJSON_AddNumberToObject(sample_obj, "temperatureAirGh2C", item->temperature_gh2_c);
+    else
+      cJSON_AddNullToObject(sample_obj, "temperatureAirGh2C");
+    if (item->humidity_gh2_valid)
+      cJSON_AddNumberToObject(sample_obj, "humidityGh2Pct", item->humidity_gh2_pct);
+    else
+      cJSON_AddNullToObject(sample_obj, "humidityGh2Pct");
     if (item->light_valid)
       cJSON_AddNumberToObject(sample_obj, "lightLux", item->light_lux);
     else
       cJSON_AddNullToObject(sample_obj, "lightLux");
     cJSON_AddNumberToObject(sample_obj, "waterLevelPct", item->water_level_pct);
+    cJSON_AddBoolToObject(sample_obj, "floatLowerOk", item->float_lower_ok);
+    cJSON_AddBoolToObject(sample_obj, "floatLowerGh2Ok", item->float_lower_gh2_ok);
     cJSON_AddNumberToObject(sample_obj, "flowRateLpm", item->flow_rate_lpm);
     cJSON_AddNumberToObject(sample_obj, "totalLiters", item->total_liters);
 
     cJSON *actuators = cJSON_AddObjectToObject(sample_obj, "actuators");
     cJSON_AddBoolToObject(actuators, "wellPump", item->well_pump_on);
     cJSON_AddBoolToObject(actuators, "distPump", item->dist_pump_on);
+    cJSON_AddBoolToObject(actuators, "distPumpGh2", item->dist_pump_gh2_on);
     cJSON_AddBoolToObject(actuators, "rawSubmersible",
                           item->raw_submersible_on);
     cJSON_AddBoolToObject(actuators, "mixingPump", item->mixing_pump_on);
@@ -745,6 +806,8 @@ cJSON *telemetry_mgr_build_stream_batch_json(const char *greenhouse_id,
     cJSON_AddBoolToObject(actuators, "blowerFan", item->blower_fan_on);
     cJSON_AddBoolToObject(actuators, "lighting", item->lighting_on);
     cJSON_AddBoolToObject(actuators, "ghLighting", item->lighting_on);
+    cJSON_AddBoolToObject(actuators, "valveGh1", item->valve_gh1_on);
+    cJSON_AddBoolToObject(actuators, "valveGh2", item->valve_gh2_on);
 
     cJSON_AddItemToArray(samples_arr, sample_obj);
     gathered++;
@@ -781,22 +844,36 @@ cJSON *telemetry_mgr_build_stream_batch_json(const char *greenhouse_id,
         cJSON_AddNumberToObject(sample_obj, "humidityPct", latest.humidity_pct);
       else
         cJSON_AddNullToObject(sample_obj, "humidityPct");
+      if (latest.temp_gh2_valid)
+        cJSON_AddNumberToObject(sample_obj, "temperatureAirGh2C", latest.temperature_gh2_c);
+      else
+        cJSON_AddNullToObject(sample_obj, "temperatureAirGh2C");
+      if (latest.humidity_gh2_valid)
+        cJSON_AddNumberToObject(sample_obj, "humidityGh2Pct", latest.humidity_gh2_pct);
+      else
+        cJSON_AddNullToObject(sample_obj, "humidityGh2Pct");
       cJSON_AddNumberToObject(sample_obj, "waterLevelPct",
                               latest.water_level_pct);
+      cJSON_AddBoolToObject(sample_obj, "floatLowerOk", latest.float_lower_ok);
+      cJSON_AddBoolToObject(sample_obj, "floatLowerGh2Ok", latest.float_lower_gh2_ok);
       cJSON_AddNumberToObject(sample_obj, "flowRateLpm", latest.flow_rate_lpm);
       cJSON_AddNumberToObject(sample_obj, "totalLiters", latest.total_liters);
 
       cJSON *actuators = cJSON_AddObjectToObject(sample_obj, "actuators");
       cJSON_AddBoolToObject(actuators, "wellPump", latest.well_pump_on);
       cJSON_AddBoolToObject(actuators, "distPump", latest.dist_pump_on);
+      cJSON_AddBoolToObject(actuators, "distPumpGh2", latest.dist_pump_gh2_on);
       cJSON_AddBoolToObject(actuators, "rawSubmersible",
                             latest.raw_submersible_on);
+      cJSON_AddBoolToObject(actuators, "mixingPump", latest.mixing_pump_on);
       cJSON_AddBoolToObject(actuators, "dosingA", latest.dosing_a_on);
       cJSON_AddBoolToObject(actuators, "dosingB", latest.dosing_b_on);
       cJSON_AddBoolToObject(actuators, "coolingFan", latest.fan_on);
       cJSON_AddBoolToObject(actuators, "blowerFan", latest.blower_fan_on);
       cJSON_AddBoolToObject(actuators, "lighting", latest.lighting_on);
       cJSON_AddBoolToObject(actuators, "ghLighting", latest.lighting_on);
+      cJSON_AddBoolToObject(actuators, "valveGh1", latest.valve_gh1_on);
+      cJSON_AddBoolToObject(actuators, "valveGh2", latest.valve_gh2_on);
 
       cJSON_AddItemToArray(samples_arr, sample_obj);
     }
@@ -981,7 +1058,7 @@ static void telemetry_sampler_task(void *pvParameters) {
     s_snapshot.temp_water_valid = (sensors.temp_state == SENSOR_STATE_VALID);
     s_snapshot.temperature_water_c = sensors.temperature_c;
 
-    /* Air temperature & Humidity from DHT22 */
+    /* Air temperature & Humidity from GY-SHT31 GH 1 (0x44) & GH 2 (0x45) */
     if (sensors.dht22_state == SENSOR_STATE_VALID) {
       s_snapshot.temperature_c = sensors.dht22_temperature_c;
       s_snapshot.temp_valid = true;
@@ -991,16 +1068,27 @@ static void telemetry_sampler_task(void *pvParameters) {
       s_snapshot.temp_valid = false;
       s_snapshot.humidity_valid = false;
     }
+    if (sensors.sht31_gh2_state == SENSOR_STATE_VALID) {
+      s_snapshot.temperature_gh2_c = sensors.sht31_gh2_temperature_c;
+      s_snapshot.temp_gh2_valid = true;
+      s_snapshot.humidity_gh2_pct = sensors.sht31_gh2_humidity_rh;
+      s_snapshot.humidity_gh2_valid = true;
+    } else {
+      s_snapshot.temp_gh2_valid = false;
+      s_snapshot.humidity_gh2_valid = false;
+    }
 
     /* Light level from BH1750 / GY-302 */
     s_snapshot.light_lux = sensors.light_lux;
     s_snapshot.light_valid = (sensors.light_state == SENSOR_STATE_VALID);
     s_snapshot.float_lower_ok = sensors.float_lower_ok;
+    s_snapshot.float_lower_gh2_ok = sensors.float_lower_gh2_ok;
     s_snapshot.water_level_pct = sensors.float_lower_ok ? 100.0f : 0.0f;
     s_snapshot.flow_rate_lpm = sensors.flow_rate_fert_fs400a_lpm;
     s_snapshot.total_liters = sensors.total_liters_fert_fs400a;
     s_snapshot.well_pump_on = actuator_hal_get_state(ACTUATOR_WELL_PUMP);
     s_snapshot.dist_pump_on = actuator_hal_get_state(ACTUATOR_DIST_PUMP);
+    s_snapshot.dist_pump_gh2_on = actuator_hal_get_state(ACTUATOR_DIST_PUMP_GH2);
     s_snapshot.raw_submersible_on =
         actuator_hal_get_state(ACTUATOR_RAW_SUBMERSIBLE);
     s_snapshot.mixing_pump_on = actuator_hal_get_state(ACTUATOR_MIXING_PUMP);
@@ -1009,6 +1097,8 @@ static void telemetry_sampler_task(void *pvParameters) {
     s_snapshot.fan_on = actuator_hal_get_state(ACTUATOR_BLOWER_FAN);
     s_snapshot.blower_fan_on = actuator_hal_get_state(ACTUATOR_BLOWER_FAN);
     s_snapshot.lighting_on = actuator_hal_get_state(ACTUATOR_GH_LIGHT);
+    s_snapshot.valve_gh1_on = actuator_hal_get_state(ACTUATOR_VALVE_GH1);
+    s_snapshot.valve_gh2_on = actuator_hal_get_state(ACTUATOR_VALVE_GH2);
     s_snapshot.error_lamp_on = actuator_hal_get_state(ACTUATOR_ERROR_LAMP);
     s_snapshot.buzzer_on = actuator_hal_get_state(ACTUATOR_BUZZER);
     telemetry_snapshot_t copy_snap = s_snapshot;

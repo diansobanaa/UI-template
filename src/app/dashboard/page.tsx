@@ -532,7 +532,11 @@ function ComplexDashboardContent() {
           }
         >
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
-            {ghs.map((gh) => (
+            {ghs.map((gh, idx) => {
+              const isGh2 = idx === 1;
+              const inletOpen = Boolean(gh.telemetry.actuators?.inletValve);
+              const distOn = Boolean(gh.telemetry.actuators?.distPump);
+              return (
               <Link
                 key={gh.id}
                 to={`/greenhouse/${gh.id}?complex=${complex.id}`}
@@ -541,9 +545,19 @@ function ComplexDashboardContent() {
                 <div className={`relative h-[100px] overflow-hidden ${!gh.online ? "grayscale opacity-75" : ""}`}>
                   <GreenhouseArt crop={gh.crop} className="h-full w-full" />
                   <span className={`absolute inset-x-0 bottom-0 h-1 ${gh.currentRun ? "bg-blue-500" : gh.health !== "NORMAL" ? "bg-amber-400" : gh.online ? "bg-emerald-500" : "bg-slate-400"}`} />
-                  <span className="absolute left-2.5 top-2.5">
+                  <span className="absolute left-2.5 top-2.5 flex items-center gap-1.5">
                     <StatusBadge status={gh.online ? "online" : "offline"} />
+                    {ghs.length > 1 && idx <= 1 && (
+                      <span className="rounded-full bg-slate-900/75 px-2 py-0.5 text-[10px] font-semibold text-white backdrop-blur-sm">
+                        Zona {idx + 1} · {isGh2 ? "0x45" : "0x44"}
+                      </span>
+                    )}
                   </span>
+                  {(inletOpen || distOn) && (
+                    <span className="absolute right-2.5 top-2.5 rounded-full bg-sky-600/90 px-2 py-0.5 text-[10px] font-semibold text-white shadow-sm">
+                      {distOn ? `Pump P${isGh2 ? 2 : 1} ON` : `Valve P${isGh2 ? 7 : 6} OPEN`}
+                    </span>
+                  )}
                 </div>
                 <div className="px-3.5 pb-3.5 pt-3">
                   <div className="flex items-center justify-between">
@@ -551,11 +565,11 @@ function ComplexDashboardContent() {
                     <span className="text-[13px] text-slate-500">{gh.crop}</span>
                   </div>
                   <div className="mt-1.5 flex items-center justify-between text-[13px] text-slate-500">
-                    <span className="flex items-center gap-1">
+                    <span className="flex items-center gap-1" title={isGh2 && gh.telemetry.temperatureC === null ? "Sensor GY-SHT31 0x45 standby" : undefined}>
                       <Thermometer className="h-3.5 w-3.5 text-slate-400" />
                       {gh.telemetry.temperatureC !== null ? `${gh.telemetry.temperatureC.toFixed(1)}°C` : "–"}
                     </span>
-                    <span className="flex items-center gap-1">
+                    <span className="flex items-center gap-1" title={isGh2 && gh.telemetry.humidityPct === null ? "Sensor GY-SHT31 0x45 standby" : undefined}>
                       <Droplets className="h-3.5 w-3.5 text-slate-400" />
                       {gh.telemetry.humidityPct !== null ? `${gh.telemetry.humidityPct}%` : "–"}
                     </span>
@@ -564,13 +578,14 @@ function ComplexDashboardContent() {
                       {gh.telemetry.tankPct}%
                     </span>
                   </div>
-                    <div className="mt-2.5 flex items-center justify-between">
+                  <div className="mt-2.5 flex items-center justify-between">
                     <StatusBadge status={gh.fertigationState} />
                     <LiveStatus state={greenhouseRealtimeState(gh)} compact />
                   </div>
                 </div>
               </Link>
-            ))}
+              );
+            })}
           </div>
         </SectionCard>
       </div>

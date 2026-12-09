@@ -52,8 +52,10 @@ extern "C" {
 #define EMERGENCY_STOP_LATCH_MS   500
 
 /* Sensor Poll Intervals */
-#define DHT22_POLL_INTERVAL_MS    60000  /* 1 min — ambient changes slowly, reduces critical-section load */
-#define DHT22_RETRY_INTERVAL_MS   3000   /* 3 s — immediate back-off retry on transient noise (CRC/response) */
+#define SHT31_POLL_INTERVAL_MS    60000  /* 1 min — ambient changes slowly */
+#define SHT31_RETRY_INTERVAL_MS   3000   /* 3 s — immediate back-off retry on transient I2C noise */
+#define DHT22_POLL_INTERVAL_MS    SHT31_POLL_INTERVAL_MS
+#define DHT22_RETRY_INTERVAL_MS   SHT31_RETRY_INTERVAL_MS
 #define DS18B20_POLL_INTERVAL_MS  20000  /* 20 s — water temperature */
 #define DS18B20_RETRY_INTERVAL_MS 2000   /* 2 s — back-off retry on 1-wire noise */
 #define BH1750_POLL_INTERVAL_MS   60000  /* 1 min — ambient light changes slowly (User-configured 60s) */
@@ -64,6 +66,10 @@ extern "C" {
 /* Hardware Feature Flags */
 #ifndef FEATURE_MICROSD_ENABLED
 #define FEATURE_MICROSD_ENABLED  1  /* 1 = Enabled; degrades gracefully if MicroSD absent */
+#endif
+
+#ifndef FEATURE_TFT_ENABLED
+#define FEATURE_TFT_ENABLED      1  /* 1 = Enabled (dedicated SPI3_HOST, isolated from MicroSD SPI2_HOST) */
 #endif
 #ifndef FEATURE_SDCARD_ENABLED
 #define FEATURE_SDCARD_ENABLED   FEATURE_MICROSD_ENABLED  /* Backward compatibility alias */

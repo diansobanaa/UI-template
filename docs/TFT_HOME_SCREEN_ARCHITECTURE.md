@@ -1,103 +1,80 @@
-# AgroTech TFT Screen Architecture (Dual Operational Views)
+# AgroTech TFT Screen Architecture (4-Screen Dual-GH Operational Views)
 
-**Document Version:** 2.0.0  
-**Target Hardware:** ESP32-S3 + Sitronix ST7735 1.8" TFT (128x160 portrait, SPI2_HOST)  
-**Authority:** ESP32 Physical / Runtime Authority  
+**Document Version:** 3.0.0  
+**Target Hardware:** ESP32-S3 + Sitronix ST7735 1.8" TFT (128×160 portrait, dedicated `SPI3_HOST`: SCK=GPIO 7, MOSI=GPIO 1, CS=GPIO 14, DC=GPIO 21, RST=GPIO 42, 4 MHz)  
+**Authority:** ESP32 Physical / Runtime Authority (`esp32/main/hal/tft_hal.c`)
 
 ---
 
 ## 1. Overview & Operational Role
 
-The TFT ST7735 display serves as the direct physical glance interface on the AgroTech Greenhouse Controller cabinet. It answers all fundamental operational questions within 1 second across dedicated screens:
+The TFT ST7735 display serves as the direct physical glance interface on the AgroTech Greenhouse Controller cabinet. Every string and pill is mathematically pixel-aligned for the `128×160` portrait canvas (`5×7` ASCII font = `6 px/char`, `8 px` line height) with zero text overlap, zero right-edge clipping, and zero UTF-8 fallback glitches:
 
-- **Layar Utama / Screen 0 (Gambar 1): Overview & Environment**
-  1. **Header:** Green leaf icon + `AGRO`, Complex/GH code (`C-01 | GH-01`), WiFi icon + green LED + `STA`, Date (`DD Mon`), Live RTC Clock (`HH:MM:SS` in white/cyan, 1s tick).
-  2. **Active Process Card:** Prominent card with green border, play icon, `FERTIGASI`, recipe name (e.g. `Resep Vegetatif-1`), elapsed/duration (`12/30 menit`), green `RUN` pill, and blue progress bar (or `FERTIGASI: IDLE`).
-  3. **4 Environmental Sensor Cards (4 columns side-by-side):**
-     - Col 1: Air Temp (Red thermo + `XX.X °C` + green sprout icon + green mini wave)
-     - Col 2: Humidity (Blue droplet + `XX.X %` + cyan mini wave)
-     - Col 3: Ambient Light (Yellow sun + `XXXX lx` + yellow mini wave)
-     - Col 4: Water Temp (Cyan wave + `XX.X °C` + blue mini wave, live Dallas DS18B20 probe)
-  4. **Greenhouse Temperature Trend (`Suhu GH Hari Ini`):**
-     - Red thermo icon + title
-     - Left statistics: `MIN XX.X°` (Cyan) and `MAX XX.X°` (Orange)
-     - Right chart: Y-axis milestone labels (`34°`, `28°`, `22°`), dotted grid lines, X-axis milestone labels (`06:00`, `12:00`, `18:00`), live temperature curve with dark crimson shaded fill down to the chart floor, and white dot on the latest sample.
+- **Screen 0 (`TFT_SCREEN_HOME` — 1/4): Overview, Sensors & Dual-GH Zone Strip**
+  1. **Header (`Y=0..22`):** Green leaf icon + `AGRO`, compact ASCII Complex/GH tag (`C01|1GH` or `C01|2GH`, max 8 chars at `X=2..49` — zero collision with `STA` at `X=52`), WiFi icon + live status LED + `STA`/`AP`/`OFF`, Date (`DD Mon`), Live RTC Clock (`HH:MM:SS`, 1s tick).
+  2. **Live Process Banner (`Y=24..55`):** Reflects actual controller priority state:
+     - `E-STOP AKTIF` (`STOP` red pill)
+     - `MIX GH1 [V1]` / `MIX GH2 [V2]` (`MIX` green pill + live phase & raw-water progress bar)
+     - `KIRIM GH1 [P1]` / `KIRIM GH2 [P2]` / `KIRIM GH1+GH2` (`RUN` cyan pill)
+     - `WELL PUMP ON` (`RUN` yellow pill)
+     - `SISTEM: IDLE` / `Siap Otomatis` (`RDY` pill)
+  3. **4 Environmental Sensor Cards (`Y=59..100`):**
+     - Col 1: Air Temp GH 1 (`GY-SHT31 0x44`, `XX.X C`)
+     - Col 2: Air Humidity GH 1 (`GY-SHT31 0x44`, `XX.X %`)
+     - Col 3: Ambient Light (`BH1750 0x23/0x5C`, `XXXX lx`)
+     - Col 4: Water Temp (`DS18B20`, `XX.X C`)
+  4. **Dual-GH Zone Strip (`Y=104..141`):**
+     - **GH 1 Row (`Y=104..121`):** `GH1` + Float pill (`F:OK`/`F:DR`, GPIO 10) + Fertigation Pump pill (`P1`, PCF8574 P1) + Inlet Valve pill (`V1`, PCF8574 P6) + Shared Mixing Pump pill (`MX`, PCF8574 P3).
+     - **GH 2 Row (`Y=124..141`):** `GH2` + Float pill (`F:OK`/`F:DR`, GPIO 2) + Fertigation Pump pill (`P2`, PCF8574 P2) + Inlet Valve pill (`V2`, PCF8574 P7) + SHT31 `0x45` online badge (`45`/`--`).
+  5. **Status Footer (`Y=144..159`):** Safety state (`SAFE` / `TAMPER` / `E-STOP`), MicroSD mount status (`SD:OK` / `SD:--`), and page badge `[1/4]>`.
 
-- **Layar Kedua / Screen 1 (Gambar 2): Operations, Actuators & 24h Schedule**
-  1. **Fertigation Today & Target Cards (Top 2 Cards):**
-     - Left: Cyan flask icon + `Fertigasi Hari Ini` + `X kali` + `XXX liter`
-     - Right: Cyan droplet + `Target Hari Ini` + `600 liter` + 40% blue progress bar
-  2. **Actuator State Matrix (2 rows x 3 columns = 6 tiles):**
-     - Tile 1 (Well Pump): Faucet icon + `Well` + `[ON]` / `[OF]` pill + flow rate (`12.4 L/m`) + signal bars
-     - Tile 2 (Fertigasi): Pump icon + `Fert` + `[ON]` / `[OF]` pill + flow rate (`12.4 L/m`) + signal bars
-     - Tile 3 (Dosing A): Bottle A icon + `DosA` + `[ON]` / `[OF]` pill + flow rate (`2.1 ml/m`) + signal bars
-     - Tile 4 (Dosing B): Bottle B icon + `DosB` + `[ON]` / `[OF]` pill + flow rate (`0.0 ml/m`) + signal bars
-     - Tile 5 (Fan): Fan icon + `Fan` + `[ON]` / `[OF]` pill + status (`RUN` / `AUTO`)
-     - Tile 6 (Lamp): Bulb icon + `Lamp` + `[ON]` / `[OF]` pill + status (`ALRM` / `SAFE`)
-  3. **Next Fertigasi Card:**
-     - Orange clock icon + `Next Fertigasi` + countdown minutes (`46 menit` or `RUN`)
-     - Right side: Cyan droplet + scheduled time (`16:00`) + `Fertigasi >`
-  4. **24-Hour Schedule Timeline (`Jadwal Hari Ini`):**
-     - Calendar icon + `Jadwal Hari Ini` + next event banner (`Next: 16:00 Fertigasi`)
-     - Colored 24h timeline bar with color-coded operational events
-     - Red current time marker pin (`HH:MM` + pointer `▼` + vertical line)
-     - Milestone ticks (`06:00`, `09:00`, `12:00`, `15:00`, `18:00`, `21:00`)
+- **Screen 1 (`TFT_SCREEN_OPERATIONS` — 2/4): Daily Stats, 2×3 Dual-GH Actuator Matrix & 24h Schedule**
+  1. **Fertigation Today & Target Cards (`Y=1..35`):** Left card (`Fertig.`, `X kali`, `XXX liter`), Right card (`Target`, `600 liter` + progress bar & `%`).
+  2. **Actuator State Matrix (`Y=39..95`, 2 rows × 3 columns, `W=41`, `H=27`):**
+     - 3-char top titles (`WEL`, `FRT`, `DSA`, `DSB`, `FAN`, `VLV`) at `x+9..25` with zero overlap against `[ON]`/`[OF]` badge at `x+27..39`.
+     - **Tile 1 (`WEL`):** Well Pump (`P0`) + raw flow rate (`%3.0fL`) + signal bars.
+     - **Tile 2 (`FRT`):** Dual mini-pills `[P1]` (`PCF8574 P1`) and `[P2]` (`PCF8574 P2`).
+     - **Tile 3 (`DSA`):** Nutrient Dosing A (`GPIO 5`, `DOSE`/`IDLE`).
+     - **Tile 4 (`DSB`):** Nutrient Dosing B (`GPIO 6`, `DOSE`/`IDLE`).
+     - **Tile 5 (`FAN`):** Blower Fan (`PCF8574 P5`, `RUN`/`AUTO`).
+     - **Tile 6 (`VLV`):** Solenoid Inlet Valves Option A — dual mini-pills `[V1]` (`PCF8574 P6`) and `[V2]` (`PCF8574 P7`).
+  3. **Next Schedule Card (`Y=99..121`):** `NEXT` + GH ID truncated to `%.7s` + `HH:MM` + live phase/countdown.
+  4. **24-Hour Schedule Timeline (`Y=125..158`):** `Jadwal` + next GH (`%.5s HH:MM`), 118px color-coded timeline bar, moving red current-time marker pin, and `06:00` / `12:00` / `18:00` milestones.
 
-- **Layar Ketiga / Screen 2: Antrean Dosing Batch Complex & Serial Execution (Section 10.3 & 20)**
-  1. **Header:** `DOSING QUEUE` (White on green/cyan bar) + `[SERIAL]` badge (Amber).
-  2. **Active Batch Card:** Target greenhouse (`GH: GH-A`), State badge (`[DOSING]`, `[RAW_WATER]`, `[READY]`, `[IDLE]`), Raw water meter bar with configurable threshold marker (e.g. 20% notch), and active channel status (`DOSE: Channel B (ON)`).
-  3. **Complex Waiting Queue Card:** List of batches waiting for shared central dosing pumps (`1. BATCH-GH-B [QUEUED]` / `Antrean: KOSONG (0)`).
-  4. **Footer:** `[BTN1] SCREEN 3/4`.
+- **Screen 2 (`TFT_SCREEN_DOSING_QUEUE` — 3/4): Complex Serial Dosing Queue**
+  1. **Header (`Y=0..22`):** `DOSING QUEUE` + `[SERIAL]` (`X=78..125`, zero clipping).
+  2. **Active Batch Card (`Y=24..89`):** Truncated GH ID (`%.7s`), active inlet valve tag (`V1` or `V2`), runtime state (`%.8s`), raw water meter (`actual/target ml`), progress bar with 20% threshold notch, and active channel status. Dynamic body clears cleanly on updates.
+  3. **Complex Waiting Queue Card (`Y=95..141`):** FIFO queue head (`1.%.7s [%.5s]`), total batch count, and `FIFO Serial+Valve` interlock label.
+  4. **Footer (`Y=144..159`):** `[BTN1] SCREEN 3/4`.
 
-- **Layar Keempat / Screen 3: System Diagnostics & Network**
-  1. Device identity, IP address, WiFi mode and RSSI, DS3231 RTC sync health, Emergency Stop latch status, and free heap RAM.
-  2. **Footer:** `[BTN1] SCREEN 4/4`.
-
----
-
-## 2. Vertical Pixel Budget & Layout Coordinates
-
-### Screen 0: Overview & Environment (Gambar 1, 1/4)
-| Y-Range (px) | Height | Section | Description & Coordinates |
-|:---:|:---:|:---|:---|
-| **0 – 22** | 23 px | **Header** | Green leaf icon (X:2, Y:3); `AGRO` (X:13, Y:3, Green); `C-01 \| GH-01` (X:13, Y:13, Gray); WiFi icon (X:56, Y:3); LED dot (X:67, Y:5, Green); `STA` (X:56, Y:13); Date `DD Mon` (X:85, Y:3); Live Clock `HH:MM:SS` (X:85, Y:13, White). |
-| **24 – 57** | 34 px | **Process Banner** | Green border box (X:1, Y:24, W:126, H:32); Play icon (X:5, Y:28); `FERTIGASI` (X:16, Y:28, White); Recipe name `Resep Vegetatif-1` (X:16, Y:38, Gray); Duration/Elapsed `12 / 30 menit` (X:76, Y:26, Green); `RUN` pill (X:105, Y:26, Green); Blue progress bar (X:76, Y:45, W:46, H:5). |
-| **59 – 102** | 44 px | **4 Sensor Cards** | 4 columns (X: 1, 33, 65, 97, W:30, H:42, Card BG: `#1082`):<br>• Col 1: Red thermo, Air Temp `XX.X °C`, green sprout icon + green wave.<br>• Col 2: Blue drop, Humidity `XX.X %`, cyan mini wave.<br>• Col 3: Yellow sun, Light `XXXX lx`, yellow mini wave.<br>• Col 4: Cyan wave, Water Temp `XX.X °C` (DS18B20), blue mini wave. |
-| **104 – 159** | 56 px | **GH Temp Trend** | Red thermo icon + `Suhu GH Hari Ini` (Y:105); Left stats: `MIN` (Y:126), Min temp (Y:116, Cyan), `MAX` (Y:147), Max temp (Y:137, Orange); Right chart (X:54, Y:116, W:71, H:32): Y-axis `34`, `28`, `22`, dotted grid, X-axis `06:00`, `12:00`, `18:00`, vector curve with dark crimson shaded fill. |
-
-### Screen 1: Operations, Actuators & 24h Schedule - Adaptif (2/4)
-| Y-Range (px) | Height | Section | Description & Coordinates |
-|:---:|:---:|:---|:---|
-| **1 – 37** | 37 px | **Fert Stats & Target** | 2 cards side-by-side (Card 1: X:1, W:62; Card 2: X:65, W:62):<br>• Card 1: Cyan flask, `Fertigasi`, `X kali`, `XXX L`.<br>• Card 2: Cyan drop, `Target`, `600 L`, 40% blue progress bar. |
-| **39 – 97** | 59 px | **Actuator Matrix** | 2 rows x 3 columns (Cols: X=1, 43, 85, W:41; Rows: Y=39, 68, H:27):<br>• Row 1: `Well` (Faucet) \| `Fert` (Pump) \| `DosA` (Bottle A)<br>• Row 2: `DosB` (Bottle B) \| `Fan` (Fan) \| `Lamp` (Bulb)<br>Adaptif: Memantau live dosing channel [ON]/[OF] dan label DOSE secara real-time. |
-| **99 – 123** | 25 px | **Next Fert Card** | Card (X:1, Y:99, W:126, H:23): Adaptif menampilkan live phase (`RAW WATER`, `DOSE: Ch A/B`, `READY`, atau countdown `XX menit`). |
-| **124 – 159** | 36 px | **24h Schedule** | Calendar icon + `Jadwal Hari Ini` + `Next: 16:00 Fertigasi`; 118px timeline bar (X:4, Y:141, W:118, H:5); Milestones (`[BTN1] 2/4`, `12:00`, `18:00`); Red time marker pin. |
-
-### Screen 2: Antrean Dosing Batch Complex (3/4)
-| Y-Range (px) | Height | Section | Description & Coordinates |
-|:---:|:---:|:---|:---|
-| **0 – 22** | 23 px | **Header** | Green/Cyan bar: `DOSING QUEUE` (White), `[SERIAL]` badge (Amber). |
-| **24 – 90** | 67 px | **Active Batch Card** | Card (X:1, Y:24, W:126, H:66):<br>• Target GH & Runtime State (`DOSING`, `RAW_WATER`, `READY`, `IDLE`).<br>• Raw water volume: actual / target mL.<br>• Progress bar with 20% configurable threshold pin notch.<br>• Active channel status (`DOSE: Channel B (ON)`). |
-| **92 – 142** | 51 px | **Complex Queue List** | Card (X:1, Y:95, W:126, H:47):<br>• List antrean batch pending (`Q1: GH-B [QUEUED]`).<br>• Status antrean kosong: `Antrean: KOSONG (0)`, `Serial: 1 Batch / Waktu`. |
-| **144 – 160** | 17 px | **Footer** | Dark gray bar (X:0, Y:144, W:128, H:16): `[BTN1] SCREEN 3/4`. |
+- **Screen 3 (`TFT_SCREEN_DIAGNOSTICS` — 4/4): System, Network & Multi-GH Health**
+  1. **Header (`Y=0..20`):** Compact blue header `SYSTEM & MULTI-GH`.
+  2. **Network & Clock Block (`Y=24..67`, 11px pitch):** `NET` (`STA ONLINE`/`AP SETUP`), `IP` (IPv4), `AP` (SSID truncated to 15 chars), `CLK` (`MM-DD HH:MM:SS`).
+  3. **Dual-GH & Bus Health Block (`Y=73..133`, 13px pitch):**
+     - `GH1:` `GY-SHT31 0x44` temp/RH + `F:OK`/`F:DR` (GPIO 10)
+     - `GH2:` `GY-SHT31 0x45` temp/RH + `F:OK`/`F:DR` (GPIO 2)
+     - `PCF:` `0x20 OK`/`--` + `SD:OK`/`--`
+     - `MIX:` `P3:ON`/`OFF` + active inlet valve `V:V1`/`V2`/`--`
+     - `SAF:` `SAFE (OK)` / `TAMPER OPEN` / `E-STOP LOCK`
+  4. **Footer (`Y=144..159`):** `[BTN1] SCREEN 4/4`.
 
 ---
 
-## 3. Screen Navigation Carousel
+## 2. Screen Navigation Carousel
 
-Physical **Button 1** (GPIO 0 / `PIN_BTN_MODE`) cycles sequentially through all 4 screens:
+Physical **Button 1** (`GPIO 0` / `PIN_BTN_MODE`) cycles sequentially through all 4 screens:
 
 ```text
-[Screen 0: Home / Overview & Environment] (1/4)  <── (Default Boot Screen)
+[Screen 0: Home / Sensors / Dual-GH Zones] (1/4)  <── (Default Boot Screen)
          │  (Press Button 1)
          ▼
-[Screen 1: Operations, Actuators & 24h Schedule - Adaptif] (2/4)
+[Screen 1: Operations / 2x3 Actuator Matrix / 24h Schedule] (2/4)
          │  (Press Button 1)
          ▼
-[Screen 2: Antrean Dosing Batch Complex] (3/4)
+[Screen 2: Complex Serial Dosing Queue] (3/4)
          │  (Press Button 1)
          ▼
-[Screen 3: System Diagnostics & Network] (4/4)
+[Screen 3: System, Network & Multi-GH Diagnostics] (4/4)
          │  (Press Button 1)
          ▼
 (Cycles back to Screen 0)
@@ -105,35 +82,18 @@ Physical **Button 1** (GPIO 0 / `PIN_BTN_MODE`) cycles sequentially through all 
 
 ---
 
-## 4. Performance & Refresh Guarantees
+## 3. Performance & Bus Isolation Guarantees
 
-1. **Dedicated FreeRTOS Task (`tft_screen_task`):** Priority 2, Core 1, 8192-byte stack, 1s tick.
-2. **Zero Dynamic Memory Allocation:** No `malloc` or `cJSON` in render loop.
-3. **Differential Dynamic Update:** Only dynamic text and values are redrawn with foreground/background colors, eliminating screen flickering.
-4. **Timeline Marker Erasure & Restoration:** Moving red pin tracks previous position and restores timeline bar segments without redrawing the whole screen.
+1. **Dedicated `SPI3_HOST` (4 MHz, write-only):** Completely isolated from MicroSD (`SPI2_HOST`, `CS=16`), eliminating all shared-bus contention and `0x107` timeouts.
+2. **Dedicated FreeRTOS Task (`tft_screen_task`):** 1s refresh cadence with immediate notification wake-up on button press.
+3. **Zero Dynamic Memory Allocation:** No `malloc` or `cJSON` in the render loop.
+4. **Differential Dynamic Update:** Only dynamic values/pills redraw on 1s ticks, preventing flicker.
 
 ---
 
-## 5. Authoritative Data Paths for TFT Telemetry & Scheduling
+## 4. Authoritative Sensor & Schedule Data Paths
 
-### 5.1 Next Fertigasi Schedule (Screen 1, 2/4)
-- **Authoritative Source:** Today's Operational Schedule in `scheduler.c` (`s_today_occurrences`).
-- **Accessor:** Read-only snapshot accessor `scheduler_get_next_occurrence(today_occurrence_t *out_occ)`.
-- **Selection Rules:**
-  1. Occurrence date matches active controller date.
-  2. Scheduled timestamp > 0.
-  3. State is not `OCC_STATE_COMPLETED` and not `OCC_STATE_FAILED`.
-  4. State is not `OCC_STATE_DISTRIBUTING` (already actively delivering).
-  5. Selects the earliest valid future occurrence.
-- **Render Output:**
-  - Valid future occurrence: `NEXT <GH_TAG> <HH:MM>` with countdown minutes / status.
-  - No future occurrence: `NEXT: NONE` with `--:--`.
-  - Independent of `fertigation_mgr` state (IDLE does not hide next schedule).
-  - Independent of Global Dosing Queue head.
-
-### 5.2 Environmental Humidity (Screen 0, 1/4)
-- **Authoritative Physical Source:** Physical DHT22 environment sensor connected to clean native GPIO 1 (`PIN_IN_DHT22`, migrated from physically fried GPIO 41).
-- **Pipeline:** Physical DHT22 $\to$ `sensor_hal` driver $\to$ runtime snapshot $\to$ `tft_hal.c`.
-- **Presentation:** Displayed in Col 2 of 4 Sensor Cards with unit `%`.
-- **Fault Handling:** When disconnected, unread, or invalid, displays `--.- %` gracefully without stack overflow, watchdog tripping, or system freezing. No mock data is ever generated.
-
+- **Air Temp & Humidity (GH 1 & GH 2):** Dual I2C **GY-SHT31 (Sensirion SHT31-D)** on `I2C_NUM_0` (`GPIO 8 SDA`, `GPIO 9 SCL`):
+  - **GH 1 (`0x44`, `ADR`→GND/NC):** Displayed on Screen 0 sensor cards (Col 1 & Col 2) and Screen 3 `GH1:` row.
+  - **GH 2 (`0x45`, `ADR`→VCC 3.3V):** Displayed on Screen 0 `GH2` zone badge (`45`/`--`) and Screen 3 `GH2:` row. Shows `--.-C --%` cleanly when standby without false errors.
+- **Next Fertigasi Schedule (Screen 1):** Authoritative read-only snapshot from `scheduler_get_next_occurrence()` (`s_today_occurrences`).

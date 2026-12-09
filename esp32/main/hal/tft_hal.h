@@ -35,12 +35,32 @@ extern "C" {
  *
  * @return ESP_OK on success or degraded handling.
  */
+typedef enum {
+    TFT_STATE_UNINITIALIZED = 0,
+    TFT_STATE_INITIALIZING,
+    TFT_STATE_RENDERING,
+    TFT_STATE_READY,
+    TFT_STATE_IDLE
+} tft_state_t;
+
 esp_err_t tft_hal_init(void);
 
 bool tft_hal_is_available(void);
 
+tft_state_t tft_hal_get_state(void);
+
 /**
- * @brief Pause TFT screen refresh task to release shared SPI2 bus.
+ * @brief Wait until TFT has completed its first frame and reached IDLE state.
+ */
+bool tft_hal_wait_idle(uint32_t timeout_ms);
+
+/**
+ * @brief Pause TFT screen refresh task and wait until SPI2 bus is IDLE with TFT_CS HIGH.
+ */
+void tft_hal_pause_and_wait_idle(void);
+
+/**
+ * @brief Pause TFT screen refresh task to release shared SPI2 bus (alias for tft_hal_pause_and_wait_idle).
  */
 void tft_hal_pause(void);
 

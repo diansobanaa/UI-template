@@ -4,7 +4,7 @@ idf_component_register(
         "utils/psram_task.c"
         "hal/actuator_hal.c"
         "hal/sensor_hal.c"
-        "hal/dht22.c"
+        "hal/sht31.c"
         "hal/button_hal.c"
         "hal/hardware_registry.c"
         "hal/microsd_hal.c"
@@ -79,3 +79,6 @@ idf_component_register(
         app_update
         bootloader_support
 )
+
+# SD-DIAG: intercept low-level SD sector I/O for failure attribution + one logged recovery retry
+target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=sdmmc_read_sectors" "-Wl,--wrap=sdmmc_write_sectors")

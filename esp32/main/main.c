@@ -15,7 +15,9 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "config/pin_config.h"
 #include "config/system_config.h"
+#include "driver/gpio.h"
 #include "hal/actuator_hal.h"
 #include "hal/hardware_registry.h"
 #include "hal/microsd_hal.h"
@@ -257,9 +259,12 @@ void app_main(void) {
            (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
            (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
 
-  /* 4. Initialize Hardware Abstraction Layer (SP-003) */
+  /* 4. Phase A & B: SPI2_HOST Preparation + MicroSD Mount (ZERO TFT SPI traffic yet) */
   ESP_ERROR_CHECK(hardware_hal_init_all());
   microsd_hal_init();
+  if (microsd_hal_is_mounted()) {
+    microsd_hal_set_state(SD_STATE_WARMING_UP);
+  }
   recipe_storage_init();
   setenv("TZ", "WIB-7", 1);
   tzset();
@@ -328,12 +333,42 @@ void app_main(void) {
   ESP_ERROR_CHECK(storage_mgr_set_safe_boot_active(false));
   ESP_LOGI(TAG, "Safe boot active flag cleared in storage.");
 
+  /* Phase C: Complete storage warm-up (crop history, telemetry history restore,
+   * and R/W integrity check) BEFORE initializing TFT on shared SPI2_HOST. */
+  ESP_ERROR_CHECK(crop_cycle_mgr_init());
+  ESP_ERROR_CHECK(telemetry_mgr_init());
+
+  if (microsd_hal_is_mounted()) {
+    char sd_boot_log[160] = {0};
+    esp_err_t sd_chk = microsd_hal_test_file_io(sd_boot_log, sizeof(sd_boot_log));
+    ESP_LOGI(TAG, "Phase C MicroSD warm-up R/W check: %s (%s)",
+             sd_chk == ESP_OK ? "PASS" : "FAIL", sd_boot_log);
+    microsd_hal_set_state(sd_chk == ESP_OK ? SD_STATE_READY : SD_STATE_ERROR);
+  }
+
+  /* Phase D: TFT Lazy Initialization AFTER storage warm-up & SD_STATE_READY */
+  if (tft_hal_init() == ESP_OK && tft_hal_is_available()) {
+    tft_show_screen(TFT_SCREEN_HOME);
+    bool tft_idle = tft_hal_wait_idle(2500);
+    ESP_LOGI(TAG, "Phase D TFT first HOME frame complete: idle=%d, tft_cs=%d",
+             tft_idle ? 1 : 0, gpio_get_level((gpio_num_t)PIN_TFT_CS));
+    /* Perform immediate post-TFT 80-clock bus handover + R/W verification */
+    if (microsd_hal_is_mounted()) {
+      char sd_post_tft_log[160] = {0};
+      esp_err_t post_chk =
+          microsd_hal_test_file_io(sd_post_tft_log, sizeof(sd_post_tft_log));
+      ESP_LOGI(TAG, "Phase D Post-TFT MicroSD R/W check: %s (%s)",
+               post_chk == ESP_OK ? "PASS" : "FAIL", sd_post_tft_log);
+    }
+  } else {
+    ESP_LOGW(TAG, "TFT ST7735 not present or unattached. Operating in degraded "
+                  "headless mode.");
+  }
+
+  /* Phase E: Start HTTP Server & Offline Sync after storage + TFT are settled */
   ESP_LOGI(TAG, "[HEAP] before HTTP server: internal=%u, largest=%u",
            (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
            (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
-
-  /* HEAP-FIX: Start HTTP server immediately while internal DRAM has 25KB+
-   * contiguous block. */
   esp_err_t http_err = http_server_start();
   if (http_err != ESP_OK) {
     ESP_LOGW(TAG,
@@ -342,9 +377,6 @@ void app_main(void) {
   } else {
     ESP_LOGI(TAG, "HTTP server started.");
   }
-
-  ESP_ERROR_CHECK(crop_cycle_mgr_init());
-  ESP_ERROR_CHECK(telemetry_mgr_init());
 
   ESP_LOGI(TAG, "[HEAP] before offline sync: internal=%u, largest=%u, PSRAM=%u",
            (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
@@ -363,14 +395,6 @@ void app_main(void) {
            (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
            (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
            (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
-
-  /* TFT init AFTER HTTP server — TFT is lowest priority for internal RAM. */
-  if (tft_hal_init() == ESP_OK && tft_hal_is_available()) {
-    tft_show_screen(TFT_SCREEN_HOME);
-  } else {
-    ESP_LOGW(TAG, "TFT ST7735 not present or unattached. Operating in degraded "
-                  "headless mode.");
-  }
 
   ESP_LOGI(TAG, "[HEAP] final: internal=%u, largest=%u, PSRAM=%u",
            (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),

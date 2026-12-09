@@ -213,6 +213,41 @@ export function GreenhouseOverviewCard({
                   {greenhouse.areaM2.toLocaleString("en-US")} m²
                 </span>
               ) : null}
+
+              {(() => {
+                const idx = complex.greenhouseIds.indexOf(greenhouse.id);
+                if (idx === 0) {
+                  return (
+                    <span
+                      className="inline-flex shrink-0 items-center rounded-full border border-emerald-300/20 bg-emerald-400/10 px-2.5 py-1 font-mono text-[10px] font-semibold text-emerald-200"
+                      title="Zona 1: GY-SHT31 0x44 • Pompa Distribusi P1 • Valve Inlet P6 • Float GPIO 10"
+                    >
+                      Zona 1 · 0x44 · P1/P6
+                    </span>
+                  );
+                }
+                if (idx === 1) {
+                  return (
+                    <span
+                      className="inline-flex shrink-0 items-center rounded-full border border-cyan-300/20 bg-cyan-400/10 px-2.5 py-1 font-mono text-[10px] font-semibold text-cyan-200"
+                      title="Zona 2: GY-SHT31 0x45 • Pompa Distribusi P2 • Valve Inlet P7 • Float GPIO 2"
+                    >
+                      Zona 2 · 0x45 · P2/P7
+                    </span>
+                  );
+                }
+                if (idx >= 2) {
+                  return (
+                    <span
+                      className="inline-flex shrink-0 items-center rounded-full border border-amber-300/25 bg-amber-400/10 px-2.5 py-1 font-mono text-[10px] font-semibold text-amber-200"
+                      title="Di luar kapasitas langsung 1 ESP32 (2 GH). Memerlukan ekspansi PCF8574 0x21 + TCA9548A."
+                    >
+                      Zona {idx + 1} · Ekspansi
+                    </span>
+                  );
+                }
+                return null;
+              })()}
             </div>
 
             <div className="mt-2 flex flex-wrap items-center gap-1.5">

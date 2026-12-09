@@ -1324,7 +1324,7 @@ export function MicroclimateVpdLiveCard({
             </span>
             <div>
               <div className="text-xs font-bold text-white tracking-tight">Microclimate / Leaf VPD</div>
-              <div className="text-[9px] text-slate-400 font-mono">Estimated from DHT22 air temp + RH • leaf temp assumed air −2.0°C (no leaf sensor)</div>
+              <div className="text-[9px] text-slate-400 font-mono">Estimated from GY-SHT31 air temp + RH • leaf temp assumed air −2.0°C (no leaf sensor)</div>
             </div>
           </div>
 
@@ -1899,8 +1899,8 @@ function GreenhouseContent() {
       } else {
         toast(
           targetState
-            ? "Blower dinyalakan (GPIO 7 terkonfirmasi)"
-            : "Blower dimatikan (GPIO 7 terkonfirmasi)",
+            ? "Blower dinyalakan (PCF8574 P5 terkonfirmasi)"
+            : "Blower dimatikan (PCF8574 P5 terkonfirmasi)",
           "success"
         );
         await refreshOperationalState();
@@ -2034,56 +2034,78 @@ function GreenhouseContent() {
     return (item?.status as "OK" | "OFFLINE") ?? fallback;
   };
 
+  const complexGhs = greenhouseService.byComplex(complex.id);
+  const ghIndex = complexGhs.findIndex((g) => g.id === gh.id);
+  const isGh2 = ghIndex === 1;
+  const zoneLabel = isGh2 ? "Zona 2 (GH 2)" : "Zona 1 (GH 1)";
+  const shtAddr = isGh2 ? "0x45" : "0x44";
+  const distPinLabel = isGh2 ? "PCF8574 P2 (IN3)" : "PCF8574 P1 (IN2)";
+  const valvePinLabel = isGh2 ? "PCF8574 P7 (IN8)" : "PCF8574 P6 (IN7)";
+  const floatPinLabel = isGh2 ? "GPIO 2 (Right-5)" : "GPIO 10 (Left-16)";
+
+  const distPumpActive = Boolean(gh.telemetry?.actuators?.distPump) || gh.fertigationState === "DISTRIBUTING";
+  const inletValveOpen = Boolean(gh.telemetry?.actuators?.inletValve);
+  const mixingPumpActive = Boolean(gh.telemetry?.actuators?.mixingPump);
+
   const equipmentCards = [
     {
       name: "Mixing Tank",
       status: (gh.telemetry.tankCapacityL ?? 0) > 0 || findEqStatus(/mixing|tank/i) === "OK" ? "OK" : "OFFLINE",
-      detail: `${gh.telemetry.tankPct}% volume`,
+      detail: `${gh.telemetry.tankPct}% · Float ${floatPinLabel}`,
     },
     {
       name: "Distribution Pump",
-      status: findEqStatus(/dist/i),
-      detail: gh.fertigationState === "DISTRIBUTING" ? "Running now" : "Ready",
+      status: distPumpActive ? "OK" : findEqStatus(/dist/i, gh.online ? "OK" : "OFFLINE"),
+      detail: distPumpActive ? `Running ON · ${distPinLabel}` : `Standby · ${distPinLabel}`,
+    },
+    {
+      name: "Inlet Solenoid Valve",
+      status: inletValveOpen ? "OK" : (gh.online ? "OK" : "OFFLINE"),
+      detail: inletValveOpen ? `OPEN (Filling) · ${valvePinLabel}` : `Closed · ${valvePinLabel}`,
+    },
+    {
+      name: "Mixing Pond Pump",
+      status: mixingPumpActive ? "OK" : (gh.online ? "OK" : "OFFLINE"),
+      detail: mixingPumpActive ? "Active ON · PCF8574 P3 (Shared)" : "Standby · PCF8574 P3 (Shared)",
     },
     {
       name: "Raw Water Source",
       status: findEqStatus(/raw|submersible|well/i, gh.online ? "OK" : "OFFLINE"),
-      detail: "Transfer & replenishment",
+      detail: "Well P0 & Submersible GPIO 4",
     },
     {
       name: "Nutrient Dosing",
       status: findEqStatus(/dosing|nutrient/i, gh.online ? "OK" : "OFFLINE"),
-      detail: "A/B & pH dosing",
+      detail: "Dosing A (GPIO 5) & B (GPIO 6)",
     },
     {
       name: "Temperature Sensor",
-      status: findEqStatus(/temp|dht|ds18b20/i, gh.telemetry.temperatureC !== null ? "OK" : "OFFLINE"),
-      detail: gh.telemetry.temperatureC !== null ? `${gh.telemetry.temperatureC.toFixed(1)} °C` : "Telemetry channel",
+      status: gh.telemetry.temperatureC !== null ? "OK" : (isGh2 ? "OFFLINE" : findEqStatus(/temp|sht31|dht|ds18b20/i, "OFFLINE")),
+      detail: gh.telemetry.temperatureC !== null
+        ? `${gh.telemetry.temperatureC.toFixed(1)} °C · GY-SHT31 ${shtAddr}`
+        : `Standby · GY-SHT31 ${shtAddr}`,
     },
     {
       name: "Humidity Sensor",
-      status: findEqStatus(/humid|dht/i, gh.telemetry.humidityPct !== null ? "OK" : "OFFLINE"),
-      detail: gh.telemetry.humidityPct !== null ? `${gh.telemetry.humidityPct}% RH` : "Telemetry channel",
+      status: gh.telemetry.humidityPct !== null ? "OK" : (isGh2 ? "OFFLINE" : findEqStatus(/humid|sht31|dht/i, "OFFLINE")),
+      detail: gh.telemetry.humidityPct !== null
+        ? `${gh.telemetry.humidityPct}% RH · GY-SHT31 ${shtAddr}`
+        : `Standby · GY-SHT31 ${shtAddr}`,
     },
     {
       name: "Blower Fans",
-      status: (gh.telemetry?.actuators?.blowerFan ? "OK" : findEqStatus(/fan|blower/i)) as "OK" | "OFFLINE",
-      detail: gh.telemetry?.actuators?.blowerFan ? "Active ON (GPIO 7)" : "Ventilation AC (GPIO 7 • Wiring Deferred)",
+      status: (gh.telemetry?.actuators?.blowerFan ? "OK" : findEqStatus(/fan|blower/i, gh.online ? "OK" : "OFFLINE")) as "OK" | "OFFLINE",
+      detail: gh.telemetry?.actuators?.blowerFan ? "Active ON · PCF8574 P5 (IN6)" : "Standby · PCF8574 P5 (IN6)",
     },
     {
       name: "Greenhouse Lighting",
       status: (gh.telemetry?.actuators?.lighting ? "OK" : (gh.online ? "OK" : "OFFLINE")) as "OK" | "OFFLINE",
-      detail: gh.telemetry?.actuators?.lighting ? "Active ON (Relay CH3)" : "Manual ON / Sched OFF (Relay CH3)",
+      detail: gh.telemetry?.actuators?.lighting ? "Active ON · PCF8574 P4 (IN5)" : "Manual ON / Sched OFF · PCF8574 P4",
     },
     {
       name: "Alarm Buzzer",
       status: findEqStatus(/buzzer|alarm/i, gh.online ? "OK" : "OFFLINE"),
-      detail: "Safety siren DC",
-    },
-    {
-      name: "Flow Meter",
-      status: findEqStatus(/flow|fs400a|zj/i),
-      detail: "Distribution telemetry",
+      detail: "Safety siren DC (GPIO 15)",
     },
   ];
   const baseRealtimeState = greenhouseRealtimeState(gh);
@@ -2245,6 +2267,9 @@ function GreenhouseContent() {
                 <div className="mt-3 flex flex-wrap items-center gap-2">
                   <Badge tone="green" pulse>● {gh.online ? "ONLINE" : "OFFLINE"}</Badge>
                   <Badge tone="green">● {gh.health}</Badge>
+                  {complexGhs.length > 1 && ghIndex <= 1 && (
+                    <Badge tone="blue">{zoneLabel} · SHT31 {shtAddr}</Badge>
+                  )}
                   <LiveStatus state={ghRealtimeState} label={`${gh.code} realtime state`} />
                   <span className="text-xs text-slate-200/80">{gh.plants.latestObservation}</span>
                 </div>
@@ -2565,24 +2590,36 @@ function GreenhouseContent() {
                             </div>
                             {/* sensor_retry_max10 status badge & retry button */}
                             {item.id === "temperature" && (
-                              <SensorRetryBadge
-                                sensorId="sensor_dht22"
-                                sensorLabel="DHT22 Air Temp"
-                                retryInfo={gh?.telemetry.sensorRetries?.dht22 ?? (telemetrySnapshot?.values?.dht22RetryState ? { state: telemetrySnapshot.values.dht22RetryState as any, retryCount: Number(telemetrySnapshot.values.dht22RetryCount ?? 0), maxRetries: 10 } : null)}
-                                hasValue={item.current !== null}
-                                complexId={complex?.id ?? ""}
-                                ghId={gh?.id ?? ""}
-                              />
+                              isGh2 ? (
+                                <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold ${item.current !== null ? "border-emerald-400/30 bg-emerald-500/15 text-emerald-300" : "border-slate-600/50 bg-slate-800/70 text-slate-300"}`}>
+                                  {item.current !== null ? "SHT31 0x45 OK" : "Standby (0x45)"}
+                                </span>
+                              ) : (
+                                <SensorRetryBadge
+                                  sensorId="sensor_dht22"
+                                  sensorLabel="SHT31 0x44 Temp"
+                                  retryInfo={gh?.telemetry.sensorRetries?.dht22 ?? (telemetrySnapshot?.values?.dht22RetryState ? { state: telemetrySnapshot.values.dht22RetryState as any, retryCount: Number(telemetrySnapshot.values.dht22RetryCount ?? 0), maxRetries: 10 } : null)}
+                                  hasValue={item.current !== null}
+                                  complexId={complex?.id ?? ""}
+                                  ghId={gh?.id ?? ""}
+                                />
+                              )
                             )}
                             {item.id === "humidity" && (
-                              <SensorRetryBadge
-                                sensorId="sensor_dht22"
-                                sensorLabel="DHT22 Humidity"
-                                retryInfo={gh?.telemetry.sensorRetries?.dht22 ?? (telemetrySnapshot?.values?.dht22RetryState ? { state: telemetrySnapshot.values.dht22RetryState as any, retryCount: Number(telemetrySnapshot.values.dht22RetryCount ?? 0), maxRetries: 10 } : null)}
-                                hasValue={item.current !== null}
-                                complexId={complex?.id ?? ""}
-                                ghId={gh?.id ?? ""}
-                              />
+                              isGh2 ? (
+                                <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold ${item.current !== null ? "border-emerald-400/30 bg-emerald-500/15 text-emerald-300" : "border-slate-600/50 bg-slate-800/70 text-slate-300"}`}>
+                                  {item.current !== null ? "SHT31 0x45 OK" : "Standby (0x45)"}
+                                </span>
+                              ) : (
+                                <SensorRetryBadge
+                                  sensorId="sensor_dht22"
+                                  sensorLabel="SHT31 0x44 RH"
+                                  retryInfo={gh?.telemetry.sensorRetries?.dht22 ?? (telemetrySnapshot?.values?.dht22RetryState ? { state: telemetrySnapshot.values.dht22RetryState as any, retryCount: Number(telemetrySnapshot.values.dht22RetryCount ?? 0), maxRetries: 10 } : null)}
+                                  hasValue={item.current !== null}
+                                  complexId={complex?.id ?? ""}
+                                  ghId={gh?.id ?? ""}
+                                />
+                              )
                             )}
                             {item.id === "waterTemperature" && (
                               <SensorRetryBadge
@@ -2631,14 +2668,20 @@ function GreenhouseContent() {
                           <div className="flex items-center gap-2.5">
                             <h3 className="text-[17px] font-bold tracking-tight text-white">Environmental 24H</h3>
                             {(metric === "temperature" || metric === "humidity") && (
-                              <SensorRetryBadge
-                                sensorId="sensor_dht22"
-                                sensorLabel="DHT22"
-                                retryInfo={gh?.telemetry.sensorRetries?.dht22 ?? (telemetrySnapshot?.values?.dht22RetryState ? { state: telemetrySnapshot.values.dht22RetryState as any, retryCount: Number(telemetrySnapshot.values.dht22RetryCount ?? 0), maxRetries: 10 } : null)}
-                                hasValue={activeCurrent !== null}
-                                complexId={complex?.id ?? ""}
-                                ghId={gh?.id ?? ""}
-                              />
+                              isGh2 ? (
+                                <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold ${activeCurrent !== null ? "border-emerald-400/30 bg-emerald-500/15 text-emerald-300" : "border-slate-600/50 bg-slate-800/70 text-slate-300"}`}>
+                                  {activeCurrent !== null ? "GY-SHT31 0x45" : "Standby (0x45)"}
+                                </span>
+                              ) : (
+                                <SensorRetryBadge
+                                  sensorId="sensor_dht22"
+                                  sensorLabel="GY-SHT31 0x44"
+                                  retryInfo={gh?.telemetry.sensorRetries?.dht22 ?? (telemetrySnapshot?.values?.dht22RetryState ? { state: telemetrySnapshot.values.dht22RetryState as any, retryCount: Number(telemetrySnapshot.values.dht22RetryCount ?? 0), maxRetries: 10 } : null)}
+                                  hasValue={activeCurrent !== null}
+                                  complexId={complex?.id ?? ""}
+                                  ghId={gh?.id ?? ""}
+                                />
+                              )
                             )}
                             {metric === "waterTemperature" && (
                               <SensorRetryBadge
@@ -3313,7 +3356,7 @@ function GreenhouseContent() {
               title="Greenhouse Lighting"
               icon={Lightbulb}
               iconTone="amber"
-              subtitle="Relay CH3 · reported by ESP32"
+              subtitle="PCF8574 P4 (IN5) · reported by ESP32"
             >
               <div className="space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-xl border border-white/10 bg-slate-900/50 p-4">
@@ -3370,7 +3413,7 @@ function GreenhouseContent() {
                         </span>
                       </div>
                       <div className="mt-0.5 text-xs text-slate-400">
-                        Output: Relay Modul CH3 (GPIO 10, Active-LOW) • Tombol Fisik: GPIO 46
+                        Output: PCF8574 P4 (I2C 0x20 Relay IN5, Active-LOW) • Tombol Fisik: GPIO 46
                       </div>
                       <div className="text-[11px] text-slate-500 italic mt-0.5">
                         * Status merefleksikan kontak relay yang dilaporkan ESP32. Iluminasi lampu fisik tidak diukur (sensor lux tidak terpasang).
@@ -3474,7 +3517,7 @@ function GreenhouseContent() {
               title="Ventilation Blower Fan"
               icon={Wind}
               iconTone="sky"
-              subtitle="Ventilation Actuator • Dedicated MOSFET Output (GPIO 7)"
+              subtitle="Ventilation Actuator • PCF8574 P5 (I2C 0x20 Relay IN6)"
               action={
                 <Button
                   size="sm"
@@ -3514,20 +3557,20 @@ function GreenhouseContent() {
                         </span>
                       </div>
                       <p className="mt-0.5 text-xs text-slate-400">
-                        Output: GPIO 7 (MOSFET Driver Stage, Active-HIGH)
+                        Output: PCF8574 P5 (I2C 0x20 Relay Ch 6, Active-LOW)
                       </p>
                     </div>
                   </div>
                 </div>
 
                 <div className="rounded-lg border border-sky-500/20 bg-sky-950/20 p-2.5 text-[11px] text-sky-300/90">
-                  <span className="font-semibold">Integrasi GPIO 7 Siap:</span> Aktuator blower telah terhubung ke GPIO 7 pada firmware dan UI. Saat instalasi hardware fisik blower dilakukan di masa mendatang, cukup sambungkan kabel trigger blower ke pin GPIO 7 tanpa perlu perubahan kode program.
+                  <span className="font-semibold">Integrasi PCF8574 P5 (IN6) Siap:</span> Aktuator blower telah terhubung ke kanal PCF8574 P5 (Relay CH6) pada firmware dan UI. Saat instalasi fisik blower dilakukan, sambungkan kabel relay ke kanal IN6 tanpa perubahan kode program.
                 </div>
 
                 <div className="rounded-lg border border-white/5 bg-slate-900/30 p-3 text-xs text-slate-400">
                   <div className="font-semibold text-slate-300">Independensi Blower &amp; Lampu:</div>
                   <p className="mt-1">
-                    Perintah atau jadwal blower hanya mengontrol GPIO 7 dan tidak mempengaruhi relay lampu IN3 (GPIO 10). Sebaliknya, kontrol lampu hanya mempengaruhi Relay IN3 dan tidak menyentuh sinyal GPIO 7.
+                    Perintah atau jadwal blower hanya mengontrol PCF8574 P5 (Relay IN6) dan tidak mempengaruhi relay lampu PCF8574 P4 (Relay IN5). Sebaliknya, kontrol lampu hanya mempengaruhi P4 (IN5) dan tidak menyentuh kanal P5 (IN6).
                   </p>
                 </div>
               </div>
@@ -3547,30 +3590,38 @@ function GreenhouseContent() {
         {/* ---------------- Equipment ---------------- */}
         {activeTab === "peralatan" && (
           <SectionCard className="gh-surface !border-0 !shadow-none bg-[#0b2027]" title="GH Hardware &amp; Capability" icon={Wrench} iconTone="slate" realtime={ghRealtimeState} subtitle="Dedicated hardware reported by the Complex controller">
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-9">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
               {equipmentCards.map((eq) => (
                 <div key={eq.name} className={`rounded-xl border p-3 text-center ${eq.status === "OFFLINE" ? "border-white/10 bg-[#0b2027]/[0.035] opacity-70" : "border-[--color-line] bg-[#0b2027]/70"}`}>
                   <div className="text-sm font-semibold text-slate-100">{eq.name}</div>
-                  <div className="mt-1 text-[10px] text-slate-500">{eq.detail}</div>
+                  <div className="mt-1 text-[10px] text-slate-400">{eq.detail}</div>
                   <div className="mt-2 flex justify-center">
                     {eq.name === "Temperature Sensor" ? (
-                      <SensorRetryBadge
-                        sensorId="sensor_dht22"
-                        sensorLabel="Air Temp"
-                        retryInfo={gh.telemetry.sensorRetries?.dht22 ?? (telemetrySnapshot?.values?.dht22RetryState ? { state: telemetrySnapshot.values.dht22RetryState as any, retryCount: Number(telemetrySnapshot.values.dht22RetryCount ?? 0), maxRetries: 10 } : null)}
-                        hasValue={gh.telemetry.temperatureC !== null}
-                        complexId={complex.id}
-                        ghId={gh.id}
-                      />
+                      isGh2 ? (
+                        <StatusBadge status={gh.telemetry.temperatureC !== null ? "ok" : "standby"} />
+                      ) : (
+                        <SensorRetryBadge
+                          sensorId="sensor_dht22"
+                          sensorLabel="SHT31 0x44 Temp"
+                          retryInfo={gh.telemetry.sensorRetries?.dht22 ?? (telemetrySnapshot?.values?.dht22RetryState ? { state: telemetrySnapshot.values.dht22RetryState as any, retryCount: Number(telemetrySnapshot.values.dht22RetryCount ?? 0), maxRetries: 10 } : null)}
+                          hasValue={gh.telemetry.temperatureC !== null}
+                          complexId={complex.id}
+                          ghId={gh.id}
+                        />
+                      )
                     ) : eq.name === "Humidity Sensor" ? (
-                      <SensorRetryBadge
-                        sensorId="sensor_dht22"
-                        sensorLabel="Humidity"
-                        retryInfo={gh.telemetry.sensorRetries?.dht22 ?? (telemetrySnapshot?.values?.dht22RetryState ? { state: telemetrySnapshot.values.dht22RetryState as any, retryCount: Number(telemetrySnapshot.values.dht22RetryCount ?? 0), maxRetries: 10 } : null)}
-                        hasValue={gh.telemetry.humidityPct !== null}
-                        complexId={complex.id}
-                        ghId={gh.id}
-                      />
+                      isGh2 ? (
+                        <StatusBadge status={gh.telemetry.humidityPct !== null ? "ok" : "standby"} />
+                      ) : (
+                        <SensorRetryBadge
+                          sensorId="sensor_dht22"
+                          sensorLabel="SHT31 0x44 RH"
+                          retryInfo={gh.telemetry.sensorRetries?.dht22 ?? (telemetrySnapshot?.values?.dht22RetryState ? { state: telemetrySnapshot.values.dht22RetryState as any, retryCount: Number(telemetrySnapshot.values.dht22RetryCount ?? 0), maxRetries: 10 } : null)}
+                          hasValue={gh.telemetry.humidityPct !== null}
+                          complexId={complex.id}
+                          ghId={gh.id}
+                        />
+                      )
                     ) : (
                       <StatusBadge status={eq.status.toLowerCase()} />
                     )}

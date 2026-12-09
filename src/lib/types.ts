@@ -102,6 +102,9 @@ export interface Telemetry {
     coolingFan?: boolean;
     lighting?: boolean;
     wellPump?: boolean;
+    distPump?: boolean;
+    inletValve?: boolean;
+    mixingPump?: boolean;
     [actuatorId: string]: boolean | undefined;
   };
   sensorRetries?: {

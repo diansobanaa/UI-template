@@ -18,12 +18,12 @@ extern "C" {
  */
 
 /* ========================================================================== */
-/* SPI BUS & CHIP SELECT PIN DEFINITIONS                                     */
-/* Shared SPI2_HOST Bus: SCK (11), MOSI (12), MISO (13)                      */
-/* Peripherals:                                                               */
-/*  - TFT ST7735 Display: CS = GPIO 14                                        */
-/*  - MicroSD Card Adapter Module (EasyWare Part#: EP000094): CS = GPIO 48 */
-/*  - No W5500 CS is defined by the canonical hardware wiring contract.    */
+/* SPI BUSES & CHIP SELECT PIN DEFINITIONS                                    */
+/* Dual Isolated SPI Bus Architecture (SP-079):                               */
+/*  - SPI2_HOST (Dedicated MicroSD): SCK=11, MOSI=12, MISO=13, CS=16 (Left-9) */
+/*  - SPI3_HOST (Dedicated TFT ST7735, write-only): SCK=7 (Left-7),           */
+/*    MOSI=1 (Right-4), CS=14 (Left-20), DC=21 (Right-18), RST=42 (Right-6)   */
+/*  - GPIO 48 (Right-16) returned to onboard WS2812 RGB LED.                  */
 /* ========================================================================== */
 #define PIN_SPI_SCK 11
 #define PIN_SPI_MOSI 12
@@ -35,7 +35,7 @@ extern "C" {
 #define PIN_MICROSD_SCK PIN_SPI_SCK
 #define PIN_MICROSD_MOSI PIN_SPI_MOSI
 #define PIN_MICROSD_MISO PIN_SPI_MISO
-#define PIN_MICROSD_CS 48
+#define PIN_MICROSD_CS 16 /* Dedicated clean GPIO (Left-9, moved from GPIO 48) */
 
 /* Backward compatibility aliases */
 #define PIN_SD_SCK PIN_MICROSD_SCK
@@ -45,23 +45,27 @@ extern "C" {
 
 /* ========================================================================== */
 /* DISPLAY: ST7735 1.8" TFT SPI (128x160)                                    */
-/* Controller: ST7735, Resolution: 128 x 160, Bus: Shared SPI               */
+/* Controller: ST7735, Resolution: 128 x 160, Bus: Dedicated SPI3_HOST       */
 /* Do NOT use 2.4" or 2.8" displays or ILI9341/ST7789 controllers.           */
 /* ========================================================================== */
 #define TFT_DRIVER_ST7735 1
 #define TFT_WIDTH_PX 128
 #define TFT_HEIGHT_PX 160
+#define PIN_TFT_SCK 7  /* Dedicated SPI3_HOST SCK (Left-7, ex-Blower Fan) */
+#define PIN_TFT_MOSI 1 /* Dedicated SPI3_HOST MOSI (Right-4, ex-DHT22) */
 #define PIN_TFT_CS 14
 #define PIN_TFT_DC 21
 #define PIN_TFT_RST 42
 
 /* ========================================================================== */
-/* SHARED I2C BUS (RTC DS3231, PCF8574 EXPANDER, BH1750 LUX SENSOR)          */
+/* SHARED I2C BUS (RTC DS3231, PCF8574 EXPANDER, BH1750 LUX, GY-SHT31)        */
 /* Pins: SDA (GPIO 8), SCL (GPIO 9), 32K/SQW (NC). GPIO 47 is LIBERATED.      */
 /* Shared Bus Peripherals:                                                    */
 /*  - DS3231 RTC Module: I2C Address 0x68                                     */
 /*  - PCF8574 I/O Expander Module: I2C Address 0x20 (or 0x38 for PCF8574A)    */
 /*  - BH1750 / GY-302 Ambient Light & Lux Sensor: I2C Address 0x23 (ADDR->GND)*/
+/*  - GY-SHT31 (SHT31-D) Temp & Humidity GH 1: I2C Address 0x44 (ADR->GND/NC) */
+/*  - GY-SHT31 (SHT31-D) Temp & Humidity GH 2: I2C Address 0x45 (ADR->VCC)    */
 /* ========================================================================== */
 #define PIN_I2C_SDA 8
 #define PIN_I2C_SCL 9
@@ -73,34 +77,46 @@ extern "C" {
 #define I2C_ADDR_BH1750_DEFAULT 0x23 /* ADDR pin connected to GND or floating  \
                                       */
 #define I2C_ADDR_BH1750_ALT 0x5C     /* ADDR pin connected to VCC (3.3V) */
+#define I2C_ADDR_SHT31_DEFAULT 0x44  /* GH 1: ADR pin connected to GND or floating */
+#define I2C_ADDR_SHT31_ALT 0x45      /* GH 2: ADR pin connected to VCC (3.3V) */
+#define I2C_ADDR_SHT31_GH1 I2C_ADDR_SHT31_DEFAULT
+#define I2C_ADDR_SHT31_GH2 I2C_ADDR_SHT31_ALT
 
 /* ========================================================================== */
 /* OUTPUT ACTUATORS (PCF8574 I2C RELAYS & NATIVE MOSFET DRIVERS)              */
-/* 4-Channel Optocoupled Relay Board is expanded via PCF8574 (I2C addr 0x20): */
+/* 8-Channel Optocoupled Relay / PCF8574 Expander (I2C addr 0x20):            */
 /*   PCF8574 P0: Well Pump (Relay CH1)                                        */
-/*   PCF8574 P1: Distribution Pump (Relay CH2)                                */
-/*   PCF8574 P2: Dedicated Greenhouse Lighting Output (Relay CH3)             */
-/*   PCF8574 P3: Mixing Pond Pumps (Relay CH4)                                */
-/*   PCF8574 P4..P7: Free Expander Pins (Reserved for Future Expansion)       */
+/*   PCF8574 P1: Fertigation / Distribution Pump GH 1 (Relay CH2)             */
+/*   PCF8574 P2: Fertigation / Distribution Pump GH 2 (Relay CH3)             */
+/*   PCF8574 P3: Mixing Pond Pump (Relay CH4, SHARED GH 1 & GH 2 via 220V AC) */
+/*   PCF8574 P4: Greenhouse Lighting (Relay CH5)                              */
+/*   PCF8574 P5: Greenhouse Blower Fan (Relay CH6, ex-GPIO 7)                 */
+/*   PCF8574 P6: Solenoid Valve GH 1 (Relay CH7)                              */
+/*   PCF8574 P7: Solenoid Valve GH 2 (Relay CH8)                              */
 /* Native MOSFET Driver Modules (High-Power N-Channel MOSFET Drivers):        */
 /*   MOSFET Output 1: Raw Submersible Pump 1 (GPIO 4)                         */
 /*   MOSFET Output 2: Peristaltic Dosing Pump A (GPIO 5)                      */
 /*   MOSFET Output 3: Peristaltic Dosing Pump B (GPIO 6)                      */
-/*   MOSFET Output 4: Dedicated Greenhouse Blower Fans (GPIO 7)               */
 /*   MOSFET Output 5: Active Alarm Buzzer Sounder (GPIO 18)                   */
-/* Liberated Clean Native ESP32 GPIOs:                                        */
-/*   GPIO 1: Reassigned to DHT22 single-wire data bus                         */
-/*   GPIO 2: Liberated / Spare GPIO                                           */
+/* Liberated / Reassigned Clean Native ESP32 GPIOs:                           */
+/*   GPIO 1: Reassigned to TFT SPI3_HOST MOSI (Right-4, ex-DHT22)             */
+/*   GPIO 2: Reassigned to Lower Float Switch GH 2 (Digital Input)            */
+/*   GPIO 7: Reassigned to TFT SPI3_HOST SCK (Left-7, ex-Blower Fan)          */
 /*   GPIO 10: Reassigned to Lower Float Switch (Digital Input, Safety Interlock) */
-/*   GPIO 16: Liberated / Spare GPIO (ex-FS400A)                              */
-/*   GPIO 40: Liberated / Spare GPIO                                          */
-/*   GPIO 41: Abandoned (physically burned/fried silicon breakdown)          */
+/*   GPIO 16: Reassigned to MicroSD SPI2_HOST CS (Left-9, ex-FS400A)          */
+/*   GPIO 40: Liberated / Spare GPIO (Right-8)                                */
+/*   GPIO 41: Abandoned (physically burned/fried silicon breakdown)           */
+/*   GPIO 48: Returned to Onboard WS2812 RGB LED (Right-16)                   */
 /* ========================================================================== */
 #define USE_PCF8574_RELAYS 1
 #define PCF_PIN_RELAY_CH1 0 /* PCF8574 P0: Well Pump */
-#define PCF_PIN_RELAY_CH2 1 /* PCF8574 P1: Distribution Pump */
-#define PCF_PIN_RELAY_CH3 2 /* PCF8574 P2: Dedicated Greenhouse Lighting */
-#define PCF_PIN_RELAY_CH4 3 /* PCF8574 P3: Mixing Pond Pumps */
+#define PCF_PIN_RELAY_CH2 1 /* PCF8574 P1: Fertigation Pump GH 1 */
+#define PCF_PIN_RELAY_CH3 2 /* PCF8574 P2: Fertigation Pump GH 2 */
+#define PCF_PIN_RELAY_CH4 3 /* PCF8574 P3: Mixing Pond Pump */
+#define PCF_PIN_RELAY_CH5 4 /* PCF8574 P4: Greenhouse Lighting */
+#define PCF_PIN_RELAY_CH6 5 /* PCF8574 P5: Greenhouse Blower Fan (ex-GPIO 7) */
+#define PCF_PIN_RELAY_CH7 6 /* PCF8574 P6: Solenoid Valve GH 1 */
+#define PCF_PIN_RELAY_CH8 7 /* PCF8574 P7: Solenoid Valve GH 2 */
 
 /* Virtual actuator pin mappings for PCF8574 relays (negative to prevent GPIO
  * collision) */
@@ -108,14 +124,20 @@ extern "C" {
 #define PIN_RELAY_CH2 -101
 #define PIN_RELAY_CH3 -102
 #define PIN_RELAY_CH4 -103
+#define PIN_RELAY_CH5 -104
+#define PIN_RELAY_CH6 -105
+#define PIN_RELAY_CH7 -106
+#define PIN_RELAY_CH8 -107
 
 #define PIN_OUT_WELL_PUMP PIN_RELAY_CH1
 #define PIN_OUT_DIST_PUMP PIN_RELAY_CH2
-#define PIN_OUT_GH_LIGHT PIN_RELAY_CH3
-#define PIN_OUT_LIGHTING PIN_OUT_GH_LIGHT
-#define PIN_OUT_BLOWER_FAN                                                     \
-  7 /* Dedicated Greenhouse Blower Fan Output (GPIO 7) */
+#define PIN_OUT_DIST_PUMP_GH2 PIN_RELAY_CH3
 #define PIN_OUT_MIXING_PUMP PIN_RELAY_CH4
+#define PIN_OUT_GH_LIGHT PIN_RELAY_CH5
+#define PIN_OUT_LIGHTING PIN_OUT_GH_LIGHT
+#define PIN_OUT_BLOWER_FAN PIN_RELAY_CH6
+#define PIN_OUT_VALVE_GH1 PIN_RELAY_CH7
+#define PIN_OUT_VALVE_GH2 PIN_RELAY_CH8
 
 #define PIN_MOSFET_RAW_SUBMERSIBLE_1                                           \
   4 /* MOSFET Output 1: Raw Submersible Pump 1 (12V DC) */
@@ -151,11 +173,11 @@ extern "C" {
   MOSFET_ACTIVE_LEVEL /* 1 = Active-HIGH for MOSFET Gate trigger (GPIO 5 & 6)  \
                        */
 #define BLOWER_ACTIVE_LEVEL                                                    \
-  MOSFET_ACTIVE_LEVEL /* 1 = Active-HIGH for Blower Fan trigger (GPIO 7) */
+  RELAY_ACTIVE_LEVEL /* 0 = Active-LOW for PCF8574 P5 Relay trigger */
 #define LIGHTING_ACTIVE_LEVEL                                                  \
-  RELAY_ACTIVE_LEVEL /* 0 = Active-LOW for PCF8574 P2 Relay trigger */
+  RELAY_ACTIVE_LEVEL /* 0 = Active-LOW for PCF8574 P4 Relay trigger */
 #define COOLING_FAN_ACTIVE_LEVEL                                               \
-  MOSFET_ACTIVE_LEVEL /* 1 = Active-HIGH for MOSFET Gate trigger (GPIO 7) */
+  RELAY_ACTIVE_LEVEL /* 0 = Active-LOW for PCF8574 P5 Relay trigger */
 #define BUZZER_ACTIVE_LEVEL                                                    \
   MOSFET_ACTIVE_LEVEL /* 1 = Active-HIGH for MOSFET Gate trigger (GPIO 18) */
 
@@ -176,10 +198,11 @@ extern "C" {
 #define PIN_IN_FLOW_YFB1 PIN_IN_FLOW_RAW_ZJB1
 #define PIN_IN_FLOW_FS400A PIN_IN_FLOW_FERT_FS400A
 #define PIN_IN_TEMP_DS18B20 17 /* 1-Wire Temperature Bus */
-/* DHT22 / AM2302 Ambient Temp & Humidity Sensor migrated from fried GPIO 41 to
- * clean native GPIO 1 */
-#define PIN_IN_DHT22 1
-#define PIN_IN_FLOAT_LOWER 10 /* Lower Float Switch (Safety Interlock) on Left-16 (ex-Relay Ch 3) */
+/* DHT22 / AM2302 replaced by I2C GY-SHT31 (0x44/0x45 on GPIO 8/9).
+ * GPIO 1 (Right-4) is liberated as a clean spare native GPIO. */
+#define PIN_IN_DHT22 -1
+#define PIN_IN_FLOAT_LOWER 10 /* Lower Float Switch GH 1 (Safety Interlock) on Left-16 (ex-Relay Ch 3) */
+#define PIN_IN_FLOAT_LOWER_GH2 2 /* Lower Float Switch GH 2 on Right-5 (ex-Relay Ch 2) */
 #define PIN_IN_TAMPER_LOOP 47 /* Anti-Theft Pump Security Loop */
 
 #define FLOAT_LEVEL_DRY                                                        \

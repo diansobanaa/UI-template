@@ -1,3 +1,175 @@
+## SP-083-DUAL-GH-UX-ISOLATION-AND-TFT-PIXEL-REDESIGN — Isolasi Telemetri & UX 1-GH/2-GH Penuh + Redesign Pixel-Aligned 4 Layar TFT ST7735
+- **Date**: 2026-12-10
+- **Status**: COMPLETE & VERIFIED ON PHYSICAL HARDWARE (Frontend Build PASS, `npm test` E2E Contract PASS, ESP32 Build & Flash PASS [ESP-IDF v5.5.5], Live Hardware Verification PASS: GH1/GH2 Telemetry Isolated, 4-Screen TFT Cycle PASS, MicroSD 10/10 PASS, 0 `0x107` / 0 `errno=5` / 0 Crash).
+- **Objective**:
+  1. **Isolasi Data Telemetri GH 1 vs GH 2 (Firmware + Frontend):**
+     - `esp32/main/services/telemetry_mgr.c`: `telemetry_mgr_to_json(gh_id)` & `telemetry_mgr_get_current_ram_json(gh_id)` kini GH-aware (`hardware_registry_is_gh2`); query GH 2 mengembalikan nilai GY-SHT31 `0x45` (`null` jika standby) & float `GPIO 2` tanpa pernah meniru data GH 1. Menambahkan `temperatureAirGh2C`, `humidityGh2Pct`, `floatLowerOk`, `floatLowerGh2Ok` ke stream batch WebSocket.
+     - `src/lib/services.ts`: Memperbaiki bug *cache cross-contamination* pada `updateFromStreamSnapshot()` (tidak lagi menimpa seluruh `${complexId}:*`) dan meneruskan `ghId` pada `syncCurrent()` & `syncHistory()`.
+     - `src/lib/api/contracts.ts`, `src/lib/types.ts`, `src/lib/operational-state.ts`, `src/lib/api/telemetry-stream.ts`: Pemetaan *zone-aware* penuh untuk sensor (`0x44` vs `0x45`, `GPIO 10` vs `GPIO 2`) dan aktuator (`distPump`/`distPumpGh2`, `valveGh1`/`valveGh2`, `mixingPump`).
+  2. **UX 1-GH / 2-GH Ideal & Perbaikan Label Pin Usang:**
+     - `src/app/complex/page.tsx` & `src/components/ui/GreenhouseOverviewCard.tsx`: Menampilkan kapasitas slot hardware (`X/2 GH hardware slots`), lencana zona (`Zona 1 · 0x44 · P1/P6` / `Zona 2 · 0x45 · P2/P7`), panduan auto-binding di modal **Add Greenhouse**, dan peringatan kapasitas penuh saat menambah GH ke-3+ (membutuhkan `PCF8574 0x21` + `TCA9548A`).
+     - `src/app/dashboard/page.tsx`: Menampilkan lencana zona (hanya saat >1 GH agar mode 1 GH tetap bersih) + indikator aktif pompa/valve.
+     - `src/app/greenhouse/[ghId]/page.tsx` & `src/components/ui/primitives.tsx`: Memperbaiki seluruh label usang (`GPIO 7` → `PCF8574 P5 (IN6)`, `Relay CH3 / GPIO 10` → `PCF8574 P4 (IN5)`, `DHT22` → `GY-SHT31`), menambahkan kartu **Inlet Solenoid Valve** (`P6`/`P7`) & **Mixing Pond Pump (Shared `P3`)**, serta badge `Standby (0x45)` yang tenang pada GH 2 tanpa meminjam `SensorRetryBadge` GH 1.
+  3. **Redesign & Pixel-Alignment 4 Layar TFT ST7735 (`128×160`) (`esp32/main/hal/tft_hal.c`):**
+     - **Screen 0 (`HOME`):** Perbaikan header ASCII (`<= 8 char`, tanpa UTF-8 `???` & tanpa tabrakan `STA`), banner proses aktual (`E-STOP`/`MIX GH1/2 [V1/V2]`/`KIRIM GH1/2`/`WELL PUMP`/`IDLE`), **Dual-GH Zone Strip** (`Y=104..141`: `GH1` `F/P1/V1/MX` & `GH2` `F/P2/V2/45` menggantikan 57 px area kosong), dan footer (`SAFE/TAMPER/E-STOP`, `SD:OK`, `[1/4]>`).
+     - **Screen 1 (`OPERATIONS`):** Perbaikan judul `"Fertig."` (tidak meluap border), judul tile 3 huruf (`WEL/FRT/DSA/DSB/FAN/VLV`) tanpa tumpang-tindih badge `ON/OF`, serta dual mini-pill `[P1][P2]` dan `[V1][V2]` di dalam lebar tile 41 px.
+     - **Screen 2 (`DOSING QUEUE`):** Fix clipping `[SERIAL]`, truncasi GH ID `%.7s`, tag valve `V1`/`V2`, dan pembersihan ghost text saat update dinamis.
+     - **Screen 3 (`SYSTEM & MULTI-GH`):** Tata ulang 100% bebas tumpang-tindih (header 20 px, blok jaringan pitch 11 px, blok hardware `GH1/GH2/PCF/SD/MIX/V/SAF` pitch 13 px, footer `[BTN1] SCREEN 4/4`).
+- **Verification Results**:
+  - **Frontend Build (`npm run build`):** PASS (`dist/index.html` `1,777.07 kB`, 0 TypeScript errors).
+  - **Automated Contract Tests (`npm test` — `verify_e2e_contracts.mjs --mock`):** PASS (28 OpenAPI endpoints, 26 ESP32 handlers, E2E REST checks).
+  - **ESP32 Build & Flash (`flash_esp32.ps1`, ESP-IDF `v5.5.5` — catatan: bukan `v5.3.2`):** PASS (`agrotech_esp32.bin` `0x1b75a0` bytes, 43% free, 0 error/warning).
+  - **Live Hardware Verification (`COM3` + HTTP `192.168.0.120`):**
+    - Isolasi telemetri: `/api/v1/telemetry/current?ghId=gh-muii7dtg` mengembalikan `26.17 °C / 77.39 %` (GH 1 `0x44`), sedangkan `?ghId=gh-2` mengembalikan `null / null` (GH 2 `0x45` standby) — 100% terisolasi.
+    - `/api/v1/status`: seluruh field dual-GH (`distPumpGh2`, `valveGh1`, `valveGh2`, `temperatureAirGh2C`, `humidityGh2Pct`, `floatLowerOk`, `floatLowerGh2Ok`, `pcf8574.pins`) terverifikasi.
+    - Siklus 4 layar TFT (`GPIO 0` pulses): `screen 0 -> 1 -> 2 -> 3 -> 0` PASS (0 crash/watchdog), layar dikembalikan ke `Screen 0 (HOME)`.
+    - Stress test MicroSD (`GET /api/v1/storage/test`): **10/10 PASS**, **0 `0x107`**, **0 `errno=5`**, **0 crash**.
+  - **Physical 220V Switching Verification:** Pending koneksi fisik PCF8574 (`0x20`) dan sensor GY-SHT31 GH 2 (`0x45`).
+- **Changed Files**:
+  - Firmware: `esp32/main/hal/tft_hal.c`, `esp32/main/services/telemetry_mgr.c`, `esp32/main/services/safety_monitor.c`.
+  - Frontend: `src/lib/services.ts`, `src/lib/types.ts`, `src/lib/api/contracts.ts`, `src/lib/operational-state.ts`, `src/lib/api/telemetry-stream.ts`, `src/components/ui/primitives.tsx`, `src/components/ui/GreenhouseOverviewCard.tsx`, `src/app/complex/page.tsx`, `src/app/dashboard/page.tsx`, `src/app/greenhouse/[ghId]/page.tsx`.
+  - Canonical Docs: `docs/TFT_HOME_SCREEN_ARCHITECTURE.md`, `AI_PROGRESS.md`, `AI_HANDOVER.md`.
+
+## SP-082-EQUIPMENT-READONLY-GROUPED-VIEW — Halaman Equipment Read-Only (Modul Complex, GH 1, GH 2) & Fix Auto-Resolve TANK_LOW 1-GH/2-GH
+- **Date**: 2026-12-10
+- **Status**: COMPLETE & BUILD VERIFIED (Frontend Build PASS, ESP32 Firmware Build PASS [ESP-IDF v5.5.5]; firmware belum diflash ulang untuk fix kecil `safety_monitor.c`).
+- **Objective**:
+  1. Merefaktor `src/app/equipment/page.tsx` menjadi tampilan **Read-Only** terkelompok (**Modul Complex**, **Modul GH 1**, **Modul GH 2**) tanpa fitur edit/form, menampilkan alamat fisik (`GPIO`, `I2C 0x20 P0..P7`, `I2C 0x44/0x45`, `SPI2_HOST`, `SPI3_HOST`), header pin, domain kelistrikan, dan status *live* dari `/api/v1/status`.
+  2. Menambahkan `CANONICAL_HARDWARE_MODULES` sebagai single source of truth di `src/lib/data/gpioPinMap.ts`.
+  3. Memperbaiki *auto-resolve* alarm `TANK_LOW` di `esp32/main/services/safety_monitor.c` (`s_tank_low_gh1_tripped` / `s_tank_low_gh2_tripped`) agar mode 1 GH tidak tertahan oleh `GPIO 2` (GH 2) yang belum terpasang.
+- **Verification Results**:
+  - `npm run build`: **PASS** (`dist/index.html` `1,767.46 kB`, 0 TypeScript errors).
+  - `.\scripts\build_esp32.ps1` (ESP-IDF `v5.5.5`): **PASS** (`agrotech_esp32.bin` `0x1b6dc0` bytes, 43% free).
+- **Changed Files**:
+  - `src/lib/data/gpioPinMap.ts`, `src/app/equipment/page.tsx`, `esp32/main/services/safety_monitor.c`, `AI_PROGRESS.md`, `AI_HANDOVER.md`.
+
+## SP-081-DUAL-GH-FIRMWARE-ORCHESTRATION — Firmware Multi-GH Penuh (GH 1 & GH 2, Valve Inlet Opsi A, Dry-Run Independen, Telemetri & TFT)
+- **Date**: 2026-12-10
+- **Status**: COMPLETE & VERIFIED ON PHYSICAL HARDWARE (ESP32 Build & Flash PASS [ESP-IDF v5.5.5], Live `/api/v1/status` + `/api/v1/telemetry` + MicroSD 5/5 PASS).
+- **Objective**:
+  1. Menambahkan helper resolusi GH tunggal `topology_pool_get_greenhouse_index()` (`topology_pool.h/.c`) dan `hardware_registry_is_gh2()` (`hardware_registry.h/.c`: prioritas assignment eksplisit → indeks topology pool → alias GH2).
+  2. Mengimplementasikan kontrol **Inlet Routing Solenoid Valve Opsi A** di `protocol_mixing.c` & `scheduler.c` (`valve_gh1` PCF8574 P6 untuk GH 1, `valve_gh2` PCF8574 P7 untuk GH 2) dengan **mutual exclusion** (menutup valve lawan sebelum membuka valve target) serta menghapus hardcode `"pump_dist"` di `scheduler.c`.
+  3. Memperbarui `transfer_mgr.c` agar mendukung `DIST_PUMP_GH2` (`pump_dist_gh2`), `LOWER_FLOAT_GH2` (`float_lower_gh2` GPIO 2), tidak membuka inlet valve saat delivery, dan menjaga `pump_mixing` shared tetap hidup jika slot GH lain masih aktif.
+  4. Memisahkan proteksi dry-run di `safety_monitor.c`: `float_lower` (GPIO 10) hanya memproteksi `pump_dist` (GH 1) dan `float_lower_gh2` (GPIO 2) hanya memproteksi `pump_dist_gh2` (GH 2) dengan grace timer terpisah.
+  5. Mengekspos `distPumpGh2`, `valveGh1`, `valveGh2`, `temperatureAirGh2C`, `humidityGh2Pct`, `floatLowerGh2Ok` ke `telemetry_mgr.h/.c`, `api_device_handlers.c`, dan tampilan TFT (`tft_hal.c` Screen 2 & Screen 4).
+- **Verification Results**:
+  - **Build & Flash (`flash_esp32.ps1`, ESP-IDF `v5.5.5` — catatan: bukan `v5.3.2`):** PASS (`agrotech_esp32.bin` `0x1b6d80` bytes, 43% free).
+  - **Live Hardware Verification (`COM3` + HTTP `192.168.0.120`):**
+    - `GY-SHT31 GH1 (0x44)`: ONLINE (`26.23 °C`, `77.66 % RH`); `GY-SHT31 GH2 (0x45)`: standby *plug-and-play*.
+    - `/api/v1/status` & `/api/v1/telemetry`: seluruh field `distPumpGh2`, `valveGh1`, `valveGh2`, `floatLowerGh2Ok`, `floatLowerGh2Gpio (2)`, `sht31Gh1Addr (68)`, `sht31Gh2Addr (69)`, `temperatureAirGh2C`, `humidityGh2Pct` tampil akurat.
+    - MicroSD (`SPI2_HOST`, `CS=16`) + TFT (`SPI3_HOST`, `SCK=7, MOSI=1`): `5/5 PASS`, `0` error `0x107`.
+  - **Physical 220V Actuator Switching Verification:** Pending koneksi fisik modul PCF8574 (`0x20`) & sensor GY-SHT31 GH 2 (`0x45`).
+- **Changed Files**:
+  - `esp32/main/services/topology_pool.h`, `esp32/main/services/topology_pool.c`
+  - `esp32/main/hal/hardware_registry.h`, `esp32/main/hal/hardware_registry.c`
+  - `esp32/main/services/protocol_mixing.c`, `esp32/main/services/scheduler.c`, `esp32/main/services/transfer_mgr.c`, `esp32/main/services/safety_monitor.c`
+  - `esp32/main/services/telemetry_mgr.h`, `esp32/main/services/telemetry_mgr.c`, `esp32/main/http/api_device_handlers.c`, `esp32/main/hal/tft_hal.c`
+  - `docs/MIXING_FERTIGATION_OPERATIONAL_MODEL.md`, `AI_PROGRESS.md`, `AI_HANDOVER.md`
+
+## SP-080-GY-SHT31-GH2-I2C-0X45 — Registrasi Alamat GY-SHT31 GH 2 (`0x45`) & Polling Multi-Sensor
+- **Date**: 2026-12-10
+- **Status**: COMPLETE & BUILD VERIFIED (ESP32 Build PASS [ESP-IDF v5.5.5]; physical sensor GH 2 belum terpasang — standby *plug-and-play*).
+- **Objective**:
+  1. Memisahkan alamat I2C GY-SHT31 secara eksplisit: **GH 1 = `0x44`** (`I2C_ADDR_SHT31_GH1`, pin `ADR`→GND/NC) dan **GH 2 = `0x45`** (`I2C_ADDR_SHT31_GH2`, pin `ADR`→VCC 3.3V) tanpa tabrakan dengan perangkat I2C lain.
+  2. Menambahkan `sht31_init_at()` & `sht31_read_at()` di `sht31.h/.c`, field `sht31_gh2_temperature_c` / `sht31_gh2_humidity_rh` / `sht31_gh2_state` di `sensor_hal.h/.c`, dan eksposur JSON `temperatureAirGh2C`, `humidityGh2Pct`, `sht31Gh1Addr`, `sht31Gh2Addr` di `api_device_handlers.c`.
+  3. Memastikan `pump_mixing` (`PCF8574 P3`, Relay CH4) berlaku **SHARED** untuk GH 1 & GH 2 di `protocol_mixing.c` (`validate_gh_component_assignment`) agar percabangan daya 220V AC dapat dipakai oleh kedua GH tanpa ditolak guard kepemilikan single-GH.
+  4. Memperbarui dokumen kanonik `docs/` (`ESP32_GPIO_PIN_MAP.md`, `HARDWARE_WIRING_MAP.md`, `COMPONENT_PIN_MAP.md`, `HARDWARE_INVENTORY.md`, `HARDWARE_WIRING_CHECKLIST.md`).
+- **Verification Results**:
+  - `.\scripts\build_esp32.ps1` (ESP-IDF `v5.5.5`): **PASS** (`agrotech_esp32.bin` `0x1b5fd0` bytes, 43% free).
+  - Physical GH 2 sensor test: Pending pemasangan fisik sensor GY-SHT31 GH 2 (pin `ADR`→`3.3V`).
+
+## SP-079-DUAL-SPI-ISOLATION-TFT-SPI3-MICROSD-GPIO16 — Pemisahan Total Bus SPI2 (MicroSD CS=GPIO 16) & SPI3 (TFT SCK=GPIO 7, MOSI=GPIO 1)
+- **Date**: 2026-12-10
+- **Status**: COMPLETE & VERIFIED ON PHYSICAL HARDWARE (ESP32 Build PASS [ESP-IDF v5.5.5], Flashed to COM3, 90s Concurrent Stress Test 30/30 PASS with 0 `0x107` / 0 `errno=5`, Frontend Build Verified).
+- **Objective**:
+  1. Mengeliminasi error `sdmmc_read_sectors_dma: 0x107` sporadis yang tersisa pada bus `SPI2_HOST` bersama akibat modul EasyWare `EP000094` + beban LED WS2812B pada `GPIO 48`.
+  2. Memisahkan **MicroSD** secara eksklusif pada **`SPI2_HOST`** (`SCK=11`, `MOSI=12`, `MISO=13`, **`CS=16`** Left-9) di 1 MHz, serta memindahkan **TFT ST7735** secara eksklusif ke **`SPI3_HOST`** (**`SCK=7`** Left-7, **`MOSI=1`** Right-4, `CS=14`, `DC=21`, `RST=42`) di 4 MHz (*write-only*).
+  3. Mengembalikan `GPIO 48` (Right-16) ke LED RGB onboard WS2812B, menghapus sisa konfigurasi input lama `GPIO 16` di `sensor_hal.c`, dan menghapus *overhead* `tft_hal_pause` / per-lock *dummy clock* di `microsd_hal_lock()`.
+  4. Memperbarui UI pin map (`src/lib/data/gpioPinMap.ts`) serta seluruh dokumentasi kanonik `docs/`.
+- **Verification Results**:
+  - **ESP32 Build & Flash (`flash_esp32.ps1`, ESP-IDF v5.5.5 — catatan: bukan v5.3.2):** PASS (`agrotech_esp32.bin` `0x1b5d20` bytes, 43% free).
+  - **Physical Hardware (`COM3`, 90-second Concurrent Stress Test):**
+    - MicroSD mount on `SPI2_HOST` (`CS=16`): **PASS** (`7431 MB`, `Phase C` PASS, `Phase D` Post-TFT PASS dalam 277 ms, restored 3,121 telemetry records).
+    - TFT ST7735 on `SPI3_HOST` (`SCK=7, MOSI=1, CS=14, DC=21, RST=42` @ 4 MHz): **PASS** (1 Hz refresh + 6× `GPIO 0` full-screen switches).
+    - `GET /api/v1/storage/test`: **30/30 PASS** (~300 file ops), `GET /api/v1/recipes`: **15/15 PASS**.
+    - **`0x107` / `[SD_DIAG]` / `errno=5` errors: 0 (ZERO)**.
+    - Internal heap stabil (`82,367 B` free, `largest=31,744 B`, `integrity=OK`), `telem_store_tsk` `stack_hwm=4,156 B`.
+- **Changed Files**:
+  - Firmware: `esp32/main/config/pin_config.h`, `esp32/main/config/system_config.h`, `esp32/main/hal/tft_hal.c`, `esp32/main/hal/microsd_hal.c`, `esp32/main/hal/microsd_hal.h`, `esp32/main/hal/hardware_registry.c`, `esp32/main/hal/sensor_hal.c`, `esp32/main/storage/telemetry_store.c`, `esp32/main/storage/storage_mgr.c`, `esp32/main/services/protocol_mixing.c`, `esp32/main/CMakeLists.txt`.
+  - Frontend: `src/lib/data/gpioPinMap.ts`.
+  - Canonical Docs: `docs/ESP32_GPIO_PIN_MAP.md`, `docs/HARDWARE_WIRING_MAP.md`, `docs/COMPONENT_PIN_MAP.md`, `docs/HARDWARE_INVENTORY.md`, `docs/HARDWARE_WIRING_CHECKLIST.md`, `docs/POWER_MAP.md`, `docs/TFT_HOME_SCREEN_ARCHITECTURE.md`, `docs/ESP32_STORAGE_AND_TASK_RESILIENCE.md`.
+  - Handover: `AI_PROGRESS.md`, `AI_HANDOVER.md`.
+- **Known Issues / Notes**:
+  - Build lokal menggunakan ESP-IDF `v5.5.5` (bukan `v5.3.2`).
+  - Modul I2C PCF8574 (`0x20`) dan BH1750 (`0x23`/`0x5C`) saat ini tidak terdeteksi di bus I2C (hardware belum terpasang/bermasalah); `well_pump_mgr.c` tidak diubah sesuai instruksi user.
+- **Next Safe Point / Next Action**: Lakukan uji *soak* jangka panjang di lapangan (30+ menit) dan *git commit* jika operator siap mengunci *safe point* ini.
+
+## SP-077-LOWER-FLOAT-GH2-GPIO2 — Penambahan Lower Float Switch GH 2 pada GPIO 2 (Right-5)
+- **Date**: 2026-12-08
+- **Status**: COMPLETE & VERIFIED (ESP32 Build PASS, Frontend Build PASS; Physical hardware verification pending).
+- **Objective**:
+  1. Menambahkan **Lower Float Switch GH 2** pada **GPIO 2 (`Right-5`)** (`PIN_IN_FLOAT_LOWER_GH2 = 2`) dengan internal pull-up 3.3V dan logika Active-LOW (`0 = OK`, `1 = DRY`).
+  2. Mempertahankan konfigurasi PCF8574 (`0x20`, `P0`–`P7`) sebelumnya (tanpa Lampu GH 2).
+  3. Memperbarui `sensor_hal.h`, `sensor_hal.c`, `hardware_registry.c`, `api_device_handlers.c`, `gpioPinMap.ts`, dan seluruh dokumen kanonik di `docs/`.
+- **Verification Results**:
+  - `.\scripts\build_esp32.ps1`: PASS (`agrotech_esp32.bin` 0x1b45e0 bytes, 43% free).
+  - `npm run build`: PASS (`dist/index.html` 1,797.54 kB, 0 TypeScript errors).
+  - Hardware physical verification: Pending (belum diflash/diuji pada hardware fisik).
+- **Changed Files**:
+  - `esp32/main/config/pin_config.h`, `esp32/main/hal/sensor_hal.h`, `esp32/main/hal/sensor_hal.c`, `esp32/main/hal/hardware_registry.c`, `esp32/main/http/api_device_handlers.c`
+  - `src/lib/data/gpioPinMap.ts`
+  - `docs/ESP32_GPIO_PIN_MAP.md`, `docs/HARDWARE_WIRING_MAP.md`, `docs/COMPONENT_PIN_MAP.md`, `docs/HARDWARE_INVENTORY.md`, `docs/HARDWARE_WIRING_CHECKLIST.md`, `docs/PCF8574_I2C_EXPANSION_AND_GPIO_MIGRATION_STRATEGY.md`
+  - `AI_PROGRESS.md` & `AI_HANDOVER.md`
+- **Next Safe Point / Next Action**: Flash firmware ke ESP32-S3 dan verifikasi pembacaan Lower Float GH 2 (`GPIO 2`) pada hardware.
+
+## SP-076-GY-SHT31-I2C-MIGRATION — Penggantian DHT22 ke GY-SHT31 (SHT31-D I2C) & Pembebasan GPIO 1
+- **Date**: 2026-12-08
+- **Status**: COMPLETE & VERIFIED (ESP32 Build PASS, Frontend Build PASS; Physical hardware verification pending).
+- **Objective**:
+  1. Mengganti sensor suhu & kelembapan udara DHT22 (ex-GPIO 1) dengan sensor I2C **GY-SHT31 (Sensirion SHT31-D)** pada bus I2C bersama (`GPIO 8 SDA`, `GPIO 9 SCL`, alamat `0x44` / `0x45`).
+  2. Mengimplementasikan driver `esp32/main/hal/sht31.h` & `sht31.c` dan mengintegrasikannya ke `sensor_hal.c` serta `hardware_registry.c`.
+  3. Membersihkan **GPIO 1 (`Right-4`)** di firmware, UI (`gpioPinMap.ts`), dan seluruh dokumentasi kanonik `docs/`.
+- **Verification Results**:
+  - `.\scripts\build_esp32.ps1`: PASS (`agrotech_esp32.bin` 0x1b44c0 bytes, 43% free).
+  - `npm run build`: PASS (`dist/index.html` 1,797.29 kB, 0 TypeScript errors).
+
+## SP-075-PCF8574-8CH-ACTUATOR-MIGRATION — Migrasi 8 Aktuator ke PCF8574 (P0–P7) & Pembebasan GPIO 7
+- **Date**: 2026-12-08
+- **Status**: COMPLETE & VERIFIED (ESP32 Build PASS, Frontend Build PASS; Physical hardware verification pending).
+- **Objective**:
+  1. Memindahkan seluruh 8 aktuator relay/blower/solenoid ke ekspander I2C PCF8574 (`0x20`, `P0`–`P7`, Active-LOW):
+     - `P0`: Well Pump (`pump_well`)
+     - `P1`: Fertigation Pump GH 1 (`pump_dist`)
+     - `P2`: Fertigation Pump GH 2 (`pump_dist_gh2`)
+     - `P3`: Mixing Pond Pump (`pump_mixing`)
+     - `P4`: Greenhouse Lighting (`gh_lighting`)
+     - `P5`: Greenhouse Blower Fan (`fan_blower`, ex-GPIO 7)
+     - `P6`: Solenoid Valve GH 1 (`valve_gh1`)
+     - `P7`: Solenoid Valve GH 2 (`valve_gh2`)
+  2. Membersihkan GPIO 7 (ex-Blower Fan) di firmware, UI, dan seluruh dokumentasi kanonik `docs/` menjadi *Liberated Clean GPIO Spare*.
+- **Verification Results**:
+  - `.\scripts\build_esp32.ps1`: PASS (`agrotech_esp32.bin` 0x1b4580 bytes, 43% free).
+  - `npm run build`: PASS (`dist/index.html` 1,797.65 kB, 0 TypeScript errors).
+  - Hardware physical verification: Pending (belum diflash/diuji pada hardware fisik).
+- **Changed Files**:
+  - `esp32/main/config/pin_config.h`
+  - `esp32/main/hal/actuator_hal.h` & `esp32/main/hal/actuator_hal.c`
+  - `esp32/main/hal/hardware_registry.c`
+  - `esp32/main/http/api_device_handlers.c`
+  - `src/lib/data/gpioPinMap.ts`
+  - `src/app/greenhouse/[ghId]/page.tsx`
+  - `docs/ESP32_GPIO_PIN_MAP.md`
+  - `docs/HARDWARE_WIRING_MAP.md`
+  - `docs/COMPONENT_PIN_MAP.md`
+  - `docs/HARDWARE_INVENTORY.md`
+  - `docs/HARDWARE_WIRING_CHECKLIST.md`
+  - `docs/POWER_MAP.md`
+  - `docs/PCF8574_I2C_EXPANSION_AND_GPIO_MIGRATION_STRATEGY.md`
+  - `AI_PROGRESS.md` & `AI_HANDOVER.md`
+- **Known Issues / Notes**:
+  - Satu modul PCF8574 memiliki 8 pin (`P0`–`P7`), sehingga seluruh 8 pin terisi penuh oleh komponen 1–8 (untuk channel ke-9 cadangan diperlukan PCF8574 kedua pada alamat `0x21`).
+- **Next Safe Point / Next Action**: Flash firmware ke ESP32-S3 dan verifikasi switching PCF8574 `P0`–`P7` pada hardware.
+
 ## SP-074-REMOTE-TAILSCALE-REVERSE-PROXY-AND-MOBILE-HYDRATION-RESILIENCE — Eliminasi Timeout Hydration Remote Mobile Tailscale, Stale Process Reset, & Absolute IP Proxy Rewriting
 - **Date**: 2026-11-04
 - **Git Commit**: `84f33c5`

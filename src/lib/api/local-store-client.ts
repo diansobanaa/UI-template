@@ -778,7 +778,7 @@ export class LocalStoreClient {
   async postCommand(complexId: string, command: Record<string, unknown>): Promise<CommandReceipt> {
     if (isDirectEsp32Enabled()) {
       try {
-        const cmdId = (command.commandId as string) || crypto.randomUUID();
+        const cmdId = (command.commandId as string) || `cmd-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
         const action = (command.action as string) || (command.type as string) || "COMMAND";
         return await esp32Client.postCommand(cmdId, action, command.parameters as any);
       } catch (err) {

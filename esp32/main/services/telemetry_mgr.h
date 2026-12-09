@@ -17,20 +17,26 @@ typedef struct {
     char timestamp[32];
     float temperature_c;
     bool temp_valid;
+    float temperature_gh2_c;
+    bool temp_gh2_valid;
     float temperature_water_c;
     bool temp_water_valid;
     float humidity_pct;
     bool humidity_valid;
+    float humidity_gh2_pct;
+    bool humidity_gh2_valid;
     float light_lux;
     bool light_valid;
     float water_level_pct;
     bool float_lower_ok;
+    bool float_lower_gh2_ok;
     float flow_rate_lpm;
     float total_liters;
 
     /* Actuator states retained for compatibility with the operational overview. */
     bool well_pump_on;
     bool dist_pump_on;
+    bool dist_pump_gh2_on;
     bool raw_submersible_on;
     bool mixing_pump_on;
     bool dosing_a_on;
@@ -38,6 +44,8 @@ typedef struct {
     bool fan_on;
     bool blower_fan_on;
     bool lighting_on;
+    bool valve_gh1_on;
+    bool valve_gh2_on;
     bool error_lamp_on;
     bool buzzer_on;
 } telemetry_snapshot_t;

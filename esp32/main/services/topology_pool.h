@@ -69,6 +69,12 @@ esp_err_t topology_pool_calculate_hash(cJSON *pool, char *out_hash, size_t max_l
  */
 bool topology_pool_has_greenhouse(const char *gh_id);
 
+/**
+ * @brief Return 0-based active index of a greenhouse in the topology pool
+ * (0 = GH 1, 1 = GH 2), or -1 if not found.
+ */
+int topology_pool_get_greenhouse_index(const char *gh_id);
+
 #ifdef __cplusplus
 }
 #endif

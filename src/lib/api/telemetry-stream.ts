@@ -123,29 +123,47 @@ class TelemetryStreamManager {
     if (batch.streamMode) this.streamMode = batch.streamMode;
     if (batch.cadenceSec) this.cadenceSec = batch.cadenceSec;
 
-    // Convert latest stream sample into RAM-first TelemetrySnapshot update
+    // Convert latest stream sample into RAM-first TelemetrySnapshot update (zone-aware for GH 1 vs GH 2)
     if (Array.isArray(batch.samples) && batch.samples.length > 0) {
       const latestSample = batch.samples[batch.samples.length - 1];
+      const opSnap = getOperationalSnapshot();
+      const complexGhs = opSnap.greenhouses.filter((g) => g.complexId === batch.complexId);
+      const activeIdx = this.activeGhId ? complexGhs.findIndex((g) => g.id === this.activeGhId) : 0;
+      const isGh2Active = activeIdx === 1;
+
+      const scopedAirTemp = isGh2Active
+        ? (latestSample.temperatureAirGh2C ?? null)
+        : (latestSample.temperatureAirC ?? null);
+      const scopedHumidity = isGh2Active
+        ? (latestSample.humidityGh2Pct ?? null)
+        : (latestSample.humidityPct ?? null);
+      const scopedLevelPct = isGh2Active
+        ? (latestSample.floatLowerGh2Ok !== undefined ? (latestSample.floatLowerGh2Ok ? 100 : 0) : 0)
+        : (latestSample.floatLowerOk !== undefined
+            ? (latestSample.floatLowerOk ? 100 : 0)
+            : (latestSample.waterLevelPct ?? latestSample.tankLevel ?? 0));
+
       const snapshot: TelemetrySnapshot = {
         recordType: "TELEMETRY",
         complexId: batch.complexId,
+        ghId: this.activeGhId ?? undefined,
         deviceId: batch.deviceId,
         sequence: latestSample.sequence,
         timestamp: latestSample.timestamp || latestSample.deviceTimestamp || new Date().toISOString(),
         deviceTimestamp: latestSample.deviceTimestamp || latestSample.timestamp || new Date().toISOString(),
         samples: [
           {
-            componentId: "sensor_dht22",
+            componentId: isGh2Active ? "sensor_sht31_gh2" : "sensor_dht22",
             metricId: "TEMPERATURE",
             source: "TEMPERATURE",
             unit: "C",
-            quality: latestSample.temperatureAirC != null ? "GOOD" : "BAD",
-            measurementType: latestSample.temperatureAirC != null ? "MEASURED" : "UNAVAILABLE",
-            value: latestSample.temperatureAirC ?? null,
+            quality: scopedAirTemp != null ? "GOOD" : "BAD",
+            measurementType: scopedAirTemp != null ? "MEASURED" : "UNAVAILABLE",
+            value: scopedAirTemp,
             deviceTimestamp: latestSample.deviceTimestamp || latestSample.timestamp,
             sequence: latestSample.sequence,
-            retryState: latestSample.dht22RetryState,
-            retryCount: latestSample.dht22RetryCount,
+            retryState: isGh2Active ? undefined : latestSample.dht22RetryState,
+            retryCount: isGh2Active ? undefined : latestSample.dht22RetryCount,
             maxRetries: 10,
           },
           {
@@ -163,27 +181,27 @@ class TelemetryStreamManager {
             maxRetries: 10,
           },
           {
-            componentId: "sensor_dht22_hum",
+            componentId: isGh2Active ? "sensor_sht31_gh2_hum" : "sensor_dht22_hum",
             metricId: "HUMIDITY",
             source: "HUMIDITY",
             unit: "%",
-            quality: latestSample.humidityPct != null ? "GOOD" : "BAD",
-            measurementType: latestSample.humidityPct != null ? "MEASURED" : "UNAVAILABLE",
-            value: latestSample.humidityPct ?? null,
+            quality: scopedHumidity != null ? "GOOD" : "BAD",
+            measurementType: scopedHumidity != null ? "MEASURED" : "UNAVAILABLE",
+            value: scopedHumidity,
             deviceTimestamp: latestSample.deviceTimestamp || latestSample.timestamp,
             sequence: latestSample.sequence,
-            retryState: latestSample.dht22RetryState,
-            retryCount: latestSample.dht22RetryCount,
+            retryState: isGh2Active ? undefined : latestSample.dht22RetryState,
+            retryCount: isGh2Active ? undefined : latestSample.dht22RetryCount,
             maxRetries: 10,
           },
           {
-            componentId: "water_level",
+            componentId: isGh2Active ? "float_lower_gh2" : "water_level",
             metricId: "LEVEL",
             source: "LEVEL",
             unit: "%",
             quality: "GOOD",
             measurementType: "MEASURED",
-            value: latestSample.waterLevelPct ?? latestSample.tankLevel ?? null,
+            value: scopedLevelPct,
             deviceTimestamp: latestSample.deviceTimestamp || latestSample.timestamp,
             sequence: latestSample.sequence,
           },
@@ -200,17 +218,21 @@ class TelemetryStreamManager {
           },
         ],
         values: {
-          temperatureC: latestSample.temperatureAirC ?? null,
-          temperatureAirC: latestSample.temperatureAirC ?? null,
+          temperatureC: scopedAirTemp,
+          temperatureAirC: scopedAirTemp,
+          temperatureAirGh2C: latestSample.temperatureAirGh2C ?? null,
           temperatureWaterC: latestSample.temperatureWaterC ?? latestSample.waterTemperatureC ?? null,
           waterTemperatureC: latestSample.temperatureWaterC ?? latestSample.waterTemperatureC ?? null,
-          humidityPct: latestSample.humidityPct ?? null,
+          humidityPct: scopedHumidity,
+          humidityGh2Pct: latestSample.humidityGh2Pct ?? null,
           lightLux: latestSample.lightLux ?? latestSample.light ?? null,
-          waterLevelPct: latestSample.waterLevelPct ?? latestSample.tankLevel ?? 0,
+          waterLevelPct: scopedLevelPct,
+          floatLowerOk: latestSample.floatLowerOk,
+          floatLowerGh2Ok: latestSample.floatLowerGh2Ok,
           flowRateLpm: latestSample.flowRateLpm ?? latestSample.flow ?? 0,
           totalLiters: latestSample.totalLiters ?? 0,
-          dht22RetryState: latestSample.dht22RetryState,
-          dht22RetryCount: latestSample.dht22RetryCount,
+          dht22RetryState: isGh2Active ? undefined : latestSample.dht22RetryState,
+          dht22RetryCount: isGh2Active ? undefined : latestSample.dht22RetryCount,
           ds18b20RetryState: latestSample.ds18b20RetryState,
           ds18b20RetryCount: latestSample.ds18b20RetryCount,
         },
@@ -221,9 +243,17 @@ class TelemetryStreamManager {
 
       telemetryService.updateFromStreamSnapshot(snapshot);
 
-      if ((latestSample as any)?.actuators && batch.complexId) {
+      if (batch.complexId) {
         updateComplexRuntime(batch.complexId, {
-          actuators: (latestSample as any).actuators,
+          ...((latestSample as any)?.actuators ? { actuators: (latestSample as any).actuators } : {}),
+          sensors: {
+            temperatureC: latestSample.temperatureAirC ?? null,
+            temperatureAirGh2C: latestSample.temperatureAirGh2C ?? null,
+            humidityPct: latestSample.humidityPct ?? null,
+            humidityGh2Pct: latestSample.humidityGh2Pct ?? null,
+            ...(latestSample.floatLowerOk !== undefined ? { floatLowerOk: latestSample.floatLowerOk } : {}),
+            ...(latestSample.floatLowerGh2Ok !== undefined ? { floatLowerGh2Ok: latestSample.floatLowerGh2Ok } : {}),
+          },
         });
       }
     }

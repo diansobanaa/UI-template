@@ -308,22 +308,20 @@ esp_err_t telemetry_store_append(const telemetry_snapshot_t *snap) {
   return ESP_OK;
 }
 
-esp_err_t telemetry_store_flush(void) {
+static esp_err_t telemetry_store_flush_worker(void *ctx) {
+  (void)ctx;
   if (!s_store_mutex)
     return ESP_ERR_INVALID_STATE;
 
-  /* HEAP-FIX (audit 2026-09-28): telemetry_record_t local_batch[32]
-   * (1920 B) lived on the caller's stack. Both callers -- telem_store_tsk
-   * and tele_persist_task -- run on 4096-byte stacks, and this function
-   * then enters the deep FatFS fopen/fwrite/fflush chain
-   * (CONFIG_FATFS_MAX_LFN=255), pushing peak stack usage to an estimated
-   * 4-6 KB: a stack overflow that corrupts the adjacent heap block / TCB
-   * (observed in the field as tlsf_walk_pool LoadProhibited and
-   * xTaskPriorityDisinherit asserts). Move the batch to PSRAM heap.
-   * Deliberately, NO task stack size is changed by this patch. */
+  /* Prefer internal DMA-capable SRAM so SDSPI DMA never bounce-copies from Octal PSRAM */
   telemetry_record_t *local_batch = (telemetry_record_t *)heap_caps_malloc(
       BATCH_BUFFER_CAPACITY * sizeof(telemetry_record_t),
-      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+      MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
+  if (!local_batch) {
+    local_batch = (telemetry_record_t *)heap_caps_malloc(
+        BATCH_BUFFER_CAPACITY * sizeof(telemetry_record_t),
+        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  }
   if (!local_batch) {
     ESP_LOGE(TAG, "Flush batch PSRAM alloc failed; batch kept staged");
     return ESP_ERR_NO_MEM;
@@ -364,9 +362,8 @@ esp_err_t telemetry_store_flush(void) {
   s_status.current_date_int = date_int;
 
   char path[128];
-  get_segment_path(date_int, path, sizeof(path));
-
   microsd_hal_lock();
+  get_segment_path(date_int, path, sizeof(path));
   FILE *f = fopen(path, "ab");
   if (!f) {
     int err = errno;
@@ -399,7 +396,21 @@ esp_err_t telemetry_store_flush(void) {
   return ESP_OK;
 }
 
-esp_err_t telemetry_store_recover(void) {
+esp_err_t telemetry_store_flush(void) {
+  if (!s_store_mutex)
+    return ESP_ERR_INVALID_STATE;
+  if (s_batch_count == 0)
+    return ESP_OK;
+  if (!microsd_hal_is_mounted()) {
+    s_status.is_mounted = false;
+    s_status.is_degraded = true;
+    return ESP_ERR_NOT_FOUND;
+  }
+  return microsd_hal_exec_sync(telemetry_store_flush_worker, NULL, 15000);
+}
+
+static esp_err_t telemetry_store_recover_worker(void *ctx) {
+  (void)ctx;
   if (!microsd_hal_is_mounted()) {
     s_status.is_mounted = false;
     s_status.is_degraded = true;
@@ -411,15 +422,16 @@ esp_err_t telemetry_store_recover(void) {
     return ESP_OK;
 
   char path[128];
+  microsd_hal_lock();
   get_segment_path(date_int, path, sizeof(path));
 
   struct stat st;
   if (stat(path, &st) != 0 || st.st_size == 0) {
     /* No file for today yet */
+    microsd_hal_unlock();
     return ESP_OK;
   }
 
-  microsd_hal_lock();
   FILE *f = fopen(path, "r+b");
   if (!f) {
     microsd_hal_unlock();
@@ -485,7 +497,17 @@ esp_err_t telemetry_store_recover(void) {
   return ESP_OK;
 }
 
-esp_err_t telemetry_store_load_recent_history(void) {
+esp_err_t telemetry_store_recover(void) {
+  if (!microsd_hal_is_mounted()) {
+    s_status.is_mounted = false;
+    s_status.is_degraded = true;
+    return ESP_ERR_NOT_FOUND;
+  }
+  return microsd_hal_exec_sync(telemetry_store_recover_worker, NULL, 20000);
+}
+
+static esp_err_t telemetry_store_load_recent_history_worker(void *ctx) {
+  (void)ctx;
   if (!microsd_hal_is_mounted()) {
     return ESP_ERR_NOT_FOUND;
   }
@@ -495,14 +517,15 @@ esp_err_t telemetry_store_load_recent_history(void) {
     return ESP_OK;
 
   char path[128];
+  microsd_hal_lock();
   get_segment_path(date_int, path, sizeof(path));
 
   struct stat st;
   if (stat(path, &st) != 0 || st.st_size == 0) {
+    microsd_hal_unlock();
     return ESP_OK;
   }
 
-  microsd_hal_lock();
   FILE *f = fopen(path, "rb");
   if (!f) {
     microsd_hal_unlock();
@@ -538,6 +561,13 @@ esp_err_t telemetry_store_load_recent_history(void) {
            "from '%s'",
            loaded, path);
   return ESP_OK;
+}
+
+esp_err_t telemetry_store_load_recent_history(void) {
+  if (!microsd_hal_is_mounted())
+    return ESP_ERR_NOT_FOUND;
+  return microsd_hal_exec_sync(telemetry_store_load_recent_history_worker, NULL,
+                               20000);
 }
 
 esp_err_t
@@ -670,16 +700,11 @@ esp_err_t telemetry_store_build_today_rollup(telemetry_day_rollup_t *out_rollup)
   return ESP_OK;
 }
 
-esp_err_t telemetry_store_record_daily_rollup(const telemetry_day_rollup_t *rollup) {
-  if (!rollup || rollup->date_int == 0)
-    return ESP_ERR_INVALID_ARG;
-  if (!microsd_hal_is_mounted())
-    return ESP_ERR_NOT_FOUND;
-
+static esp_err_t record_daily_rollup_worker(void *ctx) {
+  const telemetry_day_rollup_t *rollup = (const telemetry_day_rollup_t *)ctx;
   char path[128];
-  get_rollup_path(path, sizeof(path));
-
   microsd_hal_lock();
+  get_rollup_path(path, sizeof(path));
   FILE *f = fopen(path, "r+b");
   if (!f) {
     f = fopen(path, "w+b");
@@ -713,17 +738,25 @@ esp_err_t telemetry_store_record_daily_rollup(const telemetry_day_rollup_t *roll
   return ESP_OK;
 }
 
-esp_err_t telemetry_store_get_rollups(telemetry_day_rollup_t *out_rollups, size_t max_days, size_t *out_count) {
-  if (!out_rollups || max_days == 0 || !out_count)
+esp_err_t telemetry_store_record_daily_rollup(const telemetry_day_rollup_t *rollup) {
+  if (!rollup || rollup->date_int == 0)
     return ESP_ERR_INVALID_ARG;
-  *out_count = 0;
   if (!microsd_hal_is_mounted())
     return ESP_ERR_NOT_FOUND;
+  return microsd_hal_exec_sync(record_daily_rollup_worker, (void *)rollup, 15000);
+}
 
+typedef struct {
+  telemetry_day_rollup_t *out_rollups;
+  size_t max_days;
+  size_t *out_count;
+} get_rollups_ctx_t;
+
+static esp_err_t get_rollups_worker(void *arg) {
+  get_rollups_ctx_t *ctx = (get_rollups_ctx_t *)arg;
   char path[128];
-  get_rollup_path(path, sizeof(path));
-
   microsd_hal_lock();
+  get_rollup_path(path, sizeof(path));
   FILE *f = fopen(path, "rb");
   if (!f) {
     microsd_hal_unlock();
@@ -734,28 +767,38 @@ esp_err_t telemetry_store_get_rollups(telemetry_day_rollup_t *out_rollups, size_
   long fsize = ftell(f);
   size_t rec_size = sizeof(telemetry_day_rollup_t);
   size_t total_recs = fsize / rec_size;
-  size_t to_read = (total_recs > max_days) ? max_days : total_recs;
-  long start_pos = (total_recs > max_days) ? (long)((total_recs - max_days) * rec_size) : 0;
+  size_t to_read = (total_recs > ctx->max_days) ? ctx->max_days : total_recs;
+  long start_pos = (total_recs > ctx->max_days) ? (long)((total_recs - ctx->max_days) * rec_size) : 0;
 
   fseek(f, start_pos, SEEK_SET);
-  size_t n = fread(out_rollups, rec_size, to_read, f);
+  size_t n = fread(ctx->out_rollups, rec_size, to_read, f);
   fclose(f);
   microsd_hal_unlock();
 
-  *out_count = n;
+  *(ctx->out_count) = n;
   return ESP_OK;
 }
 
-esp_err_t telemetry_store_get_rollup_for_date(int date_int, telemetry_day_rollup_t *out_rollup) {
-  if (date_int == 0 || !out_rollup)
+esp_err_t telemetry_store_get_rollups(telemetry_day_rollup_t *out_rollups, size_t max_days, size_t *out_count) {
+  if (!out_rollups || max_days == 0 || !out_count)
     return ESP_ERR_INVALID_ARG;
+  *out_count = 0;
   if (!microsd_hal_is_mounted())
     return ESP_ERR_NOT_FOUND;
+  get_rollups_ctx_t ctx = {.out_rollups = out_rollups, .max_days = max_days, .out_count = out_count};
+  return microsd_hal_exec_sync(get_rollups_worker, &ctx, 15000);
+}
 
+typedef struct {
+  int date_int;
+  telemetry_day_rollup_t *out_rollup;
+} get_rollup_date_ctx_t;
+
+static esp_err_t get_rollup_for_date_worker(void *arg) {
+  get_rollup_date_ctx_t *ctx = (get_rollup_date_ctx_t *)arg;
   char path[128];
-  get_rollup_path(path, sizeof(path));
-
   microsd_hal_lock();
+  get_rollup_path(path, sizeof(path));
   FILE *f = fopen(path, "rb");
   if (!f) {
     microsd_hal_unlock();
@@ -765,8 +808,8 @@ esp_err_t telemetry_store_get_rollup_for_date(int date_int, telemetry_day_rollup
   telemetry_day_rollup_t rec;
   bool found = false;
   while (fread(&rec, sizeof(telemetry_day_rollup_t), 1, f) == 1) {
-    if (rec.magic == TELEMETRY_ROLLUP_MAGIC && (int)rec.date_int == date_int) {
-      *out_rollup = rec;
+    if (rec.magic == TELEMETRY_ROLLUP_MAGIC && (int)rec.date_int == ctx->date_int) {
+      *(ctx->out_rollup) = rec;
       found = true;
       break;
     }
@@ -777,6 +820,15 @@ esp_err_t telemetry_store_get_rollup_for_date(int date_int, telemetry_day_rollup
   return found ? ESP_OK : ESP_ERR_NOT_FOUND;
 }
 
+esp_err_t telemetry_store_get_rollup_for_date(int date_int, telemetry_day_rollup_t *out_rollup) {
+  if (date_int == 0 || !out_rollup)
+    return ESP_ERR_INVALID_ARG;
+  if (!microsd_hal_is_mounted())
+    return ESP_ERR_NOT_FOUND;
+  get_rollup_date_ctx_t ctx = {.date_int = date_int, .out_rollup = out_rollup};
+  return microsd_hal_exec_sync(get_rollup_for_date_worker, &ctx, 15000);
+}
+
 static void telemetry_store_task(void *pvParameters) {
   (void)pvParameters;
   s_store_task_handle = xTaskGetCurrentTaskHandle();
@@ -784,7 +836,7 @@ static void telemetry_store_task(void *pvParameters) {
            TASK_TELEMETRY_PRIO - 1);
   vTaskDelay(pdMS_TO_TICKS(2000));
 
-  /* Initial boot recovery and cache restoration */
+  /* Initial boot recovery and cache restoration via internal-SRAM sd_owner_tsk */
   if (microsd_hal_is_mounted()) {
     (void)telemetry_store_recover();
     (void)telemetry_store_load_recent_history();

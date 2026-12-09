@@ -365,8 +365,8 @@ async function doHydrateOperationalState(providedIp?: string): Promise<void> {
               status: "Active",
               operationalStatus: "LIVE",
               authoritySource: "ESP32_DIRECT",
-              emergencyStopped: espStatus.safety?.emergencyStopped !== undefined 
-                ? Boolean(espStatus.safety.emergencyStopped) 
+              emergencyStopped: espStatus.safety?.emergencyStopped !== undefined
+                ? Boolean(espStatus.safety.emergencyStopped)
                 : existing.emergencyStopped,
               systemStatus: espStatus.safety?.emergencyStopped
                 ? "CRITICAL"
@@ -440,15 +440,26 @@ async function doHydrateOperationalState(providedIp?: string): Promise<void> {
             }
 
             if (espStatus.sensors) {
-              for (const g of reconstructed.greenhouses) {
-                if (g.complexId === devComplexId) {
+              const complexGhs = reconstructed.greenhouses.filter((g) => g.complexId === devComplexId);
+              complexGhs.forEach((g, ghIdx) => {
+                const isGh2 = ghIdx === 1;
+                if (isGh2) {
+                  g.telemetry.temperatureC =
+                    espStatus.sensors.temperatureAirGh2C !== undefined
+                      ? (espStatus.sensors.temperatureAirGh2C as number | null)
+                      : null;
+                  g.telemetry.humidityPct =
+                    espStatus.sensors.humidityGh2Pct !== undefined
+                      ? (espStatus.sensors.humidityGh2Pct as number | null)
+                      : null;
+                  if (espStatus.sensors.floatLowerGh2Ok !== undefined) {
+                    g.telemetry.tankPct = espStatus.sensors.floatLowerGh2Ok ? 100 : 0;
+                  }
+                } else {
                   if (espStatus.sensors.temperatureAirC !== undefined) {
                     g.telemetry.temperatureC = (espStatus.sensors.temperatureAirC as number | null);
                   } else if (espStatus.sensors.temperatureC !== undefined && espStatus.sensors.temperatureWaterC === undefined) {
                     g.telemetry.temperatureC = (espStatus.sensors.temperatureC as number | null);
-                  }
-                  if (espStatus.sensors.temperatureWaterC !== undefined) {
-                    g.telemetry.waterTemperatureC = (espStatus.sensors.temperatureWaterC as number | null);
                   }
                   if (espStatus.sensors.humidityPct !== undefined) {
                     g.telemetry.humidityPct = (espStatus.sensors.humidityPct as number | null);
@@ -456,52 +467,67 @@ async function doHydrateOperationalState(providedIp?: string): Promise<void> {
                   if (espStatus.sensors.floatLowerOk !== undefined) {
                     g.telemetry.tankPct = espStatus.sensors.floatLowerOk ? 100 : 0;
                   }
-                  if (espStatus.sensors.dht22RetryState || espStatus.sensors.ds18b20RetryState || espStatus.sensors.lightRetryState) {
-                    g.telemetry.sensorRetries = {
-                      ...(g.telemetry.sensorRetries || {}),
-                      dht22: espStatus.sensors.dht22RetryState ? {
-                        state: espStatus.sensors.dht22RetryState,
-                        retryCount: Number(espStatus.sensors.dht22RetryCount ?? 0),
-                        maxRetries: 10,
-                      } : undefined,
-                      ds18b20: espStatus.sensors.ds18b20RetryState ? {
-                        state: espStatus.sensors.ds18b20RetryState,
-                        retryCount: Number(espStatus.sensors.ds18b20RetryCount ?? 0),
-                        maxRetries: 10,
-                      } : undefined,
-                      light: espStatus.sensors.lightRetryState ? {
-                        state: espStatus.sensors.lightRetryState,
-                        retryCount: Number(espStatus.sensors.lightRetryCount ?? 0),
-                        maxRetries: 10,
-                      } : undefined,
-                    };
-                  }
                 }
-              }
+                if (espStatus.sensors.temperatureWaterC !== undefined) {
+                  g.telemetry.waterTemperatureC = (espStatus.sensors.temperatureWaterC as number | null);
+                }
+                if (espStatus.sensors.dht22RetryState || espStatus.sensors.ds18b20RetryState || espStatus.sensors.lightRetryState) {
+                  g.telemetry.sensorRetries = {
+                    ...(g.telemetry.sensorRetries || {}),
+                    dht22: !isGh2 && espStatus.sensors.dht22RetryState ? {
+                      state: espStatus.sensors.dht22RetryState,
+                      retryCount: Number(espStatus.sensors.dht22RetryCount ?? 0),
+                      maxRetries: 10,
+                    } : undefined,
+                    ds18b20: espStatus.sensors.ds18b20RetryState ? {
+                      state: espStatus.sensors.ds18b20RetryState,
+                      retryCount: Number(espStatus.sensors.ds18b20RetryCount ?? 0),
+                      maxRetries: 10,
+                    } : undefined,
+                    light: espStatus.sensors.lightRetryState ? {
+                      state: espStatus.sensors.lightRetryState,
+                      retryCount: Number(espStatus.sensors.lightRetryCount ?? 0),
+                      maxRetries: 10,
+                    } : undefined,
+                  };
+                }
+              });
             }
 
             if (espStatus.actuators) {
-              for (const g of reconstructed.greenhouses) {
-                if (g.complexId === devComplexId) {
-                  const lightingVal = espStatus.actuators.lighting !== undefined
-                    ? Boolean(espStatus.actuators.lighting)
-                    : espStatus.actuators.ghLighting !== undefined
+              const complexGhs = reconstructed.greenhouses.filter((g) => g.complexId === devComplexId);
+              complexGhs.forEach((g, ghIdx) => {
+                const isGh2 = ghIdx === 1;
+                const lightingVal = espStatus.actuators.lighting !== undefined
+                  ? Boolean(espStatus.actuators.lighting)
+                  : espStatus.actuators.ghLighting !== undefined
                     ? Boolean(espStatus.actuators.ghLighting)
                     : g.telemetry.actuators?.lighting;
-                  const blowerVal = espStatus.actuators.blowerFan !== undefined
-                    ? Boolean(espStatus.actuators.blowerFan)
-                    : g.telemetry.actuators?.blowerFan;
-                  const wellPumpVal = espStatus.actuators.wellPump !== undefined
-                    ? Boolean(espStatus.actuators.wellPump)
-                    : g.telemetry.actuators?.wellPump;
-                  g.telemetry.actuators = {
-                    ...(g.telemetry.actuators || {}),
-                    ...(lightingVal !== undefined ? { lighting: lightingVal } : {}),
-                    ...(blowerVal !== undefined ? { blowerFan: blowerVal } : {}),
-                    ...(wellPumpVal !== undefined ? { wellPump: wellPumpVal } : {}),
-                  };
-                }
-              }
+                const blowerVal = espStatus.actuators.blowerFan !== undefined
+                  ? Boolean(espStatus.actuators.blowerFan)
+                  : g.telemetry.actuators?.blowerFan;
+                const wellPumpVal = espStatus.actuators.wellPump !== undefined
+                  ? Boolean(espStatus.actuators.wellPump)
+                  : g.telemetry.actuators?.wellPump;
+                const distPumpVal = isGh2
+                  ? (espStatus.actuators.distPumpGh2 !== undefined ? Boolean(espStatus.actuators.distPumpGh2) : g.telemetry.actuators?.distPump)
+                  : (espStatus.actuators.distPump !== undefined ? Boolean(espStatus.actuators.distPump) : g.telemetry.actuators?.distPump);
+                const inletValveVal = isGh2
+                  ? (espStatus.actuators.valveGh2 !== undefined ? Boolean(espStatus.actuators.valveGh2) : g.telemetry.actuators?.inletValve)
+                  : (espStatus.actuators.valveGh1 !== undefined ? Boolean(espStatus.actuators.valveGh1) : g.telemetry.actuators?.inletValve);
+                const mixingPumpVal = espStatus.actuators.mixingPump !== undefined
+                  ? Boolean(espStatus.actuators.mixingPump)
+                  : g.telemetry.actuators?.mixingPump;
+                g.telemetry.actuators = {
+                  ...(g.telemetry.actuators || {}),
+                  ...(lightingVal !== undefined ? { lighting: lightingVal } : {}),
+                  ...(blowerVal !== undefined ? { blowerFan: blowerVal } : {}),
+                  ...(wellPumpVal !== undefined ? { wellPump: wellPumpVal } : {}),
+                  ...(distPumpVal !== undefined ? { distPump: distPumpVal } : {}),
+                  ...(inletValveVal !== undefined ? { inletValve: inletValveVal } : {}),
+                  ...(mixingPumpVal !== undefined ? { mixingPump: mixingPumpVal } : {}),
+                };
+              });
             }
           }
         } catch (directErr) {
@@ -521,9 +547,9 @@ async function doHydrateOperationalState(providedIp?: string): Promise<void> {
             const channels = (Array.isArray(r.dosingChannels) && r.dosingChannels.length > 0)
               ? r.dosingChannels
               : [
-                  { componentId: "dosing_a", requestedMl: resolvedA },
-                  { componentId: "dosing_b", requestedMl: resolvedB },
-                ];
+                { componentId: "dosing_a", requestedMl: resolvedA },
+                { componentId: "dosing_b", requestedMl: resolvedB },
+              ];
             return {
               id: r.recipeId || r.id,
               recipeId: r.recipeId || r.id,
@@ -649,9 +675,9 @@ async function doHydrateOperationalState(providedIp?: string): Promise<void> {
                     const resolvedChannels = (Array.isArray(s.dosingChannels) && s.dosingChannels.length > 0)
                       ? s.dosingChannels
                       : [
-                          { componentId: "dosing_a", requestedMl: resolvedA },
-                          { componentId: "dosing_b", requestedMl: resolvedB },
-                        ];
+                        { componentId: "dosing_a", requestedMl: resolvedA },
+                        { componentId: "dosing_b", requestedMl: resolvedB },
+                      ];
 
                     return {
                       ...s,
@@ -737,7 +763,7 @@ async function doHydrateOperationalState(providedIp?: string): Promise<void> {
                 category: comp.role || comp.supportedTypeId || undefined,
               }));
               const hasMixing = items.some((it: any) => /MIXING|TANK/i.test(it.name || it.type || "")) ||
-                                cfg.components.some((comp: any) => /MIXING|TANK/i.test(comp.name || comp.role || comp.supportedTypeId || ""));
+                cfg.components.some((comp: any) => /MIXING|TANK/i.test(comp.name || comp.role || comp.supportedTypeId || ""));
               if (hasMixing || (gh.telemetry && (gh.telemetry.tankCapacityL ?? 0) > 0)) {
                 if (!items.some((it: any) => it.name.toLowerCase().includes("mixing tank"))) {
                   items.unshift({
@@ -761,7 +787,7 @@ async function doHydrateOperationalState(providedIp?: string): Promise<void> {
         try {
           const intentsRes = await esp32Client.getScheduleIntents();
           const items = Array.isArray(intentsRes?.items) ? intentsRes.items : [];
-          
+
           for (const item of items) {
             const kind = item.kind || (
               item.action === "FERTIGATION" || item.action === "MIXING" || item.id?.startsWith("mix-") || item.id?.startsWith("fert-") || item.recipeId || item.targetWaterL || item.type === "fertigation"
@@ -772,7 +798,7 @@ async function doHydrateOperationalState(providedIp?: string): Promise<void> {
                     ? "fan"
                     : "unknown"))
             );
-            
+
             if (kind === "wellPump" || item.task || item.radar || item.type === "well_pump" || item.action === "WATER_PUMP") {
               const targetComplex = reconstructed.complexes.find((c) => c.id === item.complexId) || reconstructed.complexes[0];
               if (targetComplex) {
@@ -810,9 +836,9 @@ async function doHydrateOperationalState(providedIp?: string): Promise<void> {
               }
             } else if (kind === "fertigation" || kind === "mixing" || item.action === "FERTIGATION" || item.action === "MIXING" || item.recipeId || item.targetWaterL || item.type === "fertigation") {
               const targetGh = reconstructed.greenhouses.find(
-                (g) => g.id === item.ghId || 
-                       g.code?.toLowerCase() === item.ghId?.toLowerCase() || 
-                       g.greenhouseTag?.toLowerCase() === item.ghId?.toLowerCase()
+                (g) => g.id === item.ghId ||
+                  g.code?.toLowerCase() === item.ghId?.toLowerCase() ||
+                  g.greenhouseTag?.toLowerCase() === item.ghId?.toLowerCase()
               ) || (reconstructed.greenhouses.length === 1 ? reconstructed.greenhouses[0] : undefined);
               if (targetGh) {
                 if (!targetGh.fertigationSchedules) targetGh.fertigationSchedules = [];
@@ -846,9 +872,9 @@ async function doHydrateOperationalState(providedIp?: string): Promise<void> {
                 const resolvedChannels = (Array.isArray(item.dosingChannels) && item.dosingChannels.length > 0)
                   ? item.dosingChannels
                   : [
-                      { componentId: "dosing_a", requestedMl: resolvedDosingA },
-                      { componentId: "dosing_b", requestedMl: resolvedDosingB },
-                    ];
+                    { componentId: "dosing_a", requestedMl: resolvedDosingA },
+                    { componentId: "dosing_b", requestedMl: resolvedDosingB },
+                  ];
 
                 const trigH = (item.trigger as any)?.hour ?? item.hour;
                 const trigM = (item.trigger as any)?.minute ?? item.minute;
@@ -896,9 +922,9 @@ async function doHydrateOperationalState(providedIp?: string): Promise<void> {
               }
             } else if (kind === "fan" || item.mode || item.onAboveC !== undefined || item.type === "fan") {
               const targetGh = reconstructed.greenhouses.find(
-                (g) => g.id === item.ghId || 
-                       g.code?.toLowerCase() === item.ghId?.toLowerCase() || 
-                       g.greenhouseTag?.toLowerCase() === item.ghId?.toLowerCase()
+                (g) => g.id === item.ghId ||
+                  g.code?.toLowerCase() === item.ghId?.toLowerCase() ||
+                  g.greenhouseTag?.toLowerCase() === item.ghId?.toLowerCase()
               ) || (reconstructed.greenhouses.length === 1 ? reconstructed.greenhouses[0] : undefined);
               if (targetGh) {
                 if (!targetGh.fanSchedules) targetGh.fanSchedules = [];
@@ -1164,7 +1190,14 @@ export function updateComplexRuntime(complexId: string, data: {
   device?: { firmwareVersion?: string; hardwareModel?: string };
   configuration?: { version?: number };
   actuators?: Record<string, any>;
-  sensors?: { temperatureC?: number | null; humidityPct?: number | null; floatLowerOk?: boolean };
+  sensors?: {
+    temperatureC?: number | null;
+    temperatureAirGh2C?: number | null;
+    humidityPct?: number | null;
+    humidityGh2Pct?: number | null;
+    floatLowerOk?: boolean;
+    floatLowerGh2Ok?: boolean;
+  };
 }): void {
   const complex = snapshot.complexes.find((item) => item.id === complexId);
   if (!complex) return;
@@ -1217,7 +1250,8 @@ export function updateComplexRuntime(complexId: string, data: {
 
   const ghs = snapshot.greenhouses.filter((item) => item.complexId === complexId);
   if (ghs.length && (data.online !== undefined || data.sensors || data.actuators)) {
-    for (const greenhouse of ghs) {
+    ghs.forEach((greenhouse, ghIdx) => {
+      const isGh2 = ghIdx === 1;
       let ghChanged = false;
       const updated = structuredClone(greenhouse);
       if (data.online !== undefined && updated.online !== data.online) {
@@ -1226,43 +1260,76 @@ export function updateComplexRuntime(complexId: string, data: {
       }
       if (data.actuators) {
         const prevAct = updated.telemetry.actuators || {};
-        const lightingVal = data.actuators.lighting !== undefined
+        const nextLight = data.actuators.lighting !== undefined
           ? Boolean(data.actuators.lighting)
           : data.actuators.ghLighting !== undefined
-          ? Boolean(data.actuators.ghLighting)
-          : prevAct.lighting;
-        const nextLight = lightingVal;
+            ? Boolean(data.actuators.ghLighting)
+            : prevAct.lighting;
         const nextBlower = data.actuators.blowerFan !== undefined ? Boolean(data.actuators.blowerFan) : prevAct.blowerFan;
-        if (prevAct.lighting !== nextLight || prevAct.blowerFan !== nextBlower) {
+        const nextDist = isGh2
+          ? (data.actuators.distPumpGh2 !== undefined ? Boolean(data.actuators.distPumpGh2) : prevAct.distPump)
+          : (data.actuators.distPump !== undefined ? Boolean(data.actuators.distPump) : prevAct.distPump);
+        const nextValve = isGh2
+          ? (data.actuators.valveGh2 !== undefined ? Boolean(data.actuators.valveGh2) : prevAct.inletValve)
+          : (data.actuators.valveGh1 !== undefined ? Boolean(data.actuators.valveGh1) : prevAct.inletValve);
+        const nextMix = data.actuators.mixingPump !== undefined ? Boolean(data.actuators.mixingPump) : prevAct.mixingPump;
+        if (
+          prevAct.lighting !== nextLight ||
+          prevAct.blowerFan !== nextBlower ||
+          prevAct.distPump !== nextDist ||
+          prevAct.inletValve !== nextValve ||
+          prevAct.mixingPump !== nextMix
+        ) {
           updated.telemetry.actuators = {
             ...prevAct,
             lighting: nextLight,
             blowerFan: nextBlower,
+            distPump: nextDist,
+            inletValve: nextValve,
+            mixingPump: nextMix,
           };
           ghChanged = true;
         }
       }
       if (data.sensors) {
-        if (data.sensors.temperatureC !== undefined && updated.telemetry.temperatureC !== data.sensors.temperatureC) {
-          updated.telemetry.temperatureC = data.sensors.temperatureC;
-          ghChanged = true;
-        }
-        if (data.sensors.humidityPct !== undefined && updated.telemetry.humidityPct !== data.sensors.humidityPct) {
-          updated.telemetry.humidityPct = data.sensors.humidityPct;
-          ghChanged = true;
-        }
-        if (data.sensors.floatLowerOk !== undefined) {
-          const nextTankPct = data.sensors.floatLowerOk ? 100 : 0;
-          if (updated.telemetry.tankPct !== nextTankPct) {
-            updated.telemetry.tankPct = nextTankPct;
+        if (isGh2) {
+          if (data.sensors.temperatureAirGh2C !== undefined && updated.telemetry.temperatureC !== data.sensors.temperatureAirGh2C) {
+            updated.telemetry.temperatureC = data.sensors.temperatureAirGh2C;
             ghChanged = true;
+          }
+          if (data.sensors.humidityGh2Pct !== undefined && updated.telemetry.humidityPct !== data.sensors.humidityGh2Pct) {
+            updated.telemetry.humidityPct = data.sensors.humidityGh2Pct;
+            ghChanged = true;
+          }
+          if (data.sensors.floatLowerGh2Ok !== undefined) {
+            const nextTankPct = data.sensors.floatLowerGh2Ok ? 100 : 0;
+            if (updated.telemetry.tankPct !== nextTankPct) {
+              updated.telemetry.tankPct = nextTankPct;
+              ghChanged = true;
+            }
+          }
+        } else {
+          if (data.sensors.temperatureC !== undefined && updated.telemetry.temperatureC !== data.sensors.temperatureC) {
+            updated.telemetry.temperatureC = data.sensors.temperatureC;
+            ghChanged = true;
+          }
+          if (data.sensors.humidityPct !== undefined && updated.telemetry.humidityPct !== data.sensors.humidityPct) {
+            updated.telemetry.humidityPct = data.sensors.humidityPct;
+            ghChanged = true;
+          }
+          if (data.sensors.floatLowerOk !== undefined) {
+            const nextTankPct = data.sensors.floatLowerOk ? 100 : 0;
+            if (updated.telemetry.tankPct !== nextTankPct) {
+              updated.telemetry.tankPct = nextTankPct;
+              ghChanged = true;
+            }
           }
         }
       }
       if (ghChanged) {
         replaceGreenhouse(updated);
       }
-    }
+    });
   }
 }
 

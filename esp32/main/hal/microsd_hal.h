@@ -37,6 +37,18 @@ typedef struct {
 /* Backward-compatibility alias for storage handler */
 typedef microsd_card_info_t sdcard_card_info_t;
 
+typedef enum {
+    SD_STATE_UNINITIALIZED = 0,
+    SD_STATE_BUS_READY,
+    SD_STATE_MOUNTED,
+    SD_STATE_WARMING_UP,
+    SD_STATE_READY,
+    SD_STATE_ERROR
+} microsd_state_t;
+
+microsd_state_t microsd_hal_get_state(void);
+void microsd_hal_set_state(microsd_state_t state);
+
 /**
  * @brief Initialize MicroSD SPI driver for EasyWare EP000094 adapter (CS GPIO 48).
  * Non-blocking / fail-safe: if MicroSD card is not present, falls back gracefully to degraded mode.
@@ -57,6 +69,14 @@ bool microsd_hal_is_mounted(void);
  * @brief Check if MicroSD card hardware is detected on the SPI bus.
  */
 bool microsd_hal_is_detected(void);
+
+typedef esp_err_t (*microsd_owner_fn_t)(void *ctx);
+
+/**
+ * @brief Execute a filesystem callback synchronously on the single-owner internal-SRAM
+ * MicroSD task (Core 0), eliminating PSRAM-stack and cross-core SDSPI/DMA hazards.
+ */
+esp_err_t microsd_hal_exec_sync(microsd_owner_fn_t fn, void *ctx, uint32_t timeout_ms);
 
 /**
  * @brief Lock MicroSD access (FreeRTOS mutex) for thread-safe multi-task I/O.

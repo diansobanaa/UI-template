@@ -844,10 +844,12 @@ export const telemetryService = {
       return latestTelemetryCache.get(key)!;
     }
     const snapshot = isDirectEsp32Enabled()
-      ? await esp32Client.getTelemetry()
+      ? await esp32Client.getTelemetry(ghId || undefined)
       : await operationalPythonClient.getTelemetry(complexId, ghId);
     latestTelemetryCache.set(key, snapshot);
-    if (complexId) latestTelemetryCache.set(`${complexId}:`, snapshot);
+    if (complexId && (!ghId || !latestTelemetryCache.has(`${complexId}:`))) {
+      latestTelemetryCache.set(`${complexId}:`, snapshot);
+    }
     return snapshot;
   },
   async syncHistory(
@@ -869,13 +871,15 @@ export const telemetryService = {
       }
     }
     const history = isDirectEsp32Enabled()
-      ? await esp32Client.getTelemetryHistory(undefined, undefined, options.limit ?? 200, { range, date })
+      ? await esp32Client.getTelemetryHistory(ghId || undefined, undefined, options.limit ?? 200, { range, date })
       : await operationalPythonClient.getTelemetryHistory(complexId, ghId, { limit: options.limit ?? 200 });
     const newEntry: HistoryCacheEntry = { response: history, timestamp: now };
     telemetryHistoryCache.set(key, newEntry);
     if (isLive24H) {
       telemetryHistoryCache.set(`${complexId}:${ghId}`, newEntry);
-      if (complexId) telemetryHistoryCache.set(`${complexId}:`, newEntry);
+      if (complexId && (!ghId || !telemetryHistoryCache.has(`${complexId}:`))) {
+        telemetryHistoryCache.set(`${complexId}:`, newEntry);
+      }
     }
     return history;
   },
@@ -887,14 +891,9 @@ export const telemetryService = {
     const complexId = snapshot.complexId || "";
     const ghId = snapshot.ghId || "";
     if (complexId && ghId) {
+      // Strictly isolate cache per Greenhouse ID so GH 1 and GH 2 never cross-contaminate
       latestTelemetryCache.set(`${complexId}:${ghId}`, snapshot);
-    }
-    for (const key of Array.from(latestTelemetryCache.keys())) {
-      if (complexId && key.startsWith(`${complexId}:`)) {
-        latestTelemetryCache.set(key, { ...snapshot, ghId: key.split(":")[1] });
-      }
-    }
-    if (complexId) {
+    } else if (complexId) {
       latestTelemetryCache.set(`${complexId}:`, snapshot);
     }
   },
@@ -4110,7 +4109,10 @@ export const hardwareService = {
   },
 
   async registerComponent(data: Omit<InstalledComponent, 'componentId'>): Promise<InstalledComponent> {
-    const componentId = crypto.randomUUID();
+    const componentId =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `comp-${Date.now().toString(16)}-${Math.random().toString(16).slice(2, 8)}`;
     const next: InstalledComponent = { ...data, componentId };
     const components = await this.updateConfigurationComponents((items) => [...items, next]);
     const created = components.find((c) => c.componentId === componentId);

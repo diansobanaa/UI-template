@@ -221,3 +221,51 @@ On booting with past/due occurrences or active delivery slots, `vApplicationStac
 4. **Log Rate Limiting**:
    - Added 60s throttling to `Slot %s for GH %s originates from disabled/failed schedule %s; skipping distribution` warning in `scheduler.c` to eliminate UART flooding.
 
+
+## MicroSD Periodic `0x107` Read Timeout — Diagnosis & Recovery (SP-078)
+
+### Symptom
+Roughly once per 30–60 s at runtime:
+`sdmmc_read_sectors: error 0x107 reading blocks 3811+[0..0]` / `diskio_sdmmc: sdmmc_read_blocks failed (0x107)`.
+Before SP-078 FatFS then returned `FR_DISK_ERR` → caller saw `errno=5` (e.g. `/api/v1/storage/test` `TEST_B_WRITE: FAIL`).
+
+### Evidence (COM3, 2026-12-10, ESP-IDF v5.5.5 build — not v5.3.2)
+- Linker wrap `-Wl,--wrap=sdmmc_read_sectors/sdmmc_write_sectors` (`esp32/main/CMakeLists.txt`, `microsd_hal.c`) attributes every failure.
+- Failing read: `task=sd_owner_tsk lock_depth=2 tft_state=PAUSED cs_tft=1 dt_ms=2005` → the operation was correctly serialized, TFT was idle with CS HIGH. **Not** a TFT/shared-bus concurrency issue.
+- R1 was accepted, then no data token arrived for the whole 2000 ms `command_timeout_ms`; CMD13 status afterwards was `0x0` (card healthy).
+- One-shot probe of sectors 3811/3810/3812/0/5000, 40 reads each: **0 fails**, 5 ms each. Sector 3811 media is healthy; it is simply the most frequently re-read FAT sector, so it is where a random miss shows up.
+- Re-issuing the same read after 80 dummy `0xFF` clocks: **RECOVERED** every time observed.
+
+### Classification
+Transient, card-side missed command at the SDSPI protocol level. Software concurrency is excluded by the evidence above. The exact electrical cause (EasyWare EP000094 level shifter/regulator, wiring, card model) is **not proven** — it requires scope measurement or an A/B swap of card/module.
+
+### Implemented recovery (keeps data integrity)
+`__wrap_sdmmc_read_sectors` / `__wrap_sdmmc_write_sectors` in `microsd_hal.c`:
+1. Original ESP-IDF error lines are not suppressed.
+2. Logs `[SD_DIAG] READ|WRITE FAIL ...` with task, sector, lock depth, TFT state, CS levels, elapsed time, totals.
+3. Sends 80 dummy clocks and re-issues the same sector operation once (sector reads/writes are idempotent).
+4. Logs `[SD_DIAG] ... RETRY -> RECOVERED|FAILED`. Only a FAILED retry reaches FatFS as `FR_DISK_ERR`.
+
+Cost: each event stalls the SD owner task (and TFT, which is paused for SD ops) for ~2 s. Scheduler, safety monitor and pump interlocks do not depend on MicroSD and are unaffected.
+
+### Also in SP-078
+- All telemetry rollup read/write paths, telemetry/event log reads, and SD log appends run through `microsd_hal_exec_sync()` on `sd_owner_tsk` (internal SRAM stack, Core 0).
+- `microsd_hal_exec_sync()` waits for completion after a request is queued (no dangling stack request on timeout).
+- TFT and dummy-clock `spi_transaction_t` descriptors are static internal SRAM (never on PSRAM task stacks).
+- `/sdcard/mixing_pool.bin` accesses wrapped in `microsd_hal_lock()`.
+
+## Dual Isolated SPI Bus Resolution — TFT on `SPI3_HOST` & MicroSD CS on `GPIO 16` (SP-079)
+
+### Motivation
+Even with full software serialization, internal-SRAM `sd_owner_tsk`, 80-clock dummy flush, and 1× sector auto-retry (SP-078), live 45-minute uptime testing on shared `SPI2_HOST` still produced `1/5 FAIL` (HTTP 500) due to the EasyWare EP000094 level-shifter shared-bus interaction and the onboard WS2812 RGB LED load on `GPIO 48`.
+
+### Final Hardware & Firmware Architecture
+- **MicroSD (`SPI2_HOST` Exclusive, 1 MHz):** `SCK=11`, `MOSI=12`, `MISO=13`, `CS=16` (Left-9, clean GPIO moved from `GPIO 48`).
+- **TFT ST7735 (`SPI3_HOST` Exclusive, 4 MHz, write-only):** `SCK=7` (Left-7), `MOSI/SDA=1` (Right-4), `CS=14`, `DC=21`, `RST=42`.
+- **`GPIO 48` (Right-16):** Returned to onboard WS2812 RGB LED; both `GPIO 48` and `GPIO 38` are cleared via RMT at boot.
+- **`microsd_hal_lock()` / `unlock()`:** No longer pauses TFT or flushes per-lock dummy clocks since `SPI2_HOST` is 100% exclusive to MicroSD. Legacy `GPIO 16` input configuration removed from `sensor_hal.c`.
+
+### Live Hardware Verification (COM3, 2026-12-10, ESP-IDF v5.5.5)
+- Cold boot mount on `SPI2_HOST` (`CS=16`): **PASS** (`7431 MB`, `Phase C` PASS, `Phase D` Post-TFT PASS in 277 ms, restored 3,121 telemetry records).
+- TFT ST7735 on `SPI3_HOST` (`SCK=7, MOSI=1, CS=14, DC=21, RST=42` @ 4 MHz): **PASS** (1 Hz refresh + 6× `GPIO 0` full-screen transitions).
+- 90-second concurrent stress test: **`30/30` `GET /api/v1/storage/test` PASS**, **`15/15` `GET /api/v1/recipes` PASS**, **`0` `0x107` / `[SD_DIAG]` / `errno=5` errors**, internal heap stable (`82,367 B` free, `integrity=OK`).

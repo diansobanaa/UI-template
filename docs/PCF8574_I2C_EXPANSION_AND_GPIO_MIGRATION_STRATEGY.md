@@ -68,17 +68,21 @@ Sebelum eksekusi, re-audit keselamatan komprehensif dilakukan untuk memastikan m
 | Komponen | Status Sebelum Migrasi | Status Sesudah Migrasi | Alasan Teknis & Keamanan |
 |:---|:---:|:---:|:---|
 | **Well Pump (Relay CH1)** | ESP32 GPIO 1 | **PCF8574 Pin P0** | Active-LOW, switching lambat, aman di I2C. Membebaskan GPIO 1. |
-| **Distribution Pump (Relay CH2)** | ESP32 GPIO 2 | **PCF8574 Pin P1** | Active-LOW, switching lambat, aman di I2C. Membebaskan GPIO 2. |
-| **Greenhouse Light (Relay CH3)**| ESP32 GPIO 10 | **PCF8574 Pin P2** | Active-LOW, kontrol penerangan, aman di I2C. Membebaskan GPIO 10. |
+| **Fertigation Pump GH 1 (Relay CH2)** | ESP32 GPIO 2 | **PCF8574 Pin P1** | Active-LOW, switching lambat, aman di I2C. Membebaskan GPIO 2. |
+| **Fertigation Pump GH 2 (Relay CH3)** | — | **PCF8574 Pin P2** | Active-LOW, pompa fertigasi GH 2 di I2C. |
 | **Mixing Pond Pump (Relay CH4)** | ESP32 GPIO 40 | **PCF8574 Pin P3** | Active-LOW, sirkulasi pupuk, aman di I2C. Membebaskan GPIO 40. |
-| **DHT22 / AM2302 (Data)** | GPIO 41 (RUSAK) | **ESP32 GPIO 1 (PIN BEBAS)**| **DIPINDAHKAN KE GPIO 1**. Butuh *native* single-wire microsecond timing. |
+| **Greenhouse Light (Relay CH5)** | ESP32 GPIO 10 / P2 | **PCF8574 Pin P4** | Active-LOW, kontrol penerangan, aman di I2C. |
+| **Greenhouse Blower Fan (Relay CH6)** | ESP32 GPIO 7 | **PCF8574 Pin P5** | **DIPINDAHKAN KE PCF8574 P5.** Membebaskan GPIO 7 sebagai spare bersih. |
+| **Solenoid Valve GH 1 (Relay CH7)** | — | **PCF8574 Pin P6** | Active-LOW, katup solenoid GH 1 di I2C. |
+| **Solenoid Valve GH 2 (Relay CH8)** | — | **PCF8574 Pin P7** | Active-LOW, katup solenoid GH 2 di I2C. |
+| **GY-SHT31 (SHT31-D Temp & RH)** | GPIO 1 (DHT22) | **I2C GPIO 8 & 9 (`0x44`/`0x45`)** | Menggantikan DHT22; membebaskan **GPIO 1** sebagai spare bersih. |
 | **Lower Float Switch Tangki** | ESP32 GPIO 10 | **DIPINDAHKAN KE GPIO 10** | **SUDAH DIGANTI KE GPIO 10.** Interlock batas kering pompa fertigasi, native direct GPIO 10 (Left-16, ex-Relay Ch 3). |
 | **DS18B20 Suhu Air Tangki** | ESP32 GPIO 17 | **TETAP DI GPIO 17** | **TIDAK BERUBAH.** Protokol 1-Wire butuh mikrodetik timing murni. |
 | **Flow Meter ZJ-B1 Air Baku** | ESP32 GPIO 15 | **TETAP DI GPIO 15** | **TIDAK BERUBAH.** Butuh Hardware ISR pulse counter direct pin. |
 | **MOSFET Pompa Celup 1** | ESP32 GPIO 4 | **TETAP DI GPIO 4** | **TIDAK BERUBAH.** Active-HIGH, cegah glitch pompa hidup sendiri saat boot. |
 | **MOSFET Dosing Pump A** | ESP32 GPIO 5 | **TETAP DI GPIO 5** | **TIDAK BERUBAH.** Active-HIGH, cegah takaran pupuk bocor saat boot. |
 | **MOSFET Dosing Pump B** | ESP32 GPIO 6 | **TETAP DI GPIO 6** | **TIDAK BERUBAH.** Active-HIGH, cegah asam/buffer bocor saat boot. |
-| **MOSFET Blower Fan Output** | ESP32 GPIO 7 | **TETAP DI GPIO 7** | **TIDAK BERUBAH.** Active-HIGH, jalur gate MOSFET khusus. |
+| **GPIO 7 (ex-Blower Fan)** | ESP32 GPIO 7 | **BEBAS (SPARE BERSIH)** | Blower Fan dipindahkan ke PCF8574 P5; GPIO 7 bebas untuk ekspansi. |
 | **MOSFET Active Buzzer** | ESP32 GPIO 18 | **TETAP DI GPIO 18** | **TIDAK BERUBAH.** Active-HIGH, alarm sounder isolasi MOSFET. |
 | **Layar ST7735 & MicroSD** | SPI GPIO 11, 12, 13, 14, 21, 42, 48 | **TETAP DI SPI ASLI** | **TIDAK BERUBAH.** Butuh bus SPI kecepatan tinggi 20 MHz. |
 | **RTC DS3231 (Jam Presisi)** | I2C GPIO 8 & 9 | **TETAP DI GPIO 8 & 9** | Berbagi bus I2C secara paralel bersama PCF8574. |
@@ -122,23 +126,27 @@ Sebelum eksekusi, re-audit keselamatan komprehensif dilakukan untuk memastikan m
                                |
             Pin Output P0 - P3 | (Active-LOW Optocoupler Trigger)
                                v
-               +---------------------------------+
-               |   MODUL RELAY 4-CHANNEL         |
-               |                                 |
-               |   IN1 <--- PCF8574 P0 (Well)    |  ===> 220V AC Pompa Sumur
-               |   IN2 <--- PCF8574 P1 (Dist)    |  ===> 220V AC Pompa Distribusi
-               |   IN3 <--- PCF8574 P2 (Light)   |  ===> 220V AC Lampu Greenhouse
-               |   IN4 <--- PCF8574 P3 (Mixing)  |  ===> 220V AC Pompa Sirkulasi
-               +---------------------------------+
+               +---------------------------------------------+
+               |   MODUL RELAY 8-CHANNEL / PCF8574 (0x20)    |
+               |                                             |
+               |   IN1 <--- PCF8574 P0 (Well Pump)           |
+               |   IN2 <--- PCF8574 P1 (Fertigation GH 1)    |
+               |   IN3 <--- PCF8574 P2 (Fertigation GH 2)    |
+               |   IN4 <--- PCF8574 P3 (Mixing Pump)         |
+               |   IN5 <--- PCF8574 P4 (GH Lighting)         |
+               |   IN6 <--- PCF8574 P5 (Blower Fan, ex-GPIO7)|
+               |   IN7 <--- PCF8574 P6 (Solenoid Valve GH 1) |
+               |   IN8 <--- PCF8574 P7 (Solenoid Valve GH 2) |
+               +---------------------------------------------+
 
 ========================================================================================
                  PIN ASLI ESP32 YANG BEBAS (DIGUNAKAN UNTUK SENSOR)
 ========================================================================================
 
-   ESP32 GPIO 1  (Right-4, Eks-Relay 1) ----> DATA DHT22 / AM2302 (Greenhouse Temp & RH)
-   ESP32 GPIO 2  (Right-5, Eks-Relay 2) ----> BEBAS (Cadangan Sensor Suhu/RH #2)
+   ESP32 GPIO 1  (Right-4, Eks-DHT22)    ----> BEBAS (Cadangan GPIO Bersih; digantikan GY-SHT31 I2C 0x44)
+   ESP32 GPIO 2  (Right-5, Eks-Relay 2) ----> LOWER FLOAT SWITCH GH 2 (Pelampung Bawah GH 2)
    ESP32 GPIO 10 (Left-16, Eks-Relay 3) ----> PELAMPUNG BAWAH TANGKI MIXING (Lower Float Switch Interlock Kering)
-   ESP32 GPIO 40 (Right-8, Eks-Relay 4) ----> BEBAS (Cadangan Sensor / Aktuator Masa Depan)
+   ESP32 GPIO 7  (Left-7, Eks-Blower)   ----> BEBAS (Cadangan GPIO Bersih; Blower di PCF8574 P5)
 
 ========================================================================================
                  PIN ASLI ESP32 YANG TETAP AMAN TIDAK BERUBAH
@@ -147,7 +155,7 @@ Sebelum eksekusi, re-audit keselamatan komprehensif dilakukan untuk memastikan m
    ESP32 GPIO 16 (Left-9)  -------------> BEBAS / SPARE (Eks-FS400A)
    ESP32 GPIO 17 (Left-10) -------------> DS18B20 SUHU AIR TANGKI (1-Wire Data)
    ESP32 GPIO 15 (Left-8)  -------------> FLOW METER ZJ-B1 AIR BAKU (Pulse Interrupt)
-   ESP32 GPIO 4, 5, 6, 7, 18 -----------> DRIVER MOSFET POMPA CELUP, DOSING A/B, BLOWER, BUZZER
+   ESP32 GPIO 4, 5, 6, 18 --------------> DRIVER MOSFET POMPA CELUP, DOSING A/B, BUZZER (GPIO 7 BEBAS)
    ESP32 GPIO 11, 12, 13, 14, 21, 42 ---> LAYAR TFT ST7735 & MICROSD (SPI Bus Cepat)
    ESP32 GPIO 41 (Right-7) -------------> DISCONNECT / RETIRED (Pin Rusak Fisik Silikon)
 ```
@@ -167,7 +175,7 @@ Pemasangan fisik modul PCF8574 telah selesai dilakukan dan diuji secara live pad
    - **IN2 (Fertigate / Distribution Pump):** Terhubung ke PCF8574 Pin **P1** (Shadow bit 1, Active-LOW `0xFD`).
    - **IN3 (Greenhouse Lighting / Lampu):** Terhubung ke PCF8574 Pin **P2** (Shadow bit 2, Active-LOW `0xFB`).
    - **IN4 (Mixing Pond Pump):** Terhubung ke PCF8574 Pin **P3** (Shadow bit 3, Active-LOW `0xF7`).
-5. **Sensor DHT22 / AM2302:** Terpasang pada pin native bersih **GPIO 1** (Right-4).
+5. **Sensor Lingkungan GY-SHT31 (SHT31-D):** Terpasang pada shared I2C bus (GPIO 8 SDA, GPIO 9 SCL, alamat `0x44`/`0x45`), menggantikan DHT22 dan membebaskan **GPIO 1** sebagai spare bersih.
 6. **Lower Float Switch Tangki Mixing:** Terpasang pada pin native bersih **GPIO 10** (Left-16, eks-Relay Ch 3).
 
 ### 5.2. Firmware Driver & Telemetri Diagnostik

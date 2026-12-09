@@ -1,4 +1,5 @@
 #include "services/safety_monitor.h"
+#include "config/pin_config.h"
 #include "services/command_mgr.h"
 #include "services/event_mgr.h"
 #include "services/transfer_mgr.h"
@@ -51,6 +52,9 @@ static bool s_tamper_is_open = false;
 static bool s_tamper_latched = false;
 static int64_t s_tamper_last_repeat_log_ms = 0;
 static int64_t s_fert_dry_first_seen_us = 0;
+static int64_t s_fert_dry_first_seen_us_gh2 = 0;
+static bool s_tank_low_gh1_tripped = false;
+static bool s_tank_low_gh2_tripped = false;
 
 static void copy_out(char *dst, size_t dst_len, const char *src)
 {
@@ -99,9 +103,22 @@ static bool role_needs_lower_float_protection(const hw_component_info_t *compone
     return strcasestr(component->role, "DISTRIBUTION_PUMP") ||
            strcasestr(component->role, "DELIVERY_PUMP") ||
            strcasestr(component->role, "FERTIGATION_PUMP") ||
+           strcasestr(component->role, "FERTIGATION_GH2") ||
            strcasestr(component->role, "DIST_PUMP") ||
            strcasestr(component->supported_type_id, "DISTRIBUTION_PUMP") ||
            strcasestr(component->supported_type_id, "DIST_PUMP");
+}
+
+static bool component_is_gh2_dist(const hw_component_info_t *component)
+{
+    if (!component) return false;
+    return strcasecmp(component->component_id, "pump_dist_gh2") == 0 ||
+           strcasecmp(component->component_id, "pump_fert_gh2") == 0 ||
+           strcasecmp(component->role, "DIST_PUMP_GH2") == 0 ||
+           strcasecmp(component->role, "FERTIGATION_GH2") == 0 ||
+           (component->wiring.interface == HW_INTERFACE_I2C &&
+            component->wiring.channel == PCF_PIN_RELAY_CH3) ||
+           hardware_registry_is_gh2(component->assignment.gh_id);
 }
 
 static uint32_t json_u32(const cJSON *obj, const char *key, uint32_t fallback)
@@ -311,11 +328,10 @@ static void safety_monitor_task(void *arg)
                     safety_set_fault("WATER_TEMP_HIGH", "Water temperature exceeded 45.0 C.", true, false);
                 }
 
-                /* Low-level protection is local and targeted: stop operational
-                 * distribution pumps when the configured lower-level input says dry.
-                 * CRITICAL: Raw water fill pumps (RAW_SUBMERSIBLE, WELL_PUMP) transfer water
-                 * INTO the mixing tank and must NOT be stopped when the mixing tank is dry.
-                 * Also, components owned by ACTUATOR_OWNER_CALIBRATION are exempt during calibration. */
+                /* Per-GH Independent Low-Level Dry-Run Protection (SP-081):
+                 * - GH 1 lower float (GPIO 10) protects ONLY GH 1 distribution pumps (pump_dist, P1).
+                 * - GH 2 lower float (GPIO 2) protects ONLY GH 2 distribution pumps (pump_dist_gh2, P2).
+                 * Raw water fill pumps (RAW_SUBMERSIBLE, WELL_PUMP) and calibration-owned pumps are exempt. */
                 if (!sensors.float_lower_ok) {
                     if (!transfer_mgr_is_fertigation_running()) {
                         s_fert_dry_first_seen_us = 0;
@@ -324,41 +340,105 @@ static void safety_monitor_task(void *arg)
                     for (size_t i = 0; i < count; ++i) {
                         hw_component_info_t info;
                         if (hardware_registry_get_by_index(i, &info) != ESP_OK || !hardware_registry_is_operational(info.component_id)) continue;
-                        if (!role_needs_lower_float_protection(&info)) continue;
+                        if (!role_needs_lower_float_protection(&info) || component_is_gh2_dist(&info)) continue;
                         bool on = false; actuator_owner_t owner; uint32_t runtime = 0;
                         if (actuator_hal_get_component_status(info.component_id, &on, &owner, &runtime) == ESP_OK && on) {
                             if (owner == ACTUATOR_OWNER_CALIBRATION) continue;
-
-                            /* Pilar 3: Harmonize normal Transfer Water shutdown with safety failsafe.
-                             * On Transfer Water, lower float DRY is the normal condition to stop distribution pump.
-                             * If fertigation transfer is actively running and worker task is healthy,
-                             * grant a bounded 2.0s grace period for worker task to complete its 3-tick (600ms)
-                             * normal shutdown (TANGKI_HABIS_NORMAL) without triggering false TANK_LOW alarm. */
                             const bool is_transfer_owned = (owner == ACTUATOR_OWNER_FERTIGATION || owner == ACTUATOR_OWNER_TRANSFER);
                             if (is_transfer_owned && transfer_mgr_is_fertigation_running() && transfer_mgr_is_active_delivery_healthy()) {
                                 if (s_fert_dry_first_seen_us == 0) {
                                     s_fert_dry_first_seen_us = esp_timer_get_time();
-                                    ESP_LOGI(TAG, "Lower float DRY on active fertigation transfer: granting 2.0s worker grace period for '%s'.",
+                                    ESP_LOGI(TAG, "GH1 lower float DRY on active transfer: granting 2.0s worker grace period for '%s'.",
                                              info.component_id);
                                 }
-                                int64_t elapsed_us = esp_timer_get_time() - s_fert_dry_first_seen_us;
-                                if (elapsed_us < 2000000LL) {
-                                    /* Allow worker to complete normal confirmation & shutdown */
+                                if ((esp_timer_get_time() - s_fert_dry_first_seen_us) < 2000000LL) {
                                     continue;
                                 }
-                                ESP_LOGE(TAG, "Transfer worker 2.0s grace period EXPIRED with pump '%s' still ON: safety monitor failsafe taking over!",
+                                ESP_LOGE(TAG, "GH1 transfer worker 2.0s grace period EXPIRED with pump '%s' still ON: safety failsafe taking over!",
                                          info.component_id);
                             }
-
                             (void)actuator_hal_force_off_component(info.component_id);
-                            safety_set_fault("TANK_LOW", "Lower-level protection stopped an active distribution pump.", false, false);
-                            (void)command_mgr_notify_component_safety_fault(info.component_id, "TANK_LOW", "Lower-level protection stopped the component.");
+                            s_tank_low_gh1_tripped = true;
+                            safety_set_fault("TANK_LOW", "GH1 lower-level protection stopped active distribution pump.", false, false);
+                            (void)command_mgr_notify_component_safety_fault(info.component_id, "TANK_LOW", "GH1 lower-level protection stopped the component.");
                         }
                     }
                 } else {
                     s_fert_dry_first_seen_us = 0;
-                    (void)alarm_mgr_resolve("TANK_LOW", NULL);
+                }
+
+                if (!sensors.float_lower_gh2_ok) {
+                    if (!transfer_mgr_is_fertigation_running()) {
+                        s_fert_dry_first_seen_us_gh2 = 0;
+                    }
+                    const size_t count = hardware_registry_get_count();
+                    bool handled_in_registry = false;
+                    for (size_t i = 0; i < count; ++i) {
+                        hw_component_info_t info;
+                        if (hardware_registry_get_by_index(i, &info) != ESP_OK || !hardware_registry_is_operational(info.component_id)) continue;
+                        if (!role_needs_lower_float_protection(&info) || !component_is_gh2_dist(&info)) continue;
+                        handled_in_registry = true;
+                        bool on = false; actuator_owner_t owner; uint32_t runtime = 0;
+                        if (actuator_hal_get_component_status(info.component_id, &on, &owner, &runtime) == ESP_OK && on) {
+                            if (owner == ACTUATOR_OWNER_CALIBRATION) continue;
+                            const bool is_transfer_owned = (owner == ACTUATOR_OWNER_FERTIGATION || owner == ACTUATOR_OWNER_TRANSFER);
+                            if (is_transfer_owned && transfer_mgr_is_fertigation_running() && transfer_mgr_is_active_delivery_healthy()) {
+                                if (s_fert_dry_first_seen_us_gh2 == 0) {
+                                    s_fert_dry_first_seen_us_gh2 = esp_timer_get_time();
+                                    ESP_LOGI(TAG, "GH2 lower float DRY on active transfer: granting 2.0s worker grace period for '%s'.",
+                                             info.component_id);
+                                }
+                                if ((esp_timer_get_time() - s_fert_dry_first_seen_us_gh2) < 2000000LL) {
+                                    continue;
+                                }
+                                ESP_LOGE(TAG, "GH2 transfer worker 2.0s grace period EXPIRED with pump '%s' still ON: safety failsafe taking over!",
+                                         info.component_id);
+                            }
+                            (void)actuator_hal_force_off_component(info.component_id);
+                            s_tank_low_gh2_tripped = true;
+                            safety_set_fault("TANK_LOW", "GH2 lower-level protection stopped active distribution pump.", false, false);
+                            (void)command_mgr_notify_component_safety_fault(info.component_id, "TANK_LOW", "GH2 lower-level protection stopped the component.");
+                        }
+                    }
+                    /* Direct HAL failsafe if pump_dist_gh2 is ON even when not yet in components.json */
+                    if (!handled_in_registry) {
+                        bool gh2_on = false;
+                        actuator_owner_t gh2_owner = ACTUATOR_OWNER_NONE;
+                        uint32_t gh2_rt = 0;
+                        if (actuator_hal_get_component_status("pump_dist_gh2", &gh2_on, &gh2_owner, &gh2_rt) == ESP_OK && gh2_on) {
+                            if (gh2_owner != ACTUATOR_OWNER_CALIBRATION) {
+                                const bool is_transfer_owned = (gh2_owner == ACTUATOR_OWNER_FERTIGATION || gh2_owner == ACTUATOR_OWNER_TRANSFER);
+                                bool in_grace = false;
+                                if (is_transfer_owned && transfer_mgr_is_fertigation_running() && transfer_mgr_is_active_delivery_healthy()) {
+                                    if (s_fert_dry_first_seen_us_gh2 == 0) {
+                                        s_fert_dry_first_seen_us_gh2 = esp_timer_get_time();
+                                    }
+                                    if ((esp_timer_get_time() - s_fert_dry_first_seen_us_gh2) < 2000000LL) {
+                                        in_grace = true;
+                                    }
+                                }
+                                if (!in_grace) {
+                                    (void)actuator_hal_force_off_component("pump_dist_gh2");
+                                    s_tank_low_gh2_tripped = true;
+                                    safety_set_fault("TANK_LOW", "GH2 lower-level protection stopped Fertigation GH 2 pump.", false, false);
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    s_fert_dry_first_seen_us_gh2 = 0;
+                }
+
+                if (sensors.float_lower_ok) {
+                    s_tank_low_gh1_tripped = false;
                     (void)actuator_hal_release_component("pump_dist", ACTUATOR_OWNER_SAFETY);
+                }
+                if (sensors.float_lower_gh2_ok) {
+                    s_tank_low_gh2_tripped = false;
+                    (void)actuator_hal_release_component("pump_dist_gh2", ACTUATOR_OWNER_SAFETY);
+                }
+                if (!s_tank_low_gh1_tripped && !s_tank_low_gh2_tripped) {
+                    (void)alarm_mgr_resolve("TANK_LOW", NULL);
                     if (xSemaphoreTake(s_mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
                         if (strcmp(s_fault_code, "TANK_LOW") == 0) {
                             s_fault_latched = false;

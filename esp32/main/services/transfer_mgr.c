@@ -210,15 +210,17 @@ esp_err_t transfer_mgr_resolve_gh_components(
   /* 2. Resolve from hardware_registry: Pass 1 = explicitly assigned to req->gh_id */
   static const char *const k_tank_roles[] = {"MIXING_TANK", "MIX_TANK"};
   static const char *const k_dist_roles[] = {
-      "DIST_PUMP", "DISTRIBUTION_PUMP", "DELIVERY_PUMP", "FERTIGATION_PUMP"};
+      "DIST_PUMP", "DIST_PUMP_GH2", "DISTRIBUTION_PUMP", "DELIVERY_PUMP",
+      "FERTIGATION_PUMP", "FERTIGATION_GH2"};
   static const char *const k_mix_roles[] = {
       "MIXING_PUMP", "MIX_PUMP", "MIXING_POND_PUMP", "MIXING_POND_PUMPS"};
-  static const char *const k_float_roles[] = {"LOWER_FLOAT", "LEVEL_SENSOR",
-                                              "lower-float"};
+  static const char *const k_float_roles[] = {"LOWER_FLOAT", "LOWER_FLOAT_GH2",
+                                              "LEVEL_SENSOR", "lower-float"};
   static const char *const k_flow_roles[] = {
       "FLOW_FERT", "DELIVERY_FLOW_SENSOR", "flow-meter-fs400a"};
-  static const char *const k_valve_roles[] = {"ROUTING_VALVE", "DELIVERY_VALVE",
-                                              "DIST_VALVE"};
+  /* Option A: valve_gh1 / valve_gh2 are INLET mixing valves, not delivery outlet valves.
+   * Only auto-resolve explicit outlet delivery valves here. */
+  static const char *const k_valve_roles[] = {"DELIVERY_VALVE", "DIST_VALVE"};
 
   size_t comp_cnt = hardware_registry_get_count();
   size_t distinct_ghs = count_distinct_configured_ghs();
@@ -249,7 +251,7 @@ esp_err_t transfer_mgr_resolve_gh_components(
                  info.component_id);
       }
       if (req->delivery_pump_id[0] == '\0' &&
-          role_matches_any(info.role, info.supported_type_id, k_dist_roles, 4)) {
+          role_matches_any(info.role, info.supported_type_id, k_dist_roles, 6)) {
         copy_str(req->delivery_pump_id, sizeof(req->delivery_pump_id),
                  info.component_id);
       }
@@ -259,7 +261,7 @@ esp_err_t transfer_mgr_resolve_gh_components(
                  info.component_id);
       }
       if (req->level_sensor_id[0] == '\0' &&
-          role_matches_any(info.role, info.supported_type_id, k_float_roles, 3)) {
+          role_matches_any(info.role, info.supported_type_id, k_float_roles, 4)) {
         copy_str(req->level_sensor_id, sizeof(req->level_sensor_id),
                  info.component_id);
       }
@@ -269,27 +271,31 @@ esp_err_t transfer_mgr_resolve_gh_components(
                  info.component_id);
       }
       if (req->routing_valve_id[0] == '\0' &&
-          role_matches_any(info.role, info.supported_type_id, k_valve_roles, 3)) {
+          role_matches_any(info.role, info.supported_type_id, k_valve_roles, 2)) {
         copy_str(req->routing_valve_id, sizeof(req->routing_valve_id),
                  info.component_id);
       }
     }
   }
 
-  /* 3. Canonical single-GH defaults when component is not owned by another GH */
-  if (distinct_ghs <= 1) {
-    if (req->mixing_tank_id[0] == '\0')
-      copy_str(req->mixing_tank_id, sizeof(req->mixing_tank_id), "tank_mixing");
-    if (req->delivery_pump_id[0] == '\0')
-      copy_str(req->delivery_pump_id, sizeof(req->delivery_pump_id), "pump_dist");
-    if (req->mixing_pump_id[0] == '\0')
-      copy_str(req->mixing_pump_id, sizeof(req->mixing_pump_id), "pump_mixing");
-    if (req->level_sensor_id[0] == '\0')
-      copy_str(req->level_sensor_id, sizeof(req->level_sensor_id), "float_lower");
-    if (req->flow_sensor_id[0] == '\0')
-      copy_str(req->flow_sensor_id, sizeof(req->flow_sensor_id),
-               "sensor_flow_fert");
-  } else {
+  /* 3. Canonical GH 1 / GH 2 hardware defaults (SP-081 Dual-GH Support) */
+  const bool is_gh2 = hardware_registry_is_gh2(req->gh_id);
+  if (req->mixing_tank_id[0] == '\0')
+    copy_str(req->mixing_tank_id, sizeof(req->mixing_tank_id),
+             is_gh2 ? "tank_mixing_gh2" : "tank_mixing");
+  if (req->delivery_pump_id[0] == '\0')
+    copy_str(req->delivery_pump_id, sizeof(req->delivery_pump_id),
+             is_gh2 ? "pump_dist_gh2" : "pump_dist");
+  if (req->mixing_pump_id[0] == '\0')
+    copy_str(req->mixing_pump_id, sizeof(req->mixing_pump_id), "pump_mixing");
+  if (req->level_sensor_id[0] == '\0')
+    copy_str(req->level_sensor_id, sizeof(req->level_sensor_id),
+             is_gh2 ? "float_lower_gh2" : "float_lower");
+  if (req->flow_sensor_id[0] == '\0')
+    copy_str(req->flow_sensor_id, sizeof(req->flow_sensor_id),
+             "sensor_flow_fert");
+
+  if (distinct_ghs > 1) {
     /* Multi-GH: verify that any resolved component is NOT explicitly assigned to a different GH */
     hw_component_info_t info;
     if (req->delivery_pump_id[0] != '\0' &&
@@ -314,9 +320,6 @@ esp_err_t transfer_mgr_resolve_gh_components(
         return ESP_ERR_INVALID_STATE;
       }
     }
-    if (req->level_sensor_id[0] == '\0') {
-      copy_str(req->level_sensor_id, sizeof(req->level_sensor_id), "float_lower");
-    }
   }
 
   if (req->max_duration_sec == 0) {
@@ -340,14 +343,30 @@ static void stop_and_release_slot_actuators(const transfer_slot_status_t *st) {
                                          ACTUATOR_OWNER_FERTIGATION);
   }
   if (st->mixing_pump_id[0] != '\0') {
-    esp_err_t m_err = actuator_hal_request_component(st->mixing_pump_id, false,
-                                                     ACTUATOR_SOURCE_FERTIGATION,
-                                                     "water_transfer_agitation_stop");
-    if (m_err != ESP_OK) {
-      (void)actuator_hal_force_off_component(st->mixing_pump_id);
+    /* Shared pump_mixing (PCF8574 P3): do NOT turn OFF if another GH transfer slot
+     * is still actively running and needs agitation. */
+    bool other_slot_using_mix = false;
+    if (s_mutex && xSemaphoreTake(s_mutex, pdMS_TO_TICKS(100)) == pdTRUE) {
+      for (size_t i = 0; i < MAX_TRANSFER_GH_SLOTS; i++) {
+        if (&s_slots[i].status != st && s_slots[i].in_use &&
+            s_slots[i].status.active &&
+            strcasecmp(s_slots[i].status.mixing_pump_id, st->mixing_pump_id) == 0) {
+          other_slot_using_mix = true;
+          break;
+        }
+      }
+      xSemaphoreGive(s_mutex);
     }
-    (void)actuator_hal_release_component(st->mixing_pump_id,
-                                         ACTUATOR_OWNER_FERTIGATION);
+    if (!other_slot_using_mix) {
+      esp_err_t m_err = actuator_hal_request_component(st->mixing_pump_id, false,
+                                                       ACTUATOR_SOURCE_FERTIGATION,
+                                                       "water_transfer_agitation_stop");
+      if (m_err != ESP_OK) {
+        (void)actuator_hal_force_off_component(st->mixing_pump_id);
+      }
+      (void)actuator_hal_release_component(st->mixing_pump_id,
+                                           ACTUATOR_OWNER_FERTIGATION);
+    }
   }
   if (st->routing_valve_id[0] != '\0') {
     (void)actuator_hal_request_component(st->routing_valve_id, false,
@@ -688,8 +707,10 @@ esp_err_t protocol_water_transfer_start(const transfer_protocol_request_t *req,
     }
   }
 
-  /* 3. Resolve lower float sensor GPIO and perform dry-run precheck */
-  int8_t float_gpio = PIN_IN_FLOAT_LOWER;
+  /* 3. Resolve lower float sensor GPIO (GH 1 = GPIO 10, GH 2 = GPIO 2) and perform dry-run precheck */
+  int8_t float_gpio = hardware_registry_is_gh2(resolved.gh_id)
+                          ? PIN_IN_FLOAT_LOWER_GH2
+                          : PIN_IN_FLOAT_LOWER;
   if (resolved.level_sensor_id[0] != '\0') {
     int8_t reg_gpio = -1;
     if (hardware_registry_resolve_gpio(resolved.level_sensor_id, &reg_gpio) ==

@@ -770,6 +770,34 @@ esp_err_t storage_mgr_retire_complex(const char *complex_id)
     return err;
 }
 
+typedef struct {
+    const char *path;
+    const char *line;
+    size_t max_bytes;
+} sd_append_line_ctx_t;
+
+static esp_err_t sd_append_line_worker(void *arg)
+{
+    sd_append_line_ctx_t *ctx = (sd_append_line_ctx_t *)arg;
+    if (ctx->max_bytes > 0) {
+        struct stat st;
+        if (stat(ctx->path, &st) == 0 && (size_t)st.st_size > ctx->max_bytes) {
+            unlink(ctx->path);
+            ESP_LOGW(TAG, "Log exceeded %zu bytes; rotated at %s.", ctx->max_bytes, ctx->path);
+        }
+    }
+    if (heap_caps_get_free_size(MALLOC_CAP_INTERNAL) < 8192) {
+        ESP_LOGW(TAG, "SD log write skipped: internal heap < 8KB");
+        return ESP_ERR_NO_MEM;
+    }
+    FILE *f = fopen(ctx->path, "a");
+    if (!f) return ESP_FAIL;
+    int rc = fprintf(f, "%s\n", ctx->line);
+    fflush(f);
+    fclose(f);
+    return rc < 0 ? ESP_FAIL : ESP_OK;
+}
+
 esp_err_t storage_mgr_append_event_log(const char *event_json)
 {
     if (!event_json) return ESP_ERR_INVALID_ARG;
@@ -779,7 +807,12 @@ esp_err_t storage_mgr_append_event_log(const char *event_json)
     const char *path = microsd_hal_is_mounted() ? EVENT_LOG_FILE : EVENT_LOG_FALLBACK_FILE;
     bool sd = (path == EVENT_LOG_FILE);
     size_t max_bytes = sd ? MAX_EVENT_LOG_BYTES_SD : MAX_EVENT_LOG_BYTES_SPIFFS;
-    if (sd) microsd_hal_lock();
+    if (sd) {
+        sd_append_line_ctx_t ctx = { .path = path, .line = event_json, .max_bytes = max_bytes };
+        esp_err_t r = microsd_hal_exec_sync(sd_append_line_worker, &ctx, 10000);
+        xSemaphoreGive(s_event_mutex);
+        return r;
+    }
 
     struct stat st;
     if (stat(path, &st) == 0 && (size_t)st.st_size > max_bytes) {
@@ -826,28 +859,37 @@ esp_err_t storage_mgr_append_telemetry_log(const char *telemetry_json)
         return ESP_OK;
     }
     if (xSemaphoreTake(s_telemetry_mutex, portMAX_DELAY) != pdTRUE) return ESP_FAIL;
-    const char *path = TELEMETRY_LOG_FILE;
-    size_t max_bytes = MAX_TELEMETRY_LOG_BYTES_SD;
-    microsd_hal_lock();
-
-    struct stat st;
-    if (stat(path, &st) == 0 && (size_t)st.st_size > max_bytes) {
-        unlink(path);
-        ESP_LOGW(TAG, "Telemetry log exceeded %zu bytes; rotated at %s.", max_bytes, path);
-    }
-
-    FILE *f = fopen(path, "a");
-    if (!f) {
-        microsd_hal_unlock();
-        xSemaphoreGive(s_telemetry_mutex);
-        return ESP_FAIL;
-    }
-    int rc = fprintf(f, "%s\n", telemetry_json);
-    fflush(f);
-    fclose(f);
-    microsd_hal_unlock();
+    sd_append_line_ctx_t ctx = {
+        .path = TELEMETRY_LOG_FILE,
+        .line = telemetry_json,
+        .max_bytes = MAX_TELEMETRY_LOG_BYTES_SD
+    };
+    esp_err_t r = microsd_hal_exec_sync(sd_append_line_worker, &ctx, 10000);
     xSemaphoreGive(s_telemetry_mutex);
-    return rc < 0 ? ESP_FAIL : ESP_OK;
+    return r;
+}
+
+typedef struct {
+    const char *path;
+    char *out_buf;
+    size_t max_len;
+    size_t *out_len;
+} sd_read_buf_ctx_t;
+
+static esp_err_t sd_read_buf_worker(void *arg)
+{
+    sd_read_buf_ctx_t *ctx = (sd_read_buf_ctx_t *)arg;
+    FILE *f = fopen(ctx->path, "r");
+    if (!f) {
+        ctx->out_buf[0] = '\0';
+        if (ctx->out_len) *(ctx->out_len) = 0;
+        return ESP_OK;
+    }
+    size_t bytes_read = fread(ctx->out_buf, 1, ctx->max_len - 1, f);
+    ctx->out_buf[bytes_read] = '\0';
+    fclose(f);
+    if (ctx->out_len) *(ctx->out_len) = bytes_read;
+    return ESP_OK;
 }
 
 esp_err_t storage_mgr_read_telemetry_logs(char *out_buf, size_t max_len, size_t *out_len)
@@ -859,24 +901,15 @@ esp_err_t storage_mgr_read_telemetry_logs(char *out_buf, size_t max_len, size_t 
         return ESP_OK;
     }
     if (xSemaphoreTake(s_telemetry_mutex, portMAX_DELAY) != pdTRUE) return ESP_FAIL;
-
-    const char *path = TELEMETRY_LOG_FILE;
-    microsd_hal_lock();
-    FILE *f = fopen(path, "r");
-    if (!f) {
-        out_buf[0] = '\0';
-        if (out_len) *out_len = 0;
-        microsd_hal_unlock();
-        xSemaphoreGive(s_telemetry_mutex);
-        return ESP_OK;
-    }
-    size_t bytes_read = fread(out_buf, 1, max_len - 1, f);
-    out_buf[bytes_read] = '\0';
-    fclose(f);
-    microsd_hal_unlock();
-    if (out_len) *out_len = bytes_read;
+    sd_read_buf_ctx_t ctx = {
+        .path = TELEMETRY_LOG_FILE,
+        .out_buf = out_buf,
+        .max_len = max_len,
+        .out_len = out_len
+    };
+    esp_err_t r = microsd_hal_exec_sync(sd_read_buf_worker, &ctx, 10000);
     xSemaphoreGive(s_telemetry_mutex);
-    return ESP_OK;
+    return r;
 }
 
 esp_err_t storage_mgr_reserve_sequence_block(const char *nvs_key, uint32_t block_size, uint64_t *out_first_sequence)
@@ -935,12 +968,16 @@ esp_err_t storage_mgr_append_fertigation_run(const char *run_json)
     if (xSemaphoreTake(s_fertigation_mutex, portMAX_DELAY) != pdTRUE) return ESP_FAIL;
     const char *path = microsd_hal_is_mounted() ? FERTIGATION_RUN_FILE : FERTIGATION_RUN_FALLBACK_FILE;
     bool sd = (path == FERTIGATION_RUN_FILE);
-    if (sd) microsd_hal_lock();
+    if (sd) {
+        sd_append_line_ctx_t ctx = { .path = path, .line = run_json, .max_bytes = 0 };
+        esp_err_t r = microsd_hal_exec_sync(sd_append_line_worker, &ctx, 10000);
+        xSemaphoreGive(s_fertigation_mutex);
+        return r;
+    }
     FILE *f = fopen(path, "a");
-    if (!f) { if (sd) microsd_hal_unlock(); xSemaphoreGive(s_fertigation_mutex); return ESP_FAIL; }
+    if (!f) { xSemaphoreGive(s_fertigation_mutex); return ESP_FAIL; }
     int rc = fprintf(f, "%s\n", run_json);
     fclose(f);
-    if (sd) microsd_hal_unlock();
     xSemaphoreGive(s_fertigation_mutex);
     return rc < 0 ? ESP_FAIL : ESP_OK;
 }
@@ -952,19 +989,27 @@ esp_err_t storage_mgr_read_event_logs(char *out_buf, size_t max_len, size_t *out
 
     const char *path = microsd_hal_is_mounted() ? EVENT_LOG_FILE : EVENT_LOG_FALLBACK_FILE;
     bool sd = (path == EVENT_LOG_FILE);
-    if (sd) microsd_hal_lock();
+    if (sd) {
+        sd_read_buf_ctx_t ctx = {
+            .path = path,
+            .out_buf = out_buf,
+            .max_len = max_len,
+            .out_len = out_len
+        };
+        esp_err_t r = microsd_hal_exec_sync(sd_read_buf_worker, &ctx, 10000);
+        xSemaphoreGive(s_event_mutex);
+        return r;
+    }
     FILE *f = fopen(path, "r");
     if (!f) {
         out_buf[0] = '\0';
         if (out_len) *out_len = 0;
-        if (sd) microsd_hal_unlock();
         xSemaphoreGive(s_event_mutex);
         return ESP_OK;
     }
     size_t bytes_read = fread(out_buf, 1, max_len - 1, f);
     out_buf[bytes_read] = '\0';
     fclose(f);
-    if (sd) microsd_hal_unlock();
     if (out_len) *out_len = bytes_read;
     xSemaphoreGive(s_event_mutex);
     return ESP_OK;
@@ -1096,21 +1141,24 @@ esp_err_t storage_mgr_load_calibration(char *out_buf, size_t max_len, size_t *ou
 
     /* 2. Try MicroSD card backup storage if mounted */
     if (microsd_hal_is_mounted()) {
+        microsd_hal_lock();
         FILE *sd_f = fopen("/sdcard/agrotech/calib_config.json", "r");
         if (!sd_f) {
             sd_f = fopen("/sdcard/calib_config.json", "r");
         }
+        size_t r = 0;
         if (sd_f) {
-            size_t r = fread(out_buf, 1, max_len - 1, sd_f);
+            r = fread(out_buf, 1, max_len - 1, sd_f);
             fclose(sd_f);
-            if (r > 0) {
-                out_buf[r] = '\0';
-                if (out_len) *out_len = r;
-                ESP_LOGI(TAG, "Calibration read back from MicroSD card (%u bytes)", (unsigned)r);
-                /* Mirror immediately back to SPIFFS */
-                (void)save_spiffs_string(CALIBRATION_CONFIG_FILE, out_buf);
-                return ESP_OK;
-            }
+        }
+        microsd_hal_unlock();
+        if (r > 0) {
+            out_buf[r] = '\0';
+            if (out_len) *out_len = r;
+            ESP_LOGI(TAG, "Calibration read back from MicroSD card (%u bytes)", (unsigned)r);
+            /* Mirror immediately back to SPIFFS */
+            (void)save_spiffs_string(CALIBRATION_CONFIG_FILE, out_buf);
+            return ESP_OK;
         }
     }
 
@@ -1148,13 +1196,16 @@ esp_err_t storage_mgr_save_calibration(const char *json_str)
 
     /* 2. MicroSD Card backup: ensure directory exists and write backup copy if mounted */
     if (microsd_hal_is_mounted()) {
+        microsd_hal_lock();
         mkdir("/sdcard/agrotech", 0755);
         FILE *sd_f = fopen("/sdcard/agrotech/calib_config.json", "w");
         if (sd_f) {
             fputs(json_str, sd_f);
+            fflush(sd_f);
             fclose(sd_f);
             ESP_LOGI(TAG, "Calibration mirrored to MicroSD (/sdcard/agrotech/calib_config.json)");
         }
+        microsd_hal_unlock();
     }
 
     /* 3. NVS backup: store string if space allows, but NEVER delete existing data if full */

@@ -211,6 +211,12 @@ esp_err_t hardware_registry_update_lifecycle(const char *component_id, hw_lifecy
 esp_err_t hardware_registry_clear(void);
 
 /**
+ * @brief Determine whether a logical greenhouse ID maps to Greenhouse 2
+ * (explicit hardware assignment -> topology pool index 1 -> GH2 name alias).
+ */
+bool hardware_registry_is_gh2(const char *gh_id);
+
+/**
  * @brief Export baseline/default components JSON string.
  */
 const char *hardware_registry_get_default_json(void);

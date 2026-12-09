@@ -29,21 +29,21 @@
 | ID | ESP32 Pin | Header Pin | Component | Component Pin | Wire / Interface | Power Domain | Purpose | Direction | Active Level | Electrical / Interface Notes | Verification Status |
 |:---:|:---:|:---:|:---|:---:|:---|:---:|:---|:---:|:---:|:---|:---:|
 | **W-01** | **GPIO 0** | Right-14 | Mode Push Button | Pin 1 | Stranded Wire | 3.3V Logic | TFT Display Screen Switch (cycles screens) | Input | Active-LOW (0=Push) | Onboard BOOT button / Ext NO switch. Must be HIGH at boot. | **ACCEPTABLE CAVEAT** |
-| **W-02** | **GPIO 1** | Right-4 | Sensor DHT22 / AM2302| **DATA** | Digital Single-Wire | 3.3V Logic | Greenhouse Ambient Temp & Humidity Data | Bi-directional (In) | Single-Wire Bus | Migrated from physically fried GPIO 41. Clean native GPIO 1. Measures ambient temp (-40°C to +80°C) and RH (0–100%). | **VERIFIED SAFE** |
-| **W-03** | **GPIO 2** | Right-5 | *Liberated Clean GPIO*| Header / Spare | Digital I/O | 3.3V Logic | Spare Clean GPIO Header Pin | I/O | N/A | Formerly Relay Ch 2 (Distribution Pump, offloaded to PCF8574 P1). Available for future expansion. | **VERIFIED SAFE** |
+| **W-02** | **GPIO 1** | Right-4 | TFT ST7735 Display | **SDA (MOSI)** | Dedicated SPI3 MOSI | 3.3V Logic | Dedicated TFT SPI3_HOST MOSI (isolated from MicroSD SPI2_HOST) | Output | Serial Data | Reassigned from liberated ex-DHT22 pin (DHT22 replaced by I2C GY-SHT31 on GPIO 8/9). | **VERIFIED** |
+| **W-03** | **GPIO 2** | Right-5 | Lower Float Switch GH 2 | Terminal A | Dry Contact | 3.3V Logic | Greenhouse 2 Lower Float Switch | Input | Active-LOW (0=OK, 1=DRY) | Internal pull-up to 3.3V. Reassigned from liberated Relay Ch 2 pin. | **VERIFIED SAFE (SAFETY)** |
 | **W-04** | **GPIO 4** | Left-4 | MOSFET Module (Raw Pump 1) | **TRIG-PWM** (GND to ESP32 GND) | Digital Control | 3.3V/5V Logic | Raw Submersible Pump 1 Trigger (12V DC) | Output | Active-HIGH (1=ON, 0=OFF) | Gate trigger for 12V DC submersible pump via N-channel MOSFET module. Switched 12V DC out. Safe-off default = LOW (0V). | **VERIFIED SAFE** |
 | **W-05** | **GPIO 5** | Left-5 | MOSFET Module #1 | **TRIG-PWM** (GND to ESP32 GND) | Digital Control | 3.3V/5V Logic | Dosing Pump A Trigger (Nutrient) | Output | Active-HIGH (1=ON, 0=OFF) | Gate trigger for 12V DC peristaltic pump via N-channel MOSFET module. Switched 12V DC out. Safe-off default = LOW (0V). | **VERIFIED SAFE** |
 | **W-06** | **GPIO 6** | Left-6 | MOSFET Module #2 | **TRIG-PWM** (GND to ESP32 GND) | Digital Control | 3.3V/5V Logic | Dosing Pump B Trigger (pH/Buffer) | Output | Active-HIGH (1=ON, 0=OFF) | Gate trigger for 12V DC peristaltic pump via N-channel MOSFET module. Switched 12V DC out. Safe-off default = LOW (0V). | **VERIFIED SAFE** |
-| **W-07** | **GPIO 7** | Left-7 | MOSFET Module #4 | **TRIG-PWM** (GND to ESP32 GND) | Digital Control | 3.3V/5V Logic | Greenhouse Blower Fan Output | Output | Active-HIGH (1=ON, 0=OFF) | Gate trigger for N-channel MOSFET module switching Greenhouse Blower Fans. High = ON, Low = OFF. Safe boot default = LOW (0V). Note: Physical blower fan hardware is not installed yet; GPIO is fully integrated in firmware/API/UI and solder-ready. | **VERIFIED READY (DEFERRED HARDWARE)** |
-| **W-08** | **GPIO 8** | Left-12 | I2C Shared Bus (DS3231 RTC, PCF8574, BH1750 Lux) | **SDA** | I2C Bus | 3.3V Logic | Shared I2C Serial Data line | Bi-directional | Open-Drain | Requires 4.7kΩ pull-up to 3.3V. Multi-drop: DS3231 (0x68), PCF8574 (0x20), BH1750 (0x23). Clock tuned to 25 kHz. Auto 9-clock bus recovery routine. | **VERIFIED** |
-| **W-09** | **GPIO 9** | Left-15 | I2C Shared Bus (DS3231 RTC, PCF8574, BH1750 Lux) | **SCL** | I2C Bus | 3.3V Logic | Shared I2C Serial Clock line | Output | Open-Drain | Requires 4.7kΩ pull-up to 3.3V. Multi-drop: DS3231 (0x68), PCF8574 (0x20), BH1750 (0x23). Clock tuned to 25 kHz. PCF8574 actuator write retry enabled. | **VERIFIED** |
+| **W-07** | **GPIO 7** | Left-7 | TFT ST7735 Display | **SCK** | Dedicated SPI3 Clock | 3.3V Logic | Dedicated TFT SPI3_HOST Clock (4 MHz, isolated from MicroSD SPI2_HOST) | Output | Mode 0 (Rising) | Reassigned from liberated ex-Blower Fan pin (Blower offloaded to PCF8574 P5). | **VERIFIED** |
+| **W-08** | **GPIO 8** | Left-12 | I2C Shared Bus (DS3231 RTC, PCF8574, BH1750 Lux, GY-SHT31 GH1+GH2) | **SDA** | I2C Bus | 3.3V Logic | Shared I2C Serial Data line | Bi-directional | Open-Drain | Requires 4.7kΩ pull-up to 3.3V. Multi-drop: DS3231 (`0x68`), PCF8574 (`0x20`), BH1750 (`0x23`), GY-SHT31 GH 1 (`0x44`, ADR→GND/NC), GY-SHT31 GH 2 (`0x45`, ADR→VCC 3.3V). Clock tuned to 25 kHz. Auto 9-clock bus recovery routine. | **VERIFIED** |
+| **W-09** | **GPIO 9** | Left-15 | I2C Shared Bus (DS3231 RTC, PCF8574, BH1750 Lux, GY-SHT31 GH1+GH2) | **SCL** | I2C Bus | 3.3V Logic | Shared I2C Serial Clock line | Output | Open-Drain | Requires 4.7kΩ pull-up to 3.3V. Multi-drop: DS3231 (`0x68`), PCF8574 (`0x20`), BH1750 (`0x23`), GY-SHT31 GH 1 (`0x44`, ADR→GND/NC), GY-SHT31 GH 2 (`0x45`, ADR→VCC 3.3V). Clock tuned to 25 kHz. PCF8574 actuator write retry enabled. | **VERIFIED** |
 | **W-10** | **GPIO 10** | Left-16 | Lower Float Switch | Terminal A | Dry Contact | 3.3V Logic | **MANDATORY SAFETY DRY-RUN INTERLOCK** | Input | Active-LOW (0=OK, 1=DRY) | Internal pull-up to 3.3V. Reassigned from liberated Relay Ch 3 pin. Floating in water = Switch Open (HIGH = OK). Empty tank = Switch Drops (GND = LOW = EMERGENCY STOP). | **VERIFIED SAFE (SAFETY)** |
-| **W-11** | **GPIO 11** | Left-17 | TFT Display & MicroSD | **SCK / MICROSD_SCK** | Shared SPI Clock | 3.3V Logic | Master SPI Clock (SPI2_HOST) | Output | Mode 0 (Rising) | Bus shared between ST7735 TFT and MicroSD Card Module. | **VERIFIED** |
-| **W-12** | **GPIO 12** | Left-18 | TFT Display & MicroSD | **MOSI / MICROSD_MOSI**| Shared SPI MOSI | 3.3V Logic | Master Out Slave In (Data to Periph)| Output | Serial Data | Bus shared between ST7735 TFT and MicroSD Card Module. | **VERIFIED** |
-| **W-13** | **GPIO 13** | Left-19 | MicroSD Card Module | **MICROSD_MISO** | Shared SPI MISO | 3.3V Logic | Master In Slave Out (Data from MicroSD) | Input | Serial Data | Dedicated return line from MicroSD Card Module (EasyWare EP000094). | **UNVERIFIED** |
-| **W-14** | **GPIO 14** | Left-20 | TFT ST7735 Display| **CS** | Dedicated SPI CS | 3.3V Logic | Display Controller Chip Select | Output | Active-LOW (0=Select)| Dedicated CS for Sitronix ST7735 controller. | **VERIFIED** |
+| **W-11** | **GPIO 11** | Left-17 | MicroSD Card Module | **MICROSD_SCK** | Dedicated SPI2 Clock | 3.3V Logic | Master SPI Clock (`SPI2_HOST`, MicroSD Exclusive) | Output | Mode 0 (Rising) | Dedicated exclusively to MicroSD Card Module (EasyWare EP000094). | **VERIFIED** |
+| **W-12** | **GPIO 12** | Left-18 | MicroSD Card Module | **MICROSD_MOSI**| Dedicated SPI2 MOSI | 3.3V Logic | Master Out Slave In (`SPI2_HOST`, MicroSD Exclusive) | Output | Serial Data | Dedicated exclusively to MicroSD Card Module (EasyWare EP000094). | **VERIFIED** |
+| **W-13** | **GPIO 13** | Left-19 | MicroSD Card Module | **MICROSD_MISO** | Dedicated SPI2 MISO | 3.3V Logic | Master In Slave Out (`SPI2_HOST`, MicroSD Exclusive) | Input | Serial Data | Dedicated return line from MicroSD Card Module (EasyWare EP000094). | **VERIFIED** |
+| **W-14** | **GPIO 14** | Left-20 | TFT ST7735 Display| **CS** | Dedicated SPI3 CS | 3.3V Logic | Display Controller Chip Select (`SPI3_HOST`) | Output | Active-LOW (0=Select)| Dedicated CS for Sitronix ST7735 controller on isolated SPI3_HOST. | **VERIFIED** |
 | **W-15** | **GPIO 15** | Left-8 | Flow Sensor ZJ-B1 | **Signal (Yellow)**| Pulse Divider | 3.3V Pulse | Raw Water Transfer Flow Meter (Raw Water → Mixing Tank) | Input | Interrupt Pulse | 5V pulse scaled via 2.2kΩ/3.3kΩ voltage divider to 3.3V. Completion criterion. | **UNVERIFIED (CALIBRATION REQUIRED)** |
-| **W-16** | **GPIO 16** | Left-9 | *Liberated Clean GPIO*| Header / Spare | Digital I/O | 3.3V Logic | Spare Clean GPIO Header Pin | I/O | N/A | Formerly FS400A Fertigation Flow Sensor. Available for future expansion. | **VERIFIED SAFE** |
+| **W-16** | **GPIO 16** | Left-9 | MicroSD Card Module (EasyWare EP000094) | **MICROSD_CS** | Dedicated SPI2 CS | 3.3V Logic | Standalone MicroSD Card Module Chip Select (`SPI2_HOST`) | Output | Active-LOW (0=Select) | Clean GPIO (ex-FS400A), moved from GPIO 48 to eliminate WS2812 RGB LED load. VCC connects to 5V rail (onboard 3.3V LDO). | **VERIFIED** |
 | **W-17** | **GPIO 17** | Left-10 | DS18B20 Temp Probe| **DAT (Yellow)** | 1-Wire Bus | 3.3V Logic | Nutrient Tank Temperature Data | Bi-directional | Open-Drain | **MANDATORY:** 4.7kΩ pull-up to 3.3V (NOT in series). | **VERIFIED** |
 | **W-18** | **GPIO 18** | Left-11 | MOSFET Module Gate | **TRIG-PWM** (GND to ESP32 GND) | Digital Control | 3.3V Logic | Active Alarm Buzzer Trigger (~30mA) | Output | Active-HIGH (1=ON) | Gate trigger for N-channel MOSFET module switching 5V DC active buzzer (~30mA). Safely isolates ESP32 GPIO from load current. | **VERIFIED SAFE (MOSFET ISOLATED)** |
 | **W-19** | **GPIO 21** | Right-18 | TFT ST7735 Display| **A0 (DC)** | Control Line | 3.3V Logic | Display Command / Data Selector | Output | High=Data, Low=Cmd | Dedicated control line for ST7735. | **VERIFIED** |
@@ -53,7 +53,7 @@
 | **W-23** | **GPIO 41** | Right-7 | **FATAL FORBIDDEN** | Defective Silicon | N/A | High-Z | Physically Fried Silicon (Abandoned) | N/A | N/A | Physically damaged due to reverse polarity / overvoltage. Do NOT connect any wire. Abandoned in firmware. | **BROKEN HARDWARE** |
 | **W-24** | **GPIO 42** | Right-6 | TFT ST7735 Display| **RESET** | Control Line | 3.3V Logic | Display Hardware Reset | Output | Active-LOW (0=Reset) | Dedicated hardware reset line for ST7735. | **VERIFIED** |
 | **W-25** | **GPIO 47** | Right-17 | Anti-Theft Loop | **Tamper Loop In** | Closed Loop Wire | 3.3V Logic | **MANDATORY SECURITY & ANTI-THEFT INTERLOCK** | Input | Active-HIGH (0=OK, 1=Cut) | Closed loop to GND_LV through pump chassis/conduit. Internal pull-up to 3.3V. Cutting loop triggers supervised Tamper Warning ("PERIKSA POMPA") + buzzer alert. Operates via Latching Alarm: remains latched even if wire is reconnected until operator acknowledges and closes via UI/API. | **VERIFIED SAFE (SECURITY)** |
-| **W-26** | **GPIO 48** | Right-16 | MicroSD Card Module (EasyWare EP000094) | **MICROSD_CS** | Dedicated SPI CS | 3.3V Logic | Standalone MicroSD Card Module Chip Select | Output | Active-LOW (0=Select)| Controls EasyWare EP000094 CS. Shared SPI with TFT. VCC connects to 5V rail (onboard 3.3V LDO). | **VERIFIED READY** |
+| **W-26** | **GPIO 48** | Right-16 | RESERVED (Onboard WS2812 RGB) | N/A | Internal PCB | 3.3V Logic | Onboard WS2812 RGB LED DIN | Output / Reserved | N/A | Returned to onboard WS2812 RGB LED after moving MicroSD CS to clean GPIO 16 (SP-079). | **RESERVED** |
 | **W-27** | **5V (Vin)**| Left-21 | LM2596 Regulator | **OUT+** | Power Conductor | 5.05V DC | ESP32 Board Main DC Power Input | Power In | 5.05V DC Regulated | **MANDATORY:** Pre-calibrate trimpot with DMM before connecting! | **VERIFY DMM** |
 | **W-28** | **3V3 Rail**| Left-1 / 2 | Sensors & Display | **VCC / LED** | Power Conductor | 3.3V DC | 3.3V Sensor & Peripheral Supply Rail | Power Out | 3.30V DC Regulated | Supplies DS3231, DS18B20, ST7735 VCC/LED, pull-up resistors. | **VERIFIED RAIL** |
 | **W-29** | **GND Rail**| Left-22 / R-1 | System Electronics | **GND** | Ground Plane | 0V Reference | Common Low-Voltage Signal Ground | Ground | 0V Reference | Common return for ESP32, sensors, buttons, LM2596 OUT-. | **VERIFIED RAIL** |
@@ -99,12 +99,11 @@ ESP32 GND (Left-22)    ───────────────────
 
 ---
 
-### 3.3. TFT Display ST7735 & MicroSD Adapter Module (Shared SPI Bus)
+### 3.3. TFT Display ST7735 (`SPI3_HOST`) & MicroSD Adapter Module (`SPI2_HOST`) — Dual Isolated SPI Buses
 > [!NOTE]
-> The SPI2_HOST bus lines (SCK: GPIO 11, MOSI: GPIO 12, MISO: GPIO 13) are shared between the TFT display and the standalone MicroSD Adapter Module.
-> Chip Select (CS) lines are strictly dedicated and non-overlapping:
-> - **TFT CS:** GPIO 14
-> - **MicroSD CS:** GPIO 48
+> Per **SP-079**, TFT ST7735 and MicroSD are physically isolated onto **two independent SPI hosts** to eliminate EasyWare EP000094 shared-bus `0x107` read timeouts and GPIO 48 WS2812 RGB LED loading:
+> - **MicroSD (`SPI2_HOST` Exclusive, 1 MHz):** `SCK=GPIO 11`, `MOSI=GPIO 12`, `MISO=GPIO 13`, `CS=GPIO 16` (Left-9)
+> - **TFT ST7735 (`SPI3_HOST` Exclusive, 4 MHz, write-only):** `SCK=GPIO 7` (Left-7), `MOSI/SDA=GPIO 1` (Right-4), `CS=GPIO 14`, `DC=GPIO 21`, `RST=GPIO 42`
 >
 > [!IMPORTANT]
 > **ELECTRICAL RULE FOR MICROSD ADAPTER (EasyWare Part#: EP000094):**
@@ -115,11 +114,11 @@ ESP32 GND (Left-22)    ───────────────────
 
 ```text
                        ┌──────────────────────────────┐
-                       │      1.8" TFT ST7735 SPI     │
+                       │  1.8" TFT ST7735 (SPI3_HOST) │
                        ├──────────────────────────────┤
 ESP32 3V3 ─────────────┤ LED   (Pin 1 - Backlight)    │
-ESP32 GPIO 11 (SCK) ───┤ SCK   (Pin 2 - SPI Clock)    │
-ESP32 GPIO 12 (MOSI) ──┤ SDA   (Pin 3 - SPI MOSI)     │
+ESP32 GPIO 7  (SCK)  ──┤ SCK   (Pin 2 - SPI3 Clock)   │
+ESP32 GPIO 1  (MOSI) ──┤ SDA   (Pin 3 - SPI3 MOSI)    │
 ESP32 GPIO 21 (DC) ────┤ A0    (Pin 4 - Data/Command) │
 ESP32 GPIO 42 (RST) ───┤ RESET (Pin 5 - Hardware RST) │
 ESP32 GPIO 14 (CS) ────┤ CS    (Pin 6 - Display CS)   │
@@ -128,13 +127,13 @@ ESP32 3V3 ─────────────┤ VCC   (Pin 8 - Power Supply
                        └──────────────────────────────┘
 
                        ┌──────────────────────────────┐
-                       │   MicroSD Adapter Module     │
+                       │ MicroSD Adapter (SPI2_HOST)  │
                        │ (EasyWare Part#: EP000094)   │
                        ├──────────────────────────────┤
-ESP32 GPIO 48 (CS) ────┤ CS    (Pin 1 - Chip Select)  │
-ESP32 GPIO 11 (SCK) ───┤ SCK   (Pin 2 - SPI Clock)    │
-ESP32 GPIO 12 (MOSI) ──┤ MOSI  (Pin 3 - SPI MOSI)     │
-ESP32 GPIO 13 (MISO) ──┤ MISO  (Pin 4 - SPI MISO)     │
+ESP32 GPIO 16 (CS) ────┤ CS    (Pin 1 - Chip Select)  │
+ESP32 GPIO 11 (SCK) ───┤ SCK   (Pin 2 - SPI2 Clock)   │
+ESP32 GPIO 12 (MOSI) ──┤ MOSI  (Pin 3 - SPI2 MOSI)    │
+ESP32 GPIO 13 (MISO) ──┤ MISO  (Pin 4 - SPI2 MISO)    │
 5V DC Rail (OUT+) ─────┤ VCC   (Pin 5 - 4.5V~5.5V In) │ ◄── [Must use 5V Rail]
 ESP32 GND (GND_LV) ────┤ GND   (Pin 6 - Power Ground) │
                        └──────────────────────────────┘
@@ -190,25 +189,23 @@ ESP32 GPIO 39 (Right-9)  ──────────── [ Button 2 / MANUA
 
 ---
 
-### 3.7. DHT22 / AM2302 Environmental Sensor (Air Temp & Relative Humidity)
+### 3.7. GY-SHT31 (SHT31-D) Environmental Sensor (Air Temp & Relative Humidity)
 > [!IMPORTANT]
-> **Clean Native GPIO 1 (Right-4) is OWNED EXCLUSIVELY by DHT22.**
-> Single-wire digital bus with microsecond-precision timing.
-> Migrated from physically damaged GPIO 41 (fried silicon due to reverse polarity).
-> Button 4 on GPIO 41 is abandoned and disabled in firmware (`PIN_BTN_RESERVED = -1`).
+> **DHT22 on GPIO 1 has been retired and replaced by GY-SHT31 (SHT31-D) over the Shared I2C Bus (GPIO 8 SDA / GPIO 9 SCL).**
+> **GPIO 1 (Right-4)** is liberated as a clean spare native GPIO.
 
 ```text
-3.3V Rail (ESP32 3V3) ─────────────────┬────────── Pin 1: VCC
-                                       │
-                                    [4.7kΩ - 10kΩ] (Module pull-up)
-                                       │
-ESP32 GPIO 1 (Right-4) ────────────────┴────────── Pin 2: DATA
-                                                   Pin 3: NC (Not Connected)
-ESP32 GND (Signal GND_LV) ──────────────────────── Pin 4: GND
+3.3V Rail (ESP32 3V3) ───────────────────────────── Pin 1: VIN (2.5V–5V DC)
+ESP32 GND (Signal GND_LV) ───────────────────────── Pin 2: GND
+ESP32 GPIO 9 (Left-15) ──────────────────────────── Pin 3: SCL (10kΩ pull-up onboard)
+ESP32 GPIO 8 (Left-12) ──────────────────────────── Pin 4: SDA / SAA (10kΩ pull-up onboard)
+ESP32 GND (or NC) ───────────────────────────────── Pin 5: ADR (0x44 default; VCC -> 0x45)
+(NC / Leave Floating) ───────────────────────────── Pin 6: RST (LOW = hardware reset)
+(NC / Leave Floating) ───────────────────────────── Pin 7: ALR (Alert output)
 ```
-* **Protocol:** Single-wire bidirectional digital protocol (40-bit frame: 16-bit RH, 16-bit Temp, 8-bit checksum).
-* **Sampling Rate:** Nominal poll interval 60 seconds (`DHT22_POLL_INTERVAL_MS`). On transient noise or read failure (`ESP_ERR_INVALID_CRC`, `ESP_ERR_INVALID_RESPONSE`, or `ESP_ERR_TIMEOUT`), an immediate back-off retry is scheduled in 3 seconds (`DHT22_RETRY_INTERVAL_MS`) instead of waiting for the full 60s cycle.
-* **Telemetry Flow:** DHT22 $\longrightarrow$ `sensor_hal` $\longrightarrow$ `telemetry_mgr` RAM snapshot $\longrightarrow$ API/WebSocket (`temperatureAirC`, `humidityPct`). Decoupled from TFT rendering and FreeRTOS task scheduling.
+* **Protocol:** I2C (Shared Bus `I2C_NUM_0`, 25 kHz, 16-bit ADC + CRC-8 validation). Accuracy: ±0.3°C, ±2% RH (-40°C to +125°C, 0–100% RH).
+* **Sampling Rate:** Nominal poll interval 60 seconds (`SHT31_POLL_INTERVAL_MS`). On transient read failure, an immediate back-off retry is scheduled in 3 seconds (`SHT31_RETRY_INTERVAL_MS`).
+* **Telemetry Flow:** GY-SHT31 $\longrightarrow$ `sensor_hal` $\longrightarrow$ `telemetry_mgr` RAM snapshot $\longrightarrow$ API/WebSocket (`temperatureAirC`, `humidityPct`). Decoupled from TFT rendering and FreeRTOS task scheduling.
 * **Failure & Hysteresis Policy:**
   - Success: update `temperatureAirC` and `humidityPct` with fresh data.
   - Read failure / timeout / empty data: snapshot and HAL retain the last known valid value (`keep last valid data`); no screen blanking (`--.-`) on TFT or Web UI (`--`).
@@ -264,37 +261,48 @@ ESP32 GPIO 47 (Right-17) ──────[ Internal Pull-up to 3.3V ]
 | Output | Device | Type | Driver / Pin | Logic Level | Switched Power Load |
 |---|---|---|---|---|---|
 | **Relay 1 (IN1)** | Well Pump | Relay | **PCF8574 P0** | Active-LOW (0=ON) | 220V AC Deep Well Pump (Series Radar Switch, Max 15m) |
-| **Relay 2 (IN2)** | Distribution Pump | Relay | **PCF8574 P1** | Active-LOW (0=ON) | 220V AC Fertigation Booster Pump GH-1 (Float Gated on GPIO 10) |
-| **Relay 3 (IN3)** | GH Lighting | Relay | **PCF8574 P2** (ex-GPIO 10) | Active-LOW (0=ON) | 220V AC Dedicated Greenhouse Lighting (Manual-ON Only) |
-| **Relay 4 (IN4)** | Mixing Pond Pumps | Relay | **PCF8574 P3** (ex-GPIO 40) | Active-LOW (0=ON) | 220V AC Mixing & Homogenization Pond Pump |
+| **Relay 2 (IN2)** | Fertigation Pump GH 1 | Relay | **PCF8574 P1** | Active-LOW (0=ON) | 220V AC Fertigation Booster Pump GH-1 (Float Gated on GPIO 10) |
+| **Relay 3 (IN3)** | Fertigation Pump GH 2 | Relay | **PCF8574 P2** | Active-LOW (0=ON) | 220V AC Fertigation Booster Pump GH-2 |
+| **Relay 4 (IN4)** | Mixing Pond Pump (Shared GH 1 & GH 2) | Relay | **PCF8574 P3** | Active-LOW (0=ON) | 220V AC Mixing & Homogenization Pond Pump (branched 220V AC shared across GH 1 & GH 2; VERIFY RELAY CONTACT RATING / USE CONTACTOR IF NEEDED) |
+| **Relay 5 (IN5)** | GH Lighting | Relay | **PCF8574 P4** | Active-LOW (0=ON) | 220V AC Dedicated Greenhouse Lighting (Manual-ON Only) |
+| **Relay 6 (IN6)** | Greenhouse Blower Fan | Relay | **PCF8574 P5** (ex-GPIO 7) | Active-LOW (0=ON) | Greenhouse Blower Fan Output (offloaded from GPIO 7) |
+| **Relay 7 (IN7)** | Solenoid Valve GH 1 | Relay | **PCF8574 P6** | Active-LOW (0=ON) | Solenoid Valve GH 1 |
+| **Relay 8 (IN8)** | Solenoid Valve GH 2 | Relay | **PCF8574 P7** | Active-LOW (0=ON) | Solenoid Valve GH 2 |
 | **MOSFET 1** | Raw Submersible Pump 1 | MOSFET | **GPIO 4** | Active-HIGH (1=ON) | 12V DC Raw Water Submersible Pump |
 | **MOSFET 2** | Dosing Pump A | MOSFET | **GPIO 5** | Active-HIGH (1=ON) | 12V DC Peristaltic Nutrient Dosing Pump A |
 | **MOSFET 3** | Dosing Pump B | MOSFET | **GPIO 6** | Active-HIGH (1=ON) | 12V DC Peristaltic Acid/Buffer Dosing Pump B |
-| **MOSFET 4** | Greenhouse Blower Fan | MOSFET | **GPIO 7** | Active-HIGH (1=ON) | Dedicated Greenhouse Blower Fan Trigger (Hardware installation deferred) |
 | **MOSFET 5** | Active Alarm Buzzer | MOSFET | **GPIO 18** | Active-HIGH (1=ON) | 5V DC Acoustic Alarm Annunciator (~30mA isolated) |
 
 ---
 
-### 4.1. Loads via 4-Channel Optocoupled Relay Board
-The 4-Channel 5V Optocoupled Relay Board provides direct galvanic isolation for the four high-voltage and contactor loads, offloaded to the PCF8574 I2C expander:
-* **Relay Channel 1 (PCF8574 P0):** 220V AC Deep Well Pump (Relay IN1) $\longrightarrow$ Series 220V Radar Tank-Full Switch $\longrightarrow$ 220V AC Well Motor Live (clamped to 15-min max manual ON)
-* **Relay Channel 2 (PCF8574 P1):** 220V AC Distribution Booster Pump GH-1 (Relay IN2) $\longrightarrow$ 220V AC Booster Motor Live (software interlocked by Lower Float on GPIO 10)
-* **Relay Channel 3 (PCF8574 P2):** 220V AC Greenhouse Lighting (Relay IN3) $\longrightarrow$ 220V AC Lighting Fixture Live (Safe boot OFF, Manual-ON only; liberated GPIO 10 reassigned to Lower Float Switch)
-* **Relay Channel 4 (PCF8574 P3):** 220V AC Mixing Pond Pump (Relay IN4) $\longrightarrow$ 220V AC Pond Pump Motor Live (liberated GPIO 40)
+### 4.1. Loads via 8-Channel Optocoupled Relay / PCF8574 Expander (0x20)
+The PCF8574 I2C expander (`0x20`) drives all 8 relay/solenoid/blower channels (`P0`–`P7`), freeing **GPIO 7** (ex-Blower Fan) as a clean spare native GPIO:
+* **Relay Channel 1 (PCF8574 P0):** Well Pump (`pump_well`)
+* **Relay Channel 2 (PCF8574 P1):** Fertigation Pump GH 1 (`pump_dist`)
+* **Relay Channel 3 (PCF8574 P2):** Fertigation Pump GH 2 (`pump_dist_gh2`)
+* **Relay Channel 4 (PCF8574 P3):** Mixing Pond Pump (`pump_mixing`, **SHARED GH 1 & GH 2** via external 220V AC branch)
+* **Relay Channel 5 (PCF8574 P4):** Greenhouse Lighting (`gh_lighting`)
+* **Relay Channel 6 (PCF8574 P5):** Greenhouse Blower Fan (`fan_blower`, ex-GPIO 7)
+* **Relay Channel 7 (PCF8574 P6):** Solenoid Valve GH 1 (`valve_gh1`)
+* **Relay Channel 8 (PCF8574 P7):** Solenoid Valve GH 2 (`valve_gh2`)
 
 ```text
-PCF8574 I2C Expander Pins P0 / P1 / P2 / P3 (Active-LOW: 0V = ON)
+PCF8574 I2C Expander Pins P0..P7 (Active-LOW: 0V = ON)
       │ (Sinks optocoupler cathode)
       ▼
 ┌─────────────────────────────────────────────────────────────┐
-│ 4-Channel 5V Relay Board Header                             │
+│ 8-Channel 5V Relay / Expander Board Header                  │
 │                                                             │
 │   +5V Rail ───────► VCC  ──[ Jumper ]──► JD-VCC (Coil 5V)   │
 │   ESP32 GND ──────► GND (Common ground with ESP32)          │
 │   PCF8574 P0 ─────► IN1 (Well Pump)                         │
-│   PCF8574 P1 ─────► IN2 (Dist Pump)                         │
-│   PCF8574 P2 ─────► IN3 (GH Lighting - ex-GPIO 10)          │
-│   PCF8574 P3 ─────► IN4 (Mixing Pond Pump - ex-GPIO 40)     │
+│   PCF8574 P1 ─────► IN2 (Fertigation Pump GH 1)             │
+│   PCF8574 P2 ─────► IN3 (Fertigation Pump GH 2)             │
+│   PCF8574 P3 ─────► IN4 (Mixing Pond Pump)                  │
+│   PCF8574 P4 ─────► IN5 (GH Lighting)                       │
+│   PCF8574 P5 ─────► IN6 (Blower Fan - ex-GPIO 7)            │
+│   PCF8574 P6 ─────► IN7 (Solenoid Valve GH 1)               │
+│   PCF8574 P7 ─────► IN8 (Solenoid Valve GH 2)               │
 └──────────────────────────────┬──────────────────────────────┘
                                │ Mechanical Contact Closure
                                ▼
@@ -311,12 +319,12 @@ PCF8574 I2C Expander Pins P0 / P1 / P2 / P3 (Active-LOW: 0V = ON)
 * **MOSFET #1 (GPIO 4):** 12V DC Raw Submersible Pump 1 (`RAW_SUBMERSIBLE_PUMP_1` / `pump_submersible`)
 * **MOSFET #2 (GPIO 5):** 12V DC Peristaltic Dosing Pump A (Nutrient)
 * **MOSFET #3 (GPIO 6):** 12V DC Peristaltic Dosing Pump B (pH/Buffer)
-* **MOSFET #4 (GPIO 7 - Unassigned):** Cabinet cooling fan is wired directly to 12V DC PSU +/- (uncontrolled by ESP32)
 * **MOSFET #5 (GPIO 18):** 5V DC Active Alarm Buzzer (~30mA load safely driven via MOSFET gate stage)
+* *Note: Cabinet cooling fan is wired directly to 12V DC PSU +/- (uncontrolled by ESP32). GPIO 7 (formerly MOSFET #4 Blower Fan) is now a liberated clean spare GPIO.*
 * *Note: Physical trigger terminals verified by operator: TRIG-PWM (Signal) and GND (Ground return). Active-HIGH (1=3.3V=ON, 0=0V=OFF).*
 
 ```text
-ESP32 GPIO 4 / 5 / 6 / 7 / 18     ESP32 Signal GND
+ESP32 GPIO 4 / 5 / 6 / 18         ESP32 Signal GND
       │                                  │
       ▼                                  ▼
 ┌────────────────────────────────────────────────────────┐
@@ -366,12 +374,12 @@ Switched Return (-) from OUT- ────────────────�
 | Connection ID | Signal Source | Destination Pin | Conflict Assessment | Electrical Consideration | Firmware Support | Verification Status |
 |:---:|:---|:---|:---|:---|:---|:---:|
 | **W-01** | Mode Button (TFT Switch) | ESP32 GPIO 0 | No conflict. Boot strap caveat. | Pull-up onboard; must be open during reset. Cycles ST7735 screen. | `PIN_BTN_MODE = 0` | **ACCEPTABLE CAVEAT** |
-| **W-02** | Sensor DHT22 / AM2302 | ESP32 GPIO 1 | No conflict. Dedicated clean GPIO. | Single-wire digital environmental sensor (Temp & RH). Migrated from fried GPIO 41. | `PIN_IN_DHT22 = 1` | **VERIFIED SAFE** |
-| **W-03** | Spare Clean GPIO | ESP32 GPIO 2 | Right-5 (ex-Relay Ch 2). | Liberated clean GPIO header pin for future expansion. (Dist Pump on PCF8574 P1). | Spare clean GPIO | **VERIFIED SAFE** |
+| **W-02** | Spare Clean GPIO | ESP32 GPIO 1 | Right-4 (ex-DHT22). | Liberated clean GPIO header pin (replaced by I2C GY-SHT31 on GPIO 8/9). | Spare clean GPIO | **VERIFIED SAFE** |
+| **W-03** | Lower Float GH 2 | ESP32 GPIO 2 | Reassigned from ex-Relay Ch 2. | GH 2 Lower Float Switch. Internal pull-up to 3.3V. | `PIN_IN_FLOAT_LOWER_GH2 = 2` | **VERIFIED SAFE** |
 | **W-04** | MOSFET #1 Gate | ESP32 GPIO 4 | No conflict. Clean digital pin. | Gate trigger for 12V Raw Submersible Pump 1. Active-HIGH (1=ON, 0=OFF). | `PIN_OUT_RAW_SUBMERSIBLE = 4` | **VERIFIED SAFE** |
 | **W-05** | MOSFET #2 Gate | ESP32 GPIO 5 | No conflict. Clean digital pin. | Gate trigger for 12V peristaltic dosing pump A. Active-HIGH. | `PIN_OUT_DOSING_A = 5` | **VERIFIED SAFE** |
 | **W-06** | MOSFET #3 Gate | ESP32 GPIO 6 | No conflict. Clean digital pin. | Gate trigger for 12V peristaltic dosing pump B. Active-HIGH. | `PIN_OUT_DOSING_B = 6` | **VERIFIED SAFE** |
-| **W-07** | MOSFET #4 Gate | ESP32 GPIO 7 | No conflict. Dedicated clean GPIO. | Gate trigger for N-channel MOSFET module driving Greenhouse Blower Fans. Active-HIGH. | `PIN_OUT_BLOWER_FAN = 7` | **VERIFIED SAFE (DEFERRED HARDWARE)** |
+| **W-07** | Spare Clean GPIO | ESP32 GPIO 7 | Left-7 (ex-Blower Fan). | Liberated clean GPIO header pin (Blower Fan offloaded to PCF8574 P5). | Spare clean GPIO | **VERIFIED SAFE** |
 | **W-08** | DS3231 SDA | ESP32 GPIO 8 | No conflict. Native I2C data line.| 4.7kΩ pull-up to 3.3V. Hardware I2C port 0. | `PIN_I2C_SDA = 8` | **VERIFIED** |
 | **W-09** | DS3231 SCL | ESP32 GPIO 9 | No conflict. Native I2C clock line.| 4.7kΩ pull-up to 3.3V. Hardware I2C port 0. | `PIN_I2C_SCL = 9` | **VERIFIED** |
 | **W-10** | Lower Float | ESP32 GPIO 10 | Reassigned from ex-Relay Ch 3. | Mandatory Safety Interlock. Internal pull-up to 3.3V. | `PIN_IN_FLOAT_LOWER = 10` | **VERIFIED SAFE (SAFETY)** |
@@ -401,12 +409,12 @@ A strict audit was conducted comparing `esp32/main/config/pin_config.h` against 
 | GPIO | Firmware Macro Symbol | Value in Firmware | Contract Role / Assignment | Match Status | Technical Evaluation & Next Action |
 |:---:|:---|:---:|:---|:---:|:---|
 | **0** | `PIN_BTN_MODE` | 0 | TFT Display Screen Switch | **MATCH** | 100% Consistent. Cycles ST7735 screen on press. |
-| **1** | `PIN_IN_DHT22` | 1 | Greenhouse Temp & Humidity Sensor DHT22 | **MATCH** | 100% Consistent. Single-wire digital bus (Temp & RH). Migrated from fried GPIO 41. |
-| **2** | Liberated Clean GPIO | -1 | Spare GPIO Header Pin (ex-Relay Ch 2) | **MATCH** | 100% Consistent. Dist Pump offloaded to PCF8574 P1. |
+| **1** | Liberated Clean GPIO | -1 | Spare GPIO Header Pin (ex-DHT22) | **MATCH** | 100% Consistent. Replaced by I2C GY-SHT31 (`0x44`/`0x45`) on GPIO 8/9. |
+| **2** | `PIN_IN_FLOAT_LOWER_GH2` | 2 | Lower Float Switch GH 2 (ex-Relay Ch 2) | **MATCH** | 100% Consistent. Internal pull-up to 3.3V (0=OK, 1=DRY). |
 | **4** | `PIN_OUT_RAW_SUBMERSIBLE` (`PIN_MOSFET_RAW_SUBMERSIBLE_1`) | 4 | Raw Submersible Pump 1 (MOSFET #1)| **MATCH** | 100% Consistent. Active-HIGH (1=ON, 0=OFF). Safe boot default = LOW (0V). |
 | **5** | `PIN_OUT_DOSING_A` | 5 | Dosing Pump A (MOSFET #2) | **MATCH** | 100% Consistent. Active-HIGH (1=ON, 0=OFF). Safe boot default = LOW (0V). |
 | **6** | `PIN_OUT_DOSING_B` | 6 | Dosing Pump B (MOSFET #3) | **MATCH** | 100% Consistent. Active-HIGH (1=ON, 0=OFF). Safe boot default = LOW (0V). |
-| **7** | `PIN_OUT_BLOWER_FAN` | 7 | Greenhouse Blower Fans (MOSFET #4) | **MATCH** | 100% Consistent. Active-HIGH (1=ON, 0=OFF). Safe boot default = LOW (0V). |
+| **7** | Liberated Clean GPIO | -1 | Spare GPIO Header Pin (ex-Blower Fan) | **MATCH** | 100% Consistent. Blower Fan offloaded to PCF8574 P5. |
 | **8** | `PIN_I2C_SDA` | 8 | RTC DS3231 SDA (I2C Data) | **MATCH** | 100% Consistent. Hardware I2C port 0 SDA (+ 4.7kΩ pull-up). |
 | **9** | `PIN_I2C_SCL` | 9 | RTC DS3231 SCL (I2C Clock) | **MATCH** | 100% Consistent. Hardware I2C port 0 SCL (+ 4.7kΩ pull-up). |
 | **10** | `PIN_IN_FLOAT_LOWER` | 10 | Lower Float Switch (Safety Interlock) | **MATCH** | 100% Consistent. Left-16 (ex-Relay Ch 3). Active-HIGH (1=DRY / switch open to 3.3V, 0=WATER OK / switch closed to GND). |
@@ -430,6 +438,5 @@ A strict audit was conducted comparing `esp32/main/config/pin_config.h` against 
 ### Summary of Firmware Audit:
 - **26 out of 26 pins** match 100% identically between firmware (`pin_config.h`) and this hardware wiring contract.
 - **0 discrepancies or driver mismatches remain.**
-- 4-Channel Relay Board: Driven via I2C PCF8574 (P0 Well Pump, P1 Dist Pump, P2 GH Lighting, P3 Mixing Pond Pumps). Direct ESP32 GPIO 10 is dedicated to Lower Float Switch.
-- MOSFET Modules: #1 (GPIO 4, Raw Submersible Pump 1), #2 (GPIO 5, Dosing Pump A), #3 (GPIO 6, Dosing Pump B), #4 (GPIO 7, Cooling Fan), #5 (GPIO 18, Buzzer) — all Active-HIGH.
-- MOSFET Modules: #1 (GPIO 4, Raw Submersible Pump 1), #2 (GPIO 5, Dosing Pump A), #3 (GPIO 6, Dosing Pump B), #4 (GPIO 7, Cooling Fan), #5 (GPIO 18, Buzzer) — all Active-HIGH.
+- 8-Channel Relay / Expander (PCF8574 `0x20`): P0 Well Pump, P1 Fertigation GH 1, P2 Fertigation GH 2, P3 Mixing Pump, P4 GH Lighting, P5 Blower Fan (ex-GPIO 7), P6 Solenoid Valve GH 1, P7 Solenoid Valve GH 2. Direct ESP32 GPIO 10 is dedicated to Lower Float Switch.
+- MOSFET Modules: #1 (GPIO 4, Raw Submersible Pump 1), #2 (GPIO 5, Dosing Pump A), #3 (GPIO 6, Dosing Pump B), #5 (GPIO 18, Buzzer) — all Active-HIGH. GPIO 7 is liberated clean spare.

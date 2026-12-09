@@ -7052,14 +7052,30 @@ static void resolve_gh_mixing_components(const char *gh_id, cJSON *plan,
       copy_string(cfg->mixing_pump_id, sizeof(cfg->mixing_pump_id), info.component_id);
     } else if ((strcasestr(info.role, "MIXING_VALVE") != NULL ||
                 strcasestr(info.role, "ROUTING_VALVE") != NULL ||
-                strcasestr(info.component_id, "valve_mix") != NULL) &&
+                strcasestr(info.role, "VALVE_GH") != NULL ||
+                strcasestr(info.role, "SOLENOID") != NULL ||
+                strcasestr(info.component_id, "valve_mix") != NULL ||
+                strcasestr(info.component_id, "valve_gh") != NULL) &&
                !cfg->routing_valve_id[0]) {
       copy_string(cfg->routing_valve_id, sizeof(cfg->routing_valve_id), info.component_id);
     } else if ((strcasestr(info.role, "FLOAT_LOWER") != NULL ||
+                strcasestr(info.role, "LOWER_FLOAT") != NULL ||
                 strcasestr(info.component_id, "float_lower") != NULL) &&
                strcmp(cfg->level_sensor_id, "float_lower") == 0) {
       copy_string(cfg->level_sensor_id, sizeof(cfg->level_sensor_id), info.component_id);
     }
+  }
+
+  /* Canonical GH 1 / GH 2 defaults for Option A inlet valves & lower floats */
+  const bool is_gh2 = hardware_registry_is_gh2(target_gh);
+  if (!cfg->routing_valve_id[0]) {
+    copy_string(cfg->routing_valve_id, sizeof(cfg->routing_valve_id),
+                is_gh2 ? "valve_gh2" : "valve_gh1");
+  }
+  if (is_gh2 && (!cfg->level_sensor_id[0] ||
+                 strcmp(cfg->level_sensor_id, "float_lower") == 0)) {
+    copy_string(cfg->level_sensor_id, sizeof(cfg->level_sensor_id),
+                "float_lower_gh2");
   }
 }
 
@@ -7310,9 +7326,11 @@ static void scheduled_mixing_worker_task(void *pvParameters) {
     }
 
     /* Register ready batch & recipe metadata BEFORE clearing s_mixing_running */
+    const char *delivery_pump_id =
+        hardware_registry_is_gh2(cfg->gh_id) ? "pump_dist_gh2" : "pump_dist";
     fertigation_mgr_register_ready_batch(
         cfg->gh_id, ready_occ_id[0] ? ready_occ_id : NULL,
-        cfg->batch_id, cfg->mixing_pump_id, "pump_dist", cfg->raw_water_target_ml);
+        cfg->batch_id, cfg->mixing_pump_id, delivery_pump_id, cfg->raw_water_target_ml);
     fertigation_mgr_set_slot_metadata(
         cfg->gh_id, (int32_t)dosing_a_ml, (int32_t)dosing_b_ml,
         cfg->threshold_percent, cfg->post_mix_duration_sec, scheduled_fert_ts,

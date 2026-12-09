@@ -52,7 +52,7 @@ export const HEALTH_TIMEOUT_MS = 2500;
 
 /** Direct REST port used when the UI reaches the ESP32 directly on the local WLAN/LAN. */
 export class Esp32Client {
-  constructor(private readonly config: HardwarePortConfig) {}
+  constructor(private readonly config: HardwarePortConfig) { }
 
   private path(path: string): string {
     const isRemoteHost = typeof window !== "undefined" && window.location.hostname !== "localhost" && window.location.hostname !== "127.0.0.1";
@@ -70,9 +70,24 @@ export class Esp32Client {
     return `${base}${path.startsWith("/") ? path : `/${path}`}`;
   }
 
+  private safeRandomUUID(): string {
+    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+      return crypto.randomUUID();
+    }
+    if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+      const bytes = new Uint8Array(16);
+      crypto.getRandomValues(bytes);
+      bytes[6] = (bytes[6] & 0x0f) | 0x40;
+      bytes[8] = (bytes[8] & 0x3f) | 0x80;
+      const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+      return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+    }
+    return `id-${Date.now().toString(16)}-${Math.random().toString(16).slice(2, 10)}`;
+  }
+
   private buildRequestEnvelope(payload: unknown): { requestId: string; client: { type: string; version: string }; payload: unknown } {
     return {
-      requestId: crypto.randomUUID(),
+      requestId: this.safeRandomUUID(),
       client: {
         type: "ReactUI",
         version: "1.0.0"
@@ -231,9 +246,9 @@ export class Esp32Client {
         // fallback
       }
     }
-    const depId = deploymentId ?? crypto.randomUUID();
+    const depId = deploymentId ?? this.safeRandomUUID();
     const reqBody = {
-      requestId: crypto.randomUUID(),
+      requestId: this.safeRandomUUID(),
       expectedVersion: expVer,
       deploymentId: depId,
       payload: configuration,
@@ -332,7 +347,7 @@ export class Esp32Client {
     ws.onopen = () => {
       try {
         ws.send(JSON.stringify({ type: "subscribe" }));
-      } catch {}
+      } catch { }
     };
     if (onError) ws.onerror = onError;
     if (onClose) ws.onclose = onClose;

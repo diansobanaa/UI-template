@@ -1,4 +1,5 @@
 #include "hal/hardware_registry.h"
+#include "services/topology_pool.h"
 #include "cJSON.h"
 #include "config/pin_config.h"
 #include "driver/spi_master.h"
@@ -127,8 +128,14 @@ static int expected_gpio_for_component(const char *role, const char *type) {
      hardware_registry_validate_component_json). */
   /* Cabinet cooling fan is powered directly from PSU +/- (no MCU GPIO control)
    */
+  if (strcmp(r, "DIST_PUMP_GH2") == 0 || strcmp(r, "FERTIGATION_GH2") == 0)
+    return PIN_OUT_DIST_PUMP_GH2;
   if (strcmp(r, "BLOWER_FAN") == 0)
     return PIN_OUT_BLOWER_FAN;
+  if (strcmp(r, "VALVE_GH1") == 0 || strcmp(r, "SOLENOID_GH1") == 0)
+    return PIN_OUT_VALVE_GH1;
+  if (strcmp(r, "VALVE_GH2") == 0 || strcmp(r, "SOLENOID_GH2") == 0)
+    return PIN_OUT_VALVE_GH2;
   if (strcmp(r, "GH_LIGHT") == 0 || strcmp(r, "LIGHTING") == 0 ||
       strcmp(r, "GH_LIGHTING") == 0)
     return PIN_OUT_GH_LIGHT;
@@ -157,9 +164,13 @@ static int expected_gpio_for_component(const char *role, const char *type) {
   if (strcmp(r, "TEMPERATURE") == 0 || strcmp(r, "TEMP") == 0 ||
       strcmp(t, "temperature-ds18b20") == 0)
     return PIN_IN_TEMP_DS18B20;
-  if (strcmp(r, "ENVIRONMENT_SENSOR") == 0 || strcmp(r, "DHT22") == 0 ||
+  if (strcmp(r, "ENVIRONMENT_SENSOR") == 0 || strcmp(r, "SHT31") == 0 ||
+      strcmp(r, "DHT22") == 0 || strcmp(t, "sht31-i2c") == 0 ||
       strcmp(t, "dht22-am2302") == 0)
-    return PIN_IN_DHT22;
+    return -1; /* I2C GY-SHT31 (0x44/0x45 on GPIO 8/9); GPIO 1 is liberated spare */
+  if (strcmp(r, "LOWER_FLOAT_GH2") == 0 ||
+      (strcmp(r, "LEVEL_SENSOR") == 0 && strcmp(t, "lower-float-gh2") == 0))
+    return PIN_IN_FLOAT_LOWER_GH2;
   if (strcmp(r, "LOWER_FLOAT") == 0 ||
       (strcmp(r, "LEVEL_SENSOR") == 0 && strcmp(t, "lower-float") == 0))
     return PIN_IN_FLOAT_LOWER;
@@ -275,7 +286,10 @@ esp_err_t hardware_registry_validate_component_json(const cJSON *component,
     bool is_i2c_sensor =
         (strcmp(role_s, "LIGHT") == 0 || strcmp(role_s, "LUX") == 0 ||
          strcmp(type_s, "bh1750") == 0 || strcmp(type_s, "sensor-lux-bh1750") == 0 ||
-         strcmp(type_s, "gy-302") == 0);
+         strcmp(type_s, "gy-302") == 0 ||
+         strcmp(role_s, "ENVIRONMENT_SENSOR") == 0 || strcmp(role_s, "SHT31") == 0 ||
+         strcmp(role_s, "DHT22") == 0 || strcmp(type_s, "sht31-i2c") == 0 ||
+         strcmp(type_s, "dht22-am2302") == 0);
     if (!is_i2c_sensor) {
       cJSON *channel = cJSON_GetObjectItem(wiring, "channel");
       if (!cJSON_IsNumber(channel) || channel->valueint < 0 ||
@@ -288,9 +302,13 @@ esp_err_t hardware_registry_validate_component_json(const cJSON *component,
           (strcmp(role_s, "WELL_PUMP") == 0 || strcmp(role_s, "WATER_PUMP") == 0 ||
            strcmp(role_s, "DIST_PUMP") == 0 || strcmp(role_s, "DISTRIBUTION_PUMP") == 0 ||
            strcmp(role_s, "DELIVERY_PUMP") == 0 || strcmp(role_s, "FERTIGATION_PUMP") == 0 ||
+           strcmp(role_s, "DIST_PUMP_GH2") == 0 || strcmp(role_s, "FERTIGATION_GH2") == 0 ||
            strcmp(role_s, "GH_LIGHT") == 0 || strcmp(role_s, "LIGHTING") == 0 ||
            strcmp(role_s, "GH_LIGHTING") == 0 || strcmp(role_s, "MIXING_PUMP") == 0 ||
-           strcmp(role_s, "MIX_PUMP") == 0 || strcmp(role_s, "MIXING_POND_PUMP") == 0);
+           strcmp(role_s, "MIX_PUMP") == 0 || strcmp(role_s, "MIXING_POND_PUMP") == 0 ||
+           strcmp(role_s, "BLOWER_FAN") == 0 || strcmp(role_s, "VALVE_GH1") == 0 ||
+           strcmp(role_s, "SOLENOID_GH1") == 0 || strcmp(role_s, "VALVE_GH2") == 0 ||
+           strcmp(role_s, "SOLENOID_GH2") == 0);
       bool is_dosing_expansion =
           (strcmp(role_s, "DOSING_C") == 0 || strcmp(role_s, "DOSING_D") == 0 ||
            strcmp(role_s, "DOSING_E") == 0 || strcmp(role_s, "DOSING_F") == 0 ||
@@ -413,9 +431,13 @@ esp_err_t hardware_registry_load_from_json(const char *json_str) {
 #if USE_PCF8574_RELAYS
     int pcf_chan = -1;
     if (strcmp(cid, "pump_well") == 0) pcf_chan = PCF_PIN_RELAY_CH1;
-    else if (strcmp(cid, "pump_dist") == 0) pcf_chan = PCF_PIN_RELAY_CH2;
-    else if (strcmp(cid, "gh_lighting") == 0) pcf_chan = PCF_PIN_RELAY_CH3;
+    else if (strcmp(cid, "pump_dist") == 0 || strcmp(cid, "pump_fert_gh1") == 0) pcf_chan = PCF_PIN_RELAY_CH2;
+    else if (strcmp(cid, "pump_dist_gh2") == 0 || strcmp(cid, "pump_fert_gh2") == 0) pcf_chan = PCF_PIN_RELAY_CH3;
     else if (strcmp(cid, "pump_mixing") == 0) pcf_chan = PCF_PIN_RELAY_CH4;
+    else if (strcmp(cid, "gh_lighting") == 0) pcf_chan = PCF_PIN_RELAY_CH5;
+    else if (strcmp(cid, "fan_blower") == 0 || strcmp(cid, "blower_fan") == 0) pcf_chan = PCF_PIN_RELAY_CH6;
+    else if (strcmp(cid, "valve_gh1") == 0 || strcmp(cid, "solenoid_gh1") == 0) pcf_chan = PCF_PIN_RELAY_CH7;
+    else if (strcmp(cid, "valve_gh2") == 0 || strcmp(cid, "solenoid_gh2") == 0) pcf_chan = PCF_PIN_RELAY_CH8;
 
     if (pcf_chan >= 0) {
       if (!j_wiring) {
@@ -423,7 +445,9 @@ esp_err_t hardware_registry_load_from_json(const char *json_str) {
         cJSON_AddItemToObject(item, "wiring", j_wiring);
       }
       cJSON *j_iface = cJSON_GetObjectItem(j_wiring, "interface");
-      if (!j_iface || strcmp(j_iface->valuestring, "I2C") != 0) {
+      cJSON *j_chan = cJSON_GetObjectItem(j_wiring, "channel");
+      if (!j_iface || strcmp(j_iface->valuestring, "I2C") != 0 ||
+          !j_chan || !cJSON_IsNumber(j_chan) || j_chan->valueint != pcf_chan) {
         cJSON_DeleteItemFromObject(j_wiring, "interface");
         cJSON_AddStringToObject(j_wiring, "interface", "I2C");
         cJSON_DeleteItemFromObject(j_wiring, "channel");
@@ -440,11 +464,14 @@ esp_err_t hardware_registry_load_from_json(const char *json_str) {
     }
 #endif
 
-    if (strcmp(cid, "sensor_dht22") == 0 && j_wiring) {
-      cJSON *j_gpio = cJSON_GetObjectItem(j_wiring, "gpio");
-      if (!j_gpio || j_gpio->valueint != PIN_IN_DHT22) {
+    if ((strcmp(cid, "sensor_dht22") == 0 || strcmp(cid, "sensor_sht31") == 0) && j_wiring) {
+      cJSON *j_iface = cJSON_GetObjectItem(j_wiring, "interface");
+      if (!j_iface || strcmp(j_iface->valuestring, "I2C") != 0) {
+        cJSON_DeleteItemFromObject(j_wiring, "interface");
+        cJSON_AddStringToObject(j_wiring, "interface", "I2C");
+        cJSON_DeleteItemFromObject(j_wiring, "address");
+        cJSON_AddStringToObject(j_wiring, "address", "0x44");
         cJSON_DeleteItemFromObject(j_wiring, "gpio");
-        cJSON_AddNumberToObject(j_wiring, "gpio", PIN_IN_DHT22);
         cJSON_DeleteItemFromObject(item, "lifecycleState");
         cJSON_AddStringToObject(item, "lifecycleState", "COMMISSIONED");
         config_migrated = true;
@@ -907,9 +934,9 @@ esp_err_t hardware_hal_init_all(void) {
     hardware_registry_clear();
   }
 
-  /* Initialize shared SPI2 bus with DMA support (4096 bytes) for MicroSD card &
-   * TFT. Internal heap is abundant (~90KB+) after early WiFi init and PSRAM
-   * task routing. */
+  /* Initialize dedicated SPI2_HOST bus with DMA support (4096 bytes) exclusively
+   * for MicroSD card (SCK=11, MOSI=12, MISO=13, CS=16). TFT ST7735 runs on
+   * isolated SPI3_HOST (SCK=7, MOSI=1, CS=14, DC=21, RST=42). */
   spi_bus_config_t buscfg = {
       .miso_io_num = PIN_SPI_MISO,
       .mosi_io_num = PIN_SPI_MOSI,
@@ -1124,6 +1151,29 @@ static esp_err_t find_by_id_internal(const char *component_id,
     return ESP_OK;
   }
 
+  if (strcasecmp(component_id, "pump_dist_gh2") == 0 ||
+      strcasecmp(component_id, "pump_fert_gh2") == 0 ||
+      strcasecmp(component_id, "DIST_PUMP_GH2") == 0) {
+    memset(out_info, 0, sizeof(*out_info));
+    strncpy(out_info->component_id, "pump_dist_gh2",
+            sizeof(out_info->component_id) - 1);
+    strncpy(out_info->name, "Fertigation Pump GH 2", sizeof(out_info->name) - 1);
+    strncpy(out_info->role, "DIST_PUMP_GH2", sizeof(out_info->role) - 1);
+    strncpy(out_info->supported_type_id, "booster-pump",
+            sizeof(out_info->supported_type_id) - 1);
+    out_info->lifecycle_state = HW_LIFECYCLE_COMMISSIONED;
+    out_info->deployment_status = HW_DEPLOYMENT_APPLIED;
+    out_info->wiring.interface = HW_INTERFACE_I2C;
+    out_info->wiring.channel = PCF_PIN_RELAY_CH3; // PCF8574 P2
+    out_info->wiring.gpio = -1;
+    strncpy(out_info->wiring.address, "0x20", sizeof(out_info->wiring.address) - 1);
+    strncpy(out_info->wiring.polarity, "ACTIVE_LOW",
+            sizeof(out_info->wiring.polarity) - 1);
+    out_info->safety_params.valid = true;
+    out_info->safety_params.max_runtime_sec = 3600;
+    return ESP_OK;
+  }
+
   if (strcasecmp(component_id, "blower_fan") == 0 ||
       strcasecmp(component_id, "BLOWER_FAN") == 0 ||
       strcasecmp(component_id, "fan_blower") == 0 ||
@@ -1138,10 +1188,11 @@ static esp_err_t find_by_id_internal(const char *component_id,
             sizeof(out_info->supported_type_id) - 1);
     out_info->lifecycle_state = HW_LIFECYCLE_COMMISSIONED;
     out_info->deployment_status = HW_DEPLOYMENT_APPLIED;
-    out_info->wiring.interface = HW_INTERFACE_GPIO;
-    out_info->wiring.gpio = PIN_OUT_BLOWER_FAN; // GPIO 7
-    strncpy(out_info->wiring.polarity,
-            BLOWER_ACTIVE_LEVEL ? "ACTIVE_HIGH" : "ACTIVE_LOW",
+    out_info->wiring.interface = HW_INTERFACE_I2C;
+    out_info->wiring.channel = PCF_PIN_RELAY_CH6; // PCF8574 P5 (ex-GPIO 7)
+    out_info->wiring.gpio = -1;
+    strncpy(out_info->wiring.address, "0x20", sizeof(out_info->wiring.address) - 1);
+    strncpy(out_info->wiring.polarity, "ACTIVE_LOW",
             sizeof(out_info->wiring.polarity) - 1);
     out_info->safety_params.valid = true;
     out_info->safety_params.max_runtime_sec = 28800;
@@ -1165,13 +1216,59 @@ static esp_err_t find_by_id_internal(const char *component_id,
     out_info->lifecycle_state = HW_LIFECYCLE_COMMISSIONED;
     out_info->deployment_status = HW_DEPLOYMENT_APPLIED;
     out_info->wiring.interface = HW_INTERFACE_I2C;
-    out_info->wiring.channel = PCF_PIN_RELAY_CH3; // PCF8574 P2
+    out_info->wiring.channel = PCF_PIN_RELAY_CH5; // PCF8574 P4
     out_info->wiring.gpio = -1;
     strncpy(out_info->wiring.address, "0x20", sizeof(out_info->wiring.address) - 1);
     strncpy(out_info->wiring.polarity, "ACTIVE_LOW",
             sizeof(out_info->wiring.polarity) - 1);
     out_info->safety_params.valid = true;
     out_info->safety_params.max_runtime_sec = 86400;
+    return ESP_OK;
+  }
+
+  if (strcasecmp(component_id, "valve_gh1") == 0 ||
+      strcasecmp(component_id, "solenoid_gh1") == 0 ||
+      strcasecmp(component_id, "VALVE_GH1") == 0) {
+    memset(out_info, 0, sizeof(*out_info));
+    strncpy(out_info->component_id, "valve_gh1",
+            sizeof(out_info->component_id) - 1);
+    strncpy(out_info->name, "Solenoid Valve GH 1", sizeof(out_info->name) - 1);
+    strncpy(out_info->role, "VALVE_GH1", sizeof(out_info->role) - 1);
+    strncpy(out_info->supported_type_id, "solenoid-valve",
+            sizeof(out_info->supported_type_id) - 1);
+    out_info->lifecycle_state = HW_LIFECYCLE_COMMISSIONED;
+    out_info->deployment_status = HW_DEPLOYMENT_APPLIED;
+    out_info->wiring.interface = HW_INTERFACE_I2C;
+    out_info->wiring.channel = PCF_PIN_RELAY_CH7; // PCF8574 P6
+    out_info->wiring.gpio = -1;
+    strncpy(out_info->wiring.address, "0x20", sizeof(out_info->wiring.address) - 1);
+    strncpy(out_info->wiring.polarity, "ACTIVE_LOW",
+            sizeof(out_info->wiring.polarity) - 1);
+    out_info->safety_params.valid = true;
+    out_info->safety_params.max_runtime_sec = 3600;
+    return ESP_OK;
+  }
+
+  if (strcasecmp(component_id, "valve_gh2") == 0 ||
+      strcasecmp(component_id, "solenoid_gh2") == 0 ||
+      strcasecmp(component_id, "VALVE_GH2") == 0) {
+    memset(out_info, 0, sizeof(*out_info));
+    strncpy(out_info->component_id, "valve_gh2",
+            sizeof(out_info->component_id) - 1);
+    strncpy(out_info->name, "Solenoid Valve GH 2", sizeof(out_info->name) - 1);
+    strncpy(out_info->role, "VALVE_GH2", sizeof(out_info->role) - 1);
+    strncpy(out_info->supported_type_id, "solenoid-valve",
+            sizeof(out_info->supported_type_id) - 1);
+    out_info->lifecycle_state = HW_LIFECYCLE_COMMISSIONED;
+    out_info->deployment_status = HW_DEPLOYMENT_APPLIED;
+    out_info->wiring.interface = HW_INTERFACE_I2C;
+    out_info->wiring.channel = PCF_PIN_RELAY_CH8; // PCF8574 P7
+    out_info->wiring.gpio = -1;
+    strncpy(out_info->wiring.address, "0x20", sizeof(out_info->wiring.address) - 1);
+    strncpy(out_info->wiring.polarity, "ACTIVE_LOW",
+            sizeof(out_info->wiring.polarity) - 1);
+    out_info->safety_params.valid = true;
+    out_info->safety_params.max_runtime_sec = 3600;
     return ESP_OK;
   }
 
@@ -1383,6 +1480,45 @@ esp_err_t hardware_registry_update_lifecycle(const char *component_id,
 esp_err_t hardware_registry_clear(void) {
   s_active_count = 0;
   return ESP_OK;
+}
+
+bool hardware_registry_is_gh2(const char *gh_id) {
+  if (!gh_id || !gh_id[0]) {
+    return false;
+  }
+
+  /* 1. Explicit hardware assignment takes highest authority */
+  for (size_t i = 0; i < s_active_count; i++) {
+    const hw_component_info_t *c = &s_active_components[i];
+    if (!c->assignment.gh_id[0] || strcasecmp(c->assignment.gh_id, gh_id) != 0) {
+      continue;
+    }
+    if (strcasecmp(c->component_id, "pump_dist_gh2") == 0 ||
+        strcasecmp(c->component_id, "valve_gh2") == 0 ||
+        strcasecmp(c->component_id, "float_lower_gh2") == 0 ||
+        strcasecmp(c->role, "DIST_PUMP_GH2") == 0 ||
+        strcasecmp(c->role, "VALVE_GH2") == 0 ||
+        strcasecmp(c->role, "LOWER_FLOAT_GH2") == 0) {
+      return true;
+    }
+    if (strcasecmp(c->component_id, "pump_dist") == 0 ||
+        strcasecmp(c->component_id, "valve_gh1") == 0 ||
+        strcasecmp(c->component_id, "float_lower") == 0 ||
+        strcasecmp(c->role, "VALVE_GH1") == 0) {
+      return false;
+    }
+  }
+
+  /* 2. Topology pool active greenhouse order (0 = GH 1, 1 = GH 2) */
+  int topo_idx = topology_pool_get_greenhouse_index(gh_id);
+  if (topo_idx >= 0) {
+    return (topo_idx == 1);
+  }
+
+  /* 3. Name / alias fallback */
+  return (strcasecmp(gh_id, "gh2") == 0 || strcasecmp(gh_id, "gh-2") == 0 ||
+          strcasecmp(gh_id, "gh_2") == 0 || strcasestr(gh_id, "gh-2") != NULL ||
+          strcasestr(gh_id, "gh_2") != NULL || strcasestr(gh_id, "gh2") != NULL);
 }
 
 const char *hardware_registry_get_default_json(void) {

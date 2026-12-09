@@ -748,9 +748,14 @@ export interface StatusResponse {
   sensors: {
     temperatureC?: number | null;
     temperatureAirC?: number | null;
+    temperatureAirGh2C?: number | null;
     temperatureWaterC?: number | null;
     humidityPct?: number | null;
+    humidityGh2Pct?: number | null;
     floatLowerOk?: boolean;
+    floatLowerGh2Ok?: boolean;
+    sht31Gh1Addr?: number;
+    sht31Gh2Addr?: number;
     tamperLoopOk?: boolean;
     dht22RetryState?: "ONLINE" | "RETRYING" | "RETRY_EXHAUSTED" | "UNAVAILABLE" | "STALE";
     dht22RetryCount?: number;
@@ -1228,19 +1233,24 @@ export interface TelemetryStreamBatch {
     deviceTimestamp?: string;
     temperatureC?: number | null;
     temperatureAirC?: number | null;
+    temperatureAirGh2C?: number | null;
     temperatureWaterC?: number | null;
     waterTemperatureC?: number | null;
     humidityPct?: number | null;
+    humidityGh2Pct?: number | null;
     lightLux?: number | null;
     light?: number | null;
     waterLevelPct?: number;
     tankLevel?: number;
+    floatLowerOk?: boolean;
+    floatLowerGh2Ok?: boolean;
     flowRateLpm?: number;
     flow?: number;
     totalLiters?: number;
     actuators?: {
       wellPump: boolean;
       distPump: boolean;
+      distPumpGh2?: boolean;
       rawSubmersible: boolean;
       mixingPump: boolean;
       dosingA: boolean;
@@ -1248,6 +1258,8 @@ export interface TelemetryStreamBatch {
       coolingFan: boolean;
       blowerFan?: boolean;
       lighting?: boolean;
+      valveGh1?: boolean;
+      valveGh2?: boolean;
     };
     dht22RetryState?: "ONLINE" | "RETRYING" | "RETRY_EXHAUSTED" | "UNAVAILABLE" | "STALE";
     dht22RetryCount?: number;

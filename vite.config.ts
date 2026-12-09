@@ -13,12 +13,11 @@ function pythonBackendPlugin() {
       const client = new net.Socket();
       client.setTimeout(600);
       client.on("connect", () => {
-        client.end();
+        client.destroy();
         console.log("[vite] Python backend already active on port 8090.");
       });
       client.on("error", () => {
-        if (client.destroyed) return;
-        try { client.destroy(); } catch {}
+        client.destroy();
         console.log("[vite] Launching Python backend (python -m backend.server)...");
         backendProcess = spawn("python", ["-m", "backend.server"], {
           cwd: __dirname,
@@ -33,7 +32,7 @@ function pythonBackendPlugin() {
 
       const cleanup = () => {
         if (backendProcess) {
-          try { backendProcess.kill(); } catch {}
+          try { backendProcess.kill(); } catch { }
           backendProcess = null;
         }
       };
@@ -73,21 +72,21 @@ export default defineConfig(({ mode }) => {
       },
       proxy: enablePython
         ? {
-            "/api": {
-              target: process.env.VITE_PYTHON_DEV_PROXY ?? "http://127.0.0.1:8090",
-              changeOrigin: true,
-              ws: true,
-            },
-          }
+          "/api": {
+            target: process.env.VITE_PYTHON_DEV_PROXY ?? "http://127.0.0.1:8090",
+            changeOrigin: true,
+            ws: true,
+          },
+        }
         : (esp32Base
-        ? {
+          ? {
             "/api": {
               target: esp32Base,
               changeOrigin: true,
               ws: true,
             },
           }
-        : undefined),
+          : undefined),
     },
     resolve: {
       alias: {

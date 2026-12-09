@@ -86,10 +86,15 @@ typedef struct {
     float temperature_c;
     sensor_state_t temp_state;
 
-    /* DHT22 / AM2302 ENVIRONMENTAL SENSOR (Single-Wire, clean native GPIO 1) */
+    /* GY-SHT31 ENVIRONMENTAL SENSOR GH 1 (I2C 0x44, legacy dht22_* field names) */
     float dht22_temperature_c;
     float dht22_humidity_rh;
     sensor_state_t dht22_state;
+
+    /* GY-SHT31 ENVIRONMENTAL SENSOR GH 2 (I2C 0x45, ADR -> VCC 3.3V) */
+    float sht31_gh2_temperature_c;
+    float sht31_gh2_humidity_rh;
+    sensor_state_t sht31_gh2_state;
 
     /* sensor_retry_max10 Protocol fields */
     sensor_retry_state_t dht22_retry_state;
@@ -118,6 +123,7 @@ typedef struct {
     sensor_state_t light_state;
 
     bool float_lower_ok;
+    bool float_lower_gh2_ok;
     bool tamper_loop_ok;
     int64_t last_sample_timestamp;
 } sensor_readings_t;

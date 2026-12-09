@@ -18,8 +18,8 @@
 #include "services/scheduler.h"
 #include "services/topology_capability.h"
 #include "services/topology_pool.h"
-#include "services/well_pump_mgr.h"
 #include "services/well_pump_logger.h"
+#include "services/well_pump_mgr.h"
 #include "storage/storage_mgr.h"
 #include <string.h>
 #include <sys/time.h>
@@ -197,6 +197,12 @@ esp_err_t handler_get_status(httpd_req_t *req) {
                         actuator_hal_get_state(ACTUATOR_GH_LIGHT));
   cJSON_AddBoolToObject(actuators, "ghLighting",
                         actuator_hal_get_state(ACTUATOR_GH_LIGHT));
+  cJSON_AddBoolToObject(actuators, "distPumpGh2",
+                        actuator_hal_get_state(ACTUATOR_DIST_PUMP_GH2));
+  cJSON_AddBoolToObject(actuators, "valveGh1",
+                        actuator_hal_get_state(ACTUATOR_VALVE_GH1));
+  cJSON_AddBoolToObject(actuators, "valveGh2",
+                        actuator_hal_get_state(ACTUATOR_VALVE_GH2));
   cJSON_AddBoolToObject(actuators, "errorLamp",
                         actuator_hal_get_state(ACTUATOR_ERROR_LAMP));
   cJSON_AddBoolToObject(actuators, "buzzer",
@@ -212,11 +218,24 @@ esp_err_t handler_get_status(httpd_req_t *req) {
   uint8_t shadow = pcf8574_get_shadow();
   cJSON_AddNumberToObject(pcf_obj, "shadow", shadow);
   cJSON *pcf_pins = cJSON_AddObjectToObject(pcf_obj, "pins");
-  /* Active-LOW relay coils: 0 = coil energized (ON), 1 = coil de-energized (OFF) */
-  cJSON_AddBoolToObject(pcf_pins, "p0_wellPump", !(shadow & (1 << PCF_PIN_RELAY_CH1)));
-  cJSON_AddBoolToObject(pcf_pins, "p1_fertigatePump", !(shadow & (1 << PCF_PIN_RELAY_CH2)));
-  cJSON_AddBoolToObject(pcf_pins, "p2_lighting", !(shadow & (1 << PCF_PIN_RELAY_CH3)));
-  cJSON_AddBoolToObject(pcf_pins, "p3_mixingPump", !(shadow & (1 << PCF_PIN_RELAY_CH4)));
+  /* Active-LOW relay coils: 0 = coil energized (ON), 1 = coil de-energized
+   * (OFF) */
+  cJSON_AddBoolToObject(pcf_pins, "p0_wellPump",
+                        !(shadow & (1 << PCF_PIN_RELAY_CH1)));
+  cJSON_AddBoolToObject(pcf_pins, "p1_fertigatePumpGh1",
+                        !(shadow & (1 << PCF_PIN_RELAY_CH2)));
+  cJSON_AddBoolToObject(pcf_pins, "p2_fertigatePumpGh2",
+                        !(shadow & (1 << PCF_PIN_RELAY_CH3)));
+  cJSON_AddBoolToObject(pcf_pins, "p3_mixingPump",
+                        !(shadow & (1 << PCF_PIN_RELAY_CH4)));
+  cJSON_AddBoolToObject(pcf_pins, "p4_lighting",
+                        !(shadow & (1 << PCF_PIN_RELAY_CH5)));
+  cJSON_AddBoolToObject(pcf_pins, "p5_blowerFan",
+                        !(shadow & (1 << PCF_PIN_RELAY_CH6)));
+  cJSON_AddBoolToObject(pcf_pins, "p6_valveGh1",
+                        !(shadow & (1 << PCF_PIN_RELAY_CH7)));
+  cJSON_AddBoolToObject(pcf_pins, "p7_valveGh2",
+                        !(shadow & (1 << PCF_PIN_RELAY_CH8)));
 
   /* Sensors */
   sensor_readings_t sensors;
@@ -243,6 +262,17 @@ esp_err_t handler_get_status(httpd_req_t *req) {
   cJSON_AddStringToObject(s_obj, "dht22RetryState",
                           sensor_retry_state_to_str(sensors.dht22_retry_state));
   cJSON_AddNumberToObject(s_obj, "dht22RetryCount", sensors.dht22_retry_count);
+  if (sensors.sht31_gh2_state == SENSOR_STATE_VALID) {
+    cJSON_AddNumberToObject(s_obj, "temperatureAirGh2C",
+                            sensors.sht31_gh2_temperature_c);
+    cJSON_AddNumberToObject(s_obj, "humidityGh2Pct",
+                            sensors.sht31_gh2_humidity_rh);
+  } else {
+    cJSON_AddNullToObject(s_obj, "temperatureAirGh2C");
+    cJSON_AddNullToObject(s_obj, "humidityGh2Pct");
+  }
+  cJSON_AddNumberToObject(s_obj, "sht31Gh1Addr", (double)I2C_ADDR_SHT31_GH1);
+  cJSON_AddNumberToObject(s_obj, "sht31Gh2Addr", (double)I2C_ADDR_SHT31_GH2);
   cJSON_AddStringToObject(
       s_obj, "ds18b20RetryState",
       sensor_retry_state_to_str(sensors.ds18b20_retry_state));
@@ -253,11 +283,9 @@ esp_err_t handler_get_status(httpd_req_t *req) {
   } else {
     cJSON_AddNullToObject(s_obj, "lightLux");
   }
-  cJSON_AddStringToObject(
-      s_obj, "lightRetryState",
-      sensor_retry_state_to_str(sensors.light_retry_state));
-  cJSON_AddNumberToObject(s_obj, "lightRetryCount",
-                          sensors.light_retry_count);
+  cJSON_AddStringToObject(s_obj, "lightRetryState",
+                          sensor_retry_state_to_str(sensors.light_retry_state));
+  cJSON_AddNumberToObject(s_obj, "lightRetryCount", sensors.light_retry_count);
   cJSON_AddNumberToObject(s_obj, "flowRawZjb1Lpm",
                           sensors.flow_rate_raw_zjb1_lpm);
   cJSON_AddNumberToObject(s_obj, "totalLitersRawZjb1",
@@ -284,6 +312,11 @@ esp_err_t handler_get_status(httpd_req_t *req) {
   cJSON_AddNumberToObject(s_obj, "floatLowerRawPin",
                           (double)gpio_get_level(PIN_IN_FLOAT_LOWER));
   cJSON_AddNumberToObject(s_obj, "floatLowerGpio", (double)PIN_IN_FLOAT_LOWER);
+  cJSON_AddBoolToObject(s_obj, "floatLowerGh2Ok", sensors.float_lower_gh2_ok);
+  cJSON_AddNumberToObject(s_obj, "floatLowerGh2RawPin",
+                          (double)gpio_get_level(PIN_IN_FLOAT_LOWER_GH2));
+  cJSON_AddNumberToObject(s_obj, "floatLowerGh2Gpio",
+                          (double)PIN_IN_FLOAT_LOWER_GH2);
   cJSON_AddNumberToObject(s_obj, "gpio10Raw", (double)gpio_get_level(10));
   cJSON_AddNumberToObject(s_obj, "gpio16Raw", (double)gpio_get_level(16));
   cJSON_AddNumberToObject(s_obj, "gpio38Raw", (double)gpio_get_level(38));
@@ -299,8 +332,9 @@ esp_err_t handler_get_status(httpd_req_t *req) {
   bool tamper_latched = safety_monitor_is_tamper_latched();
   cJSON_AddBoolToObject(safety, "tamperLoopOk", sensors.tamper_loop_ok);
   cJSON_AddBoolToObject(safety, "tamperLatched", tamper_latched);
-  const char *tamper_state_str = !sensors.tamper_loop_ok ? "TAMPER OPEN" :
-                                 tamper_latched ? "TAMPER LATCHED" : "TAMPER OK";
+  const char *tamper_state_str = !sensors.tamper_loop_ok ? "TAMPER OPEN"
+                                 : tamper_latched        ? "TAMPER LATCHED"
+                                                         : "TAMPER OK";
   cJSON_AddStringToObject(safety, "tamperState", tamper_state_str);
 
   cJSON *alarms_summary = alarm_mgr_get_summary_json();
@@ -1047,7 +1081,8 @@ esp_err_t handler_post_well_pump(httpd_req_t *req) {
       }
       uint32_t dur = WELL_PUMP_DEFAULT_WEB_MANUAL_RUNTIME_SEC;
       if (dur_item && cJSON_IsNumber(dur_item)) {
-        if (dur_item->string && strcmp(dur_item->string, "durationMinutes") == 0) {
+        if (dur_item->string &&
+            strcmp(dur_item->string, "durationMinutes") == 0) {
           dur = (uint32_t)(dur_item->valuedouble * 60.0);
         } else {
           dur = (uint32_t)dur_item->valuedouble;
@@ -1069,7 +1104,8 @@ esp_err_t handler_post_well_pump(httpd_req_t *req) {
       }
       uint32_t dur = WELL_PUMP_DEFAULT_WEB_MANUAL_RUNTIME_SEC;
       if (dur_item && cJSON_IsNumber(dur_item)) {
-        if (dur_item->string && strcmp(dur_item->string, "durationMinutes") == 0) {
+        if (dur_item->string &&
+            strcmp(dur_item->string, "durationMinutes") == 0) {
           dur = (uint32_t)(dur_item->valuedouble * 60.0);
         } else {
           dur = (uint32_t)dur_item->valuedouble;

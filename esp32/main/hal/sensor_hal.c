@@ -10,7 +10,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
-#include "hal/dht22.h"
+#include "hal/sht31.h"
 #include "hal/bh1750.h"
 #include "hal/hardware_registry.h"
 #include "rom/ets_sys.h"
@@ -150,6 +150,8 @@ bool sensor_hal_is_retry_eligible(const char *sensor_id) {
       strcasecmp(sensor_id, "sensor_dht22_hum") == 0 ||
       strcasecmp(sensor_id, "dht22") == 0 ||
       strcasecmp(sensor_id, "sensor_env_dht22") == 0 ||
+      strcasecmp(sensor_id, "sensor_sht31") == 0 ||
+      strcasecmp(sensor_id, "sht31") == 0 ||
       strcasecmp(sensor_id, "temperature_air") == 0 ||
       strcasecmp(sensor_id, "temperature") == 0 ||
       strcasecmp(sensor_id, "humidity") == 0) {
@@ -191,6 +193,8 @@ esp_err_t sensor_hal_manual_retry(const char *sensor_id) {
       strcasecmp(sensor_id, "sensor_dht22_hum") == 0 ||
       strcasecmp(sensor_id, "dht22") == 0 ||
       strcasecmp(sensor_id, "sensor_env_dht22") == 0 ||
+      strcasecmp(sensor_id, "sensor_sht31") == 0 ||
+      strcasecmp(sensor_id, "sht31") == 0 ||
       strcasecmp(sensor_id, "temperature_air") == 0 ||
       strcasecmp(sensor_id, "temperature") == 0 ||
       strcasecmp(sensor_id, "humidity") == 0) {
@@ -281,6 +285,7 @@ esp_err_t sensor_hal_get_retry_info(const char *sensor_id,
   if (!sensor_id || !out_state || !out_count)
     return ESP_ERR_INVALID_ARG;
   if (strcasestr(sensor_id, "dht22") ||
+      strcasestr(sensor_id, "sht31") ||
       strcasecmp(sensor_id, "temperature_air") == 0 ||
       strcasecmp(sensor_id, "temperature") == 0 ||
       strcasecmp(sensor_id, "humidity") == 0) {
@@ -832,6 +837,7 @@ esp_err_t sensor_hal_init(void) {
   s_current_readings.temp_state = SENSOR_STATE_DISCONNECTED;
   s_current_readings.temperature_c = 0.0f;
   s_current_readings.float_lower_ok = true;
+  s_current_readings.float_lower_gh2_ok = true;
   s_current_readings.flow_rate_yfb1_lpm = 0.0f;
   s_current_readings.flow_rate_fs400a_lpm = 0.0f;
   s_current_readings.total_liters_yfb1 = 0.0f;
@@ -858,33 +864,23 @@ esp_err_t sensor_hal_init(void) {
 
   configure_generic_sensor_inputs();
 
-  /* 2. Configure Float Switch on PIN_IN_FLOAT_LOWER (GPIO 10) with full input buffer and pull-up */
+  /* 2. Configure Float Switch on PIN_IN_FLOAT_LOWER (GPIO 10) and GH2 (GPIO 2) with full input buffer and pull-up */
   gpio_config_t float_conf = {
       .mode = GPIO_MODE_INPUT,
       .pull_up_en = GPIO_PULLUP_ENABLE,
       .pull_down_en = GPIO_PULLDOWN_DISABLE,
       .intr_type = GPIO_INTR_DISABLE,
-      .pin_bit_mask = ((1ULL << PIN_IN_FLOAT_LOWER) | (1ULL << 10) | (1ULL << 16) | (1ULL << 38))};
+      .pin_bit_mask = ((1ULL << PIN_IN_FLOAT_LOWER) | (1ULL << PIN_IN_FLOAT_LOWER_GH2))};
   ESP_ERROR_CHECK(gpio_config(&float_conf));
   gpio_set_direction(PIN_IN_FLOAT_LOWER, GPIO_MODE_INPUT);
   gpio_set_pull_mode(PIN_IN_FLOAT_LOWER, GPIO_PULLUP_ONLY);
   gpio_pullup_en(PIN_IN_FLOAT_LOWER);
   gpio_pulldown_dis(PIN_IN_FLOAT_LOWER);
 
-  gpio_set_direction(10, GPIO_MODE_INPUT);
-  gpio_set_pull_mode(10, GPIO_PULLUP_ONLY);
-  gpio_pullup_en(10);
-  gpio_pulldown_dis(10);
-
-  gpio_set_direction(16, GPIO_MODE_INPUT);
-  gpio_set_pull_mode(16, GPIO_PULLUP_ONLY);
-  gpio_pullup_en(16);
-  gpio_pulldown_dis(16);
-
-  gpio_set_direction(38, GPIO_MODE_INPUT);
-  gpio_set_pull_mode(38, GPIO_PULLUP_ONLY);
-  gpio_pullup_en(38);
-  gpio_pulldown_dis(38);
+  gpio_set_direction(PIN_IN_FLOAT_LOWER_GH2, GPIO_MODE_INPUT);
+  gpio_set_pull_mode(PIN_IN_FLOAT_LOWER_GH2, GPIO_PULLUP_ONLY);
+  gpio_pullup_en(PIN_IN_FLOAT_LOWER_GH2);
+  gpio_pulldown_dis(PIN_IN_FLOAT_LOWER_GH2);
 
   /* 3. Configure 1-Wire DS18B20 pin */
   gpio_set_direction(PIN_IN_TEMP_DS18B20, GPIO_MODE_INPUT);
@@ -926,17 +922,26 @@ esp_err_t sensor_hal_init(void) {
   s_current_readings.tamper_loop_ok = true; /* matches poll() bypass */
 #endif
 
-  /* 5. Configure DHT22 Environmental Sensor Pin */
-  esp_err_t dht22_init_err = dht22_init((gpio_num_t)PIN_IN_DHT22);
-  if (dht22_init_err != ESP_OK) {
-    ESP_LOGE(TAG, "DHT22 GPIO initialization failed on GPIO %d: %s (0x%x)",
-             PIN_IN_DHT22, esp_err_to_name(dht22_init_err),
-             (unsigned)dht22_init_err);
+  /* 5. Initialize GY-SHT31 I2C Environmental Sensors (GH 1 @ 0x44, GH 2 @ 0x45) */
+  esp_err_t sht31_init_err = sht31_init(I2C_PORT_NUM, I2C_ADDR_SHT31_GH1);
+  if (sht31_init_err != ESP_OK) {
+    ESP_LOGW(TAG, "GY-SHT31 GH1 (0x%02X) I2C initialization failed: %s (0x%x)",
+             I2C_ADDR_SHT31_GH1, esp_err_to_name(sht31_init_err), (unsigned)sht31_init_err);
   } else {
-    ESP_LOGI(TAG, "DHT22 GPIO initialization verified on GPIO %d",
-             PIN_IN_DHT22);
+    ESP_LOGI(TAG, "GY-SHT31 GH1 I2C initialized at 0x%02X", I2C_ADDR_SHT31_GH1);
   }
   s_current_readings.dht22_state = SENSOR_STATE_UNAVAILABLE;
+
+  esp_err_t sht31_gh2_err = sht31_init_at(I2C_PORT_NUM, I2C_ADDR_SHT31_GH2);
+  if (sht31_gh2_err == ESP_OK) {
+    ESP_LOGI(TAG, "GY-SHT31 GH2 I2C initialized at 0x%02X", I2C_ADDR_SHT31_GH2);
+  } else {
+    ESP_LOGI(TAG, "GY-SHT31 GH2 (0x%02X) not connected yet; standby for plug-and-play.",
+             I2C_ADDR_SHT31_GH2);
+  }
+  s_current_readings.sht31_gh2_state = SENSOR_STATE_UNAVAILABLE;
+  s_current_readings.sht31_gh2_temperature_c = 0.0f;
+  s_current_readings.sht31_gh2_humidity_rh = 0.0f;
 
   /* 6. Initialize BH1750 Ambient Light Sensor */
   bh1750_init(I2C_PORT_NUM, 0);
@@ -950,9 +955,9 @@ esp_err_t sensor_hal_init(void) {
   ESP_LOGI(
       TAG,
       "Sensor HAL initialized: ZJ-B1 Raw (GPIO %d), FS400A Fert (GPIO %d), "
-      "DS18B20 (GPIO %d), DHT22 (GPIO %d), Float (GPIO %d), Tamper (GPIO %d), BH1750 Lux (I2C 0x%02X)",
+      "DS18B20 (GPIO %d), GY-SHT31 GH1 (0x%02X) & GH2 (0x%02X), Float GH1 (GPIO %d), Float GH2 (GPIO %d), Tamper (GPIO %d), BH1750 Lux (I2C 0x%02X)",
       PIN_IN_FLOW_RAW_ZJB1, PIN_IN_FLOW_FERT_FS400A, PIN_IN_TEMP_DS18B20,
-      PIN_IN_DHT22, PIN_IN_FLOAT_LOWER, PIN_IN_TAMPER_LOOP, bh1750_get_address());
+      I2C_ADDR_SHT31_GH1, I2C_ADDR_SHT31_GH2, PIN_IN_FLOAT_LOWER, PIN_IN_FLOAT_LOWER_GH2, PIN_IN_TAMPER_LOOP, bh1750_get_address());
 
   return ESP_OK;
 #endif
@@ -1036,60 +1041,75 @@ esp_err_t sensor_hal_poll(void) {
       s_dht22_tracker.manual_retry_pending = false;
     }
 
-    const int dht_gpio = PIN_IN_DHT22;
-    if (dht_gpio >= 0) {
-      if (s_dht22_tracker.in_failure_episode && !is_dht_periodic_probe) {
-        s_dht22_tracker.retry_count++;
-        ESP_LOGW(TAG, "[SENSOR_RETRY] DHT22 retry %u/%u",
-                 s_dht22_tracker.retry_count, SENSOR_RETRY_MAX_ATTEMPTS);
-      }
+    if (s_dht22_tracker.in_failure_episode && !is_dht_periodic_probe) {
+      s_dht22_tracker.retry_count++;
+      ESP_LOGW(TAG, "[SENSOR_RETRY] GY-SHT31 retry %u/%u",
+               s_dht22_tracker.retry_count, SENSOR_RETRY_MAX_ATTEMPTS);
+    }
 
-      dht_err = dht22_read((gpio_num_t)dht_gpio, &dht_temp, &dht_hum);
-      if (dht_err != ESP_OK && is_dht_periodic_probe) {
-        /* On periodic probe after exhaustion, give 1 immediate retry after 2.5s before sleeping */
-        vTaskDelay(pdMS_TO_TICKS(2500));
-        dht_err = dht22_read((gpio_num_t)dht_gpio, &dht_temp, &dht_hum);
+    if (sht31_is_available()) {
+      dht_err = sht31_read(&dht_temp, &dht_hum);
+      if (dht_err != ESP_OK && sht31_init(I2C_PORT_NUM, I2C_ADDR_SHT31_GH1) == ESP_OK) {
+        dht_err = sht31_read(&dht_temp, &dht_hum);
       }
-      if (dht_err == ESP_OK) {
-        if (s_dht22_tracker.in_failure_episode || is_dht_periodic_probe) {
-          ESP_LOGI(TAG, "[SENSOR_RETRY] DHT22 recovery successful");
-        }
-        s_dht22_tracker.in_failure_episode = false;
-        s_dht22_tracker.retry_count = 0;
-        s_dht22_tracker.state = SENSOR_RETRY_STATE_ONLINE;
-        ESP_LOGI(TAG,
-                 "DHT22 read success on GPIO %d: Temp=%.1f C, Humidity=%.1f %%",
-                 dht_gpio, dht_temp, dht_hum);
+    } else if (sht31_init(I2C_PORT_NUM, I2C_ADDR_SHT31_GH1) == ESP_OK) {
+      dht_err = sht31_read(&dht_temp, &dht_hum);
+    } else {
+      dht_err = ESP_ERR_NOT_FOUND;
+    }
+
+    if (dht_err != ESP_OK && is_dht_periodic_probe) {
+      vTaskDelay(pdMS_TO_TICKS(100));
+      if (sht31_init(I2C_PORT_NUM, I2C_ADDR_SHT31_GH1) == ESP_OK) {
+        dht_err = sht31_read(&dht_temp, &dht_hum);
+      }
+    }
+
+    /* Also poll GY-SHT31 GH 2 (I2C 0x45) silently at same 60s cadence */
+    {
+      float gh2_t = 0.0f, gh2_h = 0.0f;
+      if (sht31_read_at(I2C_ADDR_SHT31_GH2, &gh2_t, &gh2_h) == ESP_OK) {
+        s_current_readings.sht31_gh2_temperature_c = gh2_t;
+        s_current_readings.sht31_gh2_humidity_rh = gh2_h;
+        s_current_readings.sht31_gh2_state = SENSOR_STATE_VALID;
       } else {
-        if (is_dht_periodic_probe) {
+        s_current_readings.sht31_gh2_state = SENSOR_STATE_UNAVAILABLE;
+      }
+    }
+    if (dht_err == ESP_OK) {
+      if (s_dht22_tracker.in_failure_episode || is_dht_periodic_probe) {
+        ESP_LOGI(TAG, "[SENSOR_RETRY] GY-SHT31 recovery successful");
+      }
+      s_dht22_tracker.in_failure_episode = false;
+      s_dht22_tracker.retry_count = 0;
+      s_dht22_tracker.state = SENSOR_RETRY_STATE_ONLINE;
+      ESP_LOGI(TAG,
+               "GY-SHT31 read success (I2C 0x%02X): Temp=%.2f C, Humidity=%.2f %%",
+               sht31_get_address(), dht_temp, dht_hum);
+    } else {
+      if (is_dht_periodic_probe) {
+        s_dht22_tracker.state = SENSOR_RETRY_STATE_RETRY_EXHAUSTED;
+        s_dht22_tracker.in_failure_episode = false;
+        ESP_LOGW(TAG, "[SENSOR_RETRY] GY-SHT31 periodic check: sensor still not detected. Next check in %d min.",
+                 (int)(SENSOR_EXHAUSTED_PROBE_INTERVAL_MS / 60000));
+      } else if (!s_dht22_tracker.in_failure_episode) {
+        s_dht22_tracker.in_failure_episode = true;
+        s_dht22_tracker.retry_count = 0;
+        s_dht22_tracker.state = SENSOR_RETRY_STATE_RETRYING;
+        ESP_LOGW(TAG, "[SENSOR_RETRY] GY-SHT31 initial acquisition failed");
+      } else {
+        if (s_dht22_tracker.retry_count >= SENSOR_RETRY_MAX_ATTEMPTS) {
           s_dht22_tracker.state = SENSOR_RETRY_STATE_RETRY_EXHAUSTED;
           s_dht22_tracker.in_failure_episode = false;
-          ESP_LOGW(TAG, "[SENSOR_RETRY] DHT22 periodic check: sensor still not detected. Next check in %d min.",
+          ESP_LOGW(TAG, "[SENSOR_RETRY] GY-SHT31 retry %u/%u failed",
+                   SENSOR_RETRY_MAX_ATTEMPTS, SENSOR_RETRY_MAX_ATTEMPTS);
+          ESP_LOGE(TAG, "[SENSOR_RETRY] GY-SHT31 state=RETRY_EXHAUSTED; "
+                        "automatic retries stopped. Periodic check every %d min.",
                    (int)(SENSOR_EXHAUSTED_PROBE_INTERVAL_MS / 60000));
-        } else if (!s_dht22_tracker.in_failure_episode) {
-          /* Initial attempt failed -> begin failure episode */
-          s_dht22_tracker.in_failure_episode = true;
-          s_dht22_tracker.retry_count = 0;
-          s_dht22_tracker.state = SENSOR_RETRY_STATE_RETRYING;
-          ESP_LOGW(TAG, "[SENSOR_RETRY] DHT22 initial acquisition failed");
         } else {
-          /* Retry attempt failed */
-          if (s_dht22_tracker.retry_count >= SENSOR_RETRY_MAX_ATTEMPTS) {
-            s_dht22_tracker.state = SENSOR_RETRY_STATE_RETRY_EXHAUSTED;
-            s_dht22_tracker.in_failure_episode = false;
-            ESP_LOGW(TAG, "[SENSOR_RETRY] DHT22 retry %u/%u failed",
-                     SENSOR_RETRY_MAX_ATTEMPTS, SENSOR_RETRY_MAX_ATTEMPTS);
-            ESP_LOGE(TAG, "[SENSOR_RETRY] DHT22 state=RETRY_EXHAUSTED; "
-                          "automatic retries stopped. Periodic check every %d min.",
-                     (int)(SENSOR_EXHAUSTED_PROBE_INTERVAL_MS / 60000));
-          } else {
-            s_dht22_tracker.state = SENSOR_RETRY_STATE_RETRYING;
-          }
+          s_dht22_tracker.state = SENSOR_RETRY_STATE_RETRYING;
         }
       }
-    } else {
-      s_last_dht22_poll_ms = dht_now_ms;
-      ESP_LOGI(TAG, "DHT22 unmapped (PIN_IN_DHT22 = -1); skipping poll.");
     }
   }
 
@@ -1135,6 +1155,8 @@ esp_err_t sensor_hal_poll(void) {
   /* Float Switch: Level 1 = OK (float floating), Level 0 = LOW (tank low) */
   s_current_readings.float_lower_ok =
       (gpio_get_level(PIN_IN_FLOAT_LOWER) == FLOAT_LEVEL_OK);
+  s_current_readings.float_lower_gh2_ok =
+      (gpio_get_level(PIN_IN_FLOAT_LOWER_GH2) == FLOAT_LEVEL_OK);
 
   /* Tamper Loop: Level 0 = OK (closed to GND), Level 1 = LOW (tampered/cut,
    * pulled high) */

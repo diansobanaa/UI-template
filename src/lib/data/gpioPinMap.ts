@@ -4,10 +4,10 @@
  * Target Board: ESP32-S3-WROOM-1-N16R8
  */
 
-export type GpioPinCategory = 
-  | "ACTUATOR" 
-  | "SENSOR" 
-  | "SYSTEM_RESERVED" 
+export type GpioPinCategory =
+  | "ACTUATOR"
+  | "SENSOR"
+  | "SYSTEM_RESERVED"
   | "FATAL_FORBIDDEN";
 
 export interface SupportedPinEquipment {
@@ -43,33 +43,33 @@ export const CANONICAL_GPIO_PIN_MAP: GpioPinDefinition[] = [
     gpio: 1,
     header: "Right",
     pinNumber: 4,
-    terminalLabel: "GPIO 1 — Digital Data (DHT22 / AM2302 Temp & Humidity Sensor)",
-    hardwareRole: "ENVIRONMENT_SENSOR",
-    category: "SENSOR",
-    selectable: true,
-    equipment: {
-      componentId: "sensor_dht22",
-      name: "Greenhouse Temp & Humidity (DHT22)",
-      supportedTypeId: "dht22-am2302",
-      role: "ENVIRONMENT_SENSOR",
-      category: "SENSOR",
-      scope: "PER_GH",
-      defaultActive: true,
-      terminalName: "Single-Wire Digital Data Terminal (Liberated Clean Native Pin)",
-      voltage: "3.3V–5V DC",
-      polarity: "ACTIVE_HIGH",
-      description: "Digital single-wire ambient environmental sensor migrated from fried GPIO 41 to clean native GPIO 1. Measures air temperature (-40°C to +80°C) and relative humidity (0–100% RH).",
-    }
+    terminalLabel: "GPIO 1 — TFT SPI3_HOST MOSI / SDA (ST7735)",
+    hardwareRole: "TFT_MOSI",
+    category: "SYSTEM_RESERVED",
+    selectable: false,
+    disabledReason: "Dedicated SPI3_HOST MOSI data line for ST7735 TFT display (isolated from MicroSD SPI2_HOST).",
   },
   {
     gpio: 2,
     header: "Right",
     pinNumber: 5,
-    terminalLabel: "GPIO 2 — Spare / Liberated Native Pin (Ex-Relay Ch 2)",
-    hardwareRole: "SPARE_GPIO",
-    category: "ACTUATOR",
-    selectable: false,
-    disabledReason: "Liberated clean native GPIO (Booster Pump migrated to PCF8574 P1). Available for future expansion.",
+    terminalLabel: "GPIO 2 — Digital In (Lower Float Switch GH 2)",
+    hardwareRole: "LOWER_FLOAT_GH2",
+    category: "SENSOR",
+    selectable: true,
+    equipment: {
+      componentId: "float_lower_gh2",
+      name: "Lower Float Switch GH 2",
+      supportedTypeId: "lower-float",
+      role: "LOWER_FLOAT_GH2",
+      category: "SENSOR",
+      scope: "PER_GH",
+      defaultActive: true,
+      terminalName: "Lower Float Switch GH 2 (Header Right-5)",
+      voltage: "3.3V Internal Pull-Up",
+      polarity: "ACTIVE_LOW",
+      description: "Lower float switch for Greenhouse 2 on GPIO 2 (0 = Water OK, 1 = DRY).",
+    }
   },
   {
     gpio: 4,
@@ -141,23 +141,11 @@ export const CANONICAL_GPIO_PIN_MAP: GpioPinDefinition[] = [
     gpio: 7,
     header: "Left",
     pinNumber: 7,
-    terminalLabel: "GPIO 7 — MOSFET Module Gate (Greenhouse Blower Fan)",
-    hardwareRole: "BLOWER_FAN",
-    category: "ACTUATOR",
-    selectable: true,
-    equipment: {
-      componentId: "fan_blower",
-      name: "Greenhouse Blower Fans",
-      supportedTypeId: "blower-fan",
-      role: "BLOWER_FAN",
-      category: "ACTUATOR",
-      scope: "PER_GH",
-      defaultActive: true,
-      terminalName: "MOSFET Gate Output (Header Left-7)",
-      voltage: "12V/220V (Via External Contactor/MOSFET)",
-      polarity: "ACTIVE_HIGH",
-      description: "Dedicated greenhouse blower fan control output on GPIO 7. Hardware not yet installed; solder wire to GPIO 7 when installing.",
-    }
+    terminalLabel: "GPIO 7 — TFT SPI3_HOST SCK (ST7735)",
+    hardwareRole: "TFT_SCK",
+    category: "SYSTEM_RESERVED",
+    selectable: false,
+    disabledReason: "Dedicated SPI3_HOST clock line for ST7735 TFT display (isolated from MicroSD SPI2_HOST).",
   },
   {
     gpio: 10,
@@ -242,11 +230,11 @@ export const CANONICAL_GPIO_PIN_MAP: GpioPinDefinition[] = [
     gpio: 16,
     header: "Left",
     pinNumber: 9,
-    terminalLabel: "GPIO 16 — Spare / Liberated Native Pin (Ex-FS400A)",
-    hardwareRole: "SPARE_GPIO",
-    category: "SENSOR",
+    terminalLabel: "GPIO 16 — MicroSD SPI2_HOST CS (EasyWare EP000094)",
+    hardwareRole: "SD_CS",
+    category: "SYSTEM_RESERVED",
     selectable: false,
-    disabledReason: "Purged FS400A flow meter. Spare GPIO Header Pin.",
+    disabledReason: "Dedicated MicroSD Chip Select on clean GPIO 16 (Left-9, moved from GPIO 48 to eliminate WS2812 LED load).",
   },
   {
     gpio: 17,
@@ -308,21 +296,21 @@ export const CANONICAL_GPIO_PIN_MAP: GpioPinDefinition[] = [
     gpio: 8,
     header: "Left",
     pinNumber: 12,
-    terminalLabel: "GPIO 8 — I2C SDA (DS3231 RTC / PCF8574 / BH1750 Lux Sensor)",
+    terminalLabel: "GPIO 8 — I2C SDA (DS3231 RTC / PCF8574 / BH1750 Lux / GY-SHT31)",
     hardwareRole: "I2C_SDA",
     category: "SYSTEM_RESERVED",
     selectable: false,
-    disabledReason: "Shared I2C Data bus (+ 4.7kΩ pull-up to 3.3V, RTC 0x68, PCF8574 0x20, BH1750 0x23)",
+    disabledReason: "Shared I2C Data bus (+ 4.7kΩ pull-up to 3.3V, RTC 0x68, PCF8574 0x20, BH1750 0x23, GY-SHT31 0x44)",
   },
   {
     gpio: 9,
     header: "Left",
     pinNumber: 15,
-    terminalLabel: "GPIO 9 — I2C SCL (DS3231 RTC / PCF8574 / BH1750 Lux Sensor)",
+    terminalLabel: "GPIO 9 — I2C SCL (DS3231 RTC / PCF8574 / BH1750 Lux / GY-SHT31)",
     hardwareRole: "I2C_SCL",
     category: "SYSTEM_RESERVED",
     selectable: false,
-    disabledReason: "Shared I2C Clock bus (+ 4.7kΩ pull-up to 3.3V, RTC 0x68, PCF8574 0x20, BH1750 0x23)",
+    disabledReason: "Shared I2C Clock bus (+ 4.7kΩ pull-up to 3.3V, RTC 0x68, PCF8574 0x20, BH1750 0x23, GY-SHT31 0x44)",
   },
   {
     gpio: 0,
@@ -338,41 +326,41 @@ export const CANONICAL_GPIO_PIN_MAP: GpioPinDefinition[] = [
     gpio: 11,
     header: "Left",
     pinNumber: 17,
-    terminalLabel: "GPIO 11 — SPI SCK (TFT ST7735 & MicroSD)",
+    terminalLabel: "GPIO 11 — MicroSD SPI2_HOST SCK (Dedicated)",
     hardwareRole: "SPI_SCK",
     category: "SYSTEM_RESERVED",
     selectable: false,
-    disabledReason: "Shared SPI2_HOST clock bus",
+    disabledReason: "Dedicated SPI2_HOST clock bus for MicroSD Card Adapter (EasyWare EP000094)",
   },
   {
     gpio: 12,
     header: "Left",
     pinNumber: 18,
-    terminalLabel: "GPIO 12 — SPI MOSI (TFT ST7735 & MicroSD)",
+    terminalLabel: "GPIO 12 — MicroSD SPI2_HOST MOSI (Dedicated)",
     hardwareRole: "SPI_MOSI",
     category: "SYSTEM_RESERVED",
     selectable: false,
-    disabledReason: "Shared SPI2_HOST MOSI data bus",
+    disabledReason: "Dedicated SPI2_HOST MOSI data bus for MicroSD Card Adapter (EasyWare EP000094)",
   },
   {
     gpio: 13,
     header: "Left",
     pinNumber: 19,
-    terminalLabel: "GPIO 13 — SPI MISO (MicroSD Card Slot)",
+    terminalLabel: "GPIO 13 — MicroSD SPI2_HOST MISO (Dedicated)",
     hardwareRole: "SPI_MISO",
     category: "SYSTEM_RESERVED",
     selectable: false,
-    disabledReason: "Shared SPI2_HOST MISO data line",
+    disabledReason: "Dedicated SPI2_HOST MISO data line for MicroSD Card Adapter (EasyWare EP000094)",
   },
   {
     gpio: 14,
     header: "Left",
     pinNumber: 20,
-    terminalLabel: "GPIO 14 — TFT Display CS (Chip Select)",
+    terminalLabel: "GPIO 14 — TFT Display CS (SPI3_HOST Chip Select)",
     hardwareRole: "TFT_CS",
     category: "SYSTEM_RESERVED",
     selectable: false,
-    disabledReason: "Dedicated TFT Display Chip Select",
+    disabledReason: "Dedicated TFT Display Chip Select on SPI3_HOST",
   },
   {
     gpio: 21,
@@ -418,11 +406,11 @@ export const CANONICAL_GPIO_PIN_MAP: GpioPinDefinition[] = [
     gpio: 48,
     header: "Right",
     pinNumber: 16,
-    terminalLabel: "GPIO 48 — MicroSD CS / Onboard WS2812 DIN",
-    hardwareRole: "SD_CS",
+    terminalLabel: "GPIO 48 — RESERVED (Onboard WS2812 RGB DIN)",
+    hardwareRole: "RESERVED",
     category: "SYSTEM_RESERVED",
     selectable: false,
-    disabledReason: "Dedicated MicroSD chip select & status RGB LED",
+    disabledReason: "Returned to onboard WS2812 RGB LED (MicroSD CS moved to clean GPIO 16 Left-9).",
   },
 
   // --- Fatal / Forbidden Pins ---
@@ -525,5 +513,341 @@ export const CANONICAL_GPIO_PIN_MAP: GpioPinDefinition[] = [
     category: "ACTUATOR",
     selectable: false,
     disabledReason: "Dedicated momentary push button for Greenhouse Lighting manual toggle (Active-LOW, external pull-up)",
+  },
+];
+
+export type HardwareModuleGroupId = "COMPLEX" | "GH1" | "GH2";
+
+export interface HardwareModuleEntry {
+  id: string;
+  group: HardwareModuleGroupId;
+  name: string;
+  category: "ACTUATOR" | "SENSOR" | "BUS_SYSTEM";
+  interfaceLabel: string;
+  address: string;
+  headerPin?: string;
+  logicOrDomain: string;
+  notes: string;
+  statusKey?:
+    | "wellPump"
+    | "mixingPump"
+    | "ghLighting"
+    | "blowerFan"
+    | "rawSubmersible"
+    | "dosingA"
+    | "dosingB"
+    | "buzzer"
+    | "distPump"
+    | "distPumpGh2"
+    | "valveGh1"
+    | "valveGh2"
+    | "floatLowerOk"
+    | "floatLowerGh2Ok"
+    | "tamperLoopOk"
+    | "sht31Gh1"
+    | "sht31Gh2"
+    | "ds18b20"
+    | "bh1750"
+    | "flowRaw"
+    | "pcf8574";
+}
+
+/**
+ * Authoritative Read-Only Hardware Module Map grouped by Complex, GH 1, and GH 2.
+ * Synced with esp32/main/config/pin_config.h & docs/ESP32_GPIO_PIN_MAP.md (SP-081).
+ */
+export const CANONICAL_HARDWARE_MODULES: HardwareModuleEntry[] = [
+  // --- MODUL COMPLEX (SHARED INFRASTRUCTURE) ---
+  {
+    id: "pump_well",
+    group: "COMPLEX",
+    name: "Well Pump (Pompa Sumur)",
+    category: "ACTUATOR",
+    interfaceLabel: "I2C PCF8574 Relay",
+    address: "I2C 0x20 · P0 (IN1)",
+    logicOrDomain: "220V AC · Active-LOW (0=ON)",
+    notes: "Pengisian tandon air baku dari sumur (max 15 menit).",
+    statusKey: "wellPump",
+  },
+  {
+    id: "pump_mixing",
+    group: "COMPLEX",
+    name: "Mixing Pond Pump (Shared GH 1 & GH 2)",
+    category: "ACTUATOR",
+    interfaceLabel: "I2C PCF8574 Relay",
+    address: "I2C 0x20 · P3 (IN4)",
+    logicOrDomain: "220V AC · Active-LOW (0=ON)",
+    notes: "Pompa pengaduk bersama untuk GH 1 & GH 2 (percabangan 220V AC).",
+    statusKey: "mixingPump",
+  },
+  {
+    id: "gh_lighting",
+    group: "COMPLEX",
+    name: "Greenhouse Lighting",
+    category: "ACTUATOR",
+    interfaceLabel: "I2C PCF8574 Relay",
+    address: "I2C 0x20 · P4 (IN5)",
+    logicOrDomain: "220V AC · Active-LOW (0=ON)",
+    notes: "Kontrol lampu greenhouse (Manual-ON + jadwal OFF).",
+    statusKey: "ghLighting",
+  },
+  {
+    id: "fan_blower",
+    group: "COMPLEX",
+    name: "Greenhouse Blower Fan",
+    category: "ACTUATOR",
+    interfaceLabel: "I2C PCF8574 Relay",
+    address: "I2C 0x20 · P5 (IN6)",
+    logicOrDomain: "220V AC · Active-LOW (0=ON)",
+    notes: "Sirkulasi udara & pembuangan panas greenhouse.",
+    statusKey: "blowerFan",
+  },
+  {
+    id: "pump_submersible",
+    group: "COMPLEX",
+    name: "Raw Submersible Pump 1",
+    category: "ACTUATOR",
+    interfaceLabel: "Native GPIO MOSFET #1",
+    address: "GPIO 4",
+    headerPin: "Left-4",
+    logicOrDomain: "12V DC · Active-HIGH (1=ON)",
+    notes: "Transfer air baku ke tangki mixing melalui valve inlet GH 1 / GH 2.",
+    statusKey: "rawSubmersible",
+  },
+  {
+    id: "pump_dosing_a",
+    group: "COMPLEX",
+    name: "Nutrient Dosing Pump A (Stock A)",
+    category: "ACTUATOR",
+    interfaceLabel: "Native GPIO MOSFET #2",
+    address: "GPIO 5",
+    headerPin: "Left-5",
+    logicOrDomain: "12V DC · Active-HIGH (1=ON)",
+    notes: "Pompa peristaltik injeksi nutrisi pekat Stock A.",
+    statusKey: "dosingA",
+  },
+  {
+    id: "pump_dosing_b",
+    group: "COMPLEX",
+    name: "Nutrient Dosing Pump B (Stock B)",
+    category: "ACTUATOR",
+    interfaceLabel: "Native GPIO MOSFET #3",
+    address: "GPIO 6",
+    headerPin: "Left-6",
+    logicOrDomain: "12V DC · Active-HIGH (1=ON)",
+    notes: "Pompa peristaltik injeksi nutrisi pekat Stock B / pH.",
+    statusKey: "dosingB",
+  },
+  {
+    id: "buzzer_alarm",
+    group: "COMPLEX",
+    name: "Active Alarm Buzzer",
+    category: "ACTUATOR",
+    interfaceLabel: "Native GPIO MOSFET #5",
+    address: "GPIO 18",
+    headerPin: "Left-11",
+    logicOrDomain: "5V DC · Active-HIGH (1=ON)",
+    notes: "Sirine peringatan keamanan & fault kritis.",
+    statusKey: "buzzer",
+  },
+  {
+    id: "flow_raw_zjb1",
+    group: "COMPLEX",
+    name: "Raw Water Flow Meter (ZJ-B1 DN15)",
+    category: "SENSOR",
+    interfaceLabel: "Pulse Interrupt",
+    address: "GPIO 15",
+    headerPin: "Left-8",
+    logicOrDomain: "5V VCC / 3.3V Divider",
+    notes: "Pengukur volume pengisian air baku (1–25 L/min).",
+    statusKey: "flowRaw",
+  },
+  {
+    id: "temp_ds18b20",
+    group: "COMPLEX",
+    name: "Water Temp Probe (DS18B20)",
+    category: "SENSOR",
+    interfaceLabel: "1-Wire Bus (+4.7kΩ)",
+    address: "GPIO 17",
+    headerPin: "Left-10",
+    logicOrDomain: "3.3V Logic",
+    notes: "Sensor suhu air larutan tandon mixing.",
+    statusKey: "ds18b20",
+  },
+  {
+    id: "sensor_bh1750",
+    group: "COMPLEX",
+    name: "Ambient Light Sensor (BH1750)",
+    category: "SENSOR",
+    interfaceLabel: "I2C Bus (25 kHz)",
+    address: "I2C 0x23 (SDA=8, SCL=9)",
+    headerPin: "Left-12 / Left-15",
+    logicOrDomain: "3.3V Logic",
+    notes: "Sensor intensitas cahaya (Lux), alamat alt 0x5C.",
+    statusKey: "bh1750",
+  },
+  {
+    id: "tamper_loop",
+    group: "COMPLEX",
+    name: "Anti-Theft Tamper Loop",
+    category: "SENSOR",
+    interfaceLabel: "Digital In (Pull-Up)",
+    address: "GPIO 47",
+    headerPin: "Right-17",
+    logicOrDomain: "3.3V · 0=OK, 1=OPEN",
+    notes: "Loop keamanan anti-maling pompa (Latching Alarm).",
+    statusKey: "tamperLoopOk",
+  },
+  {
+    id: "pcf8574_expander",
+    group: "COMPLEX",
+    name: "PCF8574 8-Ch Relay Expander",
+    category: "BUS_SYSTEM",
+    interfaceLabel: "I2C Bus (25 kHz)",
+    address: "I2C 0x20 (SDA=8, SCL=9)",
+    headerPin: "Left-12 / Left-15",
+    logicOrDomain: "3.3V Logic / 5V Relay",
+    notes: "Ekspander I/O untuk 8 kanal relay P0–P7.",
+    statusKey: "pcf8574",
+  },
+  {
+    id: "rtc_ds3231",
+    group: "COMPLEX",
+    name: "DS3231 Precision RTC",
+    category: "BUS_SYSTEM",
+    interfaceLabel: "I2C Bus (25 kHz)",
+    address: "I2C 0x68 (SDA=8, SCL=9)",
+    headerPin: "Left-12 / Left-15",
+    logicOrDomain: "3.3V Logic + Battery",
+    notes: "Jam waktu nyata otoritatif (offline-safe).",
+  },
+  {
+    id: "microsd_adapter",
+    group: "COMPLEX",
+    name: "MicroSD Adapter (EasyWare EP000094)",
+    category: "BUS_SYSTEM",
+    interfaceLabel: "Dedicated SPI2_HOST (1 MHz)",
+    address: "SCK=11, MOSI=12, MISO=13, CS=16",
+    headerPin: "Left-17..19, Left-9",
+    logicOrDomain: "5V Rail (Onboard 3.3V LDO)",
+    notes: "Penyimpanan telemetri, event log, dan recipe (terisolasi dari TFT).",
+  },
+  {
+    id: "tft_st7735",
+    group: "COMPLEX",
+    name: "TFT ST7735 1.8\" Display (128×160)",
+    category: "BUS_SYSTEM",
+    interfaceLabel: "Dedicated SPI3_HOST (4 MHz)",
+    address: "SCK=7, MOSI=1, CS=14, DC=21, RST=42",
+    headerPin: "L-7, R-4, L-20, R-18, R-6",
+    logicOrDomain: "3.3V Logic (Write-Only)",
+    notes: "Layar diagnostik lokal terisolasi penuh pada SPI3_HOST.",
+  },
+  {
+    id: "panel_buttons",
+    group: "COMPLEX",
+    name: "Panel Push Buttons (3 Tombol)",
+    category: "BUS_SYSTEM",
+    interfaceLabel: "Digital In (Pull-Up)",
+    address: "GPIO 0, GPIO 39, GPIO 46",
+    headerPin: "R-14, R-9, L-14",
+    logicOrDomain: "3.3V · Active-LOW (0=Push)",
+    notes: "GPIO 0: Ganti layar TFT · GPIO 39: Well Pump 5m · GPIO 46: Lampu.",
+  },
+
+  // --- MODUL GH 1 ---
+  {
+    id: "pump_dist",
+    group: "GH1",
+    name: "Fertigation Pump GH 1",
+    category: "ACTUATOR",
+    interfaceLabel: "I2C PCF8574 Relay",
+    address: "I2C 0x20 · P1 (IN2)",
+    logicOrDomain: "220V AC · Active-LOW (0=ON)",
+    notes: "Pompa distribusi larutan nutrisi khusus Greenhouse 1.",
+    statusKey: "distPump",
+  },
+  {
+    id: "valve_gh1",
+    group: "GH1",
+    name: "Solenoid Valve Inlet GH 1",
+    category: "ACTUATOR",
+    interfaceLabel: "I2C PCF8574 Relay",
+    address: "I2C 0x20 · P6 (IN7)",
+    logicOrDomain: "Relay Switched · Active-LOW (0=ON)",
+    notes: "Valve jalur masuk pengisian tangki mixing GH 1 (Opsi A, mutual exclusion).",
+    statusKey: "valveGh1",
+  },
+  {
+    id: "float_lower",
+    group: "GH1",
+    name: "Lower Float Switch GH 1",
+    category: "SENSOR",
+    interfaceLabel: "Digital In (Pull-Up)",
+    address: "GPIO 10",
+    headerPin: "Left-16",
+    logicOrDomain: "3.3V · 0=OK, 1=DRY",
+    notes: "Proteksi dry-run independen khusus pompa fertigasi GH 1.",
+    statusKey: "floatLowerOk",
+  },
+  {
+    id: "sht31_gh1",
+    group: "GH1",
+    name: "Temp & Humidity GH 1 (GY-SHT31)",
+    category: "SENSOR",
+    interfaceLabel: "I2C Bus (25 kHz)",
+    address: "I2C 0x44 (ADR→GND/NC · SDA=8, SCL=9)",
+    headerPin: "Left-12 / Left-15",
+    logicOrDomain: "3.3V Logic",
+    notes: "Sensor suhu udara & kelembapan relatif khusus Greenhouse 1.",
+    statusKey: "sht31Gh1",
+  },
+
+  // --- MODUL GH 2 ---
+  {
+    id: "pump_dist_gh2",
+    group: "GH2",
+    name: "Fertigation Pump GH 2",
+    category: "ACTUATOR",
+    interfaceLabel: "I2C PCF8574 Relay",
+    address: "I2C 0x20 · P2 (IN3)",
+    logicOrDomain: "220V AC · Active-LOW (0=ON)",
+    notes: "Pompa distribusi larutan nutrisi khusus Greenhouse 2.",
+    statusKey: "distPumpGh2",
+  },
+  {
+    id: "valve_gh2",
+    group: "GH2",
+    name: "Solenoid Valve Inlet GH 2",
+    category: "ACTUATOR",
+    interfaceLabel: "I2C PCF8574 Relay",
+    address: "I2C 0x20 · P7 (IN8)",
+    logicOrDomain: "Relay Switched · Active-LOW (0=ON)",
+    notes: "Valve jalur masuk pengisian tangki mixing GH 2 (Opsi A, mutual exclusion).",
+    statusKey: "valveGh2",
+  },
+  {
+    id: "float_lower_gh2",
+    group: "GH2",
+    name: "Lower Float Switch GH 2",
+    category: "SENSOR",
+    interfaceLabel: "Digital In (Pull-Up)",
+    address: "GPIO 2",
+    headerPin: "Right-5",
+    logicOrDomain: "3.3V · 0=OK, 1=DRY",
+    notes: "Proteksi dry-run independen khusus pompa fertigasi GH 2.",
+    statusKey: "floatLowerGh2Ok",
+  },
+  {
+    id: "sht31_gh2",
+    group: "GH2",
+    name: "Temp & Humidity GH 2 (GY-SHT31)",
+    category: "SENSOR",
+    interfaceLabel: "I2C Bus (25 kHz)",
+    address: "I2C 0x45 (ADR→VCC 3.3V · SDA=8, SCL=9)",
+    headerPin: "Left-12 / Left-15",
+    logicOrDomain: "3.3V Logic",
+    notes: "Sensor suhu udara & kelembapan relatif khusus Greenhouse 2 (pin ADR jumper ke 3.3V).",
+    statusKey: "sht31Gh2",
   },
 ];
