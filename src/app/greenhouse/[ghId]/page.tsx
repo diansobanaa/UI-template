@@ -2164,16 +2164,21 @@ function GreenhouseContent() {
     return () => window.clearInterval(timer);
   }, [metricCarouselLocked]);
 
-  // Agritech Microclimate Overlay Candidates & Active Overlays Spec
+  // Agritech Microclimate Overlay Candidates & Combined Telemetry Mode (All 7 Metrics)
   const OVERLAY_CANDIDATES = useMemo(
     () => [
       { id: "temperature", label: "Air Temp", unit: "°C", color: "#16a34a" },
       { id: "humidity", label: "Humidity", unit: "%", color: "#0ea5e9" },
       { id: "vpd", label: "Leaf VPD", unit: "kPa", color: "#8b5cf6" },
       { id: "waterTemperature", label: "Water Temp", unit: "°C", color: "#06b6d4" },
+      { id: "light", label: "Light", unit: "klux", color: "#f59e0b" },
+      { id: "tank", label: "Tank Level", unit: "%", color: "#6366f1" },
+      { id: "fertigation", label: "Fertigation", unit: "L", color: "#10b981" },
     ],
     []
   );
+
+  const [combinedTelemetryMode, setCombinedTelemetryMode] = useState<boolean>(false);
 
   const availableOverlays = useMemo(
     () => OVERLAY_CANDIDATES.filter((c) => c.id !== metric),
@@ -2183,15 +2188,51 @@ function GreenhouseContent() {
   const tempMetric = metrics.find((m) => m.id === "temperature");
   const waterTempMetric = metrics.find((m) => m.id === "waterTemperature");
   const humMetric = metrics.find((m) => m.id === "humidity");
+  const lightMetric = metrics.find((m) => m.id === "light");
+  const tankMetric = metrics.find((m) => m.id === "tank");
+  const fertMetric = metrics.find((m) => m.id === "fertigation");
+
+  // Metrics that currently have measured samples in the active range
+  const measuredMetricIds = useMemo(() => {
+    const ids: string[] = [];
+    for (const m of metrics) {
+      const pts = (m as unknown as { ranges: Record<RangeId, SeriesPoint[]> }).ranges?.[range] ?? [];
+      if (pts.some((p) => typeof p.value === "number" && Number.isFinite(p.value)) || m.current !== null) {
+        ids.push(m.id);
+      }
+    }
+    return ids;
+  }, [metrics, range]);
+
+  const toggleCombinedTelemetry = (forceEnable?: boolean) => {
+    const next = forceEnable !== undefined ? forceEnable : !combinedTelemetryMode;
+    setMetricCarouselLocked(true);
+    if (!next) {
+      setCombinedTelemetryMode(false);
+      setSelectedOverlays([]);
+      return;
+    }
+    setCombinedTelemetryMode(true);
+    // Pick the first measured metric (prefer Air Temp) as primary anchor, and overlay all other measured metrics
+    const preferredPrimary = measuredMetricIds.includes("temperature")
+      ? "temperature"
+      : (measuredMetricIds[0] ?? "temperature");
+    const primaryId = (preferredPrimary as (typeof METRIC_TABS)[number]["id"]);
+    setMetric(primaryId);
+    const others = measuredMetricIds.filter((id) => id !== primaryId);
+    // Fallback to core microclimate trio (Humidity + Leaf VPD) if sensors are still warming up
+    setSelectedOverlays(others.length > 0 ? others : ["humidity", "vpd"].filter((id) => id !== primaryId));
+  };
 
   const activeOverlays = useMemo<ActiveOverlaySpec[]>(() => {
     if (chartViewMode !== "single" || !active) return [];
 
     const specs: ActiveOverlaySpec[] = [];
     const primaryUnit = active.unit;
+    const smoothWin = range === "24H" ? 12 : 3;
     const prepOverlayPts = (pts: SeriesPoint[]): SeriesPoint[] => {
       const sliced = range === "24H" ? sliceRecentHoursWindow(pts, windowHours) : pts;
-      return chartSmoothingMode === "avg" ? smoothSeriesPoints(sliced, 12) : sliced;
+      return chartSmoothingMode === "avg" ? smoothSeriesPoints(sliced, smoothWin) : sliced;
     };
 
     // Compare Yesterday overlay (same axis, amber dashed)
@@ -2227,7 +2268,7 @@ function GreenhouseContent() {
           color: "#16a34a",
           unit: "°C",
           useSecondaryAxis: primaryUnit !== "°C",
-          strokeDasharray: "5 3",
+          strokeDasharray: combinedTelemetryMode ? undefined : "5 3",
           strokeWidth: 2.0,
           points: prepOverlayPts((tempMetric as unknown as { ranges: Record<RangeId, typeof tempMetric.points> }).ranges[range] ?? []),
         });
@@ -2238,7 +2279,7 @@ function GreenhouseContent() {
           color: "#0ea5e9",
           unit: "%",
           useSecondaryAxis: primaryUnit !== "%",
-          strokeDasharray: "4 3",
+          strokeDasharray: combinedTelemetryMode ? undefined : "4 3",
           strokeWidth: 2.0,
           points: prepOverlayPts((humMetric as unknown as { ranges: Record<RangeId, typeof humMetric.points> }).ranges[range] ?? []),
         });
@@ -2263,16 +2304,50 @@ function GreenhouseContent() {
           color: "#8b5cf6",
           unit: "kPa",
           useSecondaryAxis: primaryUnit !== "kPa",
-          strokeDasharray: "3 3",
+          strokeDasharray: combinedTelemetryMode ? "6 2" : "3 3",
           strokeWidth: 2.0,
           points: prepOverlayPts(vpdPts),
+        });
+      } else if (oId === "light" && lightMetric) {
+        specs.push({
+          metricId: "light",
+          label: "Light",
+          color: "#f59e0b",
+          unit: "klux",
+          useSecondaryAxis: primaryUnit !== "klux",
+          strokeDasharray: "5 3",
+          strokeWidth: 1.9,
+          points: prepOverlayPts((lightMetric as unknown as { ranges: Record<RangeId, typeof lightMetric.points> }).ranges[range] ?? []),
+        });
+      } else if (oId === "tank" && tankMetric) {
+        specs.push({
+          metricId: "tank",
+          label: "Tank Level",
+          color: "#6366f1",
+          unit: "%",
+          useSecondaryAxis: primaryUnit !== "%",
+          strokeDasharray: "4 2",
+          strokeWidth: 1.9,
+          points: prepOverlayPts((tankMetric as unknown as { ranges: Record<RangeId, typeof tankMetric.points> }).ranges[range] ?? []),
+        });
+      } else if (oId === "fertigation" && fertMetric) {
+        specs.push({
+          metricId: "fertigation",
+          label: "Fertigation",
+          color: "#10b981",
+          unit: "L",
+          useSecondaryAxis: primaryUnit !== "L",
+          strokeDasharray: "4 2",
+          strokeWidth: 1.9,
+          points: prepOverlayPts((fertMetric as unknown as { ranges: Record<RangeId, typeof fertMetric.points> }).ranges[range] ?? []),
         });
       }
     }
     return specs;
-  }, [chartViewMode, selectedOverlays, active, tempMetric, humMetric, waterTempMetric, range, windowHours, chartSmoothingMode, compareYesterday, yesterdayMetrics]);
+  }, [chartViewMode, selectedOverlays, active, tempMetric, humMetric, waterTempMetric, lightMetric, tankMetric, fertMetric, combinedTelemetryMode, range, windowHours, chartSmoothingMode, compareYesterday, yesterdayMetrics]);
 
   const selectMetric = (id: (typeof METRIC_TABS)[number]["id"]) => {
+    setCombinedTelemetryMode(false);
     setMetric(id);
     setSelectedOverlays((prev) => prev.filter((oId) => oId !== id));
     setMetricCarouselLocked(true);
@@ -3537,10 +3612,17 @@ function GreenhouseContent() {
                         </div>
                         {chartViewMode === "single" && (
                           <select
-                            value={metric}
-                            onChange={(e) => selectMetric(e.target.value as (typeof METRIC_TABS)[number]["id"])}
+                            value={combinedTelemetryMode ? "__combined__" : metric}
+                            onChange={(e) => {
+                              if (e.target.value === "__combined__") {
+                                toggleCombinedTelemetry(true);
+                              } else {
+                                selectMetric(e.target.value as (typeof METRIC_TABS)[number]["id"]);
+                              }
+                            }}
                             className="h-9 rounded-lg border border-emerald-400/40 bg-[#0b252f] px-3 text-[11px] font-semibold text-white outline-none focus:border-emerald-400 font-mono"
                           >
+                            <option value="__combined__">✦ Telemetri Gabungan (Multi-Sensor)</option>
                             {METRIC_TABS.map((tab) => <option key={tab.id} value={tab.id}>{tab.label}</option>)}
                           </select>
                         )}
@@ -3764,29 +3846,47 @@ function GreenhouseContent() {
                       <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
                         <div className="min-w-0 rounded-2xl border border-white/10 bg-slate-900/60 p-1.5 shadow-2xl backdrop-blur-md">
                           <div className="flex flex-col justify-between h-full rounded-xl border border-white/5 bg-[#06171f]/95 p-3.5 backdrop-blur-md shadow-[inset_0_1px_1px_rgba(255,255,255,0.08)]">
-                            {/* Multi-Series Overlay Bar */}
+                            {/* Multi-Series Overlay & Combined Telemetry Bar */}
                             <div className="mb-3 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-white/5 bg-[#030e14]/60 px-3 py-2">
                               <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                                  Overlays:
+                                <button
+                                  type="button"
+                                  onClick={() => toggleCombinedTelemetry()}
+                                  className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-bold transition cursor-pointer ${
+                                    combinedTelemetryMode
+                                      ? "border border-emerald-400/60 bg-emerald-500/20 text-emerald-200 shadow-[0_0_12px_rgba(16,185,129,0.28)]"
+                                      : "border border-emerald-500/30 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20"
+                                  }`}
+                                  title="Gabungkan seluruh sensor aktif dalam satu grafik multi-skala"
+                                >
+                                  <span>✦</span>
+                                  <span>{combinedTelemetryMode ? "Gabungan ON" : "Gabungan"}</span>
+                                </button>
+                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                                  |
                                 </span>
                                 {availableOverlays.map((candidate) => {
                                   const isSelected = selectedOverlays.includes(candidate.id);
+                                  const hasMeasured = measuredMetricIds.includes(candidate.id);
                                   return (
                                     <button
                                       key={`overlay-pill-${candidate.id}`}
                                       type="button"
                                       onClick={() => {
-                                        setSelectedOverlays((prev) =>
-                                          prev.includes(candidate.id)
+                                        setSelectedOverlays((prev) => {
+                                          const next = prev.includes(candidate.id)
                                             ? prev.filter((id) => id !== candidate.id)
-                                            : [...prev, candidate.id]
-                                        );
+                                            : [...prev, candidate.id];
+                                          if (next.length === 0) setCombinedTelemetryMode(false);
+                                          return next;
+                                        });
                                       }}
                                       className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-semibold transition cursor-pointer ${
                                         isSelected
                                           ? "shadow-sm ring-1"
-                                          : "border border-white/10 bg-white/5 text-slate-400 hover:border-white/20 hover:text-white"
+                                          : hasMeasured
+                                            ? "border border-white/15 bg-white/5 text-slate-300 hover:border-white/30 hover:text-white"
+                                            : "border border-white/5 bg-white/[0.02] text-slate-500 hover:border-white/15 hover:text-slate-300"
                                       }`}
                                       style={
                                         isSelected
@@ -3801,7 +3901,7 @@ function GreenhouseContent() {
                                     >
                                       <span
                                         className="h-1.5 w-1.5 rounded-full"
-                                        style={{ backgroundColor: candidate.color }}
+                                        style={{ backgroundColor: candidate.color, opacity: hasMeasured || isSelected ? 1 : 0.4 }}
                                       />
                                       <span>{candidate.label}</span>
                                       <span className="text-[9px] opacity-70">({candidate.unit})</span>
@@ -3811,7 +3911,10 @@ function GreenhouseContent() {
                                 {selectedOverlays.length > 0 && (
                                   <button
                                     type="button"
-                                    onClick={() => setSelectedOverlays([])}
+                                    onClick={() => {
+                                      setCombinedTelemetryMode(false);
+                                      setSelectedOverlays([]);
+                                    }}
                                     className="ml-1 text-[9px] font-medium text-slate-400 hover:text-white underline cursor-pointer"
                                   >
                                     Clear
@@ -3836,7 +3939,13 @@ function GreenhouseContent() {
                             </div>
 
                             <div className="flex items-center justify-between px-1 text-[10px] text-slate-400">
-                              <span>{active ? `${active.label} (${active.unit})` : ""}</span>
+                              <span>
+                                {combinedTelemetryMode || selectedOverlays.length > 0
+                                  ? `Telemetri Gabungan (${1 + selectedOverlays.length} sensor: ${[active?.label, ...activeOverlays.filter((o) => !o.metricId.endsWith("_yesterday")).map((o) => o.label)].filter(Boolean).join(" · ")})`
+                                  : active
+                                    ? `${active.label} (${active.unit})`
+                                    : ""}
+                              </span>
                               <span className="font-mono">
                                 {range === "30D"
                                   ? "30 Days (90 pts)"
@@ -3852,7 +3961,7 @@ function GreenhouseContent() {
                             <div className="mt-1 h-[245px]">
                               {active && (
                                 <AreaChart
-                                  key={`${gh?.id ?? ""}-${metric}-${range}-${windowHours}-${chartSmoothingMode}-${selectedDate}`}
+                                  key={`${gh?.id ?? ""}-${metric}-${range}-${windowHours}-${chartSmoothingMode}-${selectedDate}-${combinedTelemetryMode ? "comb" : "sgl"}`}
                                   points={activePoints}
                                   color={active.color || "#22d3a1"}
                                   height={245}
@@ -3861,7 +3970,7 @@ function GreenhouseContent() {
                                   metricLabel={active.label}
                                   sensorName={sensorForMetric(active.id)}
                                   activeOverlays={activeOverlays}
-                                  targetBand={showTargetBand ? getTargetBand(active.id) : undefined}
+                                  targetBand={showTargetBand && !combinedTelemetryMode ? getTargetBand(active.id) : undefined}
                                   showEnvelope={showConfidenceEnvelope}
                                   showActuatorStrip={showActuatorStrip}
                                   sharedZoomRange={sharedZoomRange}
@@ -3928,56 +4037,112 @@ function GreenhouseContent() {
                                 <Sprout className="h-6 w-6 text-emerald-400" />
                                 <div>
                                   <div className="text-[17px] font-bold text-white">
-                                    {isArchiveDate ? "Archive Profile" : "Live Profile"}
+                                    {combinedTelemetryMode || selectedOverlays.length > 0
+                                      ? "Telemetri Gabungan"
+                                      : isArchiveDate
+                                        ? "Archive Profile"
+                                        : "Live Profile"}
                                   </div>
                                   <div className="text-[10px] text-slate-400">
-                                    {isArchiveDate ? `Closing · ${selectedDate}` : range === "24H" ? "Current Reading" : `Latest (${range})`}
+                                    {combinedTelemetryMode || selectedOverlays.length > 0
+                                      ? `${1 + selectedOverlays.length} sensor aktif · ${isArchiveDate ? selectedDate : range}`
+                                      : isArchiveDate
+                                        ? `Closing · ${selectedDate}`
+                                        : range === "24H"
+                                          ? "Current Reading"
+                                          : `Latest (${range})`}
                                   </div>
                                 </div>
                               </div>
 
-                              <div className="mt-7 flex items-end gap-1.5">
-                                <span className="text-[46px] font-extrabold leading-none tracking-tight text-white font-mono">
-                                  {formatMetricValue(activeCurrent, active?.id)}
-                                </span>
-                                {activeCurrent !== null && <span className="pb-1 text-sm font-medium text-slate-300 font-sans">{active?.unit}</span>}
-                              </div>
-                              <div className={`mt-2 flex items-center gap-2 text-[11px] font-semibold ${
-                                activeStatusEval.state === "optimal"
-                                  ? "text-emerald-400"
-                                  : activeStatusEval.state === "high"
-                                  ? "text-rose-400"
-                                  : activeStatusEval.state === "low"
-                                  ? "text-sky-300"
-                                  : "text-slate-400"
-                              }`}>
-                                <span className={`grid h-5 w-5 place-items-center rounded-full ${
-                                  activeStatusEval.state === "optimal"
-                                    ? "bg-emerald-500/15"
-                                    : activeStatusEval.state === "high"
-                                    ? "bg-rose-500/15"
-                                    : activeStatusEval.state === "low"
-                                    ? "bg-sky-500/15"
-                                    : "bg-slate-700/60"
-                                }`}>
-                                  {activeStatusEval.state === "optimal" ? "✓" : activeStatusEval.state === "offline" ? "–" : "!"}
-                                </span>
-                                {activeStatusEval.label}
-                              </div>
-
-                              {activePosition !== null && active && (
+                              {(combinedTelemetryMode || selectedOverlays.length > 0) && active ? (
+                                <div className="mt-4 space-y-2">
+                                  {[active.id, ...selectedOverlays].map((mId) => {
+                                    const mObj = metrics.find((x) => x.id === mId);
+                                    if (!mObj) return null;
+                                    const liveVal =
+                                      mObj.id === "vpd"
+                                        ? (liveVpdObj?.vpdLeafKpa ?? mObj.current ?? null)
+                                        : isArchiveDate
+                                          ? (mObj.current ?? null)
+                                          : ((telemetrySnapshot ? currentForMetric(telemetrySnapshot.samples ?? [], mObj.id, telemetrySnapshot) : null) ?? mObj.current ?? null);
+                                    return (
+                                      <div
+                                        key={`comb-row-${mObj.id}`}
+                                        className="flex items-center justify-between rounded-xl border border-white/10 bg-[#05141c]/80 px-3 py-2"
+                                      >
+                                        <div className="flex items-center gap-2 min-w-0">
+                                          <span
+                                            className="h-2.5 w-2.5 shrink-0 rounded-full"
+                                            style={{ backgroundColor: mObj.color }}
+                                          />
+                                          <div className="min-w-0">
+                                            <div className="truncate text-[11px] font-semibold text-white">{mObj.label}</div>
+                                            <div className="font-mono text-[9px] text-slate-400">
+                                              {mObj.min !== null && mObj.max !== null
+                                                ? `${formatMetricValue(mObj.min, mObj.id)} – ${formatMetricValue(mObj.max, mObj.id)} ${mObj.unit}`
+                                                : "Standby"}
+                                            </div>
+                                          </div>
+                                        </div>
+                                        <div className="text-right font-mono">
+                                          <span className="text-sm font-extrabold text-white">
+                                            {formatMetricValue(liveVal, mObj.id)}
+                                          </span>
+                                          {liveVal !== null && (
+                                            <span className="ml-0.5 text-[10px] text-slate-400">{mObj.unit}</span>
+                                          )}
+                                        </div>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              ) : (
                                 <>
-                                  <div className="mt-7 h-2 rounded-full bg-slate-700/80">
-                                    <div className="relative h-full rounded-full bg-emerald-400" style={{ width: `${activePosition}%` }}>
-                                      <span className="absolute right-0 top-1/2 h-4 w-4 -translate-y-1/2 rounded-full border-2 border-white bg-emerald-500 shadow-[0_0_16px_rgba(52,211,153,.55)]" />
-                                    </div>
+                                  <div className="mt-7 flex items-end gap-1.5">
+                                    <span className="text-[46px] font-extrabold leading-none tracking-tight text-white font-mono">
+                                      {formatMetricValue(activeCurrent, active?.id)}
+                                    </span>
+                                    {activeCurrent !== null && <span className="pb-1 text-sm font-medium text-slate-300 font-sans">{active?.unit}</span>}
                                   </div>
-                                  <div className="mt-2 flex justify-between text-[10px] font-medium text-slate-400 font-mono">
-                                    <span>{formatMetricValue(active.min, active.id)}</span><span>{formatMetricValue(active.max, active.id)}</span>
+                                  <div className={`mt-2 flex items-center gap-2 text-[11px] font-semibold ${
+                                    activeStatusEval.state === "optimal"
+                                      ? "text-emerald-400"
+                                      : activeStatusEval.state === "high"
+                                      ? "text-rose-400"
+                                      : activeStatusEval.state === "low"
+                                      ? "text-sky-300"
+                                      : "text-slate-400"
+                                  }`}>
+                                    <span className={`grid h-5 w-5 place-items-center rounded-full ${
+                                      activeStatusEval.state === "optimal"
+                                        ? "bg-emerald-500/15"
+                                        : activeStatusEval.state === "high"
+                                        ? "bg-rose-500/15"
+                                        : activeStatusEval.state === "low"
+                                        ? "bg-sky-500/15"
+                                        : "bg-slate-700/60"
+                                    }`}>
+                                      {activeStatusEval.state === "optimal" ? "✓" : activeStatusEval.state === "offline" ? "–" : "!"}
+                                    </span>
+                                    {activeStatusEval.label}
                                   </div>
-                                  <div className="mt-2 text-[12px] text-slate-300">
-                                    <span className="font-bold text-white">{activePosition.toFixed(0)}%</span> through {isArchiveDate ? selectedDate : range === "24H" ? "today's" : `${range}`} observed range
-                                  </div>
+
+                                  {activePosition !== null && active && (
+                                    <>
+                                      <div className="mt-7 h-2 rounded-full bg-slate-700/80">
+                                        <div className="relative h-full rounded-full bg-emerald-400" style={{ width: `${activePosition}%` }}>
+                                          <span className="absolute right-0 top-1/2 h-4 w-4 -translate-y-1/2 rounded-full border-2 border-white bg-emerald-500 shadow-[0_0_16px_rgba(52,211,153,.55)]" />
+                                        </div>
+                                      </div>
+                                      <div className="mt-2 flex justify-between text-[10px] font-medium text-slate-400 font-mono">
+                                        <span>{formatMetricValue(active.min, active.id)}</span><span>{formatMetricValue(active.max, active.id)}</span>
+                                      </div>
+                                      <div className="mt-2 text-[12px] text-slate-300">
+                                        <span className="font-bold text-white">{activePosition.toFixed(0)}%</span> through {isArchiveDate ? selectedDate : range === "24H" ? "today's" : `${range}`} observed range
+                                      </div>
+                                    </>
+                                  )}
                                 </>
                               )}
 

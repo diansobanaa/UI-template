@@ -396,9 +396,79 @@ export function AreaChart({
     };
   }, [hasSecondaryAxis, effectiveSecondaryPoints]);
 
+  // Detect whether secondary overlays span multiple distinct physical units (e.g., % + kPa + klux)
+  const secondaryDistinctUnits = useMemo(() => {
+    const units = new Set<string>();
+    if (activeOverlays) {
+      for (const ov of activeOverlays) {
+        if (ov.useSecondaryAxis && ov.points?.some((p) => typeof p.value === "number" && Number.isFinite(p.value))) {
+          units.add(ov.unit || ov.metricId);
+        }
+      }
+    }
+    return units.size;
+  }, [activeOverlays]);
+
+  const isMultiUnitSecondary = secondaryDistinctUnits >= 2;
+
   const ySec = useCallback(
     (v: number) => padT + (1 - (v - secMin) / Math.max(1, secMax - secMin)) * plotH,
     [padT, plotH, secMin, secMax]
+  );
+
+  // Per-overlay Y-axis mapper: when 2+ distinct secondary units are combined (Telemetri Gabungan),
+  // each overlay auto-scales cleanly to its own visible [min, max] so small-unit curves (e.g. VPD kPa)
+  // never flatten against large-unit curves (e.g. Humidity % or Light klux).
+  const overlayYMappers = useMemo(() => {
+    const map = new Map<string, (v: number) => number>();
+    if (!activeOverlays || activeOverlays.length === 0) return map;
+    for (const ov of activeOverlays) {
+      if (!ov.useSecondaryAxis) {
+        map.set(ov.metricId, y);
+        continue;
+      }
+      if (!isMultiUnitSecondary) {
+        map.set(ov.metricId, ySec);
+        continue;
+      }
+      const visVals: number[] = [];
+      const allVals: number[] = [];
+      ov.points?.forEach((p, i) => {
+        const idx = p.slot ?? i;
+        if (typeof p.value === "number" && Number.isFinite(p.value)) {
+          allVals.push(p.value);
+          if (idx >= visibleStart && idx <= visibleEnd) visVals.push(p.value);
+        }
+      });
+      const src = visVals.length > 0 ? visVals : allVals;
+      if (src.length === 0) {
+        map.set(ov.metricId, ySec);
+        continue;
+      }
+      let lo = Math.min(...src);
+      let hi = Math.max(...src);
+      if (hi === lo) {
+        const bump = Math.abs(lo) < 5 ? 0.5 : 1;
+        lo -= bump;
+        hi += bump;
+      }
+      const pad = (hi - lo) * 0.14 || 0.5;
+      const oMin = lo - pad;
+      const oMax = hi + pad;
+      const span = Math.max(1e-6, oMax - oMin);
+      map.set(ov.metricId, (v: number) => padT + (1 - (v - oMin) / span) * plotH);
+    }
+    return map;
+  }, [activeOverlays, isMultiUnitSecondary, y, ySec, visibleStart, visibleEnd, padT, plotH]);
+
+  const hasAnyOverlayValidPoint = useMemo(
+    () =>
+      Boolean(
+        activeOverlays?.some((ov) =>
+          ov.points?.some((p) => typeof p.value === "number" && Number.isFinite(p.value))
+        )
+      ),
+    [activeOverlays]
   );
 
   const fmtSecY = useCallback(
@@ -765,8 +835,8 @@ export function AreaChart({
     );
   }, [events, effectiveHoverSlot, points]);
 
-  // Empty state handling
-  if (allValidPoints.length === 0) {
+  // Empty state handling (allow rendering if primary is empty but combined overlays have data)
+  if (allValidPoints.length === 0 && !hasAnyOverlayValidPoint) {
     return (
       <div
         className={`flex w-full items-center justify-center rounded-xl border border-dashed border-slate-700/40 text-xs text-slate-400 ${className}`}
@@ -1081,12 +1151,13 @@ export function AreaChart({
           {/* Secondary Multi-Series Physical Overlay Curves */}
           {!isCompact &&
             activeOverlays?.map((ov) => {
+              const ovYFn = overlayYMappers.get(ov.metricId) ?? (ov.useSecondaryAxis ? ySec : y);
               const ovSegments = computeSegmentPaths(
                 ov.points,
                 visibleStart,
                 visibleEnd,
                 x,
-                ov.useSecondaryAxis ? ySec : y,
+                ovYFn,
                 H - padB,
                 2
               );
@@ -1098,7 +1169,7 @@ export function AreaChart({
                       <circle
                         key={`ov-dot-${ov.metricId}-${idx}`}
                         cx={x(sp.singlePt.origIdx)}
-                        cy={ov.useSecondaryAxis ? ySec(sp.singlePt.value) : y(sp.singlePt.value)}
+                        cy={ovYFn(sp.singlePt.value)}
                         r="3.2"
                         fill={ov.color}
                       />
@@ -1240,7 +1311,8 @@ export function AreaChart({
                   activeOverlays?.map((ov) => {
                     const ovPt = ov.points[effectiveHoverSlot];
                     if (!ovPt || typeof ovPt.value !== "number" || !Number.isFinite(ovPt.value)) return null;
-                    const ovY = ov.useSecondaryAxis ? ySec(ovPt.value) : y(ovPt.value);
+                    const ovYFn = overlayYMappers.get(ov.metricId) ?? (ov.useSecondaryAxis ? ySec : y);
+                    const ovY = ovYFn(ovPt.value);
                     return (
                       <g key={`ov-active-dot-${ov.metricId}`}>
                         <circle
@@ -1296,7 +1368,8 @@ export function AreaChart({
               const secVal = secMin + ((secMax - secMin) / yTicks) * i;
               const yPos = padT + (1 - i / yTicks) * plotH;
               const firstSecOverlay = activeOverlays?.find((o) => o.useSecondaryAxis);
-              const tickColor = firstSecOverlay?.color || "#94a3b8";
+              const tickColor = isMultiUnitSecondary ? "#94a3b8" : (firstSecOverlay?.color || "#94a3b8");
+              const tickLabel = isMultiUnitSecondary ? `${Math.round((i / yTicks) * 100)}%` : fmtSecY(secVal);
 
               return (
                 <text
@@ -1308,7 +1381,7 @@ export function AreaChart({
                   fill={tickColor}
                   fontWeight="500"
                 >
-                  {fmtSecY(secVal)}
+                  {tickLabel}
                 </text>
               );
             })}
@@ -1321,9 +1394,9 @@ export function AreaChart({
               textAnchor="start"
               fontSize="11"
               fontWeight="600"
-              fill={activeOverlays?.find((o) => o.useSecondaryAxis)?.color || "#cbd5e1"}
+              fill={isMultiUnitSecondary ? "#cbd5e1" : (activeOverlays?.find((o) => o.useSecondaryAxis)?.color || "#cbd5e1")}
             >
-              {activeOverlays?.find((o) => o.useSecondaryAxis)?.unit || ""}
+              {isMultiUnitSecondary ? "Multi" : (activeOverlays?.find((o) => o.useSecondaryAxis)?.unit || "")}
             </text>
           )}
 

@@ -1,3 +1,20 @@
+## SP-088-SINGLE-FOCUS-COMBINED-TELEMETRY — Mode Telemetri Gabungan (Multi-Sensor Auto-Scale) di Single Focus
+- **Date**: 2026-12-10
+- **Status**: COMPLETE & BUILD/TEST VERIFIED (Frontend Build PASS `1,831.43 kB`, `npm test` E2E Contract PASS; tidak ada perubahan firmware).
+- **Objective**:
+  1. **Independent Per-Series Y-Scaling (`src/components/ui/charts.tsx`):**
+     - Menambahkan `overlayYMappers` + deteksi `isMultiUnitSecondary` di `AreaChart`: jika 2+ overlay memiliki satuan fisik berbeda (mis. `°C`, `%`, `kPa`, `klux`, `L`), tiap kurva menskalakan otomatis ke rentang terlihat `[min, max]` masing-masing agar kurva bernilai kecil (seperti `Leaf VPD 0.8 kPa`) tidak gepeng di dasar grafik, sambil menampilkan skala `0%–100% (Multi)` di sumbu-Y kanan dan nilai fisik eksak di crosshair & tooltip.
+  2. **Mode `✦ Telemetri Gabungan` di Single Focus (`src/app/greenhouse/[ghId]/page.tsx`):**
+     - Memperluas `OVERLAY_CANDIDATES` ke **seluruh 7 parameter lingkungan** (`Air Temp`, `Humidity`, `Leaf VPD`, `Water Temp`, `Light`, `Tank Level`, `Fertigation`).
+     - Menambahkan opsi **`✦ Telemetri Gabungan (Multi-Sensor)`** di dropdown Single Focus dan tombol **`✦ Gabungan`** 1-klik di bar overlay yang otomatis menggabungkan seluruh sensor yang sedang memiliki data terukur.
+     - Menampilkan ringkasan **Telemetri Gabungan** di panel kanan (Live/Archive Profile) lengkap dengan warna kurva, nilai aktual/penutup, dan rentang `Min – Max` untuk setiap sensor yang sedang digabungkan.
+- **Verification Results**:
+  - `npm run build` (`tsc -b && vite build`): **PASS** (`dist/index.html` `1,831.43 kB`, 0 TypeScript errors).
+  - `npm test` (`verify_e2e_contracts.mjs --mock`): **PASS** (28 OpenAPI endpoints, 26 ESP32 handlers, E2E REST PASS).
+- **Changed Files**:
+  - Frontend: `src/components/ui/charts.tsx`, `src/app/greenhouse/[ghId]/page.tsx`.
+  - Canonical Docs: `docs/ESP32_UI_TELEMETRY_CRUD_ARCHITECTURE.md`, `AI_PROGRESS.md`, `AI_HANDOVER.md`.
+
 ## SP-087-NON-TODAY-TELEMETRY-ACCURACY-AND-CALENDAR-GRIDS — Akurasi Telemetri Non-Hari-Ini (Arsip Tanggal Lampau, Strict 7D 168-Slot & 30D 90-Slot)
 - **Date**: 2026-12-10
 - **Status**: COMPLETE & VERIFIED ON PHYSICAL HARDWARE (Frontend Build PASS `1,826.18 kB`, `npm test` E2E Contract PASS, ESP32 Build & Flash PASS `0x1b8640` bytes [ESP-IDF v5.5.5], Live Hardware Verification PASS: `7D` strict `168` slots / 7 tanggal unik, `30D` strict `90` slots / 30 tanggal unik, `24H` today `139/288` pulih pasca-SNTP, `2026-12-09` `0/288` nol kontaminasi, 0 nilai nol palsu, MicroSD 5/5 PASS).
