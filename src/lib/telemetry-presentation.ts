@@ -375,6 +375,9 @@ export function environmentMetrics(
   deviceDate = deviceClock.getTime(),
   options?: EnvironmentMetricsOptions
 ): (EnvironmentMetric & { ranges: Record<RangeId, SeriesPoint[]>; source?: string; stale?: boolean })[] {
+  const todayYmd = formatLocalYmd(deviceDate);
+  const isPastDate = Boolean(options?.selectedDate && options.selectedDate < todayYmd);
+
   const historyItemsSamples = Array.isArray((history as any)?.items)
     ? (history as any).items.flatMap((item: any) => item?.samples ?? [])
     : [];
@@ -382,22 +385,32 @@ export function environmentMetrics(
   const samples = [
     ...(history?.samples ?? []),
     ...historyItemsSamples,
-    ...(current?.samples ?? []),
+    ...(!isPastDate ? (current?.samples ?? []) : []),
   ].filter((sample, index, all) => all.findIndex((x) => x.componentId === sample.componentId && x.sequence === sample.sequence) === index);
 
   const historyRange = history?.range || "24H";
+  const activeRangeKey: RangeId = options?.activeRange ?? (historyRange === "30D" ? "30D" : historyRange === "7D" ? "7D" : "24H");
   const historySlots = history?.dailyHistory;
 
   const baseMetrics = METRIC_DEFS.map((spec) => {
-    const currentValue = current ? currentForMetric(samples.length ? samples : (current.samples ?? []), spec.id, current) : null;
+    const liveCurrentValue = (!isPastDate && current)
+      ? currentForMetric(samples.length ? samples : (current.samples ?? []), spec.id, current)
+      : null;
 
-    const points24H = daily24hPoints(samples, spec.id, historyRange === "24H" ? historySlots : undefined, deviceDate, currentValue, options?.selectedDate);
+    const points24H = daily24hPoints(
+      samples,
+      spec.id,
+      historyRange === "24H" ? historySlots : undefined,
+      deviceDate,
+      liveCurrentValue,
+      options?.selectedDate
+    );
     const points7D = (historyRange === "7D" && historySlots && historySlots.length > 0)
       ? pointsFromSlots(historySlots, spec.id)
-      : pointsForRange(samples, spec.id, 24 * 7, currentValue);
+      : (activeRangeKey === "7D" ? [] : pointsForRange(samples, spec.id, 24 * 7, liveCurrentValue));
     const points30D = (historyRange === "30D" && historySlots && historySlots.length > 0)
       ? pointsFromSlots(historySlots, spec.id)
-      : pointsForRange(samples, spec.id, 24 * 30, currentValue);
+      : (activeRangeKey === "30D" ? [] : pointsForRange(samples, spec.id, 24 * 30, liveCurrentValue));
 
     const ranges: Record<RangeId, SeriesPoint[]> = {
       "24H": points24H,
@@ -405,8 +418,19 @@ export function environmentMetrics(
       "30D": points30D,
     };
 
-    const activeRangeKey: RangeId = historyRange === "30D" ? "30D" : historyRange === "7D" ? "7D" : "24H";
-    const stat = stats(ranges[activeRangeKey], currentValue);
+    const activeSeries = ranges[activeRangeKey];
+    let effectiveCurrent = liveCurrentValue;
+    if (effectiveCurrent === null && Array.isArray(activeSeries) && activeSeries.length > 0) {
+      for (let i = activeSeries.length - 1; i >= 0; i--) {
+        const v = activeSeries[i]?.value;
+        if (typeof v === "number" && Number.isFinite(v)) {
+          effectiveCurrent = v;
+          break;
+        }
+      }
+    }
+
+    const stat = stats(activeSeries, effectiveCurrent);
     return {
       ...spec,
       color:
@@ -422,10 +446,10 @@ export function environmentMetrics(
                   ? "#6366f1"
                   : "#10b981",
       ...stat,
-      points: ranges[activeRangeKey],
+      points: activeSeries,
       ranges,
-      source: current?.source ?? history?.source ?? "UNAVAILABLE",
-      stale: current?.stale ?? history?.stale ?? true,
+      source: (isPastDate ? history?.source : (current?.source ?? history?.source)) ?? "UNAVAILABLE",
+      stale: isPastDate ? (history?.stale ?? false) : (current?.stale ?? history?.stale ?? true),
     };
   });
 
@@ -433,7 +457,7 @@ export function environmentMetrics(
     const tempMetric = baseMetrics.find((m) => m.id === "temperature");
     const humMetric = baseMetrics.find((m) => m.id === "humidity");
     if (tempMetric && humMetric) {
-      const vpdMetric = deriveVpdEnvironmentMetric(tempMetric, humMetric, options.leafOffsetC);
+      const vpdMetric = deriveVpdEnvironmentMetric(tempMetric, humMetric, options.leafOffsetC, activeRangeKey);
       return [...baseMetrics, vpdMetric];
     }
   }
@@ -735,6 +759,8 @@ export interface EnvironmentMetricsOptions {
   leafOffsetC?: number;
   /** Target date YYYY-MM-DD when inspecting a past day (prevents clipping at today's clock). */
   selectedDate?: string;
+  /** Active UI time range so stats and fallback behavior stay aligned with the active view. */
+  activeRange?: RangeId;
 }
 
 /**
@@ -743,19 +769,31 @@ export interface EnvironmentMetricsOptions {
 export function deriveVpdEnvironmentMetric(
   airTempMetric: EnvironmentMetric & { ranges: Record<RangeId, SeriesPoint[]>; source?: string; stale?: boolean },
   humidityMetric: EnvironmentMetric & { ranges: Record<RangeId, SeriesPoint[]>; source?: string; stale?: boolean },
-  leafOffsetC: number = DEFAULT_LEAF_OFFSET_C
+  leafOffsetC: number = DEFAULT_LEAF_OFFSET_C,
+  activeRange: RangeId = "24H"
 ): EnvironmentMetric & { ranges: Record<RangeId, SeriesPoint[]>; source?: string; stale?: boolean } {
-  const currentVpd = (airTempMetric.current !== null && humidityMetric.current !== null)
-    ? calculateVpd(airTempMetric.current, humidityMetric.current, leafOffsetC)?.vpdLeafKpa ?? null
-    : null;
-
   const ranges: Record<RangeId, SeriesPoint[]> = {
     "24H": deriveVpdSeries(airTempMetric.ranges["24H"] || [], humidityMetric.ranges["24H"] || [], leafOffsetC),
     "7D": deriveVpdSeries(airTempMetric.ranges["7D"] || [], humidityMetric.ranges["7D"] || [], leafOffsetC),
     "30D": deriveVpdSeries(airTempMetric.ranges["30D"] || [], humidityMetric.ranges["30D"] || [], leafOffsetC),
   };
 
-  const stat = stats(ranges["24H"], currentVpd);
+  let currentVpd = (airTempMetric.current !== null && humidityMetric.current !== null)
+    ? calculateVpd(airTempMetric.current, humidityMetric.current, leafOffsetC)?.vpdLeafKpa ?? null
+    : null;
+
+  const activeSeries = ranges[activeRange] || ranges["24H"];
+  if (currentVpd === null && activeSeries.length > 0) {
+    for (let i = activeSeries.length - 1; i >= 0; i--) {
+      const v = activeSeries[i]?.value;
+      if (typeof v === "number" && Number.isFinite(v)) {
+        currentVpd = v;
+        break;
+      }
+    }
+  }
+
+  const stat = stats(activeSeries, currentVpd);
 
   return {
     id: "vpd" as any,
@@ -763,7 +801,7 @@ export function deriveVpdEnvironmentMetric(
     unit: "kPa",
     color: "#8b5cf6",
     ...stat,
-    points: ranges["24H"],
+    points: activeSeries,
     ranges,
     source: airTempMetric.source || humidityMetric.source || "UNAVAILABLE",
     stale: Boolean(airTempMetric.stale || humidityMetric.stale),
@@ -1048,8 +1086,9 @@ export function computeDayNightDif(tempPoints24h: SeriesPoint[] | undefined): Da
     if (p.value > maxT) maxT = p.value;
 
     let hour = Math.floor((i * 5) / 60);
-    if (p.label && /^\d{2}:\d{2}/.test(p.label)) {
-      hour = parseInt(p.label.slice(0, 2), 10);
+    const hm = p.label?.match(/(\d{2}):\d{2}/);
+    if (hm) {
+      hour = parseInt(hm[1], 10);
     }
     if (hour >= 6 && hour < 18) {
       daySum += p.value;

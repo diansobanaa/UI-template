@@ -1174,11 +1174,12 @@ export function EnvironmentalMatrixGrid({
     return metrics.map((item) => {
       const rawRange = (item as unknown as { ranges: Record<RangeId, SeriesPoint[]> }).ranges[range] ?? [];
       const sliced = range === "24H" ? sliceRecentHoursWindow(rawRange, windowHours) : rawRange;
-      const pts = smoothingMode === "avg" ? smoothSeriesPoints(sliced, 12) : sliced;
+      const smoothWin = range === "24H" ? 12 : 3;
+      const pts = smoothingMode === "avg" ? smoothSeriesPoints(sliced, smoothWin) : sliced;
       const itemCurrent =
         item.id === "vpd"
           ? item.current ?? null
-          : (currentForMetric(telemetrySnapshot?.samples ?? [], item.id, telemetrySnapshot) ?? item.current ?? null);
+          : ((telemetrySnapshot ? currentForMetric(telemetrySnapshot.samples ?? [], item.id, telemetrySnapshot) : null) ?? item.current ?? null);
       const visPts = sharedZoomRange
         ? pts.slice(Math.max(0, sharedZoomRange[0]), Math.min(pts.length, sharedZoomRange[1] + 1))
         : pts;
@@ -1809,40 +1810,54 @@ function GreenhouseContent() {
     complex?.id && gh?.id ? (telemetryService.getCachedHistory(complex.id, gh.id, "24H") ?? null) : null
   );
 
+  const todayLocalYmd = formatLocalYmd(new Date());
+  const isArchiveDate = Boolean(selectedDate && selectedDate < todayLocalYmd);
+  const activeViewRef = useRef<{ range: RangeId; selectedDate: string }>({ range, selectedDate });
+  activeViewRef.current = { range, selectedDate };
+  const historyReqSeqRef = useRef(0);
+
   const handleRangeChange = async (newRange: RangeId) => {
+    const reqSeq = ++historyReqSeqRef.current;
     setRange(newRange);
     setSelectedDate("");
     setSharedZoomRange(null);
     if (!complex?.id || !gh?.id) return;
     const cached = telemetryService.getCachedHistory(complex.id, gh.id, newRange, "");
-    if (cached) {
-      setTelemetryHistory(cached);
-    }
+    setTelemetryHistory(cached ?? null);
     try {
       const history = await telemetryService.syncHistory(complex.id, gh.id, {
         range: newRange,
         limit: 200,
         force: true,
       });
-      setTelemetryHistory(history);
+      if (reqSeq === historyReqSeqRef.current) {
+        setTelemetryHistory(history);
+      }
     } catch {
       // Keep cached state if available
     }
   };
 
   const handleDateChange = async (dateStr: string) => {
-    setSelectedDate(dateStr);
+    const effectiveDate = dateStr && dateStr !== formatLocalYmd(new Date()) ? dateStr : "";
+    const cleanDate = effectiveDate ? effectiveDate.replace(/[^0-9]/g, "") : "";
+    const reqSeq = ++historyReqSeqRef.current;
+    setSelectedDate(effectiveDate);
     setRange("24H");
     setSharedZoomRange(null);
     if (!complex?.id || !gh?.id) return;
+    const cached = telemetryService.getCachedHistory(complex.id, gh.id, "24H", cleanDate);
+    setTelemetryHistory(cached ?? null);
     try {
       const history = await telemetryService.syncHistory(complex.id, gh.id, {
         range: "24H",
-        date: dateStr ? dateStr.replace(/[^0-9]/g, "") : undefined,
+        date: cleanDate || undefined,
         limit: 200,
         force: true,
       });
-      setTelemetryHistory(history);
+      if (reqSeq === historyReqSeqRef.current) {
+        setTelemetryHistory(history);
+      }
     } catch {
       // Keep cached state if available
     }
@@ -1850,6 +1865,7 @@ function GreenhouseContent() {
 
   useEffect(() => {
     if (!complex?.id || !gh?.id) return;
+    const reqSeq = ++historyReqSeqRef.current;
     const cachedCurrent = telemetryService.getCachedCurrent(complex.id, gh.id);
     const cachedHistory = telemetryService.getCachedHistory(complex.id, gh.id, range, selectedDate);
     if (cachedCurrent) setTelemetrySnapshot(cachedCurrent);
@@ -1873,7 +1889,7 @@ function GreenhouseContent() {
           if (currentRes.status === "fulfilled" && currentRes.value) {
             setTelemetrySnapshot(currentRes.value);
           }
-          if (historyRes.status === "fulfilled" && historyRes.value) {
+          if (historyRes.status === "fulfilled" && historyRes.value && reqSeq === historyReqSeqRef.current) {
             setTelemetryHistory(historyRes.value);
           }
         }
@@ -1882,24 +1898,35 @@ function GreenhouseContent() {
       }
     };
     void refreshTelemetry();
+    return () => {
+      cancelled = true;
+    };
   }, [complex?.id, gh?.id]);
 
   // Active context registration for automatic historical backfill
   useEffect(() => {
     if (!complex?.id || !gh?.id) return;
-    telemetryStreamManager.setActiveContext(complex.id, gh.id, range);
-  }, [complex?.id, gh?.id, range]);
+    if (range === "24H" && !selectedDate) {
+      telemetryStreamManager.setActiveContext(complex.id, gh.id, "24H");
+    }
+  }, [complex?.id, gh?.id, range, selectedDate]);
 
-  // Tab visibility change: backfill missing buckets when user returns to this tab
+  // Tab visibility change: backfill missing buckets ONLY when viewing live Today 24H
   useEffect(() => {
     const handleVisibility = () => {
-      if (document.visibilityState === "visible" && complex?.id && gh?.id) {
-        void telemetryStreamManager.triggerHistoricalBackfill(complex.id, gh.id, range, true);
+      if (
+        document.visibilityState === "visible" &&
+        complex?.id &&
+        gh?.id &&
+        activeViewRef.current.range === "24H" &&
+        !activeViewRef.current.selectedDate
+      ) {
+        void telemetryStreamManager.triggerHistoricalBackfill(complex.id, gh.id, "24H", true);
       }
     };
     document.addEventListener("visibilitychange", handleVisibility);
     return () => document.removeEventListener("visibilitychange", handleVisibility);
-  }, [complex?.id, gh?.id, range]);
+  }, [complex?.id, gh?.id]);
 
   // 5-minute bucket slot tracker: ensures the 24-hour chart only refreshes when the 5-minute bucket changes
   // or when date changes, without recalculating or rebuilding the 288-point chart on every 1s realtime tick.
@@ -1951,7 +1978,11 @@ function GreenhouseContent() {
       }
     },
     (backfilledHistory) => {
-      if (backfilledHistory) {
+      if (
+        backfilledHistory &&
+        activeViewRef.current.range === "24H" &&
+        !activeViewRef.current.selectedDate
+      ) {
         setTelemetryHistory(backfilledHistory);
       }
     }
@@ -1963,15 +1994,24 @@ function GreenhouseContent() {
   }, [gh?.id]);
 
   const baseMetrics = useMemo(
-    () => (gh ? environmentMetrics(gh, telemetrySnapshot, telemetryHistory, undefined, { selectedDate }) : []),
-    [gh, bucketSlotKey, telemetryHistory, telemetrySnapshot?.source, selectedDate]
+    () =>
+      gh
+        ? environmentMetrics(
+            gh,
+            isArchiveDate ? null : telemetrySnapshot,
+            telemetryHistory,
+            undefined,
+            { selectedDate, activeRange: range }
+          )
+        : [],
+    [gh, bucketSlotKey, telemetryHistory, telemetrySnapshot?.source, selectedDate, isArchiveDate, range]
   );
   const vpdMetric = useMemo(() => {
     const tM = baseMetrics.find((m) => m.id === "temperature") as any;
     const hM = baseMetrics.find((m) => m.id === "humidity") as any;
     if (!tM || !hM) return null;
-    return deriveVpdEnvironmentMetric(tM, hM);
-  }, [baseMetrics]);
+    return deriveVpdEnvironmentMetric(tM, hM, -2.0, range);
+  }, [baseMetrics, range]);
   const metrics = useMemo(() => {
     if (!vpdMetric) return baseMetrics;
     const list = [...baseMetrics];
@@ -1991,8 +2031,8 @@ function GreenhouseContent() {
     [rawActivePoints, range, windowHours]
   );
   const activePoints = useMemo(
-    () => (chartSmoothingMode === "avg" ? smoothSeriesPoints(slicedActivePoints, 12) : slicedActivePoints),
-    [slicedActivePoints, chartSmoothingMode]
+    () => (chartSmoothingMode === "avg" ? smoothSeriesPoints(slicedActivePoints, range === "24H" ? 12 : 3) : slicedActivePoints),
+    [slicedActivePoints, chartSmoothingMode, range]
   );
   const activeExtremes = useMemo(() => findSeriesExtremes(activePoints), [activePoints]);
 
@@ -2002,7 +2042,7 @@ function GreenhouseContent() {
     let cancelled = false;
     const baseDate = selectedDate ? new Date(`${selectedDate}T12:00:00`) : new Date();
     baseDate.setDate(baseDate.getDate() - 1);
-    const ymd = baseDate.toISOString().slice(0, 10).replace(/[^0-9]/g, "");
+    const ymd = formatLocalYmd(baseDate).replace(/[^0-9]/g, "");
     setYesterdayLoading(true);
     telemetryService
       .syncHistory(complex.id, gh.id, { range: "24H", date: ymd, limit: 200, force: false })
@@ -2027,32 +2067,34 @@ function GreenhouseContent() {
     return environmentMetrics(gh, null, yesterdayHistory, undefined, { selectedDate: formatLocalYmd(baseDate) });
   }, [compareYesterday, gh, yesterdayHistory, selectedDate]);
 
-  // Decoupled Realtime Telemetry: The numeric current readout updates immediately from live RAM (~1s WebSocket),
-  // completely separate from the 288-slot 5-minute chart array.
+  // Decoupled Realtime Telemetry: In Live mode updates immediately from live RAM (~1s WebSocket);
+  // in Archive mode (past date) reads strictly from that archived day's series (never leaks today's live reading).
   const liveAirTempC = useMemo(() => {
     const tM = baseMetrics.find((m) => m.id === "temperature");
+    if (isArchiveDate) return tM?.current ?? null;
     return (telemetrySnapshot ? currentForMetric(telemetrySnapshot.samples ?? [], "temperature", telemetrySnapshot) : null) ?? tM?.current ?? gh?.telemetry.temperatureC ?? null;
-  }, [telemetrySnapshot, baseMetrics, gh?.telemetry.temperatureC]);
+  }, [telemetrySnapshot, baseMetrics, gh?.telemetry.temperatureC, isArchiveDate]);
   const liveHumidityPct = useMemo(() => {
     const hM = baseMetrics.find((m) => m.id === "humidity");
+    if (isArchiveDate) return hM?.current ?? null;
     return (telemetrySnapshot ? currentForMetric(telemetrySnapshot.samples ?? [], "humidity", telemetrySnapshot) : null) ?? hM?.current ?? gh?.telemetry.humidityPct ?? null;
-  }, [telemetrySnapshot, baseMetrics, gh?.telemetry.humidityPct]);
+  }, [telemetrySnapshot, baseMetrics, gh?.telemetry.humidityPct, isArchiveDate]);
   const liveVpdObj = useMemo(() => calculateVpd(liveAirTempC, liveHumidityPct, -2.0), [liveAirTempC, liveHumidityPct]);
   const liveDewPointC = useMemo(() => calculateDewPoint(liveAirTempC, liveHumidityPct), [liveAirTempC, liveHumidityPct]);
   const liveDewMarginC = liveAirTempC !== null && liveDewPointC !== null ? Number((liveAirTempC - liveDewPointC).toFixed(1)) : null;
 
   const activeCurrent = useMemo(() => {
     if (metric === "vpd") return liveVpdObj?.vpdLeafKpa ?? vpdMetric?.current ?? null;
-    if (!telemetrySnapshot) return active?.current ?? null;
-    return currentForMetric(telemetrySnapshot.samples ?? [], metric, telemetrySnapshot);
-  }, [telemetrySnapshot, metric, active?.current, liveVpdObj?.vpdLeafKpa, vpdMetric?.current]);
+    if (isArchiveDate || !telemetrySnapshot) return active?.current ?? null;
+    return currentForMetric(telemetrySnapshot.samples ?? [], metric, telemetrySnapshot) ?? active?.current ?? null;
+  }, [telemetrySnapshot, metric, active?.current, liveVpdObj?.vpdLeafKpa, vpdMetric?.current, isArchiveDate]);
 
   const activeStatusEval = useMemo(
     () => evaluateMetricStatus(activeCurrent, active?.id ?? metric, active?.unit ?? ""),
     [activeCurrent, active?.id, active?.unit, metric]
   );
 
-  // Advanced Agronomic Analytics computed purely from measured telemetry series
+  // Advanced Agronomic Analytics computed purely from measured telemetry series for the active range/date
   const agronomicIntel = useMemo(() => {
     const tM = baseMetrics.find((m) => m.id === "temperature") as any;
     const hM = baseMetrics.find((m) => m.id === "humidity") as any;
@@ -2076,10 +2118,10 @@ function GreenhouseContent() {
       humTir,
       vpdTir,
       overallScore,
-      dif: computeDayNightDif(t24),
-      tempRatePerH: computeRatePerHour(t24),
-      humRatePerH: computeRatePerHour(h24),
-      dliMol: computeDliMol(l24),
+      dif: computeDayNightDif(tPts),
+      tempRatePerH: range === "24H" ? computeRatePerHour(t24) : null,
+      humRatePerH: range === "24H" ? computeRatePerHour(h24) : null,
+      dliMol: range === "24H" ? computeDliMol(l24) : null,
     };
   }, [baseMetrics, vpdMetric, range]);
 
@@ -3036,8 +3078,9 @@ function GreenhouseContent() {
                     const isFertigation = item.id === "fertigation";
                     const isTank = item.id === "tank";
                     const isVpd = item.id === "vpd";
-                    const deltaValue =
-                      item.id === "temperature"
+                    const deltaValue = isArchiveDate
+                      ? null
+                      : item.id === "temperature"
                         ? gh.telemetry.tempDeltaC
                         : item.id === "humidity"
                           ? gh.telemetry.humidityDeltaPct
@@ -3058,8 +3101,15 @@ function GreenhouseContent() {
                                   : "bg-emerald-400/100/20 text-emerald-300 ring-1 ring-emerald-400/15";
 
                     const Icon = item.id === "temperature" || item.id === "waterTemperature" ? Thermometer : item.id === "humidity" ? Droplets : isVpd ? Leaf : item.id === "light" ? Sun : isTank ? Waves : Wind;
-                    const displayValue =
-                      item.id === "waterTemperature"
+                    const displayValue = isArchiveDate
+                      ? item.id === "tank"
+                        ? (item.current !== null ? formatMetricValue(item.current, "tank") : "–")
+                        : isVpd
+                          ? formatMetricValue(itemCurrent, "vpd")
+                          : item.id === "fertigation"
+                            ? ""
+                            : formatMetricValue(item.current, item.id)
+                      : item.id === "waterTemperature"
                         ? formatMetricValue(item.current ?? gh.telemetry.waterTemperatureC, "waterTemperature")
                         : item.id === "temperature"
                           ? formatMetricValue(item.current ?? (gh.telemetry.temperatureC !== gh.telemetry.waterTemperatureC ? gh.telemetry.temperatureC : null), "temperature")
@@ -3073,7 +3123,7 @@ function GreenhouseContent() {
                                   ? gh.telemetry.tankL !== null ? `${n(gh.telemetry.tankL)}` : "–"
                                   : "";
                     const displayUnit =
-                      item.id === "temperature" || item.id === "waterTemperature" ? "°C" : item.id === "humidity" ? "%" : isVpd ? "kPa" : item.id === "light" ? "lux" : item.id === "tank" ? "L" : "";
+                      item.id === "temperature" || item.id === "waterTemperature" ? "°C" : item.id === "humidity" ? "%" : isVpd ? "kPa" : item.id === "light" ? "lux" : item.id === "tank" ? (isArchiveDate ? "%" : "L") : "";
 
                     return (
                       <button
@@ -3108,7 +3158,11 @@ function GreenhouseContent() {
                                     </>
                                   )}
                                 </div>
-                                {item.id === "tank" && <div className="mt-0.5 text-[10px] text-slate-400">Today</div>}
+                                {item.id === "tank" && (
+                                  <div className="mt-0.5 text-[10px] text-slate-400">
+                                    {isArchiveDate ? selectedDate : range === "24H" ? "Today" : range}
+                                  </div>
+                                )}
                                 {deltaValue !== null && (
                                   <div className={`mt-2 flex items-center gap-1 text-[10px] font-semibold ${deltaValue >= 0 ? "text-emerald-400" : "text-blue-300"}`}>
                                     {deltaValue >= 0 ? <TrendingUp className="h-3.5 w-3.5" /> : <TrendingDown className="h-3.5 w-3.5" />}
@@ -3371,6 +3425,9 @@ function GreenhouseContent() {
                     </div>
                     <div className="mt-2 border-t border-white/5 pt-2 text-[10px] font-mono">
                       {(() => {
+                        if (isArchiveDate) {
+                          return <span className="text-slate-400">Mode Arsip ({selectedDate}) — komparasi lintas-GH live nonaktif.</span>;
+                        }
                         if (complexGhs.length < 2) {
                           return <span className="text-slate-400">Zona 1 aktif (GY-SHT31 0x44). Zona 2 siap ekspansi (0x45).</span>;
                         }
@@ -3412,7 +3469,9 @@ function GreenhouseContent() {
                         </span>
                         <div className="min-w-0">
                           <div className="flex items-center gap-2.5">
-                            <h3 className="text-[17px] font-bold tracking-tight text-white">Environmental 24H</h3>
+                            <h3 className="text-[17px] font-bold tracking-tight text-white">
+                              {isArchiveDate ? `Environmental · ${selectedDate}` : range === "24H" ? "Environmental 24H" : `Environmental ${range}`}
+                            </h3>
                             {(metric === "temperature" || metric === "humidity") && (
                               isGh2 ? (
                                 <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold ${activeCurrent !== null ? "border-emerald-400/30 bg-emerald-500/15 text-emerald-300" : "border-slate-600/50 bg-slate-800/70 text-slate-300"}`}>
@@ -3674,7 +3733,7 @@ function GreenhouseContent() {
                       <EnvironmentalMatrixGrid
                         metrics={metrics as any}
                         range={range}
-                        telemetrySnapshot={telemetrySnapshot}
+                        telemetrySnapshot={isArchiveDate ? null : telemetrySnapshot}
                         selectedDate={selectedDate}
                         complexId={complex?.id ?? ""}
                         ghId={gh?.id ?? ""}
@@ -3839,14 +3898,23 @@ function GreenhouseContent() {
                               )}
                             </div>
                             <div className="mt-1 flex items-center justify-between text-[9px] text-slate-500 font-mono">
-                              {range === "30D"
-                                ? ["-30d", "-24d", "-18d", "-12d", "-6d", "Today"].map((t) => <span key={t}>{t}</span>)
-                                : range === "7D"
-                                  ? ["-6d", "-5d", "-4d", "-3d", "-2d", "Today"].map((t) => <span key={t}>{t}</span>)
-                                  : [0, 0.2, 0.4, 0.6, 0.8, 1].map((frac, i) => {
-                                      const ptIdx = Math.min(activePoints.length - 1, Math.max(0, Math.floor(frac * (activePoints.length - 1))));
-                                      return <span key={`xtick-${i}`}>{activePoints[ptIdx]?.label || ""}</span>;
-                                    })}
+                              {(() => {
+                                if (activePoints.length < 2) {
+                                  return range === "30D"
+                                    ? ["-30d", "-24d", "-18d", "-12d", "-6d", "Today"].map((t) => <span key={t}>{t}</span>)
+                                    : range === "7D"
+                                      ? ["-6d", "-5d", "-4d", "-3d", "-2d", "Today"].map((t) => <span key={t}>{t}</span>)
+                                      : ["00:00", "05:00", "10:00", "14:00", "19:00", "23:55"].map((t) => <span key={t}>{t}</span>);
+                                }
+                                const zS = sharedZoomRange ? Math.max(0, Math.min(activePoints.length - 1, sharedZoomRange[0])) : 0;
+                                const zE = sharedZoomRange ? Math.max(zS + 1, Math.min(activePoints.length - 1, sharedZoomRange[1])) : activePoints.length - 1;
+                                return [0, 0.2, 0.4, 0.6, 0.8, 1].map((frac, i) => {
+                                  const ptIdx = Math.min(zE, Math.max(zS, Math.round(zS + frac * (zE - zS))));
+                                  const rawLbl = activePoints[ptIdx]?.label || "";
+                                  const lbl = range !== "24H" && !sharedZoomRange ? rawLbl.split(" ")[0] : rawLbl;
+                                  return <span key={`xtick-${i}`}>{lbl}</span>;
+                                });
+                              })()}
                             </div>
                           </div>
                         </div>
@@ -3859,8 +3927,12 @@ function GreenhouseContent() {
                               <div className="flex items-center gap-2">
                                 <Sprout className="h-6 w-6 text-emerald-400" />
                                 <div>
-                                  <div className="text-[17px] font-bold text-white">Live Profile</div>
-                                  <div className="text-[10px] text-slate-400">Current Reading</div>
+                                  <div className="text-[17px] font-bold text-white">
+                                    {isArchiveDate ? "Archive Profile" : "Live Profile"}
+                                  </div>
+                                  <div className="text-[10px] text-slate-400">
+                                    {isArchiveDate ? `Closing · ${selectedDate}` : range === "24H" ? "Current Reading" : `Latest (${range})`}
+                                  </div>
                                 </div>
                               </div>
 
@@ -3903,7 +3975,9 @@ function GreenhouseContent() {
                                   <div className="mt-2 flex justify-between text-[10px] font-medium text-slate-400 font-mono">
                                     <span>{formatMetricValue(active.min, active.id)}</span><span>{formatMetricValue(active.max, active.id)}</span>
                                   </div>
-                                  <div className="mt-2 text-[12px] text-slate-300"><span className="font-bold text-white">{activePosition.toFixed(0)}%</span> through today's observed range</div>
+                                  <div className="mt-2 text-[12px] text-slate-300">
+                                    <span className="font-bold text-white">{activePosition.toFixed(0)}%</span> through {isArchiveDate ? selectedDate : range === "24H" ? "today's" : `${range}`} observed range
+                                  </div>
                                 </>
                               )}
 

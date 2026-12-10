@@ -1,3 +1,31 @@
+## SP-087-NON-TODAY-TELEMETRY-ACCURACY-AND-CALENDAR-GRIDS — Akurasi Telemetri Non-Hari-Ini (Arsip Tanggal Lampau, Strict 7D 168-Slot & 30D 90-Slot)
+- **Date**: 2026-12-10
+- **Status**: COMPLETE & VERIFIED ON PHYSICAL HARDWARE (Frontend Build PASS `1,826.18 kB`, `npm test` E2E Contract PASS, ESP32 Build & Flash PASS `0x1b8640` bytes [ESP-IDF v5.5.5], Live Hardware Verification PASS: `7D` strict `168` slots / 7 tanggal unik, `30D` strict `90` slots / 30 tanggal unik, `24H` today `139/288` pulih pasca-SNTP, `2026-12-09` `0/288` nol kontaminasi, 0 nilai nol palsu, MicroSD 5/5 PASS).
+- **Objective**:
+  1. **Strict Calendar Grid & Offline Anchor pada Firmware (`esp32/main/services/telemetry_mgr.c`):**
+     - Mengubah output `7D` menjadi grid kalender ketat **7 hari × 24 jam = 168 slot** (`anchor-6 .. anchor`) dan `30D` menjadi grid kalender ketat **30 hari × 3 blok 8-jam = 90 slot** (`anchor-29 .. anchor`) dengan hari tanpa rekaman sebagai gap `null` (tidak lagi meregangkan 1 hari ke seluruh sumbu `7D`/`30D`).
+     - Menambahkan `resolve_calendar_anchor_date()` + `date_int_subtract_days()` agar saat RTC belum tersinkron SNTP (offline / awal boot), jangkar tanggal memakai tanggal rollup valid terbaru (`>= 20240101`) tanpa menduplikasi tanggal hari ini ke 7/30 hari.
+     - Memfilter nilai `0.0f` pada slot jam `7D` agar slot tanpa pengukuran suhu/RH mengeluarkan `null` (menghilangkan cliff palsu `0°C` / `0%` pada jam `00:00`), serta mengisolasi flag `valid` untuk GH 2.
+  2. **Isolasi Penuh Mode Arsip & Sinkronisasi Rentang di Frontend (`src/lib/telemetry-presentation.ts`, `src/lib/services.ts`, `src/app/greenhouse/[ghId]/page.tsx`):**
+     - Saat membuka tanggal lampau (`selectedDate < today`, mis. `Kemarin`), seluruh kartu metrik atas (7 kartu), VPD & Dew Point Guard, header Matrix Grid, Archive Profile, dan kartu Komparasi Zona **tidak pernah lagi menampilkan nilai live hari ini** (`telemetrySnapshot` / `gh.telemetry`); nilai penutup diambil murni dari data tanggal tersebut (`–` jika tanggal kosong).
+     - Memasang guard `activeViewRef` & `historyReqSeqRef` pada `useTelemetryStream` `onBackfill`, `visibilitychange`, `handleRangeChange`, dan `handleDateChange` agar backfill WebSocket `24H` tidak pernah menimpa tampilan `Kemarin`, `7D`, atau `30D`, serta menormalisasi kunci cache tanggal (`YYYYMMDD`) di `telemetryService`.
+     - Memperbaiki `deriveVpdEnvironmentMetric()` agar menghitung `min`/`avg`/`max` sesuai `activeRange` (`24H`/`7D`/`30D`), memperbaiki regex jam di `computeDayNightDif()` agar mendukung label `"DD/MM HH:MM"` (`7D`/`30D`), memperbaiki `compareYesterday` ke WIB lokal (`formatLocalYmd`), serta menampilkan label sumbu-X tanggal kalender aktual pada Single Focus `7D`/`30D`.
+- **Verification Results**:
+  - `npm run build` (`tsc -b && vite build`): **PASS** (`dist/index.html` `1,826.18 kB`, 0 TypeScript errors).
+  - `npm test` (`verify_e2e_contracts.mjs --mock`): **PASS** (28 OpenAPI endpoints, 26 ESP32 handlers, E2E REST PASS).
+  - `flash_esp32.ps1` (**ESP-IDF `v5.5.5`**, bukan `v5.3.2`): **PASS** (`agrotech_esp32.bin` `0x1b8640` bytes, 43% free, 0 error/warning).
+  - **Live Hardware (`COM3` + HTTP `192.168.0.120`):**
+    - `24H Today`: `461 ms`, `288` slots, **`139` valid (`00:20`–`14:15`, `28.87°C`)**.
+    - `24H 2026-12-10` (explicit): `431 ms`, `288` slots, `139` valid (`00:20`–`14:15`).
+    - `24H 2026-12-09` (Kemarin, kosong): `201 ms`, `288` slots, **`0` valid** (0 kontaminasi hari ini).
+    - `7D`: `173 ms`, **`168` slots**, **7 tanggal unik (`2026-12-04..2026-12-10`)**, `13` jam valid, **`0` nilai nol palsu**.
+    - `30D`: `140 ms`, **`90` slots**, **30 tanggal unik (`2026-11-11..2026-12-10`)**, `2` blok 8-jam valid dengan `min`/`max` asli (`26.17–27.60°C`).
+    - MicroSD `/api/v1/storage/test`: **5/5 PASS**, **0 `0x107`**.
+- **Changed Files**:
+  - Firmware: `esp32/main/services/telemetry_mgr.c`.
+  - Frontend: `src/lib/services.ts`, `src/lib/telemetry-presentation.ts`, `src/app/greenhouse/[ghId]/page.tsx`.
+  - Canonical Docs: `docs/ESP32_UI_TELEMETRY_CRUD_ARCHITECTURE.md`, `AI_PROGRESS.md`, `AI_HANDOVER.md`.
+
 ## SP-086-ADVANCE-MATRIX-ZOOM-SMART-DATE-AND-FIRMWARE-HISTORY — Matrix 24H/7D/30D Synchronized Zoom (`Ctrl+Scroll`), Smart Date Picker (`Kemarin`/Arsip), & Upgrade Firmware Telemetry Store
 - **Date**: 2026-12-10
 - **Status**: COMPLETE & VERIFIED ON PHYSICAL HARDWARE (Frontend Build PASS `1,824.30 kB`, `npm test` E2E Contract PASS, ESP32 Build & Flash PASS `0x1b83e0` bytes [ESP-IDF v5.5.5], Live Hardware Verification PASS: 112/288 slot `24H` pulih pasca-SNTP, `7D`/`30D` aktif, `availableDates` aktif, GH 2 terisolasi, MicroSD 5/5 PASS).

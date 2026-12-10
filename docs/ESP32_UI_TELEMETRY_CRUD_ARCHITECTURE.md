@@ -2126,13 +2126,15 @@ To elevate Environmental 24H into a professional analysis tool, an interactive a
    - Binary `.dat` record format (`telemetry_record_t`, 60 bytes) and `telemetry_day_rollup_t` (324 bytes) remain 100% backward-compatible with existing MicroSD files.
 2. **Available Dates Discovery (`availableDates`):**
    - Every `/api/v1/telemetry/history` response includes `availableDates: ["YYYY-MM-DD", ...]` scanned case-insensitively (`strncasecmp`) from `/sdcard/telemetry/tlm_YYYYMMDD.dat` and `tlm_rollup.dat` (cached 60s in RAM).
-3. **`7D` / `30D` Thermal Envelopes & Auto-Backfill:**
+3. **`7D` / `30D` Strict Calendar Grids, Thermal Envelopes & Auto-Backfill (`SP-086` + `SP-087`):**
    - `telemetry_store_get_rollups()` automatically backfills any missing past `.dat` dates into `tlm_rollup.dat` so `7D` and `30D` never lose days across pre-midnight reboots.
-   - `30D` emits 8-hour block `avg` + true `min`/`max` bounds (`temperatureAirMinC/MaxC`, `humidityMinPct/MaxPct`).
+   - `7D` emits a **strict 7-calendar-day grid** (`anchor - 6 .. anchor` × 24 hours = **168 slots**) and `30D` emits a **strict 30-calendar-day grid** (`anchor - 29 .. anchor` × 3 blocks = **90 slots** with true 8-hour `min`/`max` bounds), leaving unrecorded days as `null` gaps rather than stretching fewer days across the axis.
+   - `resolve_calendar_anchor_date()` anchors on today's local wall-clock date when synchronized, or falls back to the latest valid rollup date (`>= 20240101`) if queried before SNTP completes (offline resilience without duplicating today across all days). Zero-value unmeasured hourly slots (`0.0f`) are emitted as `null` rather than `0°C`/`0%`.
 4. **Post-SNTP Boot History Restoration:**
    - If DS3231 reports an unsynced year (`2000`) at boot and SNTP syncs real wall-clock time seconds later, `telemetry_store_task` detects the `0 -> YYYYMMDD` transition and automatically executes `telemetry_store_recover()` + `telemetry_store_load_recent_history()`, restoring all earlier buckets from the day's `.dat` file into RAM.
-5. **Dual-GH History Isolation:**
-   - Queries with `?ghId=` resolving to GH 2 (`hardware_registry_is_gh2`) never leak GH 1 (`0x44`) air temperature or humidity into GH 2 history slots.
+5. **Dual-GH & Archive-Date Isolation (`SP-087`):**
+   - Queries with `?ghId=` resolving to GH 2 (`hardware_registry_is_gh2`) never leak GH 1 (`0x44`) air temperature or humidity into GH 2 history slots (`24H`, `7D`, `30D`).
+   - In the UI (`telemetry-presentation.ts`, `services.ts`, `greenhouse/[ghId]/page.tsx`), past-date archive views (`selectedDate < today`) strictly isolate all metric cards, VPD & Dew Point Guard, Matrix Grid headers, Live/Archive Profile, and DLI/Zone comparison from today's live `telemetrySnapshot`/`gh.telemetry`; WebSocket/visibility backfills are guarded to only update live `Today 24H`; `deriveVpdEnvironmentMetric()` and `computeDayNightDif()` compute stats across the active range (`24H`, `7D`, `30D`).
 
 ## 40.2 Synchronized Matrix UX & Smart Date Picker (`charts.tsx`, `SmartDatePicker.tsx`, `greenhouse/[ghId]/page.tsx`)
 1. **Native Non-Passive Zoom & Pan (`24H`, `7D`, `30D`):**

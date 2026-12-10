@@ -833,9 +833,10 @@ export const telemetryService = {
     return latestTelemetryCache.get(`${complexId}:${ghId}`);
   },
   getCachedHistory(complexId: string, ghId: string, range = "24H", date = ""): TelemetryHistoryResponse | undefined {
+    const cleanDate = date ? date.replace(/[^0-9]/g, "") : "";
     const entry =
-      telemetryHistoryCache.get(`${complexId}:${ghId}:${range}:${date}`) ||
-      (range === "24H" && !date ? telemetryHistoryCache.get(`${complexId}:${ghId}`) : undefined);
+      telemetryHistoryCache.get(`${complexId}:${ghId}:${range}:${cleanDate}`) ||
+      (range === "24H" && !cleanDate ? telemetryHistoryCache.get(`${complexId}:${ghId}`) : undefined);
     return entry?.response;
   },
   async syncCurrent(complexId: string, ghId: string, force = false): Promise<TelemetrySnapshot> {
@@ -858,7 +859,7 @@ export const telemetryService = {
     options: { limit?: number; force?: boolean; range?: "24H" | "7D" | "30D"; date?: string } = {}
   ): Promise<TelemetryHistoryResponse> {
     const range = options.range || "24H";
-    const date = options.date || "";
+    const date = (options.date || "").replace(/[^0-9]/g, "");
     const key = `${complexId}:${ghId}:${range}:${date}`;
     const now = Date.now();
     const isLive24H = range === "24H" && !date;
