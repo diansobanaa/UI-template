@@ -60,6 +60,9 @@ if (-not $ApiKey) {
         }
     }
 }
+if (-not $ApiKey) {
+    $ApiKey = "agrotech-secret-key"
+}
 
 Write-Host "Target ESP32  : http://$Esp32Ip" -ForegroundColor DarkGray
 
@@ -67,8 +70,9 @@ Write-Host "Target ESP32  : http://$Esp32Ip" -ForegroundColor DarkGray
 if (-not $SkipPreflight) {
     Write-Host "`n[1/4] Menghubungi ESP32 (Pre-flight check)..." -ForegroundColor Yellow
     try {
-        $statusUrl = "http://$Esp32Ip/api/v1/device/status"
-        $preflight = Invoke-RestMethod -Uri $statusUrl -Method Get -TimeoutSec 10 -ErrorAction Stop
+        $statusUrl = "http://$Esp32Ip/api/v1/health"
+        $preflightResp = Invoke-RestMethod -Uri $statusUrl -Method Get -TimeoutSec 10 -ErrorAction Stop
+        $preflight = if ($preflightResp.data) { $preflightResp.data } else { $preflightResp }
         Write-Host "  -> ESP32 Online! Device ID: $($preflight.deviceId)" -ForegroundColor Green
         Write-Host "  -> Firmware Saat Ini : v$($preflight.firmwareVersion)" -ForegroundColor Green
         Write-Host "  -> Uptime            : $($preflight.uptimeSec) detik" -ForegroundColor DarkGray
@@ -148,8 +152,9 @@ $pollIntervalSec = 3
 for ($attempt = 1; $attempt -le $maxPollAttempts; $attempt++) {
     Write-Host "  -> Polling status ESP32 (percobaan $attempt/$maxPollAttempts)..." -ForegroundColor DarkGray
     try {
-        $statusUrl = "http://$Esp32Ip/api/v1/device/status"
-        $postStatus = Invoke-RestMethod -Uri $statusUrl -Method Get -TimeoutSec 5 -ErrorAction Stop
+        $statusUrl = "http://$Esp32Ip/api/v1/health"
+        $postResp = Invoke-RestMethod -Uri $statusUrl -Method Get -TimeoutSec 5 -ErrorAction Stop
+        $postStatus = if ($postResp.data) { $postResp.data } else { $postResp }
         
         Write-Host "`n==========================================================" -ForegroundColor Green
         Write-Host " DEPLOYMENT SUKSES & TERVERIFIKASI!" -ForegroundColor Green

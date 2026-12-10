@@ -16,7 +16,7 @@ Memungkinkan teknisi/operator memperbarui firmware ESP32-S3 yang terpasang perma
 │                                                                             │
 │  1. Kompilasi: scripts/build_esp32.ps1 -> build/agrotech_esp32.bin          │
 │  2. Deployment: scripts/deploy_ota.ps1 -Esp32Ip 192.168.x.x -ApiKey <token> │
-│     ├── Pre-flight Health Query (GET /api/v1/device/status)                 │
+│     ├── Pre-flight Health Query (GET /api/v1/health)                        │
 │     ├── Push Binary Stream Chunk 2-4KB (POST /api/v1/system/firmware-update)│
 │     └── Polling Pasca-Reboot (Verifikasi Versi & Uptime)                    │
 └──────────────────────────────────────┬──────────────────────────────────────┘
@@ -133,7 +133,7 @@ powershell -ExecutionPolicy Bypass -File scripts\deploy_ota.ps1
 ```
 
 ### Tahapan Otomatis yang Dikelola oleh Skrip:
-1. **[1/4] Pre-flight Check:** Menghubungi `GET /api/v1/device/status` untuk memastikan controller online dan membaca versi firmware saat ini serta status operasional.
+1. **[1/4] Pre-flight Check:** Menghubungi `GET /api/v1/health` untuk memastikan controller online dan membaca versi firmware saat ini serta status operasional.
 2. **[2/4] Upload Streaming:** Mengirim binary biner secara bertahap via HTTP POST dengan progress display (0–100%).
 3. **[3/4] Wait for Reboot:** Menunggu ESP32 mematikan aktuator dan me-restart chip (jeda 5 detik).
 4. **[4/4] Verifikasi Pasca-Update:** Melakukan polling otomatis ke controller hingga status online kembali dan mencetak versi firmware yang baru diperbarui.
@@ -226,7 +226,7 @@ Setiap kali melakukan pembaruan firmware:
 1. Pastikan nomor versi di `esp32/main/config/system_config.h` (`FIRMWARE_VERSION`) telah dinaikkan sebelum build.
 2. Setelah deployment berhasil, panggil status endpoint untuk memastikan versi baru aktif:
    ```powershell
-   (Invoke-RestMethod http://192.168.0.105/api/v1/device/status).firmwareVersion
+   (Invoke-RestMethod http://192.168.0.120/api/v1/health).data.firmwareVersion
    ```
 3. Catat safe-point pembaruan pada `AI_PROGRESS.md` dan `AI_HANDOVER.md` sesuai tata kelola kanonik repositori.
 
