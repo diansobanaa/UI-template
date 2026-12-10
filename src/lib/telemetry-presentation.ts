@@ -63,13 +63,13 @@ function samplesForMetric(samples: TelemetrySample[], metricId: EnvironmentMetri
 
 export function sensorForMetric(metricId: EnvironmentMetric["id"] | string): string {
   switch (metricId) {
-    case "temperature": return "DHT22";
-    case "humidity": return "DHT22";
+    case "temperature": return "GY-SHT31";
+    case "humidity": return "GY-SHT31";
     case "waterTemperature": return "DS18B20";
     case "light": return "BH1750";
-    case "tank": return "Ultrasonic Level";
+    case "tank": return "Lower Float";
     case "fertigation": return "Distribution Flow";
-    case "vpd": return "DHT22 (VPD)";
+    case "vpd": return "GY-SHT31 (VPD)";
     default: return "Sensor";
   }
 }
@@ -815,4 +815,293 @@ export function isWithinTargetBand(
   const band = typeof metricOrBand === "string" ? AGRONOMIC_TARGET_BANDS[metricOrBand] : metricOrBand;
   if (!band) return null;
   return value >= band.min && value <= band.max;
+}
+
+// ============================================================================
+// ADVANCED AGRONOMIC MICROCLIMATE ANALYTICS (PURE MATH FROM MEASURED TELEMETRY)
+// ============================================================================
+
+export interface MetricStatusEvaluation {
+  state: "optimal" | "high" | "low" | "offline" | "neutral";
+  label: string;
+  shortLabel: string;
+  deltaFromBand: number | null;
+}
+
+export function evaluateMetricStatus(
+  value: number | null | undefined,
+  metricId: string,
+  unit = ""
+): MetricStatusEvaluation {
+  if (value === null || value === undefined || !Number.isFinite(value)) {
+    return { state: "offline", label: "Sensor Standby / Offline", shortLabel: "Standby", deltaFromBand: null };
+  }
+  const band = AGRONOMIC_TARGET_BANDS[metricId];
+  if (!band) {
+    return { state: "neutral", label: "Measured live", shortLabel: "Live", deltaFromBand: null };
+  }
+  if (value < band.min) {
+    const diff = Number((band.min - value).toFixed(metricId === "vpd" ? 2 : 1));
+    return {
+      state: "low",
+      label: `Di bawah target (−${diff}${unit})`,
+      shortLabel: "Rendah",
+      deltaFromBand: -diff,
+    };
+  }
+  if (value > band.max) {
+    const diff = Number((value - band.max).toFixed(metricId === "vpd" ? 2 : 1));
+    return {
+      state: "high",
+      label: `Di atas target (+${diff}${unit})`,
+      shortLabel: "Tinggi",
+      deltaFromBand: diff,
+    };
+  }
+  return { state: "optimal", label: "Optimal dalam zona target", shortLabel: "Optimal", deltaFromBand: 0 };
+}
+
+export interface TimeInRangeStats {
+  validCount: number;
+  optimalPct: number | null;
+  highPct: number | null;
+  lowPct: number | null;
+  optimalMinutes: number;
+  stressMinutes: number;
+}
+
+/**
+ * Computes % of measured slots inside / above / below the agronomic target corridor.
+ * Uses 5 minutes per slot for 24H buckets (288 slots/day).
+ */
+export function computeTimeInRange(
+  points: SeriesPoint[] | undefined,
+  metricId: string,
+  minutesPerSlot = 5
+): TimeInRangeStats {
+  const band = AGRONOMIC_TARGET_BANDS[metricId];
+  if (!Array.isArray(points) || !band) {
+    return { validCount: 0, optimalPct: null, highPct: null, lowPct: null, optimalMinutes: 0, stressMinutes: 0 };
+  }
+  let valid = 0;
+  let optimal = 0;
+  let high = 0;
+  let low = 0;
+  for (const p of points) {
+    if (p?.status === "Upcoming") continue;
+    if (typeof p?.value !== "number" || !Number.isFinite(p.value)) continue;
+    valid++;
+    if (p.value < band.min) low++;
+    else if (p.value > band.max) high++;
+    else optimal++;
+  }
+  if (valid === 0) {
+    return { validCount: 0, optimalPct: null, highPct: null, lowPct: null, optimalMinutes: 0, stressMinutes: 0 };
+  }
+  const optimalPct = Math.round((optimal / valid) * 100);
+  const highPct = Math.round((high / valid) * 100);
+  const lowPct = Math.max(0, 100 - optimalPct - highPct);
+  return {
+    validCount: valid,
+    optimalPct,
+    highPct,
+    lowPct,
+    optimalMinutes: optimal * minutesPerSlot,
+    stressMinutes: (high + low) * minutesPerSlot,
+  };
+}
+
+export interface DayNightDifStats {
+  dayAvgC: number | null;
+  nightAvgC: number | null;
+  difC: number | null;
+  gddBase10: number | null;
+  difInterpretation: string;
+}
+
+/**
+ * Computes Day (06:00-18:00) vs Night (18:00-06:00) temperature differential (DIF)
+ * and Growing Degree Days (base 10°C) from 24H 5-min bucket series.
+ */
+export function computeDayNightDif(tempPoints24h: SeriesPoint[] | undefined): DayNightDifStats {
+  if (!Array.isArray(tempPoints24h) || tempPoints24h.length === 0) {
+    return { dayAvgC: null, nightAvgC: null, difC: null, gddBase10: null, difInterpretation: "Menunggu data siang & malam" };
+  }
+  let daySum = 0;
+  let dayN = 0;
+  let nightSum = 0;
+  let nightN = 0;
+  let minT = Infinity;
+  let maxT = -Infinity;
+
+  for (let i = 0; i < tempPoints24h.length; i++) {
+    const p = tempPoints24h[i];
+    if (p?.status === "Upcoming" || typeof p?.value !== "number" || !Number.isFinite(p.value)) continue;
+    if (p.value < minT) minT = p.value;
+    if (p.value > maxT) maxT = p.value;
+
+    let hour = Math.floor((i * 5) / 60);
+    if (p.label && /^\d{2}:\d{2}/.test(p.label)) {
+      hour = parseInt(p.label.slice(0, 2), 10);
+    }
+    if (hour >= 6 && hour < 18) {
+      daySum += p.value;
+      dayN++;
+    } else {
+      nightSum += p.value;
+      nightN++;
+    }
+  }
+
+  const dayAvgC = dayN > 0 ? Number((daySum / dayN).toFixed(1)) : null;
+  const nightAvgC = nightN > 0 ? Number((nightSum / nightN).toFixed(1)) : null;
+  const difC = dayAvgC !== null && nightAvgC !== null ? Number((dayAvgC - nightAvgC).toFixed(1)) : null;
+  const gddBase10 = Number.isFinite(minT) && Number.isFinite(maxT)
+    ? Number(Math.max(0, (maxT + minT) / 2 - 10).toFixed(1))
+    : null;
+
+  let difInterpretation = "Menunggu data siang & malam";
+  if (difC !== null) {
+    if (difC > 6) difInterpretation = "DIF Tinggi (+): Dorong pemanjangan ruas";
+    else if (difC >= 2) difInterpretation = "DIF Positif Seimbang (Ideal)";
+    else if (difC >= -1) difInterpretation = "Zero DIF: Pertumbuhan kompak";
+    else difInterpretation = "DIF Negatif: Malam lebih hangat dari siang";
+  }
+
+  return { dayAvgC, nightAvgC, difC, gddBase10, difInterpretation };
+}
+
+/**
+ * Computes hourly rate of change (delta/hour) over the latest ~1 hour of 5-min points.
+ */
+export function computeRatePerHour(points24h: SeriesPoint[] | undefined): number | null {
+  if (!Array.isArray(points24h) || points24h.length < 2) return null;
+  let lastIdx = -1;
+  for (let i = points24h.length - 1; i >= 0; i--) {
+    if (points24h[i]?.status !== "Upcoming" && typeof points24h[i]?.value === "number" && Number.isFinite(points24h[i].value as number)) {
+      lastIdx = i;
+      break;
+    }
+  }
+  if (lastIdx <= 0) return null;
+  // Look back between 3 slots (15m) and 12 slots (60m) for a valid earlier point
+  let refIdx = -1;
+  const targetIdx = Math.max(0, lastIdx - 12);
+  for (let i = targetIdx; i <= lastIdx - 3; i++) {
+    if (typeof points24h[i]?.value === "number" && Number.isFinite(points24h[i].value as number)) {
+      refIdx = i;
+      break;
+    }
+  }
+  if (refIdx < 0) return null;
+  const dtHours = ((lastIdx - refIdx) * 5) / 60;
+  if (dtHours <= 0) return null;
+  const dv = (points24h[lastIdx].value as number) - (points24h[refIdx].value as number);
+  return Number((dv / dtHours).toFixed(1));
+}
+
+/**
+ * Computes Daily Light Integral (mol/m²/day) from 24H 5-min klux buckets.
+ * Uses standard sunlight PAR approximation: 1 klux ≈ 18.5 µmol/m²/s.
+ */
+export function computeDliMol(lightPoints24h: SeriesPoint[] | undefined): number | null {
+  if (!Array.isArray(lightPoints24h) || lightPoints24h.length === 0) return null;
+  let valid = 0;
+  let totalMol = 0;
+  for (const p of lightPoints24h) {
+    if (p?.status === "Upcoming" || typeof p?.value !== "number" || !Number.isFinite(p.value)) continue;
+    valid++;
+    const ppfd = Math.max(0, p.value) * 18.5; // µmol/m²/s
+    totalMol += (ppfd * 300) / 1_000_000; // 5-min = 300 s
+  }
+  if (valid === 0) return null;
+  return Number(totalMol.toFixed(2));
+}
+
+/**
+ * Returns a smoothed (rolling average) copy of a SeriesPoint array without mutating upcoming/null slots.
+ */
+export function smoothSeriesPoints(points: SeriesPoint[], windowSlots = 12): SeriesPoint[] {
+  if (!Array.isArray(points) || points.length === 0) return points;
+  const half = Math.max(1, Math.floor(windowSlots / 2));
+  return points.map((pt, idx) => {
+    if (pt.status === "Upcoming" || pt.value === null || !Number.isFinite(pt.value)) {
+      return pt;
+    }
+    let sum = 0;
+    let count = 0;
+    const start = Math.max(0, idx - half);
+    const end = Math.min(points.length - 1, idx + half);
+    for (let j = start; j <= end; j++) {
+      const v = points[j]?.value;
+      if (points[j]?.status !== "Upcoming" && typeof v === "number" && Number.isFinite(v)) {
+        sum += v;
+        count++;
+      }
+    }
+    return count > 0 ? { ...pt, value: Number((sum / count).toFixed(2)) } : pt;
+  });
+}
+
+/**
+ * Exports current environmental telemetry series to a downloadable CSV file.
+ */
+export function downloadEnvironmentalCsv(params: {
+  ghCode: string;
+  range: string;
+  selectedDate?: string;
+  tempPoints: SeriesPoint[];
+  humPoints: SeriesPoint[];
+  waterTempPoints: SeriesPoint[];
+  lightPoints: SeriesPoint[];
+  vpdPoints: SeriesPoint[];
+}): number {
+  const { ghCode, range, selectedDate, tempPoints, humPoints, waterTempPoints, lightPoints, vpdPoints } = params;
+  const len = Math.max(tempPoints.length, humPoints.length, waterTempPoints.length, lightPoints.length, vpdPoints.length);
+  const rows: string[] = [
+    "Slot,Time,Date,Air_Temp_C,Humidity_Pct,Leaf_VPD_kPa,Dew_Point_C,Water_Temp_C,Light_klux",
+  ];
+  let exported = 0;
+  for (let i = 0; i < len; i++) {
+    const tPt = tempPoints[i];
+    const hPt = humPoints[i];
+    const wPt = waterTempPoints[i];
+    const lPt = lightPoints[i];
+    const vPt = vpdPoints[i];
+    if (
+      tPt?.value == null &&
+      hPt?.value == null &&
+      wPt?.value == null &&
+      lPt?.value == null &&
+      vPt?.value == null
+    ) {
+      continue;
+    }
+    const label = tPt?.label || hPt?.label || wPt?.label || lPt?.label || String(i);
+    const dateStr = (tPt?.date || hPt?.date || selectedDate || new Date().toISOString().slice(0, 10)).replace(/,/g, "");
+    const dp = tPt?.value != null && hPt?.value != null ? calculateDewPoint(tPt.value, hPt.value) : null;
+    rows.push([
+      i,
+      `"${label}"`,
+      `"${dateStr}"`,
+      tPt?.value != null ? tPt.value.toFixed(2) : "",
+      hPt?.value != null ? hPt.value.toFixed(1) : "",
+      vPt?.value != null ? vPt.value.toFixed(2) : "",
+      dp != null ? dp.toFixed(1) : "",
+      wPt?.value != null ? wPt.value.toFixed(2) : "",
+      lPt?.value != null ? lPt.value.toFixed(2) : "",
+    ].join(","));
+    exported++;
+  }
+  const blob = new Blob([rows.join("\n")], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  const stamp = selectedDate || new Date().toISOString().slice(0, 10);
+  link.href = url;
+  link.download = `agrotech-${ghCode.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-env-${range}-${stamp}.csv`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+  return exported;
 }

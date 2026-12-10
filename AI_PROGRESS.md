@@ -1,3 +1,18 @@
+## SP-084-ADVANCED-ENVIRONMENTAL-CONDITIONS-UI — Upgrade Analitik Agronomi & UI Environmental Conditions
+- **Date**: 2026-12-10
+- **Status**: COMPLETE & BUILD/TEST VERIFIED (Frontend Build PASS `1,793.16 kB`, `npm test` E2E Contract PASS; tidak ada perubahan firmware).
+- **Objective**:
+  1. Menambahkan fungsi analitik agronomi murni (tanpa data buatan) di `src/lib/telemetry-presentation.ts`: `evaluateMetricStatus()`, `computeTimeInRange()`, `computeDayNightDif()` (DIF siang/malam + `GDD₁₀`), `computeRatePerHour()` (`ΔT/jam` & `ΔRH/jam`), `computeDliMol()` (`mol/m²/d`), `smoothSeriesPoints()` (rolling 1-jam), dan `downloadEnvironmentalCsv()`, serta memperbaiki label `sensorForMetric()` (`GY-SHT31`, `Lower Float`).
+  2. Meng-upgrade tab **Environmental Conditions** di `src/app/greenhouse/[ghId]/page.tsx`:
+     - Menjadikan **Leaf VPD (kPa)** metrik utama (sparkline, grafik time-series 24H/7D/30D + target band, Matrix Grid, dan Overview).
+     - Menambahkan **Agronomic Microclimate Intelligence Bar** (selalu tampil di mode `Matrix Grid` & `Single Focus`): Climate Compliance (`% Optimal / Tinggi / Rendah`), Leaf VPD & Dew Point Margin (`Aman / Waspada / Risiko Embun`), DIF Siang/Malam + `GDD₁₀` + `Δ/jam`, serta DLI & Komparasi Zona GH 1 (`0x44`) vs GH 2 (`0x45`).
+     - Mengaktifkan tombol `● Live` vs `Hourly Avg` (sebelumnya pajangan), menambahkan tombol **Export CSV**, mengganti `"✓ Feels stable"` & dot hijau hardcoded dengan evaluasi target dinamis, dan memangkas duplikasi 3× kartu sensor menjadi strip kontekstual 3 kartu (`HST`, `HSP`, `Water Today`).
+- **Verification Results**:
+  - `npm run build` (`tsc -b && vite build`): **PASS** (`dist/index.html` `1,793.16 kB`, 0 TypeScript errors).
+  - `npm test` (`verify_e2e_contracts.mjs --mock`): **PASS** (28 OpenAPI endpoints, 26 ESP32 handlers, E2E REST PASS).
+- **Changed Files**:
+  - `src/lib/types.ts`, `src/lib/telemetry-presentation.ts`, `src/app/greenhouse/[ghId]/page.tsx`, `AI_PROGRESS.md`, `AI_HANDOVER.md`.
+
 ## SP-083-DUAL-GH-UX-ISOLATION-AND-TFT-PIXEL-REDESIGN — Isolasi Telemetri & UX 1-GH/2-GH Penuh + Redesign Pixel-Aligned 4 Layar TFT ST7735
 - **Date**: 2026-12-10
 - **Status**: COMPLETE & VERIFIED ON PHYSICAL HARDWARE (Frontend Build PASS, `npm test` E2E Contract PASS, ESP32 Build & Flash PASS [ESP-IDF v5.5.5], Live Hardware Verification PASS: GH1/GH2 Telemetry Isolated, 4-Screen TFT Cycle PASS, MicroSD 10/10 PASS, 0 `0x107` / 0 `errno=5` / 0 Crash).

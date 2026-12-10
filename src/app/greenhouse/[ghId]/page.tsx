@@ -13,6 +13,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Download,
   Droplets,
   FlaskConical,
   History,
@@ -62,8 +63,16 @@ import {
   calculateVpd,
   calculateDewPoint,
   deriveVpdSeries,
+  deriveVpdEnvironmentMetric,
   getTargetBand,
   sensorForMetric,
+  evaluateMetricStatus,
+  computeTimeInRange,
+  computeDayNightDif,
+  computeRatePerHour,
+  computeDliMol,
+  smoothSeriesPoints,
+  downloadEnvironmentalCsv,
   type TargetBand,
 } from "@/lib/telemetry-presentation";
 import { delta, lux, n } from "@/lib/format";
@@ -89,8 +98,9 @@ const RANGE_OPTIONS: { id: RangeId; label: string }[] = [
 
 const METRIC_TABS = [
   { id: "temperature", label: "Air Temperature" },
-  { id: "waterTemperature", label: "Water Temperature" },
   { id: "humidity", label: "Humidity" },
+  { id: "vpd", label: "Leaf VPD" },
+  { id: "waterTemperature", label: "Water Temperature" },
   { id: "light", label: "Light" },
   { id: "tank", label: "Water/Tank Level" },
   { id: "fertigation", label: "Fertigation" },
@@ -1087,6 +1097,7 @@ interface EnvironmentalMatrixGridProps {
   complexId: string;
   ghId: string;
   telemetryRetries?: any;
+  smoothingMode?: "live" | "avg";
   onInteractionChange?: (active: boolean) => void;
   isBackfilling?: boolean;
 }
@@ -1099,6 +1110,7 @@ export function EnvironmentalMatrixGrid({
   complexId,
   ghId,
   telemetryRetries,
+  smoothingMode = "live",
   onInteractionChange,
   isBackfilling,
 }: EnvironmentalMatrixGridProps) {
@@ -1123,14 +1135,21 @@ export function EnvironmentalMatrixGrid({
   return (
     <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
       {metrics.map((item) => {
-        const itemPoints = (item as unknown as { ranges: Record<RangeId, typeof item.points> }).ranges[range];
-        const itemCurrent = currentForMetric(telemetrySnapshot?.samples ?? [], item.id, telemetrySnapshot) ?? item.current ?? null;
+        const rawPoints = (item as unknown as { ranges: Record<RangeId, typeof item.points> }).ranges[range] ?? [];
+        const itemPoints = smoothingMode === "avg" ? smoothSeriesPoints(rawPoints, 12) : rawPoints;
+        const itemCurrent =
+          item.id === "vpd"
+            ? item.current ?? null
+            : (currentForMetric(telemetrySnapshot?.samples ?? [], item.id, telemetrySnapshot) ?? item.current ?? null);
         const displayVal = formatMetricValue(itemCurrent, item.id);
+        const evalSt = evaluateMetricStatus(itemCurrent, item.id, item.unit);
         const Icon =
           item.id === "temperature" || item.id === "waterTemperature"
             ? Thermometer
             : item.id === "humidity"
             ? Droplets
+            : item.id === "vpd"
+            ? Leaf
             : item.id === "light"
             ? Sun
             : item.id === "tank"
@@ -1139,6 +1158,16 @@ export function EnvironmentalMatrixGrid({
 
         const sensorName = sensorForMetric(item.id);
         const targetBand = getTargetBand(item.id);
+        const statusDotClass =
+          evalSt.state === "optimal"
+            ? "bg-emerald-400"
+            : evalSt.state === "high"
+            ? "bg-rose-400"
+            : evalSt.state === "low"
+            ? "bg-sky-400"
+            : evalSt.state === "offline"
+            ? "bg-slate-600"
+            : "bg-emerald-400/70";
 
         return (
           <div
@@ -1161,6 +1190,8 @@ export function EnvironmentalMatrixGrid({
                         ? "bg-cyan-500/15 text-cyan-300 ring-cyan-400/20"
                         : item.id === "humidity"
                         ? "bg-blue-500/15 text-blue-300 ring-blue-400/20"
+                        : item.id === "vpd"
+                        ? "bg-violet-500/15 text-violet-300 ring-violet-400/20"
                         : item.id === "light"
                         ? "bg-amber-500/15 text-amber-300 ring-amber-400/20"
                         : item.id === "tank"
@@ -1171,7 +1202,10 @@ export function EnvironmentalMatrixGrid({
                     <Icon className="h-4 w-4" />
                   </span>
                   <div>
-                    <div className="text-xs font-bold text-white tracking-tight">{item.label}</div>
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-white tracking-tight">
+                      <span>{item.label}</span>
+                      <span className={`h-1.5 w-1.5 rounded-full ${statusDotClass}`} title={evalSt.label} />
+                    </div>
                     <div className="text-[10px] text-slate-400 font-mono">Sensor: {sensorName}</div>
                   </div>
                 </div>
@@ -1447,6 +1481,7 @@ function GreenhouseContent() {
   const [selectedDate, setSelectedDate] = useState<string>("");
   const [metric, setMetric] = useState<(typeof METRIC_TABS)[number]["id"]>("temperature");
   const [chartViewMode, setChartViewMode] = useState<"matrix" | "single">("matrix");
+  const [chartSmoothingMode, setChartSmoothingMode] = useState<"live" | "avg">("live");
   const [metricCarouselLocked, setMetricCarouselLocked] = useState(false);
   const [selectedOverlays, setSelectedOverlays] = useState<string[]>([]);
   const [showTargetBand, setShowTargetBand] = useState<boolean>(true);
@@ -1612,19 +1647,114 @@ function GreenhouseContent() {
     void cropCycleService.syncCycleFromEsp32(gh.id);
   }, [gh?.id]);
 
-  const metrics = useMemo(
+  const baseMetrics = useMemo(
     () => (gh ? environmentMetrics(gh, telemetrySnapshot, telemetryHistory) : []),
     [gh, bucketSlotKey, telemetryHistory, telemetrySnapshot?.source]
   );
+  const vpdMetric = useMemo(() => {
+    const tM = baseMetrics.find((m) => m.id === "temperature") as any;
+    const hM = baseMetrics.find((m) => m.id === "humidity") as any;
+    if (!tM || !hM) return null;
+    return deriveVpdEnvironmentMetric(tM, hM);
+  }, [baseMetrics]);
+  const metrics = useMemo(() => {
+    if (!vpdMetric) return baseMetrics;
+    const list = [...baseMetrics];
+    const humIdx = list.findIndex((m) => m.id === "humidity");
+    if (humIdx >= 0) {
+      list.splice(humIdx + 1, 0, vpdMetric);
+    } else {
+      list.push(vpdMetric);
+    }
+    return list;
+  }, [baseMetrics, vpdMetric]);
+
   const active = metrics.find((m) => m.id === metric) ?? metrics[0];
-  const activePoints = active ? (active as unknown as { ranges: Record<RangeId, typeof active.points> }).ranges[range] : [];
+  const rawActivePoints = active ? (active as unknown as { ranges: Record<RangeId, typeof active.points> }).ranges[range] ?? [] : [];
+  const activePoints = useMemo(
+    () => (chartSmoothingMode === "avg" ? smoothSeriesPoints(rawActivePoints, 12) : rawActivePoints),
+    [rawActivePoints, chartSmoothingMode]
+  );
 
   // Decoupled Realtime Telemetry: The numeric current readout updates immediately from live RAM (~1s WebSocket),
   // completely separate from the 288-slot 5-minute chart array.
+  const liveAirTempC = useMemo(() => {
+    const tM = baseMetrics.find((m) => m.id === "temperature");
+    return (telemetrySnapshot ? currentForMetric(telemetrySnapshot.samples ?? [], "temperature", telemetrySnapshot) : null) ?? tM?.current ?? gh?.telemetry.temperatureC ?? null;
+  }, [telemetrySnapshot, baseMetrics, gh?.telemetry.temperatureC]);
+  const liveHumidityPct = useMemo(() => {
+    const hM = baseMetrics.find((m) => m.id === "humidity");
+    return (telemetrySnapshot ? currentForMetric(telemetrySnapshot.samples ?? [], "humidity", telemetrySnapshot) : null) ?? hM?.current ?? gh?.telemetry.humidityPct ?? null;
+  }, [telemetrySnapshot, baseMetrics, gh?.telemetry.humidityPct]);
+  const liveVpdObj = useMemo(() => calculateVpd(liveAirTempC, liveHumidityPct, -2.0), [liveAirTempC, liveHumidityPct]);
+  const liveDewPointC = useMemo(() => calculateDewPoint(liveAirTempC, liveHumidityPct), [liveAirTempC, liveHumidityPct]);
+  const liveDewMarginC = liveAirTempC !== null && liveDewPointC !== null ? Number((liveAirTempC - liveDewPointC).toFixed(1)) : null;
+
   const activeCurrent = useMemo(() => {
+    if (metric === "vpd") return liveVpdObj?.vpdLeafKpa ?? vpdMetric?.current ?? null;
     if (!telemetrySnapshot) return active?.current ?? null;
     return currentForMetric(telemetrySnapshot.samples ?? [], metric, telemetrySnapshot);
-  }, [telemetrySnapshot, metric, active?.current]);
+  }, [telemetrySnapshot, metric, active?.current, liveVpdObj?.vpdLeafKpa, vpdMetric?.current]);
+
+  const activeStatusEval = useMemo(
+    () => evaluateMetricStatus(activeCurrent, active?.id ?? metric, active?.unit ?? ""),
+    [activeCurrent, active?.id, active?.unit, metric]
+  );
+
+  // Advanced Agronomic Analytics computed purely from measured telemetry series
+  const agronomicIntel = useMemo(() => {
+    const tM = baseMetrics.find((m) => m.id === "temperature") as any;
+    const hM = baseMetrics.find((m) => m.id === "humidity") as any;
+    const lM = baseMetrics.find((m) => m.id === "light") as any;
+    const tPts = tM?.ranges?.[range] ?? [];
+    const hPts = hM?.ranges?.[range] ?? [];
+    const vPts = (vpdMetric as any)?.ranges?.[range] ?? [];
+    const t24 = tM?.ranges?.["24H"] ?? [];
+    const h24 = hM?.ranges?.["24H"] ?? [];
+    const l24 = lM?.ranges?.["24H"] ?? [];
+    const minsPerSlot = range === "24H" ? 5 : range === "7D" ? 60 : 480;
+
+    const tempTir = computeTimeInRange(tPts, "temperature", minsPerSlot);
+    const humTir = computeTimeInRange(hPts, "humidity", minsPerSlot);
+    const vpdTir = computeTimeInRange(vPts, "vpd", minsPerSlot);
+    const validScores = [tempTir.optimalPct, humTir.optimalPct, vpdTir.optimalPct].filter((v): v is number => v !== null);
+    const overallScore = validScores.length > 0 ? Math.round(validScores.reduce((a, b) => a + b, 0) / validScores.length) : null;
+
+    return {
+      tempTir,
+      humTir,
+      vpdTir,
+      overallScore,
+      dif: computeDayNightDif(t24),
+      tempRatePerH: computeRatePerHour(t24),
+      humRatePerH: computeRatePerHour(h24),
+      dliMol: computeDliMol(l24),
+    };
+  }, [baseMetrics, vpdMetric, range]);
+
+  const handleExportEnvCsv = () => {
+    if (!gh) return;
+    const tM = baseMetrics.find((m) => m.id === "temperature") as any;
+    const hM = baseMetrics.find((m) => m.id === "humidity") as any;
+    const wM = baseMetrics.find((m) => m.id === "waterTemperature") as any;
+    const lM = baseMetrics.find((m) => m.id === "light") as any;
+    const count = downloadEnvironmentalCsv({
+      ghCode: gh.code,
+      range,
+      selectedDate,
+      tempPoints: tM?.ranges?.[range] ?? [],
+      humPoints: hM?.ranges?.[range] ?? [],
+      waterTempPoints: wM?.ranges?.[range] ?? [],
+      lightPoints: lM?.ranges?.[range] ?? [],
+      vpdPoints: (vpdMetric as any)?.ranges?.[range] ?? [],
+    });
+    toast(
+      count > 0
+        ? `Exported ${count} telemetry rows (${range}) to CSV`
+        : "No measured telemetry points available to export yet",
+      count > 0 ? "success" : "info"
+    );
+  };
 
   // Environmental chart carousel:
   // - runs automatically while unlocked
@@ -2500,17 +2630,27 @@ function GreenhouseContent() {
                         </button>
                       )}
                     </div>
+                    <button
+                      type="button"
+                      onClick={handleExportEnvCsv}
+                      title="Export measured environmental telemetry to CSV"
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-emerald-400/25 bg-emerald-500/10 px-3 py-2 text-[11px] font-semibold text-emerald-200 transition hover:border-emerald-400/50 hover:bg-emerald-500/20"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      <span>CSV</span>
+                    </button>
                   </div>
                 }
               >
-                {/* Top environmental metric cards — exact reference labels and hierarchy */}
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+                {/* Top environmental metric cards — includes first-class Leaf VPD */}
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7">
                   {metrics.map((item) => {
                     const itemPoints = (item as unknown as { ranges: Record<RangeId, typeof item.points> }).ranges[range];
-                    const itemCurrent = item.current ?? null;
+                    const itemCurrent = item.id === "vpd" ? (liveVpdObj?.vpdLeafKpa ?? item.current ?? null) : (item.current ?? null);
                     const isWaterTemp = item.id === "waterTemperature";
                     const isFertigation = item.id === "fertigation";
                     const isTank = item.id === "tank";
+                    const isVpd = item.id === "vpd";
                     const deltaValue =
                       item.id === "temperature"
                         ? gh.telemetry.tempDeltaC
@@ -2524,13 +2664,15 @@ function GreenhouseContent() {
                           ? "bg-cyan-500/20 text-cyan-300 ring-1 ring-cyan-400/15"
                           : item.id === "humidity"
                             ? "bg-blue-400/100/20 text-blue-300 ring-1 ring-blue-400/15"
-                            : item.id === "light"
-                              ? "bg-amber-400/100/20 text-amber-300 ring-1 ring-amber-400/15"
-                              : item.id === "tank"
-                                ? "bg-violet-400/100/20 text-violet-300 ring-1 ring-violet-400/15"
-                                : "bg-emerald-400/100/20 text-emerald-300 ring-1 ring-emerald-400/15";
+                            : isVpd
+                              ? "bg-violet-500/20 text-violet-300 ring-1 ring-violet-400/20"
+                              : item.id === "light"
+                                ? "bg-amber-400/100/20 text-amber-300 ring-1 ring-amber-400/15"
+                                : item.id === "tank"
+                                  ? "bg-indigo-400/20 text-indigo-300 ring-1 ring-indigo-400/15"
+                                  : "bg-emerald-400/100/20 text-emerald-300 ring-1 ring-emerald-400/15";
 
-                    const Icon = item.id === "temperature" || item.id === "waterTemperature" ? Thermometer : item.id === "humidity" ? Droplets : item.id === "light" ? Sun : isTank ? Waves : Wind;
+                    const Icon = item.id === "temperature" || item.id === "waterTemperature" ? Thermometer : item.id === "humidity" ? Droplets : isVpd ? Leaf : item.id === "light" ? Sun : isTank ? Waves : Wind;
                     const displayValue =
                       item.id === "waterTemperature"
                         ? formatMetricValue(item.current ?? gh.telemetry.waterTemperatureC, "waterTemperature")
@@ -2538,13 +2680,15 @@ function GreenhouseContent() {
                           ? formatMetricValue(item.current ?? (gh.telemetry.temperatureC !== gh.telemetry.waterTemperatureC ? gh.telemetry.temperatureC : null), "temperature")
                           : item.id === "humidity"
                             ? formatMetricValue(item.current ?? gh.telemetry.humidityPct, "humidity")
-                            : item.id === "light"
-                              ? formatMetricValue(item.current ?? gh.telemetry.lightLux, "light")
-                              : item.id === "tank"
-                                ? gh.telemetry.tankL !== null ? `${n(gh.telemetry.tankL)}` : "–"
-                                : "";
+                            : isVpd
+                              ? formatMetricValue(itemCurrent, "vpd")
+                              : item.id === "light"
+                                ? formatMetricValue(item.current ?? gh.telemetry.lightLux, "light")
+                                : item.id === "tank"
+                                  ? gh.telemetry.tankL !== null ? `${n(gh.telemetry.tankL)}` : "–"
+                                  : "";
                     const displayUnit =
-                      item.id === "temperature" || item.id === "waterTemperature" ? "°C" : item.id === "humidity" ? "%" : item.id === "light" ? "lux" : item.id === "tank" ? "L" : "";
+                      item.id === "temperature" || item.id === "waterTemperature" ? "°C" : item.id === "humidity" ? "%" : isVpd ? "kPa" : item.id === "light" ? "lux" : item.id === "tank" ? "L" : "";
 
                     return (
                       <button
@@ -2656,6 +2800,223 @@ function GreenhouseContent() {
                   })}
                 </div>
 
+                {/* Advanced Agronomic Microclimate Intelligence Bar (Always Visible in Matrix & Single Modes) */}
+                <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
+                  {/* Card 1: Climate Compliance / Time-in-Range Score */}
+                  <div className="rounded-2xl border border-white/10 bg-[#061822]/90 p-3.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.06)]">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Climate Compliance ({range})</span>
+                      <span className={`rounded-full px-2 py-0.5 font-mono text-[11px] font-bold ${
+                        agronomicIntel.overallScore === null
+                          ? "bg-slate-800 text-slate-400"
+                          : agronomicIntel.overallScore >= 80
+                          ? "bg-emerald-500/20 text-emerald-300"
+                          : agronomicIntel.overallScore >= 55
+                          ? "bg-amber-500/20 text-amber-300"
+                          : "bg-rose-500/20 text-rose-300"
+                      }`}>
+                        {agronomicIntel.overallScore !== null ? `${agronomicIntel.overallScore}% Optimal` : "Menunggu Data"}
+                      </span>
+                    </div>
+                    <div className="mt-2.5 space-y-2">
+                      {[
+                        { label: "Temp (20–28°C)", tir: agronomicIntel.tempTir },
+                        { label: "RH (60–80%)", tir: agronomicIntel.humTir },
+                        { label: "VPD (0.8–1.2)", tir: agronomicIntel.vpdTir },
+                      ].map((row) => (
+                        <div key={row.label}>
+                          <div className="flex items-center justify-between text-[10px] font-mono">
+                            <span className="text-slate-300">{row.label}</span>
+                            <span className="text-slate-400">
+                              {row.tir.optimalPct !== null ? `${row.tir.optimalPct}% ok` : "–"}
+                              {row.tir.highPct ? ` · ${row.tir.highPct}% hi` : ""}
+                              {row.tir.lowPct ? ` · ${row.tir.lowPct}% lo` : ""}
+                            </span>
+                          </div>
+                          <div className="mt-1 flex h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                            {row.tir.optimalPct !== null && (
+                              <>
+                                <div className="bg-sky-400" style={{ width: `${row.tir.lowPct ?? 0}%` }} title={`Di bawah target: ${row.tir.lowPct}%`} />
+                                <div className="bg-emerald-400" style={{ width: `${row.tir.optimalPct}%` }} title={`Optimal: ${row.tir.optimalPct}%`} />
+                                <div className="bg-rose-400" style={{ width: `${row.tir.highPct ?? 0}%` }} title={`Di atas target: ${row.tir.highPct}%`} />
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Card 2: Live Leaf VPD & Dew Point Condensation Guard */}
+                  <div className="rounded-2xl border border-white/10 bg-[#061822]/90 p-3.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.06)]">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">VPD &amp; Dew Point Guard</span>
+                      <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                        liveDewMarginC === null
+                          ? "bg-slate-800 text-slate-400"
+                          : liveDewMarginC < 1.5
+                          ? "bg-rose-500/20 text-rose-300"
+                          : liveDewMarginC < 3.0
+                          ? "bg-amber-500/20 text-amber-300"
+                          : "bg-emerald-500/20 text-emerald-300"
+                      }`}>
+                        {liveDewMarginC === null
+                          ? "Standby"
+                          : liveDewMarginC < 1.5
+                          ? "Risiko Embun!"
+                          : liveDewMarginC < 3.0
+                          ? "Waspada Lembap"
+                          : "Aman Embun"}
+                      </span>
+                    </div>
+                    <div className="mt-2.5 grid grid-cols-3 gap-2 font-mono">
+                      <div>
+                        <div className="text-[9px] text-slate-500">Leaf VPD</div>
+                        <div className="text-base font-extrabold text-violet-300">
+                          {liveVpdObj?.vpdLeafKpa != null ? `${liveVpdObj.vpdLeafKpa.toFixed(2)}` : "–"}
+                          <span className="ml-0.5 text-[9px] font-normal text-slate-400">kPa</span>
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[9px] text-slate-500">Dew Point</div>
+                        <div className="text-base font-extrabold text-sky-300">
+                          {liveDewPointC !== null ? `${liveDewPointC.toFixed(1)}` : "–"}
+                          <span className="ml-0.5 text-[9px] font-normal text-slate-400">°C</span>
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[9px] text-slate-500">Dew Margin</div>
+                        <div className="text-base font-extrabold text-white">
+                          {liveDewMarginC !== null ? `+${liveDewMarginC.toFixed(1)}` : "–"}
+                          <span className="ml-0.5 text-[9px] font-normal text-slate-400">°C</span>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="mt-2.5">
+                      <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                        <div className="flex h-full w-full">
+                          <div className="w-[20%] bg-sky-500/70" />
+                          <div className="w-[20%] bg-emerald-400/70" />
+                          <div className="w-[20%] bg-green-500" />
+                          <div className="w-[20%] bg-amber-500/80" />
+                          <div className="w-[20%] bg-rose-500/80" />
+                        </div>
+                        {liveVpdObj?.vpdLeafKpa != null && (
+                          <span
+                            className="absolute top-1/2 h-3 w-1 -translate-y-1/2 rounded-full bg-white shadow-[0_0_6px_#fff]"
+                            style={{ left: `calc(${Math.max(0, Math.min(100, (liveVpdObj.vpdLeafKpa / 2.0) * 100))}% - 2px)` }}
+                          />
+                        )}
+                      </div>
+                      <div className="mt-1 flex items-center justify-between text-[9px] text-slate-400">
+                        <span>{liveVpdObj?.zoneLabel ?? "Sensor standby"}</span>
+                        <button
+                          type="button"
+                          onClick={() => { selectMetric("vpd"); setChartViewMode("single"); }}
+                          className="cursor-pointer font-semibold text-violet-300 hover:underline"
+                        >
+                          Grafik VPD →
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Card 3: Day-Night DIF, GDD & Hourly Rate of Change */}
+                  <div className="rounded-2xl border border-white/10 bg-[#061822]/90 p-3.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.06)]">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">DIF Siang/Malam &amp; Laju</span>
+                      <span className="rounded-full bg-white/5 px-2 py-0.5 font-mono text-[10px] text-slate-300">
+                        GDD₁₀: {agronomicIntel.dif.gddBase10 !== null ? `${agronomicIntel.dif.gddBase10}` : "–"}
+                      </span>
+                    </div>
+                    <div className="mt-2.5 grid grid-cols-3 gap-2 font-mono">
+                      <div>
+                        <div className="text-[9px] text-slate-500">Siang (06–18)</div>
+                        <div className="text-sm font-bold text-amber-300">
+                          {agronomicIntel.dif.dayAvgC !== null ? `${agronomicIntel.dif.dayAvgC}°C` : "–"}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[9px] text-slate-500">Malam (18–06)</div>
+                        <div className="text-sm font-bold text-sky-300">
+                          {agronomicIntel.dif.nightAvgC !== null ? `${agronomicIntel.dif.nightAvgC}°C` : "–"}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[9px] text-slate-500">DIF</div>
+                        <div className="text-sm font-bold text-white">
+                          {agronomicIntel.dif.difC !== null ? `${agronomicIntel.dif.difC > 0 ? "+" : ""}${agronomicIntel.dif.difC}°C` : "–"}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="mt-2 flex items-center justify-between border-t border-white/5 pt-2 text-[10px] font-mono">
+                      <span className="text-slate-400">
+                        ΔT/jam:{" "}
+                        <strong className={agronomicIntel.tempRatePerH === null ? "text-slate-500" : agronomicIntel.tempRatePerH > 0 ? "text-amber-300" : "text-sky-300"}>
+                          {agronomicIntel.tempRatePerH !== null ? `${agronomicIntel.tempRatePerH > 0 ? "+" : ""}${agronomicIntel.tempRatePerH}°C` : "–"}
+                        </strong>
+                      </span>
+                      <span className="text-slate-400">
+                        ΔRH/jam:{" "}
+                        <strong className="text-slate-200">
+                          {agronomicIntel.humRatePerH !== null ? `${agronomicIntel.humRatePerH > 0 ? "+" : ""}${agronomicIntel.humRatePerH}%` : "–"}
+                        </strong>
+                      </span>
+                    </div>
+                    <div className="mt-1 truncate text-[9px] text-slate-500">{agronomicIntel.dif.difInterpretation}</div>
+                  </div>
+
+                  {/* Card 4: DLI & Cross-GH Delta (GH 1 vs GH 2) */}
+                  <div className="rounded-2xl border border-white/10 bg-[#061822]/90 p-3.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.06)]">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">DLI &amp; Komparasi Zona</span>
+                      <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] text-emerald-300">
+                        {complexGhs.length > 1 ? "2-GH Mode" : "1-GH Mode"}
+                      </span>
+                    </div>
+                    <div className="mt-2.5 flex items-baseline justify-between font-mono">
+                      <div>
+                        <div className="text-[9px] text-slate-500">Daily Light Integral (DLI)</div>
+                        <div className="text-base font-extrabold text-amber-300">
+                          {agronomicIntel.dliMol !== null ? `${agronomicIntel.dliMol.toFixed(1)}` : "–"}
+                          <span className="ml-1 text-[9px] font-normal text-slate-400">mol/m²/d</span>
+                        </div>
+                      </div>
+                      <span className="text-[9px] text-slate-500">{agronomicIntel.dliMol !== null ? "BH1750 Live" : "BH1750 Standby"}</span>
+                    </div>
+                    <div className="mt-2 border-t border-white/5 pt-2 text-[10px] font-mono">
+                      {(() => {
+                        if (complexGhs.length < 2) {
+                          return <span className="text-slate-400">Zona 1 aktif (GY-SHT31 0x44). Zona 2 siap ekspansi (0x45).</span>;
+                        }
+                        const peerGh = complexGhs[isGh2 ? 0 : 1];
+                        const myT = liveAirTempC;
+                        const peerT = peerGh?.telemetry.temperatureC ?? null;
+                        const myRh = liveHumidityPct;
+                        const peerRh = peerGh?.telemetry.humidityPct ?? null;
+                        if (myT === null || peerT === null) {
+                          return (
+                            <span className="text-slate-400">
+                              vs {peerGh?.code}: <span className="text-slate-300">Sensor {isGh2 ? "0x44" : "0x45"} standby</span>
+                            </span>
+                          );
+                        }
+                        const dT = Number((myT - peerT).toFixed(1));
+                        const dRh = myRh !== null && peerRh !== null ? Math.round(myRh - peerRh) : null;
+                        return (
+                          <div className="flex items-center justify-between text-slate-300">
+                            <span>vs {peerGh?.code}:</span>
+                            <span>
+                              ΔT <strong className="text-white">{dT > 0 ? `+${dT}` : dT}°C</strong>
+                              {dRh !== null ? <> · ΔRH <strong className="text-sky-300">{dRh > 0 ? `+${dRh}` : dRh}%</strong></> : null}
+                            </span>
+                          </div>
+                        );
+                      })()}
+                    </div>
+                  </div>
+                </div>
+
                 {/* Environmental 24H Enclosure with Double-Bezel Luxury Glassmorphism */}
                 <div className="mt-5 rounded-[1.75rem] p-1.5 border border-white/10 bg-gradient-to-b from-white/[0.08] to-white/[0.02] shadow-[0_24px_48px_-12px_rgba(0,0,0,0.5)]">
                   <div className="rounded-[calc(1.75rem-0.375rem)] border border-white/5 bg-[#071720]/95 backdrop-blur-xl p-4 sm:p-6 shadow-[inset_0_1px_1px_rgba(255,255,255,0.12)]">
@@ -2740,8 +3101,30 @@ function GreenhouseContent() {
                           </select>
                         )}
                         <div className="flex overflow-hidden rounded-lg border border-white/10 bg-black/10 p-0.5">
-                          <button type="button" className="rounded-md bg-emerald-500 px-3 py-1.5 text-[10px] font-semibold text-white">● Live</button>
-                          <button type="button" className="rounded-md px-3 py-1.5 text-[10px] font-medium text-slate-300">Daily Avg</button>
+                          <button
+                            type="button"
+                            onClick={() => setChartSmoothingMode("live")}
+                            className={`cursor-pointer rounded-md px-3 py-1.5 text-[10px] font-semibold transition ${
+                              chartSmoothingMode === "live"
+                                ? "bg-emerald-500 text-white shadow-sm"
+                                : "text-slate-300 hover:text-white"
+                            }`}
+                            title="Raw 5-minute measured buckets"
+                          >
+                            ● Live
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setChartSmoothingMode("avg")}
+                            className={`cursor-pointer rounded-md px-3 py-1.5 text-[10px] font-semibold transition ${
+                              chartSmoothingMode === "avg"
+                                ? "bg-emerald-500 text-white shadow-sm"
+                                : "text-slate-300 hover:text-white"
+                            }`}
+                            title="Smoothed 1-hour rolling average curve"
+                          >
+                            Hourly Avg
+                          </button>
                         </div>
                       </div>
                     </div>
@@ -2754,6 +3137,7 @@ function GreenhouseContent() {
                         selectedDate={selectedDate}
                         complexId={complex?.id ?? ""}
                         ghId={gh?.id ?? ""}
+                        smoothingMode={chartSmoothingMode}
                         onInteractionChange={(activeInter) => {
                           if (activeInter) setMetricCarouselLocked(true);
                         }}
@@ -2917,9 +3301,27 @@ function GreenhouseContent() {
                                 </span>
                                 {activeCurrent !== null && <span className="pb-1 text-sm font-medium text-slate-300 font-sans">{active?.unit}</span>}
                               </div>
-                              <div className="mt-2 flex items-center gap-2 text-[11px] font-semibold text-emerald-400">
-                                <span className="grid h-5 w-5 place-items-center rounded-full bg-emerald-500/15">✓</span>
-                                Feels stable
+                              <div className={`mt-2 flex items-center gap-2 text-[11px] font-semibold ${
+                                activeStatusEval.state === "optimal"
+                                  ? "text-emerald-400"
+                                  : activeStatusEval.state === "high"
+                                  ? "text-rose-400"
+                                  : activeStatusEval.state === "low"
+                                  ? "text-sky-300"
+                                  : "text-slate-400"
+                              }`}>
+                                <span className={`grid h-5 w-5 place-items-center rounded-full ${
+                                  activeStatusEval.state === "optimal"
+                                    ? "bg-emerald-500/15"
+                                    : activeStatusEval.state === "high"
+                                    ? "bg-rose-500/15"
+                                    : activeStatusEval.state === "low"
+                                    ? "bg-sky-500/15"
+                                    : "bg-slate-700/60"
+                                }`}>
+                                  {activeStatusEval.state === "optimal" ? "✓" : activeStatusEval.state === "offline" ? "–" : "!"}
+                                </span>
+                                {activeStatusEval.label}
                               </div>
 
                               {activePosition !== null && active && (
@@ -2985,26 +3387,33 @@ function GreenhouseContent() {
                     <span className="pt-1 text-[10px] font-medium text-slate-300">min – max</span>
                   </div>
 
-                  <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+                  <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7">
                     {metrics.map((item) => {
-                      const current = item.current ?? null;
+                      const current = item.id === "vpd" ? (liveVpdObj?.vpdLeafKpa ?? item.current ?? null) : (item.current ?? null);
                       const min = Number(item.min);
                       const max = Number(item.max);
-                      const avg = Number(item.avg);
                       const pos = current !== null && Number.isFinite(min) && Number.isFinite(max) && max > min ? Math.max(0, Math.min(100, ((current - min) / (max - min)) * 100)) : null;
                       const label = item.label.includes(item.unit) ? item.label : `${item.label} (${item.unit})`;
-                      const barClass = item.id === "temperature" ? "bg-red-400/100" : item.id === "waterTemperature" ? "bg-cyan-500" : item.id === "humidity" ? "bg-blue-400/100" : item.id === "light" ? "bg-amber-400" : item.id === "tank" ? "bg-violet-400/100" : "bg-emerald-400";
+                      const barClass = item.id === "temperature" ? "bg-red-400/100" : item.id === "waterTemperature" ? "bg-cyan-500" : item.id === "humidity" ? "bg-blue-400/100" : item.id === "vpd" ? "bg-violet-400" : item.id === "light" ? "bg-amber-400" : item.id === "tank" ? "bg-indigo-400" : "bg-emerald-400";
+                      const itemEval = evaluateMetricStatus(current, item.id, item.unit);
+                      const dotClass = itemEval.state === "optimal" ? "bg-emerald-400" : itemEval.state === "high" ? "bg-rose-400" : itemEval.state === "low" ? "bg-sky-400" : itemEval.state === "offline" ? "bg-slate-600" : "bg-emerald-400/60";
+                      const itemTir = computeTimeInRange((item as any).ranges?.[range], item.id);
                       return (
                         <button
                           key={`overview-${item.id}`}
                           type="button"
                           onClick={() => selectMetric(item.id as (typeof METRIC_TABS)[number]["id"])}
-                          className="min-w-0 rounded-xl border border-white/10 bg-[#0b222c] p-3 text-left transition hover:border-white/15 hover:bg-[#0e2834]"
+                          className="min-w-0 cursor-pointer rounded-xl border border-white/10 bg-[#0b222c] p-3 text-left transition hover:border-white/20 hover:bg-[#0e2834]"
                         >
                           <div className="flex items-center justify-between gap-2">
                             <span className="truncate text-[11px] font-semibold text-slate-200">{label}</span>
-                            <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-400" />
+                            <span className={`h-2 w-2 shrink-0 rounded-full ${dotClass}`} title={itemEval.label} />
                           </div>
+                          {itemTir.optimalPct !== null && (
+                            <div className="mt-1 text-[9px] font-mono text-emerald-300/90">
+                              {itemTir.optimalPct}% in target ({range})
+                            </div>
+                          )}
                           <div className="mt-3 grid grid-cols-4 gap-1.5">
                             <div className="min-w-0 overflow-hidden">
                               <div className="text-[9px] text-slate-500">Min</div>
@@ -3111,71 +3520,31 @@ function GreenhouseContent() {
         )}
 
 
-        {/* ---------------- Sensor row ---------------- */}
+        {/* ---------------- Crop & Water Context Strip (trimmed redundant Temp/RH/Light duplicates) ---------------- */}
         {activeTab === "lingkungan" && (
-          <div className="mb-5 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3 sm:gap-4">
-            <div className="group rounded-none border-0 border-l-2 border-red-400 bg-[#0b2027]/85 p-4 shadow-none transition hover:bg-red-400/[0.06]">
-              <div className="flex items-center justify-between">
-                <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-red-400/10 text-red-500">
-                  <Thermometer className="h-[18px] w-[18px]" />
-                </span>
-                <span className={`flex items-center gap-1 text-xs font-semibold ${tempDeltaClass}`}>
-                  <TempTrendIcon className="h-3.5 w-3.5" />
-                  {delta(gh.telemetry.tempDeltaC, "°C")}
-                </span>
-              </div>
-              <div className="mt-2.5 text-xs text-slate-500">Temperature</div>
-              <div className="text-2xl font-bold text-white">
-                {gh.telemetry.temperatureC !== null ? gh.telemetry.temperatureC.toFixed(1) : "–"}<span className="text-sm font-medium text-slate-500"> °C</span>
-              </div>
-            </div>
-            <div className="group rounded-none border-0 border-l-2 border-sky-400 bg-[#0b2027]/85 p-4 shadow-none transition hover:bg-sky-400/[0.06]">
-              <div className="flex items-center justify-between">
-                <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-sky-400/10 text-sky-500">
-                  <Droplets className="h-[18px] w-[18px]" />
-                </span>
-                <span className={`flex items-center gap-1 text-xs font-semibold ${(gh.telemetry.humidityDeltaPct ?? 0) >= 0 ? "text-emerald-600" : "text-red-500"}`}>
-                  {(gh.telemetry.humidityDeltaPct ?? 0) >= 0 ? <TrendingUp className="h-3.5 w-3.5" /> : <TrendingDown className="h-3.5 w-3.5" />}
-                  {delta(gh.telemetry.humidityDeltaPct)}
-                </span>
-              </div>
-              <div className="mt-2.5 text-xs text-slate-500">Humidity</div>
-              <div className="text-2xl font-bold text-white">
-                {gh.telemetry.humidityPct ?? "–"}<span className="text-sm font-medium text-slate-500"> %</span>
-              </div>
-            </div>
-            <div className="group rounded-none border-0 border-l-2 border-amber-400 bg-[#0b2027]/85 p-4 shadow-none transition hover:bg-amber-400/[0.06]">
-              <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-amber-400/10 text-amber-500">
-                <Sun className="h-[18px] w-[18px]" />
-              </span>
-              <div className="mt-2.5 text-xs text-slate-500">Light</div>
-              <div className="text-2xl font-bold text-white">
-                {gh.telemetry.lightLux !== null ? (gh.telemetry.lightLux / 1000).toFixed(1) : "–"}<span className="text-sm font-medium text-slate-500"> klux</span>
-              </div>
-              <div className="mt-0.5 text-[11px] text-slate-500">{lux(gh.telemetry.lightLux)}</div>
-            </div>
-            <div className="group rounded-none border-0 border-l-2 border-emerald-500 bg-[#0b2027]/85 p-4 shadow-none transition hover:bg-emerald-400/[0.06]">
-              <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-400/10 text-emerald-600">
+          <div className="mb-5 grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
+            <div className="group rounded-xl border border-white/10 border-l-2 border-l-emerald-500 bg-[#0b2027]/85 p-4 transition hover:bg-emerald-400/[0.06]">
+              <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-400/10 text-emerald-500">
                 <Sprout className="h-[18px] w-[18px]" />
               </span>
-              <div className="mt-2.5 text-xs text-slate-500">HST <span className="text-slate-500">(Hari Setelah Tanam)</span></div>
+              <div className="mt-2.5 text-xs text-slate-400">HST <span className="text-slate-500">(Hari Setelah Tanam)</span></div>
               <div className="text-2xl font-bold text-white">
                 {gh.cropCycle?.status === "ACTIVE" ? (
                   <>
                     {gh.telemetry.hstDays}<span className="text-sm font-medium text-slate-500"> days</span>
                   </>
                 ) : gh.cropCycle?.status === "HARVESTED" ? (
-                  <span className="text-base font-bold text-amber-700">Panen</span>
+                  <span className="text-base font-bold text-amber-500">Panen</span>
                 ) : (
                   <span className="text-slate-500">–</span>
                 )}
               </div>
             </div>
-            <div className="group rounded-none border-0 border-l-2 border-violet-400 bg-[#0b2027]/85 p-4 shadow-none transition hover:bg-violet-400/[0.06]">
-              <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-violet-400/10 text-violet-500">
+            <div className="group rounded-xl border border-white/10 border-l-2 border-l-violet-400 bg-[#0b2027]/85 p-4 transition hover:bg-violet-400/[0.06]">
+              <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-violet-400/10 text-violet-400">
                 <Apple className="h-[18px] w-[18px]" />
               </span>
-              <div className="mt-2.5 text-xs text-slate-500">HSP <span className="text-slate-500">(Hari Setelah Polinasi)</span></div>
+              <div className="mt-2.5 text-xs text-slate-400">HSP <span className="text-slate-500">(Hari Setelah Polinasi)</span></div>
               <div className="text-2xl font-bold text-white">
                 {gh.cropCycle?.status === "ACTIVE" && gh.telemetry.hspDays !== null ? (
                   <>
@@ -3186,16 +3555,16 @@ function GreenhouseContent() {
                 )}
               </div>
             </div>
-            <div className="group rounded-none border-0 border-l-2 border-blue-400 bg-[#0b2027]/85 p-4 shadow-none transition hover:bg-blue-400/[0.06]">
+            <div className="group rounded-xl border border-white/10 border-l-2 border-l-blue-400 bg-[#0b2027]/85 p-4 transition hover:bg-blue-400/[0.06]">
               <div className="flex items-center justify-between">
-                <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-blue-400/10 text-blue-500">
+                <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-blue-400/10 text-blue-400">
                   <Waves className="h-[18px] w-[18px]" />
                 </span>
-                <span className={`text-xs font-semibold ${(gh.telemetry.waterDeltaPct ?? 0) >= 0 ? "text-emerald-600" : "text-red-500"}`}>
+                <span className={`text-xs font-semibold ${(gh.telemetry.waterDeltaPct ?? 0) >= 0 ? "text-emerald-400" : "text-red-400"}`}>
                   {delta(gh.telemetry.waterDeltaPct)}
                 </span>
               </div>
-              <div className="mt-2.5 text-xs text-slate-500">Water Today</div>
+              <div className="mt-2.5 text-xs text-slate-400">Water Today</div>
               <div className="text-2xl font-bold text-white">
                 {gh.telemetry.waterTodayL !== null ? n(gh.telemetry.waterTodayL) : "–"}<span className="text-sm font-medium text-slate-500"> L</span>
               </div>

@@ -598,7 +598,7 @@ export interface SeriesPoint {
 }
 
 export interface EnvironmentMetric {
-  id: "temperature" | "waterTemperature" | "humidity" | "light" | "tank" | "fertigation";
+  id: "temperature" | "waterTemperature" | "humidity" | "vpd" | "light" | "tank" | "fertigation";
   label: string;
   unit: string;
   color: string;
