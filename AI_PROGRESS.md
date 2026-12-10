@@ -1,3 +1,18 @@
+## SP-093-MICROSD-CLEAN-PREAMBLE-AND-FULL-HARDWARE-RECOVERY — Verifikasi Penuh MicroSD Attempt 1/3, I2C (3 Dev), TFT & WiFi OTA
+- **Date**: 2026-12-11
+- **Status**: COMPLETE & VERIFIED ON PHYSICAL HARDWARE (Build & WiFi OTA `deploy_ota.ps1` PASS `19.46s` ke `ota_1` [ESP-IDF v5.5.5], Live `COM3` Reset Verification PASS: I2C `3/3` [`0x44`, `0x57`, `0x68`], MicroSD mount `attempt 1/3` `7431 MB` + `Phase C R/W PASS`, `0` error `0x102`/`0x107`/`0x108`, TFT ST7735 `SPI3_HOST` aktif, Tamper Loop `TAMPER OK`).
+- **Objective**:
+  - Menghapus manual `CS=LOW` `CMD0` bitbang dari `esp32/main/hal/microsd_hal.c`, menggunakan murni settling `200 ms` + `80 dummy clocks @ 400 kHz` (`CS=HIGH`) + `3×` percobaan mount, serta membersihkan residu flux pada soket fisik ESP32.
+- **Verification Results**:
+  - WiFi OTA (`deploy_ota.ps1 -Esp32Ip 192.168.0.120`, ESP-IDF `v5.5.5`, bukan `v5.3.2`): **PASS** (`1761.81 KB` dalam `19.46s` → `ota_1`, `HEALTHY / RUNNING`).
+  - Live `COM3` boot log pasca-reset:
+    - I2C scan: **3 perangkat aktif** (`0x44` GY-SHT31 `27.64°C / 76.18%`, `0x57` EEPROM, `0x68` DS3231 RTC).
+    - MicroSD: **`MicroSD mount attempt 1/3` → mounted `7431 MB` (`281 ms`)**, **`0` error `0x102`/`0x107`/`0x108`**, **`Phase C MicroSD warm-up R/W check: PASS`**.
+    - TFT ST7735 (`SPI3_HOST`, `1 MHz`): initialized & HOME screen rendering aktif.
+    - Tamper Loop (`GPIO 47`): `TAMPER OK`.
+- **Changed Files**:
+  - `esp32/main/hal/microsd_hal.c`, `AI_PROGRESS.md`, `AI_HANDOVER.md`.
+
 ## SP-092-FIX-MICROSD-DMA-CONST-AND-TFT-SLPOUT-TIMING — Perbaikan Bug DMA `.rodata` (`microsd_hal.c`) & Bug `0x11` 5 ms (`tft_hal.c`)
 - **Date**: 2026-12-11
 - **Status**: COMPLETE (SOFTWARE BUILD & FLASH `COM3` PASS `0x1b87a0` bytes [ESP-IDF v5.5.5]; LIVE HARDWARE VERIFICATION BLOCKED BY EXTERNAL POWER/GROUND RAIL — `I2C scan = 0 devices` [DS3231 `0x68` & SHT31 `0x44` absent] + `MicroSD = 0x107` simultaneously).
