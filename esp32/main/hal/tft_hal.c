@@ -1679,36 +1679,18 @@ static void tft_render_current_screen_dynamic(void) {
   }
 }
 
-static void tft_run_st7735_init_sequence(void);
-
 static void tft_screen_task(void *pvParameters) {
   (void)pvParameters;
   ESP_LOGI(TAG,
-           "TFT dynamic refresh task started (2s cadence + post-boot auto-recovery).");
-  bool post_boot_recovered = false;
-  uint32_t ticks = 0;
+           "TFT dynamic refresh task started (1s cadence, zero busy-wait).");
   while (1) {
     if (s_tft_available && !s_tft_pause_requested) {
       if (!s_tft_render_mutex ||
           xSemaphoreTake(s_tft_render_mutex, 0) == pdTRUE) {
         if (!s_tft_pause_requested) {
           s_tft_state = TFT_STATE_RENDERING;
-          /* One-shot post-boot ST7735 recovery (~8s after boot, once WiFi TX &
-           * MicroSD boot current surges have settled) in case a rail dip reset
-           * the panel into blank-white Sleep-In during startup. */
-          if (!post_boot_recovered && ticks >= 4) {
-            post_boot_recovered = true;
-            ESP_LOGI(TAG, "TFT post-boot ST7735 re-init + full redraw...");
-            tft_run_st7735_init_sequence();
-            s_need_full_redraw = true;
-          }
           if (s_need_full_redraw) {
             s_need_full_redraw = false;
-            /* Lightweight wake guard so any transient sleep-in recovers on screen switch */
-            tft_write_cmd(0x11);
-            vTaskDelay(pdMS_TO_TICKS(5));
-            tft_write_cmd(0x13);
-            tft_write_cmd(0x29);
             ESP_LOGI(TAG, "TFT rendering screen %d (full redraw)",
                      (int)s_current_screen);
             tft_render_current_screen_full();
@@ -1723,8 +1705,7 @@ static void tft_screen_task(void *pvParameters) {
         }
       }
     }
-    ticks++;
-    ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(2000));
+    ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000));
   }
 }
 
@@ -1914,14 +1895,13 @@ esp_err_t tft_hal_init(void) {
       "(SCK=%d, MOSI=%d, CS=%d, DC=%d, RST=%d)...",
       PIN_TFT_SCK, PIN_TFT_MOSI, PIN_TFT_CS, PIN_TFT_DC, PIN_TFT_RST);
 
-  // 1. Reset & configure DC, RST, and CS control GPIOs cleanly
-  //    (GPIO 42 is JTAG MTMS by default on ESP32-S3 — gpio_reset_pin detaches JTAG mux)
+  // 1. Reset & configure DC and RST control GPIOs cleanly
+  //    (GPIO 42 is JTAG MTMS by default on ESP32-S3 — gpio_reset_pin detaches JTAG mux;
+  //     PIN_TFT_CS is owned exclusively by ESP-IDF SPI3_HOST master driver)
   gpio_reset_pin((gpio_num_t)PIN_TFT_DC);
   gpio_reset_pin((gpio_num_t)PIN_TFT_RST);
-  gpio_reset_pin((gpio_num_t)PIN_TFT_CS);
-  gpio_config_t io_conf = {.pin_bit_mask = (1ULL << PIN_TFT_DC) |
-                                           (1ULL << PIN_TFT_RST) |
-                                           (1ULL << PIN_TFT_CS),
+  gpio_config_t io_conf = {.pin_bit_mask =
+                               (1ULL << PIN_TFT_DC) | (1ULL << PIN_TFT_RST),
                            .mode = GPIO_MODE_OUTPUT,
                            .pull_up_en = GPIO_PULLUP_DISABLE,
                            .pull_down_en = GPIO_PULLDOWN_DISABLE,
@@ -1929,13 +1909,12 @@ esp_err_t tft_hal_init(void) {
   esp_err_t ret = gpio_config(&io_conf);
   if (ret != ESP_OK) {
     ESP_LOGW(TAG,
-             "Failed to configure DC/RST/CS GPIOs: %s. Operating in degraded "
+             "Failed to configure DC/RST GPIOs: %s. Operating in degraded "
              "headless mode.",
              esp_err_to_name(ret));
     s_tft_available = false;
     return ESP_OK;
   }
-  gpio_set_level((gpio_num_t)PIN_TFT_CS, 1);  // Keep CS de-asserted (HIGH) during reset
   gpio_set_level((gpio_num_t)PIN_TFT_DC, 1);
   gpio_set_level((gpio_num_t)PIN_TFT_RST, 1);
 

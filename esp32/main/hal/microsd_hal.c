@@ -82,7 +82,8 @@ static void sd_diag_log(const char *op, esp_err_t r, size_t sector, size_t n,
            op, r, (unsigned)sector, (unsigned)n, pcTaskGetName(NULL),
            s_sd_lock_depth, (int)tft_hal_get_state(),
            gpio_get_level((gpio_num_t)PIN_TFT_CS),
-           gpio_get_level((gpio_num_t)PIN_MICROSD_CS), (long long)(dt_us / 1000),
+           gpio_get_level((gpio_num_t)PIN_MICROSD_CS),
+           (long long)(dt_us / 1000),
            (long long)((esp_timer_get_time() - s_last_flush_us) / 1000),
            (unsigned long)s_diag_read_fail, (unsigned long)s_diag_write_fail,
            (unsigned long)s_diag_retry_ok);
@@ -91,7 +92,8 @@ static void sd_diag_log(const char *op, esp_err_t r, size_t sector, size_t n,
 esp_err_t __wrap_sdmmc_read_sectors(sdmmc_card_t *card, void *dst,
                                     size_t start_sector, size_t sector_count) {
   int64_t t0 = esp_timer_get_time();
-  esp_err_t r = __real_sdmmc_read_sectors(card, dst, start_sector, sector_count);
+  esp_err_t r =
+      __real_sdmmc_read_sectors(card, dst, start_sector, sector_count);
   if (r == ESP_OK)
     return r;
   s_diag_read_fail++;
@@ -149,15 +151,16 @@ static void sd_owner_worker_task(void *arg) {
       microsd_hal_unlock();
       int64_t t1 = esp_timer_get_time();
       if (req->result != ESP_OK) {
-        ESP_LOGW(
-            TAG,
-            "[SD_OWNER] op failed (0x%x) task=%s sd_state=%d tft_state=%d "
-            "cs_tft=%d cs_sd=%d flush_ret=0x%x flush_us=%lld t0=%lld t1=%lld dt=%lld",
-            req->result, pcTaskGetName(NULL), (int)s_sd_state,
-            (int)tft_hal_get_state(), gpio_get_level((gpio_num_t)PIN_TFT_CS),
-            gpio_get_level((gpio_num_t)PIN_MICROSD_CS), s_last_flush_ret,
-            (long long)s_last_flush_us, (long long)t0, (long long)t1,
-            (long long)(t1 - t0));
+        ESP_LOGW(TAG,
+                 "[SD_OWNER] op failed (0x%x) task=%s sd_state=%d tft_state=%d "
+                 "cs_tft=%d cs_sd=%d flush_ret=0x%x flush_us=%lld t0=%lld "
+                 "t1=%lld dt=%lld",
+                 req->result, pcTaskGetName(NULL), (int)s_sd_state,
+                 (int)tft_hal_get_state(),
+                 gpio_get_level((gpio_num_t)PIN_TFT_CS),
+                 gpio_get_level((gpio_num_t)PIN_MICROSD_CS), s_last_flush_ret,
+                 (long long)s_last_flush_us, (long long)t0, (long long)t1,
+                 (long long)(t1 - t0));
       }
       if (req->done_sem) {
         xSemaphoreGive(req->done_sem);
@@ -188,7 +191,8 @@ esp_err_t microsd_hal_exec_sync(microsd_owner_fn_t fn, void *ctx,
     return ESP_ERR_TIMEOUT;
   }
   /* Once queued, MUST wait until sd_owner_worker_task finishes using &req on
-   * our stack so &req and sem never dangle even if a prior format takes >timeout_ms */
+   * our stack so &req and sem never dangle even if a prior format takes
+   * >timeout_ms */
   (void)xSemaphoreTake(sem, portMAX_DELAY);
   vSemaphoreDelete(sem);
   return req.result;
@@ -269,7 +273,8 @@ static void ws2812_clear(gpio_num_t pin) {
 
 void microsd_hal_clear_onboard_led(void) {
   /* SP-079: MicroSD CS moved to clean GPIO 16 (Left-9), so both GPIO 48 and
-   * GPIO 38 (WS2812 RGB LED across DevKitC-1 revisions) can be cleared safely. */
+   * GPIO 38 (WS2812 RGB LED across DevKitC-1 revisions) can be cleared safely.
+   */
   ws2812_clear((gpio_num_t)48);
   ws2812_clear((gpio_num_t)38);
 }
@@ -281,7 +286,8 @@ esp_err_t microsd_hal_init(void) {
 #if FEATURE_MICROSD_ENABLED
   if (!s_dummy_clk_dev) {
     spi_device_interface_config_t dummy_cfg = {
-        .clock_speed_hz = 400 * 1000, /* 400 kHz per SD SPI initialization spec */
+        .clock_speed_hz =
+            400 * 1000, /* 400 kHz per SD SPI initialization spec */
         .mode = 0,
         .spics_io_num = -1, /* Both TFT_CS and MICROSD_CS remain HIGH */
         .queue_size = 1,
@@ -349,15 +355,17 @@ esp_err_t microsd_hal_init(void) {
   slot_config.gpio_cs = (gpio_num_t)PIN_MICROSD_CS;
   slot_config.host_id = host.slot;
 
-  // Ensure MicroSD CS is de-asserted (HIGH) with settling time + 80 power-up clocks @ 400 kHz
-  // plus a soft CMD0 (GO_IDLE_STATE) preamble so warm resets never fail attempt 1/2 with 0x102.
+  // Ensure MicroSD CS is de-asserted (HIGH) with settling time + 80 power-up
+  // clocks @ 400 kHz plus a DMA-safe internal-SRAM CMD0 (GO_IDLE_STATE)
+  // preamble so warm resets never fail attempt 1/2 with 0x102.
   gpio_set_level((gpio_num_t)PIN_MICROSD_CS, 1);
   s_sd_state = SD_STATE_BUS_READY;
   vTaskDelay(pdMS_TO_TICKS(100));
   microsd_flush_dummy_clocks();
   if (s_dummy_clk_dev) {
-    DMA_ATTR static const uint8_t cmd0_pkt[8] = {0x40, 0x00, 0x00, 0x00,
-                                                 0x00, 0x95, 0xFF, 0xFF};
+    /* MUST NOT be const — const puts buffer in Flash (.rodata), which is illegal for SPI DMA! */
+    DMA_ATTR static uint8_t cmd0_pkt[8] = {0x40, 0x00, 0x00, 0x00,
+                                           0x00, 0x95, 0xFF, 0xFF};
     static spi_transaction_t s_cmd0_trans;
     memset(&s_cmd0_trans, 0, sizeof(s_cmd0_trans));
     s_cmd0_trans.length = sizeof(cmd0_pkt) * 8;

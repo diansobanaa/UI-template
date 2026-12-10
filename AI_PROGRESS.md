@@ -1,3 +1,15 @@
+## SP-092-FIX-MICROSD-DMA-CONST-AND-TFT-SLPOUT-TIMING — Perbaikan Bug DMA `.rodata` (`microsd_hal.c`) & Bug `0x11` 5 ms (`tft_hal.c`)
+- **Date**: 2026-12-11
+- **Status**: COMPLETE (SOFTWARE BUILD & FLASH `COM3` PASS `0x1b87a0` bytes [ESP-IDF v5.5.5]; LIVE HARDWARE VERIFICATION BLOCKED BY EXTERNAL POWER/GROUND RAIL — `I2C scan = 0 devices` [DS3231 `0x68` & SHT31 `0x44` absent] + `MicroSD = 0x107` simultaneously).
+- **Objective**:
+  1. **`esp32/main/hal/microsd_hal.c`:** Menghapus `const` pada `DMA_ATTR static uint8_t cmd0_pkt[8]` (sebelumnya `const` menempatkan buffer di Flash `.rodata` yang ilegal untuk SPI DMA pada ESP32-S3).
+  2. **`esp32/main/hal/tft_hal.c`:** Menghapus *soft-wake* `0x11` berjeda `5 ms` (melanggar datasheet ST7735 `120 ms`) dan re-init pasca-boot dari `tft_screen_task`, mengembalikan kepemilikan eksklusif `PIN_TFT_CS` ke driver `SPI3_HOST` Master, serta mengembalikan cadence refresh `1s` dengan clock aman `1 MHz`.
+- **Verification Results**:
+  - `flash_esp32.ps1` (`COM3`, ESP-IDF `v5.5.5`, bukan `v5.3.2`): **PASS** (`agrotech_esp32.bin` `0x1b87a0` bytes, 43% free, 0 error/warning).
+  - Live `COM3` boot log: `TFT_HAL` init & render `PASS` (`idle=1, tft_cs=1`), tetapi seluruh perangkat eksternal mati serentak (`I2C bus scan: 0 devices` — DS3231 & SHT31 tidak merespons walau kode I2C tidak berubah sejak `SP-083`, MicroSD `0x107`), mengindikasikan hilangnya tegangan rail daya / `GND` bersama ke papan peripheral.
+- **Changed Files**:
+  - `esp32/main/hal/microsd_hal.c`, `esp32/main/hal/tft_hal.c`, `AI_PROGRESS.md`, `AI_HANDOVER.md`.
+
 ## SP-091-MICROSD-WARM-RESET-CMD0-PREAMBLE — Fix Error `0x102` pada MicroSD Mount Attempt 1/2
 - **Date**: 2026-12-11
 - **Status**: COMPLETE & VERIFIED ON PHYSICAL HARDWARE (Build & Flash `COM3` PASS `0x1b8860` bytes [ESP-IDF v5.5.5], Live COM3 Warm-Reset Verification PASS: MicroSD mount sukses di `attempt 1/2`, `0` error `0x102`, `Phase C R/W PASS`).
