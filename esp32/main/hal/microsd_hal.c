@@ -355,42 +355,28 @@ esp_err_t microsd_hal_init(void) {
   slot_config.gpio_cs = (gpio_num_t)PIN_MICROSD_CS;
   slot_config.host_id = host.slot;
 
-  // Ensure MicroSD CS is de-asserted (HIGH) with settling time + 80 power-up
-  // clocks @ 400 kHz plus a DMA-safe internal-SRAM CMD0 (GO_IDLE_STATE)
-  // preamble so warm resets never fail attempt 1/2 with 0x102.
+  // Ensure MicroSD CS is de-asserted (HIGH) with clean 200ms power-up settling
+  // + 80 power-up clocks @ 400 kHz (CS HIGH per SD SPI spec; never manually pull CS LOW)
   gpio_set_level((gpio_num_t)PIN_MICROSD_CS, 1);
   s_sd_state = SD_STATE_BUS_READY;
-  vTaskDelay(pdMS_TO_TICKS(100));
+  vTaskDelay(pdMS_TO_TICKS(200));
   microsd_flush_dummy_clocks();
-  if (s_dummy_clk_dev) {
-    /* MUST NOT be const — const puts buffer in Flash (.rodata), which is illegal for SPI DMA! */
-    DMA_ATTR static uint8_t cmd0_pkt[8] = {0x40, 0x00, 0x00, 0x00,
-                                           0x00, 0x95, 0xFF, 0xFF};
-    static spi_transaction_t s_cmd0_trans;
-    memset(&s_cmd0_trans, 0, sizeof(s_cmd0_trans));
-    s_cmd0_trans.length = sizeof(cmd0_pkt) * 8;
-    s_cmd0_trans.tx_buffer = cmd0_pkt;
-    gpio_set_level((gpio_num_t)PIN_MICROSD_CS, 0);
-    (void)spi_device_polling_transmit(s_dummy_clk_dev, &s_cmd0_trans);
-    gpio_set_level((gpio_num_t)PIN_MICROSD_CS, 1);
-    microsd_flush_dummy_clocks();
-    vTaskDelay(pdMS_TO_TICKS(50));
-  }
 
   esp_err_t ret = ESP_FAIL;
-  for (int attempt = 1; attempt <= 2; ++attempt) {
+  for (int attempt = 1; attempt <= 3; ++attempt) {
     if (attempt > 1) {
-      vTaskDelay(pdMS_TO_TICKS(150));
+      vTaskDelay(pdMS_TO_TICKS(200));
       gpio_set_level((gpio_num_t)PIN_MICROSD_CS, 1);
+      microsd_flush_dummy_clocks();
     }
 
-    ESP_LOGI(TAG, "MicroSD mount attempt %d/2 (freq: %d kHz)...", attempt,
+    ESP_LOGI(TAG, "MicroSD mount attempt %d/3 (freq: %d kHz)...", attempt,
              host.max_freq_khz);
     ret = esp_vfs_fat_sdspi_mount("/sdcard", &host, &slot_config, &mount_config,
                                   &s_card);
     if (ret == ESP_OK)
       break;
-    ESP_LOGW(TAG, "MicroSD mount attempt %d/2 failed: err=0x%x (%s)", attempt,
+    ESP_LOGW(TAG, "MicroSD mount attempt %d/3 failed: err=0x%x (%s)", attempt,
              ret, esp_err_to_name(ret));
   }
 
