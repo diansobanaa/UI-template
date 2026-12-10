@@ -21,7 +21,7 @@ The following table accounts for every GPIO (0 to 48) on the ESP32-S3-WROOM-1-N1
 | **Left-4** | **4** | Raw Submersible Pump 1 Trigger | MOSFET Module #1 | GPIO Digital Out | Output (Active-HIGH) | VERIFIED SAFE | Standard clean GPIO. Controls 12V DC Raw Submersible Pump 1 via N-channel MOSFET module. High = ON, Low = OFF. Safe boot default = LOW. |
 | **Left-5** | **5** | Dosing Pump A Trigger | MOSFET Module #2 | GPIO Digital Out | Output (Active-HIGH) | VERIFIED SAFE | Standard clean GPIO. Controls 12V DC Dosing Pump A (Nutrient) via N-channel MOSFET module. High = ON, Low = OFF. Safe boot default = LOW. |
 | **Left-6** | **6** | Dosing Pump B Trigger | MOSFET Module #3 | GPIO Digital Out | Output (Active-HIGH) | VERIFIED SAFE | Standard clean GPIO. Controls 12V DC Dosing Pump B (pH/Buffer) via N-channel MOSFET module. High = ON, Low = OFF. Safe boot default = LOW. |
-| **Left-7** | **7** | TFT SPI3 SCK | TFT ST7735 Display | SPI3 Clock | Output | VERIFIED SAFE | Dedicated `SPI3_HOST` clock line (4 MHz) for 1.8" ST7735 TFT (isolated from MicroSD `SPI2_HOST`; ex-Blower Fan). |
+| **Left-7** | **7** | TFT SPI3 SCK | TFT ST7735 Display | SPI3 Clock | Output | VERIFIED SAFE | Dedicated `SPI3_HOST` clock line (1 MHz) for 1.8" ST7735 TFT (isolated from MicroSD `SPI2_HOST`; ex-Blower Fan). |
 | **Left-12** | **8** | I2C SDA (Data) | RTC DS3231 / PCF8574 / BH1750 / GY-SHT31 (GH1+GH2) | I2C Bus | Bi-directional | VERIFIED SAFE | Shared I2C Data line (+ 4.7kΩ pull-up to 3.3V). Hosts DS3231 (`0x68`), PCF8574 (`0x20`/`0x38`), BH1750 Lux (`0x23`), GY-SHT31 GH 1 (`0x44`, ADR→GND/NC), and GY-SHT31 GH 2 (`0x45`, ADR→VCC 3.3V). Bus clock tuned to 25 kHz for noise immunity over Cat6 extension. 9-clock recovery clears stuck slave SDA. |
 | **Left-15** | **9** | I2C SCL (Clock) | RTC DS3231 / PCF8574 / BH1750 / GY-SHT31 (GH1+GH2) | I2C Bus | Output | VERIFIED SAFE | Shared I2C Clock line (+ 4.7kΩ pull-up to 3.3V). Hosts DS3231 (`0x68`), PCF8574 (`0x20`/`0x38`), BH1750 Lux (`0x23`), GY-SHT31 GH 1 (`0x44`, ADR→GND/NC), and GY-SHT31 GH 2 (`0x45`, ADR→VCC 3.3V). Bus clock tuned to 25 kHz. Auto-retry on PCF8574 ensures actuator switching reliability. |
 | **Left-16** | **10** | Lower Float Switch | Stainless Float Switch | Digital Input | Input (1=OK, 0=DRY) | **VERIFIED SAFE (SAFETY AUTHORITY)** | Dedicated clean pin for dry-run cavitation protection. Reassigned from liberated Relay Ch 3 pin. Logika: 1=OK (mengapung/terbuka), 0=DRY (air habis/kontak GND). |
@@ -65,7 +65,7 @@ Pin 3 : RST / EN (Chip Reset)
 Pin 4 : GPIO4  -> Raw Submersible Pump 1 (MOSFET #1)
 Pin 5 : GPIO5  -> Dosing Pump A (MOSFET #2)
 Pin 6 : GPIO6  -> Dosing Pump B (MOSFET #3)
-Pin 7 : GPIO7  -> TFT Display SPI3_HOST SCK (Dedicated, 4 MHz)
+Pin 7 : GPIO7  -> TFT Display SPI3_HOST SCK (Dedicated, 1 MHz)
 Pin 8 : GPIO15 -> Raw Water Flow Meter ZJ-B1 (Transfer to Mixing Tank)
 Pin 9 : GPIO16 -> MicroSD Adapter CS (EasyWare EP000094, Dedicated SPI2_HOST)
 Pin 10: GPIO17 -> Temperature Sensor DS18B20 (1-Wire)

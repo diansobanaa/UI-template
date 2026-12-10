@@ -1793,9 +1793,14 @@ esp_err_t tft_hal_init(void) {
       "(SCK=%d, MOSI=%d, CS=%d, DC=%d, RST=%d)...",
       PIN_TFT_SCK, PIN_TFT_MOSI, PIN_TFT_CS, PIN_TFT_DC, PIN_TFT_RST);
 
-  // 1. Configure DC and RST control GPIOs
-  gpio_config_t io_conf = {.pin_bit_mask =
-                               (1ULL << PIN_TFT_DC) | (1ULL << PIN_TFT_RST),
+  // 1. Reset & configure DC, RST, and CS control GPIOs cleanly
+  //    (GPIO 42 is JTAG MTMS by default on ESP32-S3 — gpio_reset_pin detaches JTAG mux)
+  gpio_reset_pin((gpio_num_t)PIN_TFT_DC);
+  gpio_reset_pin((gpio_num_t)PIN_TFT_RST);
+  gpio_reset_pin((gpio_num_t)PIN_TFT_CS);
+  gpio_config_t io_conf = {.pin_bit_mask = (1ULL << PIN_TFT_DC) |
+                                           (1ULL << PIN_TFT_RST) |
+                                           (1ULL << PIN_TFT_CS),
                            .mode = GPIO_MODE_OUTPUT,
                            .pull_up_en = GPIO_PULLUP_DISABLE,
                            .pull_down_en = GPIO_PULLDOWN_DISABLE,
@@ -1803,12 +1808,15 @@ esp_err_t tft_hal_init(void) {
   esp_err_t ret = gpio_config(&io_conf);
   if (ret != ESP_OK) {
     ESP_LOGW(TAG,
-             "Failed to configure DC/RST GPIOs: %s. Operating in degraded "
+             "Failed to configure DC/RST/CS GPIOs: %s. Operating in degraded "
              "headless mode.",
              esp_err_to_name(ret));
     s_tft_available = false;
     return ESP_OK;
   }
+  gpio_set_level((gpio_num_t)PIN_TFT_CS, 1);  // Keep CS de-asserted (HIGH) during reset
+  gpio_set_level((gpio_num_t)PIN_TFT_DC, 1);
+  gpio_set_level((gpio_num_t)PIN_TFT_RST, 1);
 
   // 2. Initialize dedicated SPI3_HOST bus for TFT (isolated from MicroSD SPI2_HOST)
   spi_bus_config_t tft_buscfg = {
@@ -1829,12 +1837,13 @@ esp_err_t tft_hal_init(void) {
   }
 
   // 3. Attach TFT device to dedicated SPI3_HOST bus
+  //    Use 1 MHz for maximum signal integrity across GPIO Matrix + jumper wires
+  //    (2048-byte DMA batches keep full-screen clear ~330 ms and 1 Hz updates ~20 ms)
   spi_device_interface_config_t devcfg = {
-      .clock_speed_hz =
-          4 * 1000 * 1000,        // 4 MHz on dedicated SPI3_HOST (isolated from MicroSD)
+      .clock_speed_hz = 1 * 1000 * 1000,
       .mode = 0,                  // SPI mode 0
       .spics_io_num = PIN_TFT_CS, // CS pin GPIO 14
-      .queue_size = 1, /* polling transmit only, no queued transactions */
+      .queue_size = 1,            /* polling transmit only, no queued transactions */
       .flags = 0};
 
   ret = spi_bus_add_device(SPI3_HOST, &devcfg, &s_spi_dev);
@@ -1847,18 +1856,23 @@ esp_err_t tft_hal_init(void) {
     return ESP_OK;
   }
 
-  // 3. Hardware Reset Sequence
-  gpio_set_level(PIN_TFT_RST, 0);
-  vTaskDelay(pdMS_TO_TICKS(20));
-  gpio_set_level(PIN_TFT_RST, 1);
-  vTaskDelay(pdMS_TO_TICKS(120));
+  // 4. Cold-Boot Safe Hardware Reset Sequence (extended pulse for external PSU rail rise)
+  gpio_set_level((gpio_num_t)PIN_TFT_RST, 1);
+  vTaskDelay(pdMS_TO_TICKS(10));
+  gpio_set_level((gpio_num_t)PIN_TFT_RST, 0);
+  vTaskDelay(pdMS_TO_TICKS(50));
+  gpio_set_level((gpio_num_t)PIN_TFT_RST, 1);
+  vTaskDelay(pdMS_TO_TICKS(150));
 
-  // 4. ST7735 Initialization Sequence (128x160 resolution)
-  tft_write_cmd(0x01); // Software Reset
-  vTaskDelay(pdMS_TO_TICKS(120));
+  // 5. ST7735 Initialization Sequence (128x160 resolution)
+  esp_err_t init_tx_err = tft_write_cmd(0x01); // Software Reset
+  if (init_tx_err != ESP_OK) {
+    ESP_LOGE(TAG, "TFT initial SPI cmd 0x01 failed: %s", esp_err_to_name(init_tx_err));
+  }
+  vTaskDelay(pdMS_TO_TICKS(150));
 
   tft_write_cmd(0x11); // Sleep Out
-  vTaskDelay(pdMS_TO_TICKS(120));
+  vTaskDelay(pdMS_TO_TICKS(150));
 
   // Frame Rate Control
   tft_write_cmd(0xB1);
@@ -1928,6 +1942,10 @@ esp_err_t tft_hal_init(void) {
   const uint8_t gamma_n[] = {0x03, 0x1D, 0x07, 0x06, 0x2E, 0x2C, 0x29, 0x2D,
                              0x2E, 0x2E, 0x37, 0x3F, 0x00, 0x00, 0x02, 0x10};
   tft_write_data(gamma_n, sizeof(gamma_n));
+
+  // Clear full 128x160 GRAM to BLACK BEFORE Display ON so panel never shows blank white
+  s_tft_available = true;
+  tft_fill_screen(TFT_COLOR_BLACK);
 
   tft_write_cmd(0x13); // Normal Display Mode On
   vTaskDelay(pdMS_TO_TICKS(10));

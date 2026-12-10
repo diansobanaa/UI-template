@@ -40,7 +40,7 @@ This document specifies the exact mapping from the physical pins of each discret
 | Component | Physical Pin | Pin Function | ESP32 GPIO / Power Rail | Interface | Direction | Active Level | Status |
 |:---|:---:|:---|:---|:---:|:---:|:---:|:---:|
 | **ST7735 TFT** | **LED** | Backlight Anode | **3.3V DC Rail** | DC Power | Power Input | 3.3V Constant ON | **VERIFIED** |
-| **ST7735 TFT** | **SCK** | Dedicated SPI3 Clock (4 MHz) | **ESP32 GPIO 7** (Left-7) | SPI3 Clock | Input (from MCU) | SPI Mode 0 (Rising) | **VERIFIED** |
+| **ST7735 TFT** | **SCK** | Dedicated SPI3 Clock (1 MHz) | **ESP32 GPIO 7** (Left-7) | SPI3 Clock | Input (from MCU) | SPI Mode 0 (Rising) | **VERIFIED** |
 | **ST7735 TFT** | **SDA** | Dedicated SPI3 Master Out (MOSI) | **ESP32 GPIO 1** (Right-4) | SPI3 MOSI | Input (from MCU) | Serial Data | **VERIFIED** |
 | **ST7735 TFT** | **A0** | Data / Command Select | **ESP32 GPIO 21** (Right-18) | Control Line | Input (from MCU) | High=Data, Low=Cmd | **VERIFIED** |
 | **ST7735 TFT** | **RESET** | Hardware Reset | **ESP32 GPIO 42** (Right-6) | Control Line | Input (from MCU) | Active-LOW (0=Reset) | **VERIFIED** |
