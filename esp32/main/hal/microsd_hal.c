@@ -281,7 +281,7 @@ esp_err_t microsd_hal_init(void) {
 #if FEATURE_MICROSD_ENABLED
   if (!s_dummy_clk_dev) {
     spi_device_interface_config_t dummy_cfg = {
-        .clock_speed_hz = 1 * 1000 * 1000,
+        .clock_speed_hz = 400 * 1000, /* 400 kHz per SD SPI initialization spec */
         .mode = 0,
         .spics_io_num = -1, /* Both TFT_CS and MICROSD_CS remain HIGH */
         .queue_size = 1,
@@ -349,11 +349,25 @@ esp_err_t microsd_hal_init(void) {
   slot_config.gpio_cs = (gpio_num_t)PIN_MICROSD_CS;
   slot_config.host_id = host.slot;
 
-  // Ensure MicroSD CS is de-asserted (HIGH) with settling time + 80 power-up clocks
+  // Ensure MicroSD CS is de-asserted (HIGH) with settling time + 80 power-up clocks @ 400 kHz
+  // plus a soft CMD0 (GO_IDLE_STATE) preamble so warm resets never fail attempt 1/2 with 0x102.
   gpio_set_level((gpio_num_t)PIN_MICROSD_CS, 1);
   s_sd_state = SD_STATE_BUS_READY;
-  vTaskDelay(pdMS_TO_TICKS(50));
+  vTaskDelay(pdMS_TO_TICKS(100));
   microsd_flush_dummy_clocks();
+  if (s_dummy_clk_dev) {
+    DMA_ATTR static const uint8_t cmd0_pkt[8] = {0x40, 0x00, 0x00, 0x00,
+                                                 0x00, 0x95, 0xFF, 0xFF};
+    static spi_transaction_t s_cmd0_trans;
+    memset(&s_cmd0_trans, 0, sizeof(s_cmd0_trans));
+    s_cmd0_trans.length = sizeof(cmd0_pkt) * 8;
+    s_cmd0_trans.tx_buffer = cmd0_pkt;
+    gpio_set_level((gpio_num_t)PIN_MICROSD_CS, 0);
+    (void)spi_device_polling_transmit(s_dummy_clk_dev, &s_cmd0_trans);
+    gpio_set_level((gpio_num_t)PIN_MICROSD_CS, 1);
+    microsd_flush_dummy_clocks();
+    vTaskDelay(pdMS_TO_TICKS(50));
+  }
 
   esp_err_t ret = ESP_FAIL;
   for (int attempt = 1; attempt <= 2; ++attempt) {

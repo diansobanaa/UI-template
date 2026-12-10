@@ -1,3 +1,14 @@
+## SP-091-MICROSD-WARM-RESET-CMD0-PREAMBLE — Fix Error `0x102` pada MicroSD Mount Attempt 1/2
+- **Date**: 2026-12-11
+- **Status**: COMPLETE & VERIFIED ON PHYSICAL HARDWARE (Build & Flash `COM3` PASS `0x1b8860` bytes [ESP-IDF v5.5.5], Live COM3 Warm-Reset Verification PASS: MicroSD mount sukses di `attempt 1/2`, `0` error `0x102`, `Phase C R/W PASS`).
+- **Objective**:
+  - Menurunkan clock `s_dummy_clk_dev` dari `1 MHz` ke **`400 kHz`** (sesuai standar SD SPI initialization spec) dan mengirim preamble `80 dummy clocks → CMD0 (GO_IDLE_STATE) → 80 dummy clocks` sebelum `esp_vfs_fat_sdspi_mount()` di `esp32/main/hal/microsd_hal.c` sehingga setelah warm-reset ESP32, kartu SD langsung kembali ke state SPI idle bersih dan langsung ter-mount pada `attempt 1/2` tanpa error `cmd=52 / 0x102`.
+- **Verification Results**:
+  - `flash_esp32.ps1` (`COM3`, ESP-IDF `v5.5.5`): **PASS** (`agrotech_esp32.bin` `0x1b8860` bytes, 43% free).
+  - Live `COM3` warm-reset boot log: `MicroSD mount attempt 1/2` → **`MicroSD Card mounted successfully at /sdcard (7431 MB)`** dalam `201 ms`, **`0` error `0x102`**, `Phase C R/W check: PASS`.
+- **Changed Files**:
+  - `esp32/main/hal/microsd_hal.c`, `AI_PROGRESS.md`, `AI_HANDOVER.md`.
+
 ## SP-089-TFT-COLD-BOOT-STABILIZATION-AND-WIFI-OTA-BOOTSTRAP — Fix TFT ST7735 Blank Putih (1 MHz, Reset/JTAG-Clear, Pre-DISPON Black) & Aktivasi Penuh WiFi OTA
 - **Date**: 2026-12-10
 - **Status**: COMPLETE & VERIFIED ON PHYSICAL HARDWARE (USB Baseline Flash PASS `COM3`, Live WiFi OTA End-to-End PASS `7.73s` ke `ota_1`, Post-OTA Health `RUNNING/HEALTHY`, MicroSD `PASS`; verifikasi visual layar fisik TFT menunggu konfirmasi operator).
