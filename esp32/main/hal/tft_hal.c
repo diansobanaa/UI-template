@@ -1679,18 +1679,36 @@ static void tft_render_current_screen_dynamic(void) {
   }
 }
 
+static void tft_run_st7735_init_sequence(void);
+
 static void tft_screen_task(void *pvParameters) {
   (void)pvParameters;
   ESP_LOGI(TAG,
-           "TFT dynamic refresh task started (1s cadence, zero busy-wait).");
+           "TFT dynamic refresh task started (2s cadence + post-boot auto-recovery).");
+  bool post_boot_recovered = false;
+  uint32_t ticks = 0;
   while (1) {
     if (s_tft_available && !s_tft_pause_requested) {
       if (!s_tft_render_mutex ||
           xSemaphoreTake(s_tft_render_mutex, 0) == pdTRUE) {
         if (!s_tft_pause_requested) {
           s_tft_state = TFT_STATE_RENDERING;
+          /* One-shot post-boot ST7735 recovery (~8s after boot, once WiFi TX &
+           * MicroSD boot current surges have settled) in case a rail dip reset
+           * the panel into blank-white Sleep-In during startup. */
+          if (!post_boot_recovered && ticks >= 4) {
+            post_boot_recovered = true;
+            ESP_LOGI(TAG, "TFT post-boot ST7735 re-init + full redraw...");
+            tft_run_st7735_init_sequence();
+            s_need_full_redraw = true;
+          }
           if (s_need_full_redraw) {
             s_need_full_redraw = false;
+            /* Lightweight wake guard so any transient sleep-in recovers on screen switch */
+            tft_write_cmd(0x11);
+            vTaskDelay(pdMS_TO_TICKS(5));
+            tft_write_cmd(0x13);
+            tft_write_cmd(0x29);
             ESP_LOGI(TAG, "TFT rendering screen %d (full redraw)",
                      (int)s_current_screen);
             tft_render_current_screen_full();
@@ -1705,7 +1723,8 @@ static void tft_screen_task(void *pvParameters) {
         }
       }
     }
-    ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000));
+    ticks++;
+    ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(2000));
   }
 }
 
@@ -1778,85 +1797,11 @@ void tft_hal_resume(void) {
   }
 }
 
-esp_err_t tft_hal_init(void) {
-#if !FEATURE_TFT_ENABLED
-  s_tft_available = false;
-  ESP_LOGW(TAG, "TFT_HAL disabled (FEATURE_TFT_ENABLED=0) to keep SPI2_HOST "
-                "exclusive for MicroSD.");
-  return ESP_OK;
-#else
-  s_tft_state = TFT_STATE_INITIALIZING;
-  s_tft_first_frame_done = false;
-  ESP_LOGI(
-      TAG,
-      "Initializing ST7735 1.8\" TFT on dedicated SPI3_HOST "
-      "(SCK=%d, MOSI=%d, CS=%d, DC=%d, RST=%d)...",
-      PIN_TFT_SCK, PIN_TFT_MOSI, PIN_TFT_CS, PIN_TFT_DC, PIN_TFT_RST);
+static void tft_run_st7735_init_sequence(void) {
+  if (!s_spi_dev)
+    return;
 
-  // 1. Reset & configure DC, RST, and CS control GPIOs cleanly
-  //    (GPIO 42 is JTAG MTMS by default on ESP32-S3 — gpio_reset_pin detaches JTAG mux)
-  gpio_reset_pin((gpio_num_t)PIN_TFT_DC);
-  gpio_reset_pin((gpio_num_t)PIN_TFT_RST);
-  gpio_reset_pin((gpio_num_t)PIN_TFT_CS);
-  gpio_config_t io_conf = {.pin_bit_mask = (1ULL << PIN_TFT_DC) |
-                                           (1ULL << PIN_TFT_RST) |
-                                           (1ULL << PIN_TFT_CS),
-                           .mode = GPIO_MODE_OUTPUT,
-                           .pull_up_en = GPIO_PULLUP_DISABLE,
-                           .pull_down_en = GPIO_PULLDOWN_DISABLE,
-                           .intr_type = GPIO_INTR_DISABLE};
-  esp_err_t ret = gpio_config(&io_conf);
-  if (ret != ESP_OK) {
-    ESP_LOGW(TAG,
-             "Failed to configure DC/RST/CS GPIOs: %s. Operating in degraded "
-             "headless mode.",
-             esp_err_to_name(ret));
-    s_tft_available = false;
-    return ESP_OK;
-  }
-  gpio_set_level((gpio_num_t)PIN_TFT_CS, 1);  // Keep CS de-asserted (HIGH) during reset
-  gpio_set_level((gpio_num_t)PIN_TFT_DC, 1);
-  gpio_set_level((gpio_num_t)PIN_TFT_RST, 1);
-
-  // 2. Initialize dedicated SPI3_HOST bus for TFT (isolated from MicroSD SPI2_HOST)
-  spi_bus_config_t tft_buscfg = {
-      .miso_io_num = -1, /* ST7735 is write-only */
-      .mosi_io_num = PIN_TFT_MOSI,
-      .sclk_io_num = PIN_TFT_SCK,
-      .quadwp_io_num = -1,
-      .quadhd_io_num = -1,
-      .max_transfer_sz = 4096,
-  };
-  ret = spi_bus_initialize(SPI3_HOST, &tft_buscfg, SPI_DMA_CH_AUTO);
-  if (ret != ESP_OK && ret != ESP_ERR_INVALID_STATE) {
-    ESP_LOGW(TAG,
-             "Failed to initialize SPI3_HOST for TFT: %s. Display degraded.",
-             esp_err_to_name(ret));
-    s_tft_available = false;
-    return ESP_OK;
-  }
-
-  // 3. Attach TFT device to dedicated SPI3_HOST bus
-  //    Use 1 MHz for maximum signal integrity across GPIO Matrix + jumper wires
-  //    (2048-byte DMA batches keep full-screen clear ~330 ms and 1 Hz updates ~20 ms)
-  spi_device_interface_config_t devcfg = {
-      .clock_speed_hz = 1 * 1000 * 1000,
-      .mode = 0,                  // SPI mode 0
-      .spics_io_num = PIN_TFT_CS, // CS pin GPIO 14
-      .queue_size = 1,            /* polling transmit only, no queued transactions */
-      .flags = 0};
-
-  ret = spi_bus_add_device(SPI3_HOST, &devcfg, &s_spi_dev);
-  if (ret != ESP_OK) {
-    ESP_LOGW(TAG,
-             "Failed to attach TFT device to SPI3_HOST: %s. Display "
-             "degraded/absent.",
-             esp_err_to_name(ret));
-    s_tft_available = false;
-    return ESP_OK;
-  }
-
-  // 4. Cold-Boot Safe Hardware Reset Sequence (extended pulse for external PSU rail rise)
+  // Cold-Boot Safe Hardware Reset Sequence (extended pulse for external PSU rail rise)
   gpio_set_level((gpio_num_t)PIN_TFT_RST, 1);
   vTaskDelay(pdMS_TO_TICKS(10));
   gpio_set_level((gpio_num_t)PIN_TFT_RST, 0);
@@ -1864,7 +1809,7 @@ esp_err_t tft_hal_init(void) {
   gpio_set_level((gpio_num_t)PIN_TFT_RST, 1);
   vTaskDelay(pdMS_TO_TICKS(150));
 
-  // 5. ST7735 Initialization Sequence (128x160 resolution)
+  // ST7735 Initialization Sequence (128x160 resolution)
   esp_err_t init_tx_err = tft_write_cmd(0x01); // Software Reset
   if (init_tx_err != ESP_OK) {
     ESP_LOGE(TAG, "TFT initial SPI cmd 0x01 failed: %s", esp_err_to_name(init_tx_err));
@@ -1952,6 +1897,88 @@ esp_err_t tft_hal_init(void) {
 
   tft_write_cmd(0x29); // Display Main Screen On
   vTaskDelay(pdMS_TO_TICKS(100));
+}
+
+esp_err_t tft_hal_init(void) {
+#if !FEATURE_TFT_ENABLED
+  s_tft_available = false;
+  ESP_LOGW(TAG, "TFT_HAL disabled (FEATURE_TFT_ENABLED=0) to keep SPI2_HOST "
+                "exclusive for MicroSD.");
+  return ESP_OK;
+#else
+  s_tft_state = TFT_STATE_INITIALIZING;
+  s_tft_first_frame_done = false;
+  ESP_LOGI(
+      TAG,
+      "Initializing ST7735 1.8\" TFT on dedicated SPI3_HOST "
+      "(SCK=%d, MOSI=%d, CS=%d, DC=%d, RST=%d)...",
+      PIN_TFT_SCK, PIN_TFT_MOSI, PIN_TFT_CS, PIN_TFT_DC, PIN_TFT_RST);
+
+  // 1. Reset & configure DC, RST, and CS control GPIOs cleanly
+  //    (GPIO 42 is JTAG MTMS by default on ESP32-S3 — gpio_reset_pin detaches JTAG mux)
+  gpio_reset_pin((gpio_num_t)PIN_TFT_DC);
+  gpio_reset_pin((gpio_num_t)PIN_TFT_RST);
+  gpio_reset_pin((gpio_num_t)PIN_TFT_CS);
+  gpio_config_t io_conf = {.pin_bit_mask = (1ULL << PIN_TFT_DC) |
+                                           (1ULL << PIN_TFT_RST) |
+                                           (1ULL << PIN_TFT_CS),
+                           .mode = GPIO_MODE_OUTPUT,
+                           .pull_up_en = GPIO_PULLUP_DISABLE,
+                           .pull_down_en = GPIO_PULLDOWN_DISABLE,
+                           .intr_type = GPIO_INTR_DISABLE};
+  esp_err_t ret = gpio_config(&io_conf);
+  if (ret != ESP_OK) {
+    ESP_LOGW(TAG,
+             "Failed to configure DC/RST/CS GPIOs: %s. Operating in degraded "
+             "headless mode.",
+             esp_err_to_name(ret));
+    s_tft_available = false;
+    return ESP_OK;
+  }
+  gpio_set_level((gpio_num_t)PIN_TFT_CS, 1);  // Keep CS de-asserted (HIGH) during reset
+  gpio_set_level((gpio_num_t)PIN_TFT_DC, 1);
+  gpio_set_level((gpio_num_t)PIN_TFT_RST, 1);
+
+  // 2. Initialize dedicated SPI3_HOST bus for TFT (isolated from MicroSD SPI2_HOST)
+  spi_bus_config_t tft_buscfg = {
+      .miso_io_num = -1, /* ST7735 is write-only */
+      .mosi_io_num = PIN_TFT_MOSI,
+      .sclk_io_num = PIN_TFT_SCK,
+      .quadwp_io_num = -1,
+      .quadhd_io_num = -1,
+      .max_transfer_sz = 4096,
+  };
+  ret = spi_bus_initialize(SPI3_HOST, &tft_buscfg, SPI_DMA_CH_AUTO);
+  if (ret != ESP_OK && ret != ESP_ERR_INVALID_STATE) {
+    ESP_LOGW(TAG,
+             "Failed to initialize SPI3_HOST for TFT: %s. Display degraded.",
+             esp_err_to_name(ret));
+    s_tft_available = false;
+    return ESP_OK;
+  }
+
+  // 3. Attach TFT device to dedicated SPI3_HOST bus
+  //    Use 1 MHz for maximum signal integrity across GPIO Matrix + jumper wires
+  //    (2048-byte DMA batches keep full-screen clear ~330 ms and 1 Hz updates ~20 ms)
+  spi_device_interface_config_t devcfg = {
+      .clock_speed_hz = 1 * 1000 * 1000,
+      .mode = 0,                  // SPI mode 0
+      .spics_io_num = PIN_TFT_CS, // CS pin GPIO 14
+      .queue_size = 1,            /* polling transmit only, no queued transactions */
+      .flags = 0};
+
+  ret = spi_bus_add_device(SPI3_HOST, &devcfg, &s_spi_dev);
+  if (ret != ESP_OK) {
+    ESP_LOGW(TAG,
+             "Failed to attach TFT device to SPI3_HOST: %s. Display "
+             "degraded/absent.",
+             esp_err_to_name(ret));
+    s_tft_available = false;
+    return ESP_OK;
+  }
+
+  // 4. Run full ST7735 hardware reset + initialization + pre-DISPON black clear
+  tft_run_st7735_init_sequence();
 
   if (!s_tft_render_mutex) {
     s_tft_render_mutex = xSemaphoreCreateMutex();
