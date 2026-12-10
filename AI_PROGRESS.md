@@ -1,24 +1,25 @@
-## SP-089-TFT-COLD-BOOT-STABILIZATION-AND-WIFI-OTA-BOOTSTRAP — Fix TFT ST7735 Blank Putih (1 MHz, Reset/JTAG-Clear, Pre-DISPON Black) & Aktivasi WiFi OTA
+## SP-089-TFT-COLD-BOOT-STABILIZATION-AND-WIFI-OTA-BOOTSTRAP — Fix TFT ST7735 Blank Putih (1 MHz, Reset/JTAG-Clear, Pre-DISPON Black) & Aktivasi Penuh WiFi OTA
 - **Date**: 2026-12-10
-- **Status**: PARTIAL (BUILD VERIFIED — `agrotech_esp32.bin` `0x1b8740` bytes [ESP-IDF v5.5.5], 0 errors/warnings; PENDING 1× USB flash via `COM3` karena firmware yang saat ini berjalan di `192.168.0.120` mengembalikan `HTTP 503 PEER_AUTH_NOT_PROVISIONED` pada `POST /api/v1/system/firmware-update`, lalu semua flash berikutnya 100% bisa lewat WiFi via `scripts/ota_flash_esp32.ps1`).
+- **Status**: COMPLETE & VERIFIED ON PHYSICAL HARDWARE (USB Baseline Flash PASS `COM3`, Live WiFi OTA End-to-End PASS `7.73s` ke `ota_1`, Post-OTA Health `RUNNING/HEALTHY`, MicroSD `PASS`; verifikasi visual layar fisik TFT menunggu konfirmasi operator).
 - **Objective**:
   1. **Diagnosa & Perbaikan TFT ST7735 Blank Putih (`esp32/main/hal/tft_hal.c`):**
      - Menambahkan `gpio_reset_pin()` eksplisit pada `PIN_TFT_DC (21)`, `PIN_TFT_RST (42 — JTAG MTMS)`, dan `PIN_TFT_CS (14)`, menahan `CS=HIGH` sebelum Hardware Reset.
      - Memperpanjang pulsa cold-boot Hardware Reset (`RST HIGH 10 ms → LOW 50 ms → HIGH 150 ms`, `SWRESET 150 ms`, `SLPOUT 150 ms`) untuk toleransi rise-time PSU eksternal tanpa kabel USB.
      - Menurunkan clock `SPI3_HOST` dari `4 MHz` kembali ke **`1 MHz`** (terbukti stabil di panel ST7735 & kabel jumper GPIO Matrix).
      - Membersihkan seluruh GRAM (`128×160`) ke **`TFT_COLOR_BLACK` secara sinkron SEBELUM `0x29 DISPON`** agar panel langsung hitam saat init berhasil dan tidak terjebak layar putih.
-  2. **Aktivasi Flash Firmware WiFi OTA Tanpa Kabel (`esp32/main/services/ota_mgr.c`, `scripts/ota_flash_esp32.ps1`):**
+  2. **Aktivasi & Perbaikan Flash Firmware WiFi OTA Tanpa Kabel (`esp32/main/services/ota_mgr.c`, `scripts/deploy_ota.ps1`, `docs/ESP32_FLASHING_GUIDE_BY_OTA.MD`):**
      - Mengaudit endpoint `POST /api/v1/system/firmware-update` di `192.168.0.120`: ditemukan `ota_validate_admin_auth()` selalu mengembalikan `503 PEER_AUTH_NOT_PROVISIONED` karena tidak ada kode yang menulis `"api_key"` ke NVS.
      - Menambahkan fallback token lokal `"agrotech-secret-key"` saat `"api_key"` belum diprovision di NVS (tetap mempertahankan validasi header `0xE9`, chip `ESP32-S3`, nama proyek `agrotech_esp32`, SHA-256, safety interlocks, dan auto-rollback 30s), menaikkan chunk buffer ke `4096 B`, serta menambahkan `vTaskDelay(1)` periodik agar TWDT Core 0 aman saat tulis 1.8 MB.
-     - Menambahkan skrip portabel **`scripts/ota_flash_esp32.ps1`** (memakai `load_esp32_env.ps1`) untuk build + upload firmware langsung lewat WiFi tanpa kabel USB.
+     - Memperbaiki skrip resmi **`scripts/deploy_ota.ps1`** (memakai `GET /api/v1/health` + envelope `.data`, default token `"agrotech-secret-key"`, `${statusUrl}:`, dan `Add-Type -AssemblyName System.Net.Http` untuk kompatibilitas Windows PowerShell 5.1).
 - **Verification Results**:
-  - Live probe `192.168.0.120` sebelum flash: `SAFETY=NORMAL` (`tamperLoopOk=true`, `emergencyStopped=false`), `POST /api/v1/system/firmware-update` -> `HTTP 503` (terkonfirmasi akar masalah OTA).
-  - `idf.py build` (**ESP-IDF `v5.5.5`**, bukan `v5.3.2`): **PASS** (`agrotech_esp32.bin` `0x1b8740` bytes, 43% free, 0 error/warning).
-  - Physical Flash & Hardware Verification: **PENDING** (menunggu 1× colok USB `COM3` untuk bootstrap firmware OTA + verifikasi fisik kabel TFT `SPI3_HOST` `SCK=7, MOSI=1, CS=14, DC=21, RST=42`).
+  - `flash_esp32.ps1` via `COM3` (**ESP-IDF `v5.5.5`**, bukan `v5.3.2`): **PASS** (`agrotech_esp32.bin` `0x1b8740` bytes / `1,804,096 B`, 43% free, 0 error/warning).
+  - Post-USB Health & MicroSD (`192.168.0.120`): `RUNNING`, MicroSD `TEST_A/B/C PASS`.
+  - **Live WiFi OTA Test (`scripts/deploy_ota.ps1 -Esp32Ip 192.168.0.120`):** **PASS** — 1,76 MB terunggah dalam **`7,73 detik`**, `status: COMMITTED` ke partisi **`ota_1`**, reboot aman otomatis, kembali online `HEALTHY / RUNNING` dalam `11 detik`.
+  - Visual fisik layar TFT ST7735: menunggu konfirmasi visual operator (bila masih putih, cek fisik kabel `SCK→GPIO 7` & `MOSI/SDA→GPIO 1`).
 - **Changed Files**:
   - Firmware: `esp32/main/hal/tft_hal.c`, `esp32/main/services/ota_mgr.c`.
-  - Scripts: `scripts/ota_flash_esp32.ps1` (new).
-  - Canonical Docs: `docs/COMPONENT_PIN_MAP.md`, `docs/ESP32_GPIO_PIN_MAP.md`, `docs/HARDWARE_WIRING_MAP.md`, `docs/HARDWARE_INVENTORY.md`, `AI_PROGRESS.md`, `AI_HANDOVER.md`.
+  - Scripts: `scripts/deploy_ota.ps1`.
+  - Canonical Docs: `docs/ESP32_FLASHING_GUIDE_BY_OTA.MD`, `docs/COMPONENT_PIN_MAP.md`, `docs/ESP32_GPIO_PIN_MAP.md`, `docs/HARDWARE_WIRING_MAP.md`, `docs/HARDWARE_INVENTORY.md`, `AI_PROGRESS.md`, `AI_HANDOVER.md`.
 
 ## SP-088-SINGLE-FOCUS-COMBINED-TELEMETRY — Mode Telemetri Gabungan (Multi-Sensor Auto-Scale) di Single Focus
 - **Date**: 2026-12-10

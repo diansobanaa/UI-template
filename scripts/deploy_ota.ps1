@@ -84,7 +84,7 @@ if (-not $SkipPreflight) {
             exit 1
         }
     } catch {
-        Write-Warning "Gagal menghubungi status endpoint ESP32 di $statusUrl: $_"
+        Write-Warning "Gagal menghubungi status endpoint ESP32 di ${statusUrl}: $_"
         Write-Host "Apakah Anda ingin melanjutkan upload tanpa pre-flight? (Y/N): " -ForegroundColor Yellow -NoNewline
         $ans = Read-Host
         if ($ans -ne "Y" -and $ans -ne "y") {
@@ -96,6 +96,7 @@ if (-not $SkipPreflight) {
 # 4. Stream Firmware Binary Upload
 Write-Host "`n[2/4] Mengunggah firmware ke ESP32 ($([math]::Round($binSize / 1024, 2)) KB)..." -ForegroundColor Yellow
 
+Add-Type -AssemblyName System.Net.Http
 $otaUrl = "http://$Esp32Ip/api/v1/system/firmware-update"
 $handler = [System.Net.Http.HttpClientHandler]::new()
 $client = [System.Net.Http.HttpClient]::new($handler)
