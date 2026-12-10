@@ -128,6 +128,8 @@ typedef struct {
   int32_t raw_water_ml;
   int32_t dosing_a_ml;
   int32_t dosing_b_ml;
+  bool is_ppm_mode;
+  uint32_t target_ppm;
   uint8_t threshold_percent;
   uint32_t post_mix_duration_sec;
   char timezone[64];
@@ -441,6 +443,86 @@ static void extract_schedule_recipe_params(cJSON *root, int32_t *out_water_ml,
   }
 }
 
+static void extract_schedule_ppm_params(cJSON *root, bool *out_is_ppm_mode,
+                                        uint32_t *out_target_ppm) {
+  if (!root) return;
+  cJSON *prm = cJSON_GetObjectItem(root, "parameters");
+  cJSON *ep = cJSON_GetObjectItem(root, "executionPlan");
+  if (!ep && prm && cJSON_IsObject(prm)) {
+    ep = cJSON_GetObjectItem(prm, "executionPlan");
+  }
+
+  const char *mode = json_string(root, "targetMode");
+  if ((!mode || !mode[0]) && prm && cJSON_IsObject(prm)) mode = json_string(prm, "targetMode");
+  if ((!mode || !mode[0]) && ep && cJSON_IsObject(ep)) mode = json_string(ep, "targetMode");
+
+  int64_t t_ppm = json_i64(root, "targetPpm", 0);
+  if (t_ppm <= 0 && prm && cJSON_IsObject(prm)) t_ppm = json_i64(prm, "targetPpm", 0);
+  if (t_ppm <= 0 && ep && cJSON_IsObject(ep)) t_ppm = json_i64(ep, "targetPpm", 0);
+
+  if (out_is_ppm_mode) {
+    if (mode && strcasecmp(mode, "ppm") == 0) {
+      *out_is_ppm_mode = true;
+    }
+  }
+  if (out_target_ppm && t_ppm > 0) {
+    *out_target_ppm = (uint32_t)t_ppm;
+  }
+}
+
+static bool apply_ppm_resolution_to_mixing_cfg(mixing_protocol_config_t *cfg,
+                                               bool is_ppm_mode,
+                                               uint32_t target_ppm,
+                                               const char *schedule_id) {
+  if (!cfg || !is_ppm_mode) return true;
+  uint32_t da_ml = 0, db_ml = 0;
+  char err_code[40] = {0};
+  esp_err_t err = calibration_mgr_resolve_ppm_dosing_ml(
+      target_ppm, cfg->raw_water_target_ml, &da_ml, &db_ml,
+      err_code, sizeof(err_code));
+  if (err != ESP_OK) {
+    char msg[160];
+    snprintf(msg, sizeof(msg),
+             "PPM Mode blocked for schedule '%s' (target=%u ppm, water=%lu mL): %s",
+             schedule_id ? schedule_id : "unknown",
+             (unsigned)target_ppm,
+             (unsigned long)cfg->raw_water_target_ml,
+             err_code[0] ? err_code : "PPM_RESOLUTION_FAILED");
+    ESP_LOGE(TAG, "%s", msg);
+    (void)event_mgr_log_context(LOG_LEVEL_ERROR, "FERTIGATION",
+                                err_code[0] ? err_code : "PPM_RESOLUTION_FAILED",
+                                msg, cfg->complex_id, cfg->gh_id, "nutrient_ppm",
+                                cfg->batch_id, 0);
+    return false;
+  }
+
+  /* Apply 1:1 AB Mix resolved volumes to Dosing A and Dosing B channels */
+  if (cfg->channel_count < 2) {
+    cfg->channel_count = 2;
+  }
+  if (!cfg->channels[0].component_id[0]) {
+    strncpy(cfg->channels[0].component_id, "pump_dosing_a",
+            sizeof(cfg->channels[0].component_id) - 1);
+  }
+  if (!cfg->channels[1].component_id[0]) {
+    strncpy(cfg->channels[1].component_id, "pump_dosing_b",
+            sizeof(cfg->channels[1].component_id) - 1);
+  }
+  cfg->channels[0].target_volume_ml = da_ml;
+  cfg->channels[1].target_volume_ml = db_ml;
+
+  nutrient_ppm_calibration_t cal;
+  if (calibration_mgr_get_nutrient_ppm(&cal) == ESP_OK) {
+    ESP_LOGI(TAG,
+             "PPM Mode resolved dynamically for '%s': target=%u ppm, raw=%.0f ppm, k=%.1f, water=%lu mL -> A=%u mL, B=%u mL",
+             schedule_id ? schedule_id : "unknown",
+             (unsigned)target_ppm, cal.raw_water_ppm, cal.ppm_yield_factor,
+             (unsigned long)cfg->raw_water_target_ml,
+             (unsigned)da_ml, (unsigned)db_ml);
+  }
+  return true;
+}
+
 static bool parse_runtime_schedule(cJSON *item, runtime_schedule_t *out) {
   if (!item || !out || !cJSON_IsObject(item))
     return false;
@@ -580,6 +662,7 @@ static bool parse_runtime_schedule(cJSON *item, runtime_schedule_t *out) {
   extract_schedule_recipe_params(item, &out->raw_water_ml, &out->dosing_a_ml,
                                  &out->dosing_b_ml, &out->threshold_percent,
                                  &out->post_mix_duration_sec);
+  extract_schedule_ppm_params(item, &out->is_ppm_mode, &out->target_ppm);
 
   const char *lsid = json_string(item, "linkedScheduleId");
   if (!lsid && params && cJSON_IsObject(params)) {
@@ -1935,6 +2018,7 @@ static esp_err_t sync_intents_locked(void) {
     extract_schedule_recipe_params(it, &rs->raw_water_ml, &rs->dosing_a_ml,
                                    &rs->dosing_b_ml, &rs->threshold_percent,
                                    &rs->post_mix_duration_sec);
+    extract_schedule_ppm_params(it, &rs->is_ppm_mode, &rs->target_ppm);
 
     char *printed = cJSON_PrintUnformatted(it);
     if (printed) {
@@ -7614,6 +7698,8 @@ esp_err_t scheduler_start_mixing_from_payload(const char *json_payload) {
   if (!v) v = cJSON_GetObjectItem(params, "scheduleId");
   if (v && cJSON_IsString(v) && v->valuestring[0]) sched_id = v->valuestring;
 
+  bool is_ppm_mode = false;
+  uint32_t target_ppm = 0;
   if (sched_id) {
     copy_string(cfg->schedule_id, sizeof(cfg->schedule_id), sched_id);
     runtime_schedule_t *rs = find_schedule_by_id(sched_id);
@@ -7633,6 +7719,8 @@ esp_err_t scheduler_start_mixing_from_payload(const char *json_payload) {
       if (rs->post_mix_duration_sec > 0) cfg->post_mix_duration_sec = rs->post_mix_duration_sec;
       if (rs->dosing_a_ml > 0) cfg->channels[0].target_volume_ml = (uint32_t)rs->dosing_a_ml;
       if (rs->dosing_b_ml > 0) cfg->channels[1].target_volume_ml = (uint32_t)rs->dosing_b_ml;
+      is_ppm_mode = rs->is_ppm_mode;
+      target_ppm = rs->target_ppm;
     }
   }
 
@@ -7641,6 +7729,7 @@ esp_err_t scheduler_start_mixing_from_payload(const char *json_payload) {
   uint32_t parsed_pm = 0;
   extract_schedule_recipe_params(root, &parsed_water_ml, &parsed_da_ml,
                                  &parsed_db_ml, &parsed_thr, &parsed_pm);
+  extract_schedule_ppm_params(root, &is_ppm_mode, &target_ppm);
   if (parsed_water_ml > 0) cfg->raw_water_target_ml = (uint32_t)parsed_water_ml;
   if (parsed_thr > 0) cfg->threshold_percent = parsed_thr;
   if (parsed_pm > 0) cfg->post_mix_duration_sec = parsed_pm;
@@ -7692,6 +7781,13 @@ esp_err_t scheduler_start_mixing_from_payload(const char *json_payload) {
   }
 
   resolve_gh_mixing_components(cfg->gh_id, plan, cfg);
+
+  if (!apply_ppm_resolution_to_mixing_cfg(cfg, is_ppm_mode, target_ppm,
+                                          cfg->schedule_id[0] ? cfg->schedule_id : cfg->batch_id)) {
+    cJSON_Delete(root);
+    free(cfg);
+    return ESP_ERR_INVALID_STATE;
+  }
 
   cJSON_Delete(root);
 
@@ -8398,6 +8494,8 @@ esp_err_t scheduler_reconcile_mixing_schedule(time_t now) {
             cfg->abort_check = scheduled_mixing_abort_check;
             cfg->pause_check = scheduled_mixing_pause_check;
 
+            bool sched_is_ppm_mode = rs->is_ppm_mode;
+            uint32_t sched_target_ppm = rs->target_ppm;
             if (rs->fertigation_payload_json[0]) {
               cJSON *root = cJSON_Parse(rs->fertigation_payload_json);
               if (root) {
@@ -8405,6 +8503,7 @@ esp_err_t scheduler_reconcile_mixing_schedule(time_t now) {
                 uint8_t pthr = 0;
                 uint32_t ppm = 0;
                 extract_schedule_recipe_params(root, &pw, &pda, &pdb, &pthr, &ppm);
+                extract_schedule_ppm_params(root, &sched_is_ppm_mode, &sched_target_ppm);
                 if (pw > 0) cfg->raw_water_target_ml = (uint32_t)pw;
                 if (pthr > 0) cfg->threshold_percent = pthr;
                 if (ppm > 0) cfg->post_mix_duration_sec = ppm;
@@ -8460,6 +8559,13 @@ esp_err_t scheduler_reconcile_mixing_schedule(time_t now) {
               }
             } else {
               resolve_gh_mixing_components(cfg->gh_id, NULL, cfg);
+            }
+
+            if (!apply_ppm_resolution_to_mixing_cfg(cfg, sched_is_ppm_mode,
+                                                    sched_target_ppm, rs->schedule_id)) {
+              rs->last_mixing_timestamp = occ_time;
+              free(cfg);
+              continue;
             }
 
             s_scheduled_mixing_abort_requested = false;

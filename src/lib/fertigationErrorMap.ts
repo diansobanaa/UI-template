@@ -41,6 +41,38 @@ const ERROR_DEFINITIONS: Record<string, ErrorDefinition> = {
     actionLabel: "Kalibrasi Pompa Sekarang",
     severity: "error",
   },
+  PPM_NOT_CALIBRATED: {
+    title: "Kalibrasi Nutrisi PPM Belum Dilakukan",
+    description: () =>
+      "Mode PPM diblokir karena koefisien nutrisi (k) dan PPM air baku belum dikalibrasi di ESP32. Lakukan kalibrasi uji encer dengan TDS pen meter terlebih dahulu.",
+    actionType: "CALIBRATE_PUMP",
+    actionLabel: "Buka Kalibrasi PPM",
+    severity: "error",
+  },
+  PPM_BELOW_RAW_WATER: {
+    title: "Target PPM Lebih Rendah dari Air Baku",
+    description: () =>
+      "Target PPM yang diminta lebih rendah atau sama dengan PPM air baku terkalibrasi. Naikkan Target PPM atau perbarui PPM air baku.",
+    actionType: "SYNC_SCHEDULE",
+    actionLabel: "Perbaiki Target PPM",
+    severity: "error",
+  },
+  PPM_EXCEEDS_MAX_LIMIT: {
+    title: "Target PPM Melebihi Batas Aman (3000 PPM)",
+    description: () =>
+      "Target PPM melebihi plafon keamanan maksimum 3000 PPM (Crop Burn Protection). Turunkan Target PPM agar aman bagi tanaman.",
+    actionType: "SYNC_SCHEDULE",
+    actionLabel: "Turunkan Target PPM",
+    severity: "error",
+  },
+  DOSING_VOLUME_TOO_SMALL: {
+    title: "Volume Dosis Terhitung Terlalu Kecil (< 5 mL)",
+    description: () =>
+      "Volume pekatan hasil perhitungan PPM berada di bawah ambang presisi minimum 5 mL. Naikkan target volume air atau Target PPM.",
+    actionType: "SYNC_SCHEDULE",
+    actionLabel: "Sesuaikan Target",
+    severity: "error",
+  },
   DOSING_RATE_INVALID: {
     title: "Laju Alir Pompa Tidak Valid",
     description: (comp) =>

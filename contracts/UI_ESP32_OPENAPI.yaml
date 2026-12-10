@@ -3705,18 +3705,45 @@ components:
           description: "@deprecated Use rateRawWaterPumpMlSec. Well pump is 220V AC, not 12V raw water pump."
         flowRawPulsesPerL: { type: number, minimum: 0 }
         flowFertPulsesPerL: { type: number, minimum: 0 }
+        nutrientPpm:
+          $ref: "#/components/schemas/NutrientPpmCalibration"
         records:
           type: array
           description: "Persistent calibration records stored in NVS"
           items:
             $ref: "#/components/schemas/CalibrationRecord"
 
+    NutrientPpmCalibration:
+      type: object
+      description: "ESP32-authoritative feed-forward nutrient PPM calibration (1:1 AB Mix via handheld TDS/PPM pen)"
+      properties:
+        calibrated: { type: boolean }
+        rawWaterPpm: { type: number, minimum: 0, maximum: 1000 }
+        ppmYieldFactor: { type: number, minimum: 0, maximum: 1000, description: "k factor in PPM per (mL/L) for 1:1 AB Mix" }
+        sampleWaterL: { type: number, minimum: 0 }
+        sampleDosingMl: { type: number, minimum: 0 }
+        sampleMeasuredPpm: { type: number, minimum: 0 }
+        waterTempC: { type: number }
+        ppmScale: { type: integer, enum: [500, 700], default: 500 }
+        calibratedAtMs: { type: integer, format: int64 }
+        operator: { type: string }
+        maxTargetPpm: { type: integer, default: 3000 }
+        minDosingMl: { type: integer, default: 5 }
+
     SetCalibrationRateRequest:
       type: object
-      required: [componentId, rateValue]
       properties:
         componentId: { type: string }
+        calibrationType: { type: string, enum: [DOSING_RATE, PUMP_RATE, FLOW, NUTRIENT_PPM] }
         rateValue: { type: number, minimum: 0.001 }
+        rawWaterPpm: { type: number, minimum: 0, maximum: 1000 }
+        ppmYieldFactor: { type: number, minimum: 20, maximum: 1000 }
+        sampleWaterL: { type: number, minimum: 0.1 }
+        sampleDosingMl: { type: number, minimum: 0.5 }
+        sampleMeasuredPpm: { type: number, minimum: 1 }
+        waterTempC: { type: number }
+        ppmScale: { type: integer, enum: [500, 700] }
+        operator: { type: string }
 
     MixingTestChannelRequest:
       type: object

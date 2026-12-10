@@ -105,6 +105,37 @@ esp_err_t calibration_mgr_set_flow_pulses_calibration(const char *component_id, 
 #define ZJB1_PULSES_PER_LITER_DEFAULT   660.0f
 #define FS400A_PULSES_PER_LITER_DEFAULT 288.0f
 
+/* Authoritative Nutrient PPM Feed-Forward Calibration (1:1 AB Mix) */
+#define NUTRIENT_PPM_MAX_TARGET         3000U
+#define NUTRIENT_PPM_MIN_DOSING_ML      5U
+#define NUTRIENT_PPM_MAX_RAW_WATER      1000.0f
+#define NUTRIENT_PPM_MIN_YIELD_K        20.0f
+#define NUTRIENT_PPM_MAX_YIELD_K        1000.0f
+
+typedef struct {
+    bool calibrated;
+    float raw_water_ppm;        /* 0 .. 1000 ppm */
+    float ppm_yield_factor;     /* k: 20 .. 1000 ppm per (mL/L), 1:1 AB Mix */
+    float sample_water_l;       /* benchtop dilution test water volume (L) */
+    float sample_dosing_ml;     /* benchtop dilution test stock per channel (mL) */
+    float sample_measured_ppm;  /* benchtop dilution test final reading (ppm) */
+    float water_temp_c;         /* optional DS18B20 water temp during calibration */
+    uint16_t ppm_scale;         /* 500 or 700 (metadata for EC conversion) */
+    int64_t calibrated_at_ms;
+    char operator_id[48];
+} nutrient_ppm_calibration_t;
+
+esp_err_t calibration_mgr_get_nutrient_ppm(nutrient_ppm_calibration_t *out);
+bool calibration_mgr_is_nutrient_ppm_calibrated(void);
+esp_err_t calibration_mgr_set_nutrient_ppm(const nutrient_ppm_calibration_t *cfg);
+esp_err_t calibration_mgr_populate_nutrient_ppm_json(cJSON *out_obj);
+esp_err_t calibration_mgr_resolve_ppm_dosing_ml(uint32_t target_ppm,
+                                                uint32_t target_water_ml,
+                                                uint32_t *out_dosing_a_ml,
+                                                uint32_t *out_dosing_b_ml,
+                                                char *out_err_code,
+                                                size_t err_len);
+
 float calibration_mgr_get_flow_raw_pulses_per_l(void);
 bool calibration_mgr_is_flow_raw_calibrated(void);
 esp_err_t calibration_mgr_set_flow_raw_pulses_per_l(float pulses_per_l);

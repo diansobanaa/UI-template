@@ -16,6 +16,7 @@
 #include <string.h>
 #include <strings.h>
 #include <stdlib.h>
+#include <math.h>
 
 static const char *TAG = "CALIB_MGR";
 #define MAX_CAL_RECORDS 32
@@ -31,6 +32,18 @@ static calibration_record_t s_records[MAX_CAL_RECORDS];
 static size_t s_record_count = 0;
 static float s_flow_raw_pulses_per_l = ZJB1_PULSES_PER_LITER_DEFAULT;
 static float s_flow_fert_pulses_per_l = FS400A_PULSES_PER_LITER_DEFAULT;
+static nutrient_ppm_calibration_t s_nutrient_ppm = {
+    .calibrated = false,
+    .raw_water_ppm = 0.0f,
+    .ppm_yield_factor = 0.0f,
+    .sample_water_l = 1.0f,
+    .sample_dosing_ml = 5.0f,
+    .sample_measured_ppm = 0.0f,
+    .water_temp_c = 0.0f,
+    .ppm_scale = 500,
+    .calibrated_at_ms = 0,
+    .operator_id = ""
+};
 static bool s_calibration_running_component = false;
 
 /* Canonical Mixing & Dosing hardware test state */
@@ -78,7 +91,8 @@ static bool calibration_type_supported(const char *type)
     if (!type || !type[0]) return false;
     return strcasecmp(type, "DOSING_RATE") == 0 || strcasecmp(type, "PUMP_RATE") == 0 ||
            strcasecmp(type, "FLOW") == 0 || strcasecmp(type, "LEVEL") == 0 ||
-           strcasecmp(type, "PH") == 0 || strcasecmp(type, "EC") == 0;
+           strcasecmp(type, "PH") == 0 || strcasecmp(type, "EC") == 0 ||
+           strcasecmp(type, "NUTRIENT_PPM") == 0;
 }
 
 static bool calibration_type_matches(const char *t1, const char *t2)
@@ -230,6 +244,21 @@ static esp_err_t persist_locked(void)
     cJSON_AddNumberToObject(root, "schemaVersion", 3);
     cJSON_AddNumberToObject(root, "flowRawPulsesPerL", s_flow_raw_pulses_per_l);
     cJSON_AddNumberToObject(root, "flowFertPulsesPerL", s_flow_fert_pulses_per_l);
+    if (s_nutrient_ppm.calibrated && s_nutrient_ppm.ppm_yield_factor > 0.0f) {
+        cJSON *np = cJSON_AddObjectToObject(root, "nutrientPpm");
+        if (np) {
+            cJSON_AddBoolToObject(np, "calibrated", true);
+            cJSON_AddNumberToObject(np, "rawWaterPpm", s_nutrient_ppm.raw_water_ppm);
+            cJSON_AddNumberToObject(np, "ppmYieldFactor", s_nutrient_ppm.ppm_yield_factor);
+            cJSON_AddNumberToObject(np, "sampleWaterL", s_nutrient_ppm.sample_water_l);
+            cJSON_AddNumberToObject(np, "sampleDosingMl", s_nutrient_ppm.sample_dosing_ml);
+            cJSON_AddNumberToObject(np, "sampleMeasuredPpm", s_nutrient_ppm.sample_measured_ppm);
+            cJSON_AddNumberToObject(np, "waterTempC", s_nutrient_ppm.water_temp_c);
+            cJSON_AddNumberToObject(np, "ppmScale", s_nutrient_ppm.ppm_scale ? s_nutrient_ppm.ppm_scale : 500);
+            cJSON_AddNumberToObject(np, "calibratedAtMs", (double)s_nutrient_ppm.calibrated_at_ms);
+            cJSON_AddStringToObject(np, "operator", s_nutrient_ppm.operator_id[0] ? s_nutrient_ppm.operator_id : "operator");
+        }
+    }
     cJSON *records = cJSON_AddArrayToObject(root, "records");
     for (size_t i = 0; i < s_record_count; ++i) {
         if (record_superseded_locked(i)) continue;
@@ -295,6 +324,13 @@ static esp_err_t persist_locked(void)
         compact_blob.rate_pump_raw = s_records[idx_raw].rate_ml_sec;
     }
 
+    if (s_nutrient_ppm.calibrated && s_nutrient_ppm.ppm_yield_factor >= NUTRIENT_PPM_MIN_YIELD_K) {
+        compact_blob.nutrient_raw_water_ppm = s_nutrient_ppm.raw_water_ppm;
+        compact_blob.nutrient_ppm_yield_k = s_nutrient_ppm.ppm_yield_factor;
+        compact_blob.nutrient_ppm_scale = s_nutrient_ppm.ppm_scale ? s_nutrient_ppm.ppm_scale : 500;
+        compact_blob.nutrient_ppm_calibrated = 1;
+    }
+
     esp_err_t compact_err = storage_mgr_save_calibration_compact(&compact_blob);
 
     if (err == ESP_OK || compact_err == ESP_OK) {
@@ -331,6 +367,33 @@ static void load_persisted(void)
                     cJSON *fert = cJSON_GetObjectItem(root, "flowFertPulsesPerL");
                     if (raw && cJSON_IsNumber(raw) && raw->valuedouble > 0) s_flow_raw_pulses_per_l = (float)raw->valuedouble;
                     if (fert && cJSON_IsNumber(fert) && fert->valuedouble > 0) s_flow_fert_pulses_per_l = (float)fert->valuedouble;
+                    cJSON *np = cJSON_GetObjectItem(root, "nutrientPpm");
+                    if (np && cJSON_IsObject(np)) {
+                        cJSON *cal = cJSON_GetObjectItem(np, "calibrated");
+                        cJSON *k = cJSON_GetObjectItem(np, "ppmYieldFactor");
+                        cJSON *rw = cJSON_GetObjectItem(np, "rawWaterPpm");
+                        if (cal && cJSON_IsTrue(cal) && k && cJSON_IsNumber(k) &&
+                            k->valuedouble >= NUTRIENT_PPM_MIN_YIELD_K && k->valuedouble <= NUTRIENT_PPM_MAX_YIELD_K) {
+                            s_nutrient_ppm.calibrated = true;
+                            s_nutrient_ppm.ppm_yield_factor = (float)k->valuedouble;
+                            s_nutrient_ppm.raw_water_ppm = (rw && cJSON_IsNumber(rw) && rw->valuedouble >= 0.0) ? (float)rw->valuedouble : 0.0f;
+                            cJSON *sw = cJSON_GetObjectItem(np, "sampleWaterL");
+                            cJSON *sd = cJSON_GetObjectItem(np, "sampleDosingMl");
+                            cJSON *sm = cJSON_GetObjectItem(np, "sampleMeasuredPpm");
+                            cJSON *wt = cJSON_GetObjectItem(np, "waterTempC");
+                            cJSON *sc = cJSON_GetObjectItem(np, "ppmScale");
+                            cJSON *ca = cJSON_GetObjectItem(np, "calibratedAtMs");
+                            cJSON *op = cJSON_GetObjectItem(np, "operator");
+                            if (sw && cJSON_IsNumber(sw) && sw->valuedouble > 0) s_nutrient_ppm.sample_water_l = (float)sw->valuedouble;
+                            if (sd && cJSON_IsNumber(sd) && sd->valuedouble > 0) s_nutrient_ppm.sample_dosing_ml = (float)sd->valuedouble;
+                            if (sm && cJSON_IsNumber(sm) && sm->valuedouble > 0) s_nutrient_ppm.sample_measured_ppm = (float)sm->valuedouble;
+                            if (wt && cJSON_IsNumber(wt)) s_nutrient_ppm.water_temp_c = (float)wt->valuedouble;
+                            s_nutrient_ppm.ppm_scale = (sc && cJSON_IsNumber(sc) && (sc->valueint == 500 || sc->valueint == 700)) ? (uint16_t)sc->valueint : 500;
+                            if (ca && cJSON_IsNumber(ca)) s_nutrient_ppm.calibrated_at_ms = (int64_t)ca->valuedouble;
+                            if (op && cJSON_IsString(op)) copy_str(s_nutrient_ppm.operator_id, sizeof(s_nutrient_ppm.operator_id), op->valuestring);
+                            restored_from_json = true;
+                        }
+                    }
                     cJSON *records = cJSON_GetObjectItem(root, "records");
                     if (records && cJSON_IsArray(records)) {
                         cJSON *item = NULL;
@@ -450,6 +513,19 @@ static void load_persisted(void)
                 need_sync = true;
                 ESP_LOGI(TAG, "Restored pump_submersible from NVS compact: %.2f mL/s", r->rate_ml_sec);
             }
+        }
+
+        if (compact_blob.nutrient_ppm_calibrated &&
+            compact_blob.nutrient_ppm_yield_k >= NUTRIENT_PPM_MIN_YIELD_K &&
+            compact_blob.nutrient_ppm_yield_k <= NUTRIENT_PPM_MAX_YIELD_K &&
+            !s_nutrient_ppm.calibrated) {
+            s_nutrient_ppm.calibrated = true;
+            s_nutrient_ppm.raw_water_ppm = compact_blob.nutrient_raw_water_ppm >= 0.0f ? compact_blob.nutrient_raw_water_ppm : 0.0f;
+            s_nutrient_ppm.ppm_yield_factor = compact_blob.nutrient_ppm_yield_k;
+            s_nutrient_ppm.ppm_scale = (compact_blob.nutrient_ppm_scale == 700) ? 700 : 500;
+            need_sync = true;
+            ESP_LOGI(TAG, "Restored NUTRIENT_PPM from NVS compact: raw=%.0f ppm, k=%.1f",
+                     s_nutrient_ppm.raw_water_ppm, s_nutrient_ppm.ppm_yield_factor);
         }
 
         if (need_sync) {
@@ -1199,6 +1275,134 @@ float calibration_mgr_get_flow_fert_pulses_per_l(void)
 }
 bool calibration_mgr_is_flow_fert_calibrated(void) { return calibration_mgr_get_flow_fert_pulses_per_l() > 0.0f; }
 esp_err_t calibration_mgr_set_flow_fert_pulses_per_l(float pulses_per_l) { if(pulses_per_l<=0)return ESP_ERR_INVALID_ARG; if(!s_mutex)return ESP_ERR_INVALID_STATE; if(xSemaphoreTake(s_mutex,portMAX_DELAY)!=pdTRUE)return ESP_FAIL; float old=s_flow_fert_pulses_per_l; s_flow_fert_pulses_per_l=pulses_per_l; esp_err_t e=persist_locked(); if(e!=ESP_OK)s_flow_fert_pulses_per_l=old; xSemaphoreGive(s_mutex); return e; }
+
+esp_err_t calibration_mgr_get_nutrient_ppm(nutrient_ppm_calibration_t *out)
+{
+    if (!out) return ESP_ERR_INVALID_ARG;
+    if (!s_mutex) {
+        *out = s_nutrient_ppm;
+        return ESP_OK;
+    }
+    if (xSemaphoreTake(s_mutex, portMAX_DELAY) != pdTRUE) return ESP_FAIL;
+    *out = s_nutrient_ppm;
+    xSemaphoreGive(s_mutex);
+    return ESP_OK;
+}
+
+bool calibration_mgr_is_nutrient_ppm_calibrated(void)
+{
+    nutrient_ppm_calibration_t cfg;
+    if (calibration_mgr_get_nutrient_ppm(&cfg) != ESP_OK) return false;
+    return cfg.calibrated && cfg.ppm_yield_factor >= NUTRIENT_PPM_MIN_YIELD_K &&
+           cfg.ppm_yield_factor <= NUTRIENT_PPM_MAX_YIELD_K;
+}
+
+esp_err_t calibration_mgr_set_nutrient_ppm(const nutrient_ppm_calibration_t *cfg)
+{
+    if (!cfg) return ESP_ERR_INVALID_ARG;
+    if (!s_mutex) return ESP_ERR_INVALID_STATE;
+    if (cfg->raw_water_ppm < 0.0f || cfg->raw_water_ppm > NUTRIENT_PPM_MAX_RAW_WATER) return ESP_ERR_INVALID_ARG;
+    if (cfg->ppm_yield_factor < NUTRIENT_PPM_MIN_YIELD_K || cfg->ppm_yield_factor > NUTRIENT_PPM_MAX_YIELD_K) return ESP_ERR_INVALID_ARG;
+
+    if (xSemaphoreTake(s_mutex, portMAX_DELAY) != pdTRUE) return ESP_FAIL;
+    nutrient_ppm_calibration_t backup = s_nutrient_ppm;
+
+    s_nutrient_ppm = *cfg;
+    s_nutrient_ppm.calibrated = true;
+    if (s_nutrient_ppm.ppm_scale != 500 && s_nutrient_ppm.ppm_scale != 700) {
+        s_nutrient_ppm.ppm_scale = 500;
+    }
+    if (!s_nutrient_ppm.operator_id[0]) {
+        copy_str(s_nutrient_ppm.operator_id, sizeof(s_nutrient_ppm.operator_id), "operator");
+    }
+    time_t now_sec = time(NULL);
+    if (now_sec >= 1704067200) {
+        s_nutrient_ppm.calibrated_at_ms = (int64_t)now_sec * 1000LL;
+    } else if (s_nutrient_ppm.calibrated_at_ms <= 0) {
+        s_nutrient_ppm.calibrated_at_ms = (int64_t)esp_timer_get_time() / 1000LL;
+    }
+
+    esp_err_t err = persist_locked();
+    if (err != ESP_OK) {
+        s_nutrient_ppm = backup;
+    }
+    xSemaphoreGive(s_mutex);
+
+    if (err == ESP_OK) {
+        ESP_LOGI(TAG, "NUTRIENT_PPM calibration saved: raw=%.1f ppm, k=%.2f ppm/(mL/L), scale=%u",
+                 cfg->raw_water_ppm, cfg->ppm_yield_factor, (unsigned)s_nutrient_ppm.ppm_scale);
+        (void)event_mgr_log_context(LOG_LEVEL_INFO, "CALIBRATION", "NUTRIENT_PPM_CALIBRATED",
+                                    "Nutrient PPM feed-forward calibration updated.",
+                                    device_complex_id(), NULL, "nutrient_ppm", NULL, 1);
+    }
+    return err;
+}
+
+esp_err_t calibration_mgr_populate_nutrient_ppm_json(cJSON *out_obj)
+{
+    if (!out_obj) return ESP_ERR_INVALID_ARG;
+    nutrient_ppm_calibration_t cfg;
+    if (calibration_mgr_get_nutrient_ppm(&cfg) != ESP_OK) return ESP_FAIL;
+
+    cJSON_AddBoolToObject(out_obj, "calibrated", cfg.calibrated);
+    cJSON_AddNumberToObject(out_obj, "rawWaterPpm", cfg.raw_water_ppm);
+    cJSON_AddNumberToObject(out_obj, "ppmYieldFactor", cfg.ppm_yield_factor);
+    cJSON_AddNumberToObject(out_obj, "sampleWaterL", cfg.sample_water_l);
+    cJSON_AddNumberToObject(out_obj, "sampleDosingMl", cfg.sample_dosing_ml);
+    cJSON_AddNumberToObject(out_obj, "sampleMeasuredPpm", cfg.sample_measured_ppm);
+    cJSON_AddNumberToObject(out_obj, "waterTempC", cfg.water_temp_c);
+    cJSON_AddNumberToObject(out_obj, "ppmScale", cfg.ppm_scale ? cfg.ppm_scale : 500);
+    cJSON_AddNumberToObject(out_obj, "calibratedAtMs", (double)cfg.calibrated_at_ms);
+    cJSON_AddStringToObject(out_obj, "operator", cfg.operator_id[0] ? cfg.operator_id : "operator");
+    cJSON_AddNumberToObject(out_obj, "maxTargetPpm", NUTRIENT_PPM_MAX_TARGET);
+    cJSON_AddNumberToObject(out_obj, "minDosingMl", NUTRIENT_PPM_MIN_DOSING_ML);
+    return ESP_OK;
+}
+
+esp_err_t calibration_mgr_resolve_ppm_dosing_ml(uint32_t target_ppm,
+                                                uint32_t target_water_ml,
+                                                uint32_t *out_dosing_a_ml,
+                                                uint32_t *out_dosing_b_ml,
+                                                char *out_err_code,
+                                                size_t err_len)
+{
+    if (out_dosing_a_ml) *out_dosing_a_ml = 0;
+    if (out_dosing_b_ml) *out_dosing_b_ml = 0;
+    if (out_err_code && err_len > 0) out_err_code[0] = '\0';
+
+    nutrient_ppm_calibration_t cfg;
+    if (calibration_mgr_get_nutrient_ppm(&cfg) != ESP_OK || !cfg.calibrated ||
+        cfg.ppm_yield_factor < NUTRIENT_PPM_MIN_YIELD_K ||
+        cfg.ppm_yield_factor > NUTRIENT_PPM_MAX_YIELD_K) {
+        if (out_err_code) copy_str(out_err_code, err_len, "PPM_NOT_CALIBRATED");
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (target_water_ml == 0) {
+        if (out_err_code) copy_str(out_err_code, err_len, "INVALID_TARGET_WATER");
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (target_ppm == 0 || target_ppm > NUTRIENT_PPM_MAX_TARGET) {
+        if (out_err_code) copy_str(out_err_code, err_len, "PPM_EXCEEDS_MAX_LIMIT");
+        return ESP_ERR_INVALID_ARG;
+    }
+    float delta_ppm = (float)target_ppm - cfg.raw_water_ppm;
+    if (delta_ppm <= 0.0f) {
+        if (out_err_code) copy_str(out_err_code, err_len, "PPM_BELOW_RAW_WATER");
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    float water_l = (float)target_water_ml / 1000.0f;
+    float dose_ml_f = (delta_ppm / cfg.ppm_yield_factor) * water_l;
+    uint32_t dose_ml = (uint32_t)lroundf(dose_ml_f);
+    if (dose_ml < NUTRIENT_PPM_MIN_DOSING_ML) {
+        if (out_err_code) copy_str(out_err_code, err_len, "DOSING_VOLUME_TOO_SMALL");
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    if (out_dosing_a_ml) *out_dosing_a_ml = dose_ml;
+    if (out_dosing_b_ml) *out_dosing_b_ml = dose_ml;
+    return ESP_OK;
+}
 
 /* -------------------------------------------------------------
  * Canonical Mixing & Dosing hardware test execution via protocol_mixing

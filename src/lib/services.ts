@@ -3182,6 +3182,52 @@ export const calibrationService = {
       await esp32Client.saveFlowPulses(rawPulsesPerL, fertPulsesPerL, state, version);
     }
   },
+  async getNutrientPpm(): Promise<import("./types").NutrientPpmCalibration | null> {
+    const rates = await this.getRates();
+    return rates?.nutrientPpm ?? null;
+  },
+  async saveNutrientPpm(payload: {
+    rawWaterPpm: number;
+    ppmYieldFactor: number;
+    sampleWaterL?: number;
+    sampleDosingMl?: number;
+    sampleMeasuredPpm?: number;
+    waterTempC?: number;
+    ppmScale?: 500 | 700;
+    operator?: string;
+  }): Promise<import("./types").NutrientPpmCalibration> {
+    if (isDirectEsp32Enabled()) {
+      const res = await esp32Client.saveNutrientPpmCalibration(payload);
+      return res?.nutrientPpm ?? {
+        calibrated: true,
+        rawWaterPpm: payload.rawWaterPpm,
+        ppmYieldFactor: payload.ppmYieldFactor,
+        sampleWaterL: payload.sampleWaterL,
+        sampleDosingMl: payload.sampleDosingMl,
+        sampleMeasuredPpm: payload.sampleMeasuredPpm,
+        waterTempC: payload.waterTempC,
+        ppmScale: payload.ppmScale ?? 500,
+        calibratedAtMs: Date.now(),
+        operator: payload.operator ?? "operator",
+        maxTargetPpm: 3000,
+        minDosingMl: 5,
+      };
+    }
+    return {
+      calibrated: true,
+      rawWaterPpm: payload.rawWaterPpm,
+      ppmYieldFactor: payload.ppmYieldFactor,
+      sampleWaterL: payload.sampleWaterL,
+      sampleDosingMl: payload.sampleDosingMl,
+      sampleMeasuredPpm: payload.sampleMeasuredPpm,
+      waterTempC: payload.waterTempC,
+      ppmScale: payload.ppmScale ?? 500,
+      calibratedAtMs: Date.now(),
+      operator: payload.operator ?? "operator",
+      maxTargetPpm: 3000,
+      minDosingMl: 5,
+    };
+  },
   async startMixingTest(request: MixingTestRequest): Promise<MixingTestStatus> {
     if (isDirectEsp32Enabled()) {
       return await esp32Client.startMixingTest(request);

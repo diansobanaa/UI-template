@@ -1,3 +1,29 @@
+## SP-094-PPM-MODE-ESP32-AUTHORITATIVE — Fertigation Target → PPM Mode (ESP32-Authoritative Feed-Forward Calibration, Runtime Resolver & Web UI)
+- **Date**: 2026-12-11
+- **Status**: COMPLETE & VERIFIED (Frontend Build PASS `1,858.06 kB`, `npm test` E2E Contract PASS, 6/6 PPM Execution-Plan Assertions PASS, ESP32 Firmware Build PASS `0x1ba070` bytes / 42% free [ESP-IDF v5.5.5], Live WiFi OTA `deploy_ota.ps1` PASS `23.07s` ke `ota_0` di `192.168.0.120`, Live Hardware API Verification PASS: NVS v1→v2 lossless migration terverifikasi + `nutrientPpm` aktif + validasi HTTP `422` aktif).
+- **Objective**:
+  1. **ESP32 Authoritative Storage & Calibration (`storage_mgr.h/.c`, `calibration_mgr.h/.c`, `api_calibration_handlers.c`):**
+     - Meng-upgrade NVS `cal_compact` ke v2 dengan loader migrasi lossless dari v1 (mempertahankan seluruh kalibrasi pompa/flow existing tanpa reset).
+     - Menambahkan profil `NUTRIENT_PPM` (rasio tetap AB Mix `1:1`, plafon keras `3000 PPM`, dosis minimum `5 mL`, rentang `k = 20..1000`, `rawWaterPpm = 0..1000`) beserta `calibration_mgr_resolve_ppm_dosing_ml()`, persistensi 3 lapis (SPIFFS + MicroSD + NVS `cal_compact`), serta dukungan pada `GET/POST /api/v1/calibration/rate`.
+  2. **ESP32 Runtime Dynamic Resolver (`scheduler.c`):**
+     - Menambahkan parsing `targetMode="ppm"` & `targetPpm` pada `runtime_schedule_t`, dan `apply_ppm_resolution_to_mixing_cfg()` pada kedua titik peluncuran `protocol_mixing()` (terjadwal & on-demand) agar setiap eksekusi selalu menghitung volume mL *just-in-time* dari kalibrasi terbaru serta memblokir eksekusi jika belum dikalibrasi atau melanggar safety interlock.
+  3. **OpenAPI, Math, Compiler & Web UI (`UI_ESP32_OPENAPI.yaml`, `calibration-math.ts`, `schedule-compiler.js`, `execution-plan-generator.js`, `NutrientPpmCalibrationCard.tsx`, `calibration/page.tsx`, `AddFertigationDrawer.tsx`, `fertigationErrorMap.ts`):**
+     - Menambahkan kartu **Kalibrasi Nutrisi PPM (TDS Pen Meter)** di `/calibration` lengkap dengan uji encer 4-field, preset `1 L`/`10 L`, suhu air live DS18B20, simulasi tangki `100 L`, dan tab **Verifikasi & Auto-Tune Pasca-Mixing** (koreksi 1-klik faktor `k` bila deviasi > ±5%).
+     - Mengintegrasikan blokir keras (bila belum dikalibrasi) + Live Preview mL & estimasi durasi pompa pada `AddFertigationDrawer.tsx`.
+- **Verification Results**:
+  - `npm run build` (`tsc -b && vite build`): **PASS** (`dist/index.html` `1,858.06 kB`, 0 TypeScript errors).
+  - `npm test` (`verify_e2e_contracts.mjs --mock`): **PASS** (28 OpenAPI endpoints, 26 ESP32 handlers, E2E REST PASS).
+  - PPM Execution-Plan Unit Assertions (`verify_ppm.mjs`): **PASS** (6/6: uncalibrated block, Day-1 `1200 PPM/100L → 500 mL`, Day-11 recalibration `→ 560 mL`, `3000 PPM` allow, `3001 PPM` block, `<= rawWaterPpm` block, `< 5 mL` block).
+  - ESP32 Build (`scripts/build_esp32.ps1`, ESP-IDF `v5.5.5`): **PASS** (`agrotech_esp32.bin` `0x1ba070` bytes / 42% free, 0 warnings in changed files).
+  - Live WiFi OTA (`scripts/deploy_ota.ps1 -Esp32Ip 192.168.0.120`): **PASS** (`1768.11 KB` dalam `23.07s` → `ota_0`, `HEALTHY / RUNNING`).
+  - Live ESP32 API (`GET/POST /api/v1/calibration/rate` di `192.168.0.120`): **PASS** — seluruh kalibrasi existing utuh (`pump_dosing_a=1.835`, `pump_dosing_b=1.235`, `pump_submersible=140`, `flowRawPulsesPerL=680.38`), `nutrientPpm` aktif (`calibrated=false`, `maxTargetPpm=3000`, `minDosingMl=5`), dan payload invalid (`k=5`) ditolak dengan `HTTP 422`.
+  - Physical tank dosing verification with handheld TDS pen: menunggu uji lapangan operator setelah input kalibrasi uji encer di `/calibration`.
+- **Changed Files**:
+  - Firmware: `esp32/main/storage/storage_mgr.h`, `esp32/main/storage/storage_mgr.c`, `esp32/main/services/calibration_mgr.h`, `esp32/main/services/calibration_mgr.c`, `esp32/main/http/api_calibration_handlers.c`, `esp32/main/services/scheduler.c`.
+  - Contract: `contracts/UI_ESP32_OPENAPI.yaml`.
+  - Frontend: `src/lib/types.ts`, `src/lib/api/contracts.ts`, `src/lib/calibration-math.ts`, `src/lib/api/esp32-client.ts`, `src/lib/services.ts`, `src/lib/fertigationErrorMap.ts`, `src/lib/runtime/schedule-compiler.js`, `src/lib/runtime/execution-plan-generator.js`, `src/components/calibration/NutrientPpmCalibrationCard.tsx` (new), `src/app/calibration/page.tsx`, `src/components/schedule/AddFertigationDrawer.tsx`.
+  - Canonical Docs: `docs/PPM_CALIBRATION_AND_DOSING_TRANSLATION_PLAN.md`, `AI_PROGRESS.md`, `AI_HANDOVER.md`.
+
 ## SP-093-MICROSD-CLEAN-PREAMBLE-AND-FULL-HARDWARE-RECOVERY — Verifikasi Penuh MicroSD Attempt 1/3, I2C (3 Dev), TFT & WiFi OTA
 - **Date**: 2026-12-11
 - **Status**: COMPLETE & VERIFIED ON PHYSICAL HARDWARE (Build & WiFi OTA `deploy_ota.ps1` PASS `19.46s` ke `ota_1` [ESP-IDF v5.5.5], Live `COM3` Reset Verification PASS: I2C `3/3` [`0x44`, `0x57`, `0x68`], MicroSD mount `attempt 1/3` `7431 MB` + `Phase C R/W PASS`, `0` error `0x102`/`0x107`/`0x108`, TFT ST7735 `SPI3_HOST` aktif, Tamper Loop `TAMPER OK`).

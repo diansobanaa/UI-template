@@ -1255,13 +1255,63 @@ esp_err_t storage_mgr_save_calibration_compact(const calibration_compact_blob_t 
     return err;
 }
 
+typedef struct {
+    uint32_t magic;
+    uint32_t version;
+    float flow_raw_pulses_per_l;
+    float flow_fert_pulses_per_l;
+    float rate_dosing_a;
+    float rate_dosing_b;
+    float rate_pump_raw;
+    uint32_t updated_at_epoch;
+    uint32_t crc32;
+} calibration_compact_blob_v1_t;
+
 esp_err_t storage_mgr_load_calibration_compact(calibration_compact_blob_t *out_blob)
 {
     if (!out_blob) return ESP_ERR_INVALID_ARG;
+    memset(out_blob, 0, sizeof(*out_blob));
 
     nvs_handle_t handle;
     esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READONLY, &handle);
     if (err != ESP_OK) return err;
+
+    size_t required_len = 0;
+    err = nvs_get_blob(handle, "cal_compact", NULL, &required_len);
+    if (err != ESP_OK) {
+        nvs_close(handle);
+        return err;
+    }
+
+    if (required_len == sizeof(calibration_compact_blob_v1_t)) {
+        calibration_compact_blob_v1_t v1;
+        size_t len = sizeof(v1);
+        err = nvs_get_blob(handle, "cal_compact", &v1, &len);
+        nvs_close(handle);
+        if (err != ESP_OK || len != sizeof(v1)) return ESP_ERR_INVALID_SIZE;
+        if (v1.magic != CALIBRATION_COMPACT_MAGIC) return ESP_ERR_INVALID_STATE;
+        uint32_t expected_crc = esp_rom_crc32_le(0, (const uint8_t *)&v1, offsetof(calibration_compact_blob_v1_t, crc32));
+        if (v1.crc32 != expected_crc) return ESP_ERR_INVALID_CRC;
+        out_blob->magic = v1.magic;
+        out_blob->version = v1.version;
+        out_blob->flow_raw_pulses_per_l = v1.flow_raw_pulses_per_l;
+        out_blob->flow_fert_pulses_per_l = v1.flow_fert_pulses_per_l;
+        out_blob->rate_dosing_a = v1.rate_dosing_a;
+        out_blob->rate_dosing_b = v1.rate_dosing_b;
+        out_blob->rate_pump_raw = v1.rate_pump_raw;
+        out_blob->updated_at_epoch = v1.updated_at_epoch;
+        out_blob->nutrient_ppm_scale = 500;
+        out_blob->nutrient_ppm_calibrated = 0;
+        ESP_LOGI(TAG, "Migrated v1 compact calibration from NVS: raw=%.1f fert=%.1f dosA=%.2f dosB=%.2f rawP=%.2f",
+                 out_blob->flow_raw_pulses_per_l, out_blob->flow_fert_pulses_per_l,
+                 out_blob->rate_dosing_a, out_blob->rate_dosing_b, out_blob->rate_pump_raw);
+        return ESP_OK;
+    }
+
+    if (required_len != sizeof(calibration_compact_blob_t)) {
+        nvs_close(handle);
+        return ESP_ERR_INVALID_SIZE;
+    }
 
     size_t len = sizeof(calibration_compact_blob_t);
     err = nvs_get_blob(handle, "cal_compact", out_blob, &len);
@@ -1282,9 +1332,10 @@ esp_err_t storage_mgr_load_calibration_compact(calibration_compact_blob_t *out_b
         return ESP_ERR_INVALID_CRC;
     }
 
-    ESP_LOGI(TAG, "Compact calibration loaded from NVS: raw=%.1f fert=%.1f dosA=%.2f dosB=%.2f rawP=%.2f",
+    ESP_LOGI(TAG, "Compact calibration loaded from NVS: raw=%.1f fert=%.1f dosA=%.2f dosB=%.2f rawP=%.2f ppmCal=%u (rawPpm=%.0f k=%.1f)",
              out_blob->flow_raw_pulses_per_l, out_blob->flow_fert_pulses_per_l,
-             out_blob->rate_dosing_a, out_blob->rate_dosing_b, out_blob->rate_pump_raw);
+             out_blob->rate_dosing_a, out_blob->rate_dosing_b, out_blob->rate_pump_raw,
+             (unsigned)out_blob->nutrient_ppm_calibrated, out_blob->nutrient_raw_water_ppm, out_blob->nutrient_ppm_yield_k);
     return ESP_OK;
 }
 

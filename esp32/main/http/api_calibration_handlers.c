@@ -177,6 +177,70 @@ static esp_err_t api_calibration_set_rate_handler(httpd_req_t *req)
     cJSON *target = payload ? payload : json;
 
     cJSON *comp = cJSON_GetObjectItem(target, "componentId");
+    cJSON *cal_type = cJSON_GetObjectItem(target, "calibrationType");
+    cJSON *j_ppm_k = cJSON_GetObjectItem(target, "ppmYieldFactor");
+
+    // Authoritative Nutrient PPM Feed-Forward Calibration (1:1 AB Mix)
+    if ((comp && cJSON_IsString(comp) && strcasecmp(comp->valuestring, "nutrient_ppm") == 0) ||
+        (cal_type && cJSON_IsString(cal_type) && strcasecmp(cal_type->valuestring, "NUTRIENT_PPM") == 0) ||
+        (j_ppm_k && cJSON_IsNumber(j_ppm_k))) {
+        cJSON *j_raw_ppm = cJSON_GetObjectItem(target, "rawWaterPpm");
+        cJSON *j_sw = cJSON_GetObjectItem(target, "sampleWaterL");
+        cJSON *j_sd = cJSON_GetObjectItem(target, "sampleDosingMl");
+        cJSON *j_sm = cJSON_GetObjectItem(target, "sampleMeasuredPpm");
+        cJSON *j_wt = cJSON_GetObjectItem(target, "waterTempC");
+        cJSON *j_sc = cJSON_GetObjectItem(target, "ppmScale");
+        cJSON *j_op = cJSON_GetObjectItem(target, "operator");
+
+        if (!j_ppm_k || !cJSON_IsNumber(j_ppm_k) ||
+            j_ppm_k->valuedouble < NUTRIENT_PPM_MIN_YIELD_K ||
+            j_ppm_k->valuedouble > NUTRIENT_PPM_MAX_YIELD_K) {
+            cJSON_Delete(json);
+            http_send_error(req, 422, "VALIDATION_FAILED",
+                            "ppmYieldFactor (k) must be between 20 and 1000 PPM per (mL/L).", NULL);
+            return ESP_FAIL;
+        }
+        double raw_ppm = (j_raw_ppm && cJSON_IsNumber(j_raw_ppm)) ? j_raw_ppm->valuedouble : 0.0;
+        if (raw_ppm < 0.0 || raw_ppm > NUTRIENT_PPM_MAX_RAW_WATER) {
+            cJSON_Delete(json);
+            http_send_error(req, 422, "VALIDATION_FAILED",
+                            "rawWaterPpm must be between 0 and 1000 PPM.", NULL);
+            return ESP_FAIL;
+        }
+
+        nutrient_ppm_calibration_t cfg;
+        memset(&cfg, 0, sizeof(cfg));
+        cfg.calibrated = true;
+        cfg.raw_water_ppm = (float)raw_ppm;
+        cfg.ppm_yield_factor = (float)j_ppm_k->valuedouble;
+        cfg.sample_water_l = (j_sw && cJSON_IsNumber(j_sw) && j_sw->valuedouble > 0) ? (float)j_sw->valuedouble : 1.0f;
+        cfg.sample_dosing_ml = (j_sd && cJSON_IsNumber(j_sd) && j_sd->valuedouble > 0) ? (float)j_sd->valuedouble : 5.0f;
+        cfg.sample_measured_ppm = (j_sm && cJSON_IsNumber(j_sm) && j_sm->valuedouble > 0) ? (float)j_sm->valuedouble : 0.0f;
+        cfg.water_temp_c = (j_wt && cJSON_IsNumber(j_wt)) ? (float)j_wt->valuedouble : 0.0f;
+        cfg.ppm_scale = (j_sc && cJSON_IsNumber(j_sc) && (j_sc->valueint == 500 || j_sc->valueint == 700))
+                            ? (uint16_t)j_sc->valueint : 500;
+        if (j_op && cJSON_IsString(j_op) && j_op->valuestring[0]) {
+            strncpy(cfg.operator_id, j_op->valuestring, sizeof(cfg.operator_id) - 1);
+        } else {
+            strncpy(cfg.operator_id, "operator", sizeof(cfg.operator_id) - 1);
+        }
+
+        esp_err_t perr = calibration_mgr_set_nutrient_ppm(&cfg);
+        cJSON_Delete(json);
+        if (perr != ESP_OK) {
+            http_send_error(req, 422, "CALIBRATION_SAVE_FAILED",
+                            "Nutrient PPM calibration was not persisted.", NULL);
+            return ESP_FAIL;
+        }
+
+        cJSON *resp = cJSON_CreateObject();
+        cJSON_AddStringToObject(resp, "status", "APPLIED");
+        cJSON_AddStringToObject(resp, "componentId", "nutrient_ppm");
+        cJSON *np_obj = cJSON_AddObjectToObject(resp, "nutrientPpm");
+        (void)calibration_mgr_populate_nutrient_ppm_json(np_obj);
+        return http_send_enveloped_response(req, 200, NULL, resp);
+    }
+
     cJSON *j_flow_raw = cJSON_GetObjectItem(target, "flowRawPulsesPerL");
     if (!j_flow_raw) j_flow_raw = cJSON_GetObjectItem(target, "flowRawPulses");
     cJSON *j_flow_fert = cJSON_GetObjectItem(target, "flowFertPulsesPerL");
@@ -432,6 +496,11 @@ static esp_err_t api_calibration_get_rate_handler(httpd_req_t *req)
     cJSON_AddNumberToObject(resp, "rateDosingBMlSec", rate_b);
     cJSON_AddNumberToObject(resp, "flowRawPulsesPerL", calibration_mgr_get_flow_raw_pulses_per_l());
     cJSON_AddNumberToObject(resp, "flowFertPulsesPerL", calibration_mgr_get_flow_fert_pulses_per_l());
+
+    cJSON *np_obj = cJSON_AddObjectToObject(resp, "nutrientPpm");
+    if (np_obj) {
+        (void)calibration_mgr_populate_nutrient_ppm_json(np_obj);
+    }
 
     cJSON *records_arr = cJSON_AddArrayToObject(resp, "records");
     (void)calibration_mgr_populate_records_json(records_arr);

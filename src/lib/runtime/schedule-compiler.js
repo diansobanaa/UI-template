@@ -441,8 +441,13 @@ export function compileSchedule(configuration, rawIntent, options = {}) {
         base.errors.push(issue("INVALID_DOSING_VOLUME", `${key} must be a non-negative number.`));
       }
     }
-    if (intent.parameters?.targetMode === "ppm" && (!Number.isFinite(intent.parameters?.targetPpm) || intent.parameters.targetPpm <= 0)) {
-      base.errors.push(issue("INVALID_TARGET_PPM", "targetPpm must be > 0 when targetMode is ppm."));
+    if (intent.parameters?.targetMode === "ppm") {
+      const targetPpm = Number(intent.parameters?.targetPpm);
+      if (!Number.isFinite(targetPpm) || targetPpm <= 0) {
+        base.errors.push(issue("INVALID_TARGET_PPM", "targetPpm must be > 0 when targetMode is ppm."));
+      } else if (targetPpm > 3000) {
+        base.errors.push(issue("PPM_EXCEEDS_MAX_LIMIT", `targetPpm (${targetPpm}) exceeds maximum safety ceiling of 3000 PPM.`));
+      }
     }
   }
   if (intent.action === "WATER_PUMP") {

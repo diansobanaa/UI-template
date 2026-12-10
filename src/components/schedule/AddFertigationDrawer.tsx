@@ -1,13 +1,15 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { getSystemDate, toIsoDateString } from "@/lib/cropCycleProcessor";
 import { AlertCircle, ArrowRight, BookmarkPlus, CalendarClock, CheckCircle2, Clock, Droplets, FlaskConical, ShieldCheck, Zap } from "lucide-react";
 import { Button, Checkbox, FieldError, InfoNote, Input, Label, RadioCard, Select, Textarea, Toggle } from "@/components/ui/primitives";
 import { ConfirmDialog, Drawer } from "@/components/ui/overlay";
 import { number, required, time as timeValid, assertValid, type FieldErrors } from "@/lib/validation";
-import type { FertigationSchedule, Recipe, RepeatMode, TriggerType } from "@/lib/types";
-import { recipeService } from "@/lib/services";
+import type { FertigationSchedule, NutrientPpmCalibration, Recipe, RepeatMode, TriggerType } from "@/lib/types";
+import { calibrationService, recipeService } from "@/lib/services";
+import { calculateDosingFromPpm, NUTRIENT_PPM_MAX_TARGET } from "@/lib/calibration-math";
 import { resolveFertigationTrigger } from "@/lib/scheduleTriggers";
 import { stripPrefixes, calculateScheduleNextRun, parseTimeToMinutes } from "@/lib/fertigationPairedRows";
 import { useDrawerForm } from "./useDrawerForm";
@@ -47,6 +49,7 @@ export function AddFertigationDrawer({
   onSubmit: (input: Omit<FertigationSchedule, "id">, initial: FertigationSchedule | null) => Promise<void>;
 }) {
   const editing = Boolean(initial);
+  const navigate = useNavigate();
 
   const [name, setName] = useState("");
   const [recipeId, setRecipeId] = useState(initial?.recipeId ?? "");
@@ -69,6 +72,9 @@ export function AddFertigationDrawer({
   const [mixingLeadTimeMinutes, setMixingLeadTimeMinutes] = useState("15");
   const [dosingChannels, setDosingChannels] = useState<Record<string, string>>({});
   const [ppm, setPpm] = useState("");
+  const [nutrientPpmCal, setNutrientPpmCal] = useState<NutrientPpmCalibration | null>(null);
+  const [dosingRates, setDosingRates] = useState<{ a: number; b: number }>({ a: 0, b: 0 });
+  const [ppmCalLoading, setPpmCalLoading] = useState(false);
   const [missedExecute, setMissedExecute] = useState(true);
   const [recoveryH, setRecoveryH] = useState("2");
   const [onlyToday, setOnlyToday] = useState(true);
@@ -317,6 +323,36 @@ export function AddFertigationDrawer({
     }
   };
 
+  // Fetch authoritative ESP32 PPM calibration & dosing rates when drawer opens
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    setPpmCalLoading(true);
+    calibrationService
+      .getRates()
+      .then((rates) => {
+        if (cancelled) return;
+        setNutrientPpmCal(rates?.nutrientPpm ?? null);
+        const rateA = Number(rates?.dosingRates?.pump_dosing_a || rates?.dosingRates?.dosingA || rates?.rateDosingAMlSec || 0);
+        const rateB = Number(rates?.dosingRates?.pump_dosing_b || rates?.dosingRates?.dosingB || rates?.rateDosingBMlSec || 0);
+        setDosingRates({ a: rateA > 0 ? rateA : 0, b: rateB > 0 ? rateB : 0 });
+      })
+      .catch(() => {
+        if (!cancelled) setNutrientPpmCal(null);
+      })
+      .finally(() => {
+        if (!cancelled) setPpmCalLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
+
+  const ppmTranslation = useMemo(() => {
+    if (targetMode !== "ppm") return null;
+    return calculateDosingFromPpm(Number(ppm), Number(water), nutrientPpmCal);
+  }, [targetMode, ppm, water, nutrientPpmCal]);
+
   const maxCapacity = tankCapacityL && tankCapacityL > 0 ? tankCapacityL : 100;
   const validate = (): FieldErrors => {
     if (isFallbackMode) {
@@ -364,7 +400,12 @@ export function AddFertigationDrawer({
       date: trigger === "specific-date" ? required(date, "Date") : null,
       water: number(water, { label: "Target water", positive: true, max: maxCapacity }),
       rawWaterStartThresholdPercent: number(rawWaterStartThresholdPercent, { label: "Threshold (%)", positive: true, min: 1, max: 100 }),
-      ppm: targetMode === "ppm" ? number(ppm, { label: "Target PPM", positive: true }) : null,
+      ppm: targetMode === "ppm"
+        ? (!nutrientPpmCal?.calibrated
+            ? "Kalibrasi Nutrisi PPM belum dilakukan di ESP32. Lakukan kalibrasi terlebih dahulu di halaman Kalibrasi."
+            : number(ppm, { label: "Target PPM", positive: true, max: NUTRIENT_PPM_MAX_TARGET }) ||
+              (ppmTranslation && !ppmTranslation.valid ? (ppmTranslation.error || "Target PPM tidak valid.") : null))
+        : null,
       dosingChannels:
         targetMode === "volume" && dosingComponents.length > 0
           ? (Object.values(dosingChannels).some((value) => Number(value) > 0) ? null : "Add at least one dosing channel.")
@@ -396,24 +437,44 @@ export function AddFertigationDrawer({
         : [];
 
       const targetW = Number(water) || recipe?.waterL || 80;
-      const chA = Number(
-        currentChannels[0]?.requestedMl ||
-        dosingChannels[dosingComponents[0]?.componentId] ||
-        (recipe as any)?.dosingAml ||
-        (recipe as any)?.nutrientAml ||
-        recipe?.dosingChannels?.[0]?.requestedMl ||
-        Math.round(targetW * 1.875)
-      );
-      const chB = Number(
-        currentChannels[1]?.requestedMl ||
-        dosingChannels[dosingComponents[1]?.componentId] ||
-        (recipe as any)?.dosingBml ||
-        (recipe as any)?.nutrientBml ||
-        recipe?.dosingChannels?.[1]?.requestedMl ||
-        Math.round(targetW * 1.875)
-      );
+      const ppmResolved = targetMode === "ppm" ? calculateDosingFromPpm(Number(ppm), targetW, nutrientPpmCal) : null;
+      const chA = targetMode === "ppm" && ppmResolved?.valid
+        ? ppmResolved.dosingAml
+        : Number(
+            currentChannels[0]?.requestedMl ||
+            dosingChannels[dosingComponents[0]?.componentId] ||
+            (recipe as any)?.dosingAml ||
+            (recipe as any)?.nutrientAml ||
+            recipe?.dosingChannels?.[0]?.requestedMl ||
+            Math.round(targetW * 1.875)
+          );
+      const chB = targetMode === "ppm" && ppmResolved?.valid
+        ? ppmResolved.dosingBml
+        : Number(
+            currentChannels[1]?.requestedMl ||
+            dosingChannels[dosingComponents[1]?.componentId] ||
+            (recipe as any)?.dosingBml ||
+            (recipe as any)?.nutrientBml ||
+            recipe?.dosingChannels?.[1]?.requestedMl ||
+            Math.round(targetW * 1.875)
+          );
 
-      const finalChannels = currentChannels.length > 0
+      const finalChannels = targetMode === "ppm" && ppmResolved?.valid
+        ? [
+            {
+              componentId: dosingComponents[0]?.componentId || "pump_dosing_a",
+              requestedMl: ppmResolved.dosingAml,
+              ...(dosingComponents[0]?.calibrationId ? { calibrationId: dosingComponents[0].calibrationId } : {}),
+              ...(dosingComponents[0]?.calibrationVersion ? { calibrationVersion: dosingComponents[0].calibrationVersion } : {}),
+            },
+            {
+              componentId: dosingComponents[1]?.componentId || "pump_dosing_b",
+              requestedMl: ppmResolved.dosingBml,
+              ...(dosingComponents[1]?.calibrationId ? { calibrationId: dosingComponents[1].calibrationId } : {}),
+              ...(dosingComponents[1]?.calibrationVersion ? { calibrationVersion: dosingComponents[1].calibrationVersion } : {}),
+            },
+          ]
+        : currentChannels.length > 0
         ? currentChannels
         : (recipe?.dosingChannels && recipe.dosingChannels.length > 0)
         ? recipe.dosingChannels
@@ -997,15 +1058,93 @@ export function AddFertigationDrawer({
                     </div>
                   ) : (
                     <>
-                      <div>
-                        <Label required>Target PPM</Label>
-                        <Input type="number" min={0} value={ppm} onChange={(e) => setPpm(e.target.value)} unit="ppm" />
-                        <FieldError>{errors.ppm}</FieldError>
-                      </div>
-                      <InfoNote>
-                        In PPM mode the backend calculates the required dosing volume (ml) from target water, target PPM,
-                        and the authoritative calibration/execution plan. No dosing estimate is shown until the backend resolves the active components.
-                      </InfoNote>
+                      {ppmCalLoading ? (
+                        <InfoNote>Memuat profil kalibrasi Nutrisi PPM dari ESP32...</InfoNote>
+                      ) : !nutrientPpmCal?.calibrated ? (
+                        <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3.5 text-xs space-y-2.5">
+                          <div className="flex items-start gap-2 text-amber-200">
+                            <AlertCircle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+                            <div>
+                              <strong className="block text-amber-100">Kalibrasi Nutrisi PPM Belum Dilakukan</strong>
+                              Mode PPM diblokir hingga Anda memasukkan hasil uji encer TDS pen meter (PPM air baku &amp; koefisien nutrisi <em>k</em>) di halaman Kalibrasi.
+                            </div>
+                          </div>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => {
+                              onClose();
+                              navigate("/calibration");
+                            }}
+                          >
+                            Buka Halaman Kalibrasi PPM <ArrowRight className="h-3.5 w-3.5 ml-1.5" />
+                          </Button>
+                        </div>
+                      ) : (
+                        <>
+                          <div>
+                            <Label required>Target PPM (Maks {NUTRIENT_PPM_MAX_TARGET} PPM)</Label>
+                            <Input
+                              type="number"
+                              min={Math.round(nutrientPpmCal.rawWaterPpm) + 1}
+                              max={NUTRIENT_PPM_MAX_TARGET}
+                              value={ppm}
+                              onChange={(e) => setPpm(e.target.value)}
+                              unit="ppm"
+                              placeholder="Misal: 1200"
+                            />
+                            <FieldError>{errors.ppm}</FieldError>
+                          </div>
+
+                          {ppmTranslation?.valid ? (
+                            <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3.5 text-xs space-y-2">
+                              <div className="flex items-center justify-between text-emerald-200">
+                                <span className="font-semibold flex items-center gap-1.5">
+                                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+                                  Proyeksi Dosis PPM (AB Mix 1:1)
+                                </span>
+                                <span className="text-[11px] text-emerald-300/90">
+                                  ~{ppmTranslation.estimatedEcMsCm} mS/cm
+                                </span>
+                              </div>
+                              <div className="grid grid-cols-3 gap-2 pt-1">
+                                <div className="rounded-lg bg-slate-900/50 px-2.5 py-1.5 border border-white/10">
+                                  <div className="text-[10px] text-slate-400">Air Baku / ΔPPM</div>
+                                  <div className="font-semibold text-slate-100">
+                                    {Math.round(nutrientPpmCal.rawWaterPpm)} / +{ppmTranslation.deltaPpm}
+                                  </div>
+                                </div>
+                                <div className="rounded-lg bg-slate-900/50 px-2.5 py-1.5 border border-white/10">
+                                  <div className="text-[10px] text-slate-400">Dosis A &amp; B</div>
+                                  <div className="font-bold text-emerald-300">
+                                    {ppmTranslation.dosingAml} mL / {ppmTranslation.dosingBml} mL
+                                  </div>
+                                </div>
+                                <div className="rounded-lg bg-slate-900/50 px-2.5 py-1.5 border border-white/10">
+                                  <div className="text-[10px] text-slate-400">Est. Pompa</div>
+                                  <div className="font-semibold text-slate-100">
+                                    {dosingRates.a > 0 && dosingRates.b > 0
+                                      ? `~${Math.ceil(ppmTranslation.dosingAml / dosingRates.a)}s / ~${Math.ceil(ppmTranslation.dosingBml / dosingRates.b)}s`
+                                      : `${ppmTranslation.mlPerLiter} mL/L`}
+                                  </div>
+                                </div>
+                              </div>
+                              <div className="text-[11px] text-slate-300/85">
+                                Kalibrasi aktif ESP32: <strong>k = {nutrientPpmCal.ppmYieldFactor.toFixed(1)}</strong> PPM/(mL/L). Saat eksekusi, ESP32 selalu menghitung ulang mL menggunakan kalibrasi terbaru.
+                              </div>
+                            </div>
+                          ) : ppm.trim() !== "" && ppmTranslation?.error ? (
+                            <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-200">
+                              {ppmTranslation.error}
+                            </div>
+                          ) : (
+                            <InfoNote>
+                              Kalibrasi aktif ESP32: Air Baku <strong>{Math.round(nutrientPpmCal.rawWaterPpm)} PPM</strong>, Faktor <strong>k = {nutrientPpmCal.ppmYieldFactor.toFixed(1)}</strong>. Masukkan Target PPM untuk melihat proyeksi dosis A &amp; B.
+                            </InfoNote>
+                          )}
+                        </>
+                      )}
                     </>
                   )}
                 </div>

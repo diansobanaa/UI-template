@@ -630,3 +630,248 @@ export function calculateMixingTimingAnalysis(input: MixingTimingAnalysisInput):
     maxSafeTimeoutSec,
   };
 }
+
+/* ========================================================================== */
+/* Nutrient PPM Feed-Forward Calibration & Dosing Translation (1:1 AB Mix)    */
+/* ========================================================================== */
+
+export const NUTRIENT_PPM_MAX_TARGET = 3000;
+export const NUTRIENT_PPM_MIN_DOSING_ML = 5;
+export const NUTRIENT_PPM_MAX_RAW_WATER = 1000;
+export const NUTRIENT_PPM_MIN_YIELD_K = 20;
+export const NUTRIENT_PPM_MAX_YIELD_K = 1000;
+
+export interface PpmYieldCalculationResult {
+  valid: boolean;
+  concentrationMlPerL: number;
+  deltaPpm: number;
+  ppmYieldFactor: number;
+  warning?: string;
+  error?: string;
+}
+
+/**
+ * Benchtop Dilution Test (Uji Encer):
+ * k = (PPM_campuran - PPM_baku) / (sampleDosingMl / sampleWaterL)
+ */
+export function calculatePpmYieldFactor(
+  rawWaterPpm: number,
+  sampleMeasuredPpm: number,
+  sampleWaterL: number,
+  sampleDosingMl: number
+): PpmYieldCalculationResult {
+  if (!Number.isFinite(rawWaterPpm) || rawWaterPpm < 0 || rawWaterPpm > NUTRIENT_PPM_MAX_RAW_WATER) {
+    return {
+      valid: false,
+      concentrationMlPerL: 0,
+      deltaPpm: 0,
+      ppmYieldFactor: 0,
+      error: `PPM air baku harus antara 0 – ${NUTRIENT_PPM_MAX_RAW_WATER} PPM.`,
+    };
+  }
+  if (!Number.isFinite(sampleWaterL) || sampleWaterL <= 0) {
+    return {
+      valid: false,
+      concentrationMlPerL: 0,
+      deltaPpm: 0,
+      ppmYieldFactor: 0,
+      error: "Volume air sampel uji harus lebih besar dari 0 L.",
+    };
+  }
+  if (!Number.isFinite(sampleDosingMl) || sampleDosingMl <= 0) {
+    return {
+      valid: false,
+      concentrationMlPerL: 0,
+      deltaPpm: 0,
+      ppmYieldFactor: 0,
+      error: "Volume pekatan uji (per saluran A & B) harus lebih besar dari 0 mL.",
+    };
+  }
+  if (!Number.isFinite(sampleMeasuredPpm) || sampleMeasuredPpm <= rawWaterPpm) {
+    return {
+      valid: false,
+      concentrationMlPerL: 0,
+      deltaPpm: 0,
+      ppmYieldFactor: 0,
+      error: "PPM campuran terukur harus lebih tinggi dari PPM air baku.",
+    };
+  }
+
+  const concentrationMlPerL = sampleDosingMl / sampleWaterL;
+  const deltaPpm = sampleMeasuredPpm - rawWaterPpm;
+  const ppmYieldFactor = deltaPpm / concentrationMlPerL;
+
+  if (ppmYieldFactor < NUTRIENT_PPM_MIN_YIELD_K || ppmYieldFactor > NUTRIENT_PPM_MAX_YIELD_K) {
+    return {
+      valid: false,
+      concentrationMlPerL: Number(concentrationMlPerL.toFixed(3)),
+      deltaPpm: Number(deltaPpm.toFixed(1)),
+      ppmYieldFactor: Number(ppmYieldFactor.toFixed(2)),
+      error: `Koefisien k (${ppmYieldFactor.toFixed(1)}) di luar batas wajar (${NUTRIENT_PPM_MIN_YIELD_K}–${NUTRIENT_PPM_MAX_YIELD_K} PPM per mL/L). Periksa kembali volume & pembacaan pen meter.`,
+    };
+  }
+
+  let warning: string | undefined;
+  if (ppmYieldFactor < 100 || ppmYieldFactor > 400) {
+    warning = `Nilai k = ${ppmYieldFactor.toFixed(1)} PPM/(mL/L) agak jauh dari tipikal AB Mix (150–300). Pastikan kepekatan larutan stok memang sesuai.`;
+  }
+
+  return {
+    valid: true,
+    concentrationMlPerL: Number(concentrationMlPerL.toFixed(3)),
+    deltaPpm: Number(deltaPpm.toFixed(1)),
+    ppmYieldFactor: Number(ppmYieldFactor.toFixed(2)),
+    warning,
+  };
+}
+
+export interface PpmDosingTranslationResult {
+  valid: boolean;
+  deltaPpm: number;
+  dosingAml: number;
+  dosingBml: number;
+  mlPerLiter: number;
+  estimatedEcMsCm: number;
+  errorCode?: string;
+  error?: string;
+  warning?: string;
+}
+
+/**
+ * Translates Target PPM + Target Water (L) into exact 1:1 AB Mix dosing volumes (mL).
+ * Mirrors ESP32 `calibration_mgr_resolve_ppm_dosing_ml()` 1:1.
+ */
+export function calculateDosingFromPpm(
+  targetPpm: number,
+  targetWaterL: number,
+  calibration: {
+    calibrated: boolean;
+    rawWaterPpm: number;
+    ppmYieldFactor: number;
+    ppmScale?: 500 | 700;
+  } | null | undefined
+): PpmDosingTranslationResult {
+  const empty = (errorCode: string, error: string): PpmDosingTranslationResult => ({
+    valid: false,
+    deltaPpm: 0,
+    dosingAml: 0,
+    dosingBml: 0,
+    mlPerLiter: 0,
+    estimatedEcMsCm: 0,
+    errorCode,
+    error,
+  });
+
+  if (
+    !calibration ||
+    !calibration.calibrated ||
+    !Number.isFinite(calibration.ppmYieldFactor) ||
+    calibration.ppmYieldFactor < NUTRIENT_PPM_MIN_YIELD_K ||
+    calibration.ppmYieldFactor > NUTRIENT_PPM_MAX_YIELD_K
+  ) {
+    return empty(
+      "PPM_NOT_CALIBRATED",
+      "Kalibrasi Nutrisi PPM belum dilakukan di ESP32. Lakukan uji encer di halaman Kalibrasi terlebih dahulu."
+    );
+  }
+
+  if (!Number.isFinite(targetWaterL) || targetWaterL <= 0) {
+    return empty("INVALID_TARGET_WATER", "Target volume air harus lebih besar dari 0 L.");
+  }
+
+  if (!Number.isFinite(targetPpm) || targetPpm <= 0) {
+    return empty("INVALID_TARGET_PPM", "Target PPM harus lebih besar dari 0.");
+  }
+
+  if (targetPpm > NUTRIENT_PPM_MAX_TARGET) {
+    return empty(
+      "PPM_EXCEEDS_MAX_LIMIT",
+      `Target PPM (${targetPpm}) melebihi batas aman maksimum ${NUTRIENT_PPM_MAX_TARGET} PPM (Crop Burn Protection).`
+    );
+  }
+
+  const rawPpm = Number.isFinite(calibration.rawWaterPpm) ? calibration.rawWaterPpm : 0;
+  const deltaPpm = targetPpm - rawPpm;
+  if (deltaPpm <= 0) {
+    return empty(
+      "PPM_BELOW_RAW_WATER",
+      `Target PPM (${targetPpm}) harus lebih tinggi dari PPM air baku (${Math.round(rawPpm)} PPM).`
+    );
+  }
+
+  const mlPerLiter = deltaPpm / calibration.ppmYieldFactor;
+  const doseMl = Math.round(mlPerLiter * targetWaterL);
+  if (doseMl < NUTRIENT_PPM_MIN_DOSING_ML) {
+    return empty(
+      "DOSING_VOLUME_TOO_SMALL",
+      `Volume dosis terhitung (${doseMl} mL) terlalu kecil (< ${NUTRIENT_PPM_MIN_DOSING_ML} mL) untuk akurasi pompa dosing.`
+    );
+  }
+
+  const scale = calibration.ppmScale === 700 ? 700 : 500;
+  const estimatedEcMsCm = Number((targetPpm / scale).toFixed(2));
+
+  return {
+    valid: true,
+    deltaPpm: Number(deltaPpm.toFixed(1)),
+    dosingAml: doseMl,
+    dosingBml: doseMl,
+    mlPerLiter: Number(mlPerLiter.toFixed(2)),
+    estimatedEcMsCm,
+  };
+}
+
+export interface PpmAutoTuneResult {
+  valid: boolean;
+  errorPct: number;
+  signedErrorPpm: number;
+  withinTolerance: boolean;
+  recommendedK: number;
+  error?: string;
+}
+
+/**
+ * Post-mixing field verification & 1-click empirical auto-tune for k:
+ * k_new = k_old * ((PPM_actual - PPM_raw) / (PPM_target - PPM_raw))
+ */
+export function calculateAutoTunedYieldFactor(
+  oldK: number,
+  rawWaterPpm: number,
+  targetPpm: number,
+  actualMeasuredPpm: number,
+  tolerancePct = 5.0
+): PpmAutoTuneResult {
+  if (!Number.isFinite(oldK) || oldK < NUTRIENT_PPM_MIN_YIELD_K) {
+    return { valid: false, errorPct: 0, signedErrorPpm: 0, withinTolerance: false, recommendedK: 0, error: "Koefisien k lama tidak valid." };
+  }
+  if (!Number.isFinite(targetPpm) || targetPpm <= rawWaterPpm) {
+    return { valid: false, errorPct: 0, signedErrorPpm: 0, withinTolerance: false, recommendedK: 0, error: "Target PPM harus lebih besar dari PPM air baku." };
+  }
+  if (!Number.isFinite(actualMeasuredPpm) || actualMeasuredPpm <= rawWaterPpm) {
+    return { valid: false, errorPct: 0, signedErrorPpm: 0, withinTolerance: false, recommendedK: 0, error: "PPM aktual tangki harus lebih besar dari PPM air baku." };
+  }
+
+  const signedErrorPpm = actualMeasuredPpm - targetPpm;
+  const errorPct = (Math.abs(signedErrorPpm) / targetPpm) * 100;
+  const ratio = (actualMeasuredPpm - rawWaterPpm) / (targetPpm - rawWaterPpm);
+  const recommendedK = Number((oldK * ratio).toFixed(2));
+
+  if (recommendedK < NUTRIENT_PPM_MIN_YIELD_K || recommendedK > NUTRIENT_PPM_MAX_YIELD_K) {
+    return {
+      valid: false,
+      errorPct: Number(errorPct.toFixed(2)),
+      signedErrorPpm: Number(signedErrorPpm.toFixed(1)),
+      withinTolerance: false,
+      recommendedK,
+      error: `Hasil auto-tune k (${recommendedK}) di luar batas aman (${NUTRIENT_PPM_MIN_YIELD_K}–${NUTRIENT_PPM_MAX_YIELD_K}). Periksa keakuratan pompa dosing atau flow meter ZJ-B1 terlebih dahulu.`,
+    };
+  }
+
+  return {
+    valid: true,
+    errorPct: Number(errorPct.toFixed(2)),
+    signedErrorPpm: Number(signedErrorPpm.toFixed(1)),
+    withinTolerance: errorPct <= tolerancePct,
+    recommendedK,
+  };
+}

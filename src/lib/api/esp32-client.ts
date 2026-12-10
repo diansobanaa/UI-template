@@ -611,6 +611,23 @@ export class Esp32Client {
     });
   }
 
+  async saveNutrientPpmCalibration(payload: {
+    rawWaterPpm: number;
+    ppmYieldFactor: number;
+    sampleWaterL?: number;
+    sampleDosingMl?: number;
+    sampleMeasuredPpm?: number;
+    waterTempC?: number;
+    ppmScale?: 500 | 700;
+    operator?: string;
+  }): Promise<{ status: string; componentId: string; nutrientPpm: import("../types").NutrientPpmCalibration }> {
+    return this.postEnveloped<any>("/api/v1/calibration/rate", {
+      componentId: "nutrient_ppm",
+      calibrationType: "NUTRIENT_PPM",
+      ...payload,
+    });
+  }
+
   async startMixingTest(request: MixingTestRequest): Promise<MixingTestStatus> {
     return this.postEnveloped<MixingTestStatus>("/api/v1/calibration/test-mixing", request);
   }

@@ -170,12 +170,62 @@ export function generateFertigationExecutionPlan(configuration, intentOrRequest,
 
   // 2. Resolve dosing channels
   const dosingPumps = findComponents(configuration, ghId, ["DOSING", "DOSE", "PUMP_DOSING"]);
+  const targetMode = String(intentOrRequest?.targetMode || intentOrRequest?.parameters?.targetMode || "volume").toLowerCase();
+  const targetPpm = Number(intentOrRequest?.targetPpm ?? intentOrRequest?.parameters?.targetPpm ?? 0);
+  const isPpmMode = targetMode === "ppm";
   const hasExplicitDosing = Array.isArray(intentOrRequest?.dosingChannels) || Array.isArray(intentOrRequest?.parameters?.dosingChannels);
   const requestedChannels = arr(intentOrRequest?.dosingChannels || intentOrRequest?.parameters?.dosingChannels || recipe?.dosingChannels);
 
   const cals = calibrations?.calibrations ? calibrations.calibrations : (calibrations || {});
   let resolvedDosing = [];
-  if (requestedChannels.length > 0) {
+  if (isPpmMode) {
+    const np = cals.nutrientPpm;
+    const rawPpm = Number(np?.rawWaterPpm ?? 0);
+    const kFactor = Number(np?.ppmYieldFactor ?? 0);
+    if (!np || !np.calibrated || !Number.isFinite(kFactor) || kFactor < 20 || kFactor > 1000) {
+      blockedReasons.push(issue("PPM_NOT_CALIBRATED", "Nutrient PPM calibration is missing on ESP32. Calibrate with TDS pen before using PPM Mode."));
+    } else if (!Number.isFinite(targetPpm) || targetPpm <= 0 || targetPpm > 3000) {
+      blockedReasons.push(issue("PPM_EXCEEDS_MAX_LIMIT", `targetPpm (${targetPpm}) must be between 1 and 3000 PPM.`));
+    } else if (targetPpm <= rawPpm) {
+      blockedReasons.push(issue("PPM_BELOW_RAW_WATER", `targetPpm (${targetPpm}) must be higher than rawWaterPpm (${rawPpm}).`));
+    } else {
+      const doseMl = Math.round(((targetPpm - rawPpm) / kFactor) * (targetWaterMl / 1000));
+      if (doseMl < 5) {
+        blockedReasons.push(issue("DOSING_VOLUME_TOO_SMALL", `Resolved PPM dosing volume (${doseMl} mL) is below 5 mL minimum accuracy threshold.`));
+      } else {
+        const ppmPumps = dosingPumps.slice(0, 2);
+        if (ppmPumps.length < 2) {
+          blockedReasons.push(issue("DOSING_COMPONENT_UNAVAILABLE", "PPM Mode (1:1 AB Mix) requires at least 2 commissioned dosing pumps (Dosing A and Dosing B)."));
+        } else {
+          for (const dp of ppmPumps) {
+            const cid = id(dp.componentId);
+            const rate = Number(
+              cals[cid]?.rateMlPerSec ||
+              cals.dosingRates?.[cid] ||
+              (cid.toLowerCase().includes("dosing_a") || cid.toLowerCase().endsWith("_a") || cid === "dosingA" || cid === "dose-a" ? cals.rateDosingAMlSec : 0) ||
+              (cid.toLowerCase().includes("dosing_b") || cid.toLowerCase().endsWith("_b") || cid === "dosingB" || cid === "dose-b" ? cals.rateDosingBMlSec : 0) ||
+              dp.parameters?.rateMlPerSec ||
+              0
+            );
+            if (rate <= 0 || !Number.isFinite(rate)) {
+              blockedReasons.push(issue("DOSING_PUMP_NOT_CALIBRATED", `Dosing pump '${cid}' has no active calibration. Fertigation requires calibrated dosing pumps.`, { componentId: cid }));
+              continue;
+            }
+            const calId = id(dp.parameters?.calibrationReference || cals[cid]?.calibrationId || `CAL-${cid.toUpperCase()}-V1`);
+            const calVer = Number(dp.parameters?.calibrationVersion || cals[cid]?.version || 1);
+            resolvedDosing.push({
+              componentId: cid,
+              requestedMl: doseMl,
+              rateMlPerSec: rate,
+              runtimeSec: Math.max(1, Math.ceil(doseMl / rate)),
+              calibrationId: calId,
+              calibrationVersion: calVer,
+            });
+          }
+        }
+      }
+    }
+  } else if (requestedChannels.length > 0) {
     for (const reqCh of requestedChannels) {
       const cid = id(reqCh.componentId || reqCh.id);
       const comp = arr(configuration?.components).find((c) => id(c.componentId) === cid && ["COMMISSIONED", "ENABLED"].includes(id(c.lifecycleState)));
@@ -319,6 +369,8 @@ export function generateFertigationExecutionPlan(configuration, intentOrRequest,
     configurationVersion: Number(configuration?.version || 1),
     configurationHash: id(configuration?.configurationHash) || null,
     targetWaterMl,
+    targetMode: isPpmMode ? "ppm" : "volume",
+    ...(isPpmMode && targetPpm > 0 ? { targetPpm } : {}),
     rawWaterStartThresholdPercent,
     mixing: {
       rawWaterStartThresholdPercent,

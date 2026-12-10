@@ -41,6 +41,7 @@ import { Badge, Button, Input, Label, StatusBadge } from "@/components/ui/primit
 import { ConfirmDialog } from "@/components/ui/overlay";
 import { TestMixingModal } from "@/components/calibration/TestMixingModal";
 import { RawWaterFlowVerificationWizard } from "@/components/calibration/RawWaterFlowVerificationWizard";
+import { NutrientPpmCalibrationCard } from "@/components/calibration/NutrientPpmCalibrationCard";
 import { useToast } from "@/components/ui/toast";
 import { calibrationService, complexService, greenhouseService } from "@/lib/services";
 import { useDbVersion } from "@/lib/useDb";
@@ -235,6 +236,12 @@ function CalibrationContent() {
       </div>
 
       <RtcClockCalibrationCard />
+
+      <NutrientPpmCalibrationCard
+        isOnline={isOnline}
+        liveWaterTempC={gh?.telemetry?.waterTemperatureC ?? ghs[0]?.telemetry?.waterTemperatureC ?? null}
+        onSaved={() => void refreshAuthoritative()}
+      />
 
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
         <SectionCard

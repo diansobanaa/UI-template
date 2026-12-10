@@ -145,7 +145,7 @@ esp_err_t storage_mgr_load_calibration(char *out_buf, size_t max_len, size_t *ou
 esp_err_t storage_mgr_save_calibration(const char *json_str);
 
 #define CALIBRATION_COMPACT_MAGIC   0x43414C32 /* "CAL2" */
-#define CALIBRATION_COMPACT_VERSION 1
+#define CALIBRATION_COMPACT_VERSION 2
 
 typedef struct {
     uint32_t magic;                 /* CALIBRATION_COMPACT_MAGIC */
@@ -156,6 +156,12 @@ typedef struct {
     float rate_dosing_b;            /* pump_dosing_b rate in mL/s */
     float rate_pump_raw;            /* pump_submersible rate in mL/s */
     uint32_t updated_at_epoch;      /* timestamp or monotonic sec */
+    /* v2: Authoritative Nutrient PPM Feed-Forward Calibration (1:1 AB Mix) */
+    float nutrient_raw_water_ppm;   /* Baseline raw water TDS (ppm), e.g. 100.0f */
+    float nutrient_ppm_yield_k;     /* PPM per (mL/L) for 1:1 AB Mix, e.g. 220.0f */
+    uint16_t nutrient_ppm_scale;    /* 500 or 700 (metadata) */
+    uint8_t nutrient_ppm_calibrated;/* 1 = calibrated, 0 = not calibrated */
+    uint8_t reserved_pad;
     uint32_t crc32;                 /* CRC32 of all preceding bytes */
 } calibration_compact_blob_t;
 

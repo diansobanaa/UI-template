@@ -1035,6 +1035,7 @@ export interface CalibrationRates {
   rateWellPumpMlSec?: number;
   flowRawPulsesPerL: number;
   flowFertPulsesPerL: number;
+  nutrientPpm?: import("../types").NutrientPpmCalibration;
   status?: string;
   dosingRates?: Record<string, number>;
   records?: CalibrationApiRecord[];

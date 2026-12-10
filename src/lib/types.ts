@@ -532,6 +532,21 @@ export interface CalibrationDevice {
   measuredUnit: string;
 }
 
+export interface NutrientPpmCalibration {
+  calibrated: boolean;
+  rawWaterPpm: number;          // 0 .. 1000 ppm (handheld TDS pen baseline)
+  ppmYieldFactor: number;       // k: 20 .. 1000 ppm per (mL/L) for 1:1 AB Mix
+  sampleWaterL?: number;        // benchtop dilution test water volume (L)
+  sampleDosingMl?: number;      // benchtop dilution test stock per channel (mL)
+  sampleMeasuredPpm?: number;   // benchtop dilution test final reading (ppm)
+  waterTempC?: number;          // optional DS18B20 water temp during calibration
+  ppmScale?: 500 | 700;         // pen scale metadata for EC conversion
+  calibratedAtMs?: number;
+  operator?: string;
+  maxTargetPpm?: number;        // 3000
+  minDosingMl?: number;         // 5
+}
+
 export interface CalibrationRecord {
   id: Id;
   dateTime: string; // "15 Aug 2026 10:30"
