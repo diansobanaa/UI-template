@@ -2114,3 +2114,34 @@ To elevate Environmental 24H into a professional analysis tool, an interactive a
   - Gate 8: Consistent metric formatting between tooltip and axis (PASS).
 - Full application production build: `npm run build` PASS (Singlefile bundle `dist/index.html` 1,756.52 kB).
 - REST Contract verification: `npm test` PASS (28/28 endpoints verified).
+
+---
+
+# 40. Synchronized Matrix 24H/7D/30D, Smart Date Archive & Rich Firmware History (SP-086)
+
+## 40.1 Firmware History Payload & Storage Upgrades (`telemetry_store.h/.c`, `telemetry_mgr.c`)
+1. **Rich 288-Slot `24H` Buckets (Today & Past Dates):**
+   - `/api/v1/telemetry/history?range=24H` (and `?range=24H&date=YYYYMMDD`) returns all **288 5-minute buckets** directly from RAM (today) or `/sdcard/telemetry/tlm_YYYYMMDD.dat` (past dates, with automatic fallback to `tlm_rollup.dat` expanded to 288 slots).
+   - Each valid slot emits `date` (`YYYY-MM-DD`), `temperatureAirC`, `temperatureAirMinC`, `temperatureAirMaxC`, `temperatureWaterC`, `humidityPct`, `humidityMinPct`, `humidityMaxPct`, `lightLux`, `waterLevelPct`, `totalLiters`, and compact `actuatorMask` (`bit0=well`, `bit1=fert/dist/mixing`, `bit2=blower/fan`, `bit3=lighting`, `bit4=dosing`).
+   - Binary `.dat` record format (`telemetry_record_t`, 60 bytes) and `telemetry_day_rollup_t` (324 bytes) remain 100% backward-compatible with existing MicroSD files.
+2. **Available Dates Discovery (`availableDates`):**
+   - Every `/api/v1/telemetry/history` response includes `availableDates: ["YYYY-MM-DD", ...]` scanned case-insensitively (`strncasecmp`) from `/sdcard/telemetry/tlm_YYYYMMDD.dat` and `tlm_rollup.dat` (cached 60s in RAM).
+3. **`7D` / `30D` Thermal Envelopes & Auto-Backfill:**
+   - `telemetry_store_get_rollups()` automatically backfills any missing past `.dat` dates into `tlm_rollup.dat` so `7D` and `30D` never lose days across pre-midnight reboots.
+   - `30D` emits 8-hour block `avg` + true `min`/`max` bounds (`temperatureAirMinC/MaxC`, `humidityMinPct/MaxPct`).
+4. **Post-SNTP Boot History Restoration:**
+   - If DS3231 reports an unsynced year (`2000`) at boot and SNTP syncs real wall-clock time seconds later, `telemetry_store_task` detects the `0 -> YYYYMMDD` transition and automatically executes `telemetry_store_recover()` + `telemetry_store_load_recent_history()`, restoring all earlier buckets from the day's `.dat` file into RAM.
+5. **Dual-GH History Isolation:**
+   - Queries with `?ghId=` resolving to GH 2 (`hardware_registry_is_gh2`) never leak GH 1 (`0x44`) air temperature or humidity into GH 2 history slots.
+
+## 40.2 Synchronized Matrix UX & Smart Date Picker (`charts.tsx`, `SmartDatePicker.tsx`, `greenhouse/[ghId]/page.tsx`)
+1. **Native Non-Passive Zoom & Pan (`24H`, `7D`, `30D`):**
+   - Plain scroll passes through untouched to page scroll.
+   - **`Ctrl + Scroll`** (or Cmd/Pinch): cursor-anchored Zoom In/Out centered at mouse X across `24H`, `7D`, and `30D`.
+   - **`Shift + Scroll`** / **`Ctrl + Drag`**: smooth horizontal pan while zoomed.
+   - **Click + Drag**: brush zoom highlight box; **Double-Click / `Esc`**: reset zoom to 100%.
+2. **Synchronized Matrix Grid & Master Timeline Scrubber:**
+   - Shared `sharedZoomRange` + `sharedHoverSlot` lock all Matrix cards together.
+   - Master Timeline Scrubber bar above the grid provides visual viewport drag-to-pan, `+`/`−`/`‹`/`›`/`Reset 100%`, layout switcher (`3-Col` / `2-Col` / `Lebar`), **Actuator Duty Strip**, zoom-scoped `Peak`/`Low`/`% ok` stats, and 1-click **`7D`/`30D` → `24H` drill-down**.
+3. **Smart Date Navigator (`SmartDatePicker.tsx`):**
+   - Replaces native browser `<input type="date">` with 1-click `[ ‹ ] [ 📅 Hari Ini / Kemarin ] [ › ]` stepper and dark-emerald calendar popover showing quick presets (`Hari Ini`, `Kemarin`, `2–3 Hari Lalu`, `7D`, `30D`), local WIB date handling, green MicroSD data dots from `availableDates`, and full 00:00–23:59 rendering on past dates without today's clock clipping.

@@ -1,3 +1,31 @@
+## SP-086-ADVANCE-MATRIX-ZOOM-SMART-DATE-AND-FIRMWARE-HISTORY — Matrix 24H/7D/30D Synchronized Zoom (`Ctrl+Scroll`), Smart Date Picker (`Kemarin`/Arsip), & Upgrade Firmware Telemetry Store
+- **Date**: 2026-12-10
+- **Status**: COMPLETE & VERIFIED ON PHYSICAL HARDWARE (Frontend Build PASS `1,824.30 kB`, `npm test` E2E Contract PASS, ESP32 Build & Flash PASS `0x1b83e0` bytes [ESP-IDF v5.5.5], Live Hardware Verification PASS: 112/288 slot `24H` pulih pasca-SNTP, `7D`/`30D` aktif, `availableDates` aktif, GH 2 terisolasi, MicroSD 5/5 PASS).
+- **Objective**:
+  1. **Engine Grafik & Synchronized Matrix (`src/components/ui/charts.tsx`, `src/lib/telemetry-presentation.ts`, `src/app/greenhouse/[ghId]/page.tsx`):**
+     - Listener `wheel` *non-passive* native: **Scroll biasa** tetap scroll halaman, **`Ctrl + Scroll`** zoom presisi terpusat kursor untuk **`24H`, `7D`, dan `30D`**, **`Shift + Scroll` / `Ctrl + Drag`** pan kiri/kanan, **Drag** brush zoom, **Double-Click / `Esc`** reset 100%.
+     - **Master Timeline Scrubber** + `sharedZoomRange` & `sharedHoverSlot` yang mengunci semua kartu Matrix serentak, pilihan layout (`3-Col` / `2-Col` / `Lebar`), **Actuator Duty Strip**, statistik `Peak / Low / % ok` mengikuti rentang yang sedang di-zoom, dan **drill-down 1-klik `7D`/`30D` → `24H`**.
+     - Memperbaiki bug pemotongan jam & timezone UTC saat melihat tanggal lampau (`Kemarin` kini menampilkan penuh 288 slot `00:00–23:59` tanpa terpotong jam hari ini).
+  2. **Smart Date Picker (`src/components/greenhouse/SmartDatePicker.tsx`):**
+     - Mengganti `<input type="date">` bawaan browser dengan stepper 1-klik `[ ‹ ] [ 📅 Hari Ini / Kemarin ] [ › ]` + kalender gelap AgroTech berisi preset cepat (`Hari Ini`, `Kemarin`, `2–3 Hari Lalu`, `7D`, `30D`), titik hijau MicroSD dari `availableDates`, dan banner Mode Arsip.
+  3. **Upgrade Firmware Telemetry Store & History API (`esp32/main/storage/telemetry_store.h/.c`, `esp32/main/services/telemetry_mgr.c`):**
+     - Menambahkan `temperatureAirMinC/MaxC`, `humidityMinPct/MaxPct`, `lightLux`, `waterLevelPct`, `totalLiters`, `actuatorMask`, dan `availableDates` (scan *case-insensitive* FAT32, cached 60s) ke `/api/v1/telemetry/history`.
+     - Tanggal lampau (`?range=24H&date=YYYYMMDD`) kini memuat **288 slot penuh (5 menit)** langsung dari `/sdcard/telemetry/tlm_YYYYMMDD.dat` (dengan fallback `tlm_rollup.dat`), dan `7D`/`30D` melakukan *auto-backfill* rollup untuk hari lampau yang hilang.
+     - Memperbaiki bug pemulihan histori pasca-SNTP di `telemetry_store_task` (jika RTC DS3231 tahun 2000 saat boot dan baru tersinkron SNTP beberapa detik kemudian, seluruh rekaman hari ini di `.dat` otomatis dipulihkan ke RAM).
+- **Verification Results**:
+  - `npm run build`: **PASS** (`dist/index.html` `1,824.30 kB`, 0 TypeScript errors).
+  - `npm test` (`verify_e2e_contracts.mjs --mock`): **PASS** (28 OpenAPI endpoints, 26 ESP32 handlers, E2E REST PASS).
+  - `flash_esp32.ps1` (**ESP-IDF `v5.5.5`**, bukan `v5.3.2`): **PASS** (`agrotech_esp32.bin` `0x1b83e0` bytes, 43% free, 0 error/warning).
+  - **Live Hardware (`COM3` + HTTP `192.168.0.120`):**
+    - `24H Today`: `288` slot, **`112` slot valid terpulihkan (`01:50`–`12:50`)** dengan `temperatureAirMinC/MaxC` asli, `availableDates: ["2026-12-10"]`.
+    - `7D`: `24` slot (`12` jam valid); `30D`: `3` slot (`2` blok 8-jam valid dengan `min`/`max`).
+    - Isolasi GH 2 `24H`: `0` kebocoran data GH 1 saat `0x45` standby.
+    - MicroSD `/api/v1/storage/test`: **5/5 PASS**, **0 `0x107`**.
+- **Changed Files**:
+  - Frontend: `src/lib/types.ts`, `src/lib/api/contracts.ts`, `src/lib/telemetry-presentation.ts`, `src/components/ui/charts.tsx`, `src/components/greenhouse/SmartDatePicker.tsx` (new), `src/app/greenhouse/[ghId]/page.tsx`.
+  - Firmware: `esp32/main/storage/telemetry_store.h`, `esp32/main/storage/telemetry_store.c`, `esp32/main/services/telemetry_mgr.c`.
+  - Canonical Docs: `docs/ESP32_UI_TELEMETRY_CRUD_ARCHITECTURE.md`, `AI_PROGRESS.md`, `AI_HANDOVER.md`.
+
 ## SP-085-ENVIRONMENTAL-24H-INTERACTIVE-SUITE — Aktivasi Penuh Container Environmental 24H (Crosshair, Window Zoom, Compare Yesterday, Events, Peak/Min)
 - **Date**: 2026-12-10
 - **Status**: COMPLETE & BUILD/TEST VERIFIED (Frontend Build PASS `1,802.83 kB`, `npm test` E2E Contract PASS; tidak ada perubahan firmware).

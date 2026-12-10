@@ -1222,11 +1222,88 @@ static uint64_t parse_cursor(const char *value) {
   return (uint64_t)v;
 }
 
+static void append_available_dates_json(cJSON *root) {
+  if (!root) return;
+  cJSON *arr = cJSON_AddArrayToObject(root, "availableDates");
+  int dates[64];
+  size_t cnt = 0;
+  if (telemetry_store_list_available_dates(dates, 64, &cnt) == ESP_OK) {
+    for (size_t i = 0; i < cnt; i++) {
+      int d = dates[i];
+      char buf[16];
+      snprintf(buf, sizeof(buf), "%04d-%02d-%02d", d / 10000, (d % 10000) / 100, d % 100);
+      cJSON_AddItemToArray(arr, cJSON_CreateString(buf));
+    }
+  }
+}
+
+static void append_daily_history_slots_json(cJSON *daily_arr,
+                                            const telemetry_daily_history_t *hist,
+                                            bool is_gh2) {
+  if (!daily_arr || !hist) return;
+  char date_buf[16] = {0};
+  if (hist->date_int > 0) {
+    snprintf(date_buf, sizeof(date_buf), "%04d-%02d-%02d",
+             hist->date_int / 10000, (hist->date_int % 10000) / 100,
+             hist->date_int % 100);
+  }
+  for (int s = 0; s < TELEMETRY_DAILY_SLOTS; s++) {
+    const telemetry_daily_bucket_t *b = &hist->buckets[s];
+    cJSON *slot_obj = cJSON_CreateObject();
+    cJSON_AddNumberToObject(slot_obj, "slot", s);
+    int min_of_day = s * 5;
+    char time_str[8];
+    snprintf(time_str, sizeof(time_str), "%02d:%02d", min_of_day / 60,
+             min_of_day % 60);
+    cJSON_AddStringToObject(slot_obj, "time", time_str);
+    if (date_buf[0]) {
+      cJSON_AddStringToObject(slot_obj, "date", date_buf);
+    }
+    cJSON_AddBoolToObject(slot_obj, "valid", b->valid);
+    if (!is_gh2 && b->valid && b->temp_air_valid) {
+      cJSON_AddNumberToObject(slot_obj, "temperatureC", b->temp_air);
+      cJSON_AddNumberToObject(slot_obj, "temperatureAirC", b->temp_air);
+      cJSON_AddNumberToObject(slot_obj, "temperatureAirMinC", b->temp_air_min);
+      cJSON_AddNumberToObject(slot_obj, "temperatureAirMaxC", b->temp_air_max);
+    } else {
+      cJSON_AddNullToObject(slot_obj, "temperatureC");
+      cJSON_AddNullToObject(slot_obj, "temperatureAirC");
+    }
+    if (b->valid && b->temp_water_valid) {
+      cJSON_AddNumberToObject(slot_obj, "temperatureWaterC", b->temp_water);
+    } else {
+      cJSON_AddNullToObject(slot_obj, "temperatureWaterC");
+    }
+    if (!is_gh2 && b->valid && b->humidity_valid) {
+      cJSON_AddNumberToObject(slot_obj, "humidityPct", b->humidity);
+      cJSON_AddNumberToObject(slot_obj, "humidityMinPct", b->humidity_min);
+      cJSON_AddNumberToObject(slot_obj, "humidityMaxPct", b->humidity_max);
+    } else {
+      cJSON_AddNullToObject(slot_obj, "humidityPct");
+    }
+    if (b->valid && b->light_valid) {
+      cJSON_AddNumberToObject(slot_obj, "lightLux", b->light_lux);
+    }
+    if (b->valid) {
+      cJSON_AddNumberToObject(slot_obj, "waterLevelPct", b->water_level_pct);
+      if (b->total_liters > 0.0f) {
+        cJSON_AddNumberToObject(slot_obj, "totalLiters", b->total_liters);
+      }
+      if (b->actuator_mask != 0) {
+        cJSON_AddNumberToObject(slot_obj, "actuatorMask", b->actuator_mask);
+      }
+    }
+    cJSON_AddItemToArray(daily_arr, slot_obj);
+  }
+}
+
 cJSON *telemetry_mgr_get_history_json(const char *greenhouse_id,
                                       const char *after_sequence, int limit) {
   if (limit <= 0 || limit > 100)
     limit = 50;
   uint64_t after = parse_cursor(after_sequence);
+  bool is_gh2 = greenhouse_id && greenhouse_id[0] && hardware_registry_is_gh2(greenhouse_id);
+
   cJSON *root = cJSON_CreateObject();
   cJSON *items = cJSON_AddArrayToObject(root, "items");
   const system_storage_state_t *st = storage_mgr_get_state();
@@ -1243,46 +1320,16 @@ cJSON *telemetry_mgr_get_history_json(const char *greenhouse_id,
   bool store_ok = (telemetry_store_get_status(&store_status) == ESP_OK &&
                    !store_status.is_degraded);
   cJSON_AddBoolToObject(root, "storageAvailable", store_ok);
+  cJSON_AddStringToObject(root, "range", "24H");
+  append_available_dates_json(root);
 
-  /* 1. Add Full 24-Hour 288-Slot Daily Model (00:00 to 23:59, 5-minute buckets)
-   */
+  /* 1. Add Full 24-Hour 288-Slot Daily Model (00:00 to 23:59, 5-minute buckets) */
   cJSON *daily_arr = cJSON_AddArrayToObject(root, "dailyHistory");
   const telemetry_daily_history_t *hist = telemetry_store_lock_daily_history();
   if (hist != NULL) {
     cJSON_AddNumberToObject(root, "date", hist->date_int);
     cJSON_AddNumberToObject(root, "dailySlots", TELEMETRY_DAILY_SLOTS);
-    for (int s = 0; s < TELEMETRY_DAILY_SLOTS; s++) {
-      cJSON *slot_obj = cJSON_CreateObject();
-      cJSON_AddNumberToObject(slot_obj, "slot", s);
-      int min_of_day = s * 5;
-      char time_str[8];
-      snprintf(time_str, sizeof(time_str), "%02d:%02d", min_of_day / 60,
-               min_of_day % 60);
-      cJSON_AddStringToObject(slot_obj, "time", time_str);
-      cJSON_AddBoolToObject(slot_obj, "valid", hist->buckets[s].valid);
-      if (hist->buckets[s].valid && hist->buckets[s].temp_air_valid) {
-        cJSON_AddNumberToObject(slot_obj, "temperatureC",
-                                hist->buckets[s].temp_air);
-        cJSON_AddNumberToObject(slot_obj, "temperatureAirC",
-                                hist->buckets[s].temp_air);
-      } else {
-        cJSON_AddNullToObject(slot_obj, "temperatureC");
-        cJSON_AddNullToObject(slot_obj, "temperatureAirC");
-      }
-      if (hist->buckets[s].valid && hist->buckets[s].temp_water_valid) {
-        cJSON_AddNumberToObject(slot_obj, "temperatureWaterC",
-                                hist->buckets[s].temp_water);
-      } else {
-        cJSON_AddNullToObject(slot_obj, "temperatureWaterC");
-      }
-      if (hist->buckets[s].valid && hist->buckets[s].humidity_valid) {
-        cJSON_AddNumberToObject(slot_obj, "humidityPct",
-                                hist->buckets[s].humidity);
-      } else {
-        cJSON_AddNullToObject(slot_obj, "humidityPct");
-      }
-      cJSON_AddItemToArray(daily_arr, slot_obj);
-    }
+    append_daily_history_slots_json(daily_arr, hist, is_gh2);
     telemetry_store_unlock_daily_history();
   }
 
@@ -1398,6 +1445,8 @@ cJSON *telemetry_mgr_get_history_range_json(const char *greenhouse_id,
   telemetry_store_status_t store_status;
   bool store_ok = (telemetry_store_get_status(&store_status) == ESP_OK && !store_status.is_degraded);
   cJSON_AddBoolToObject(root, "storageAvailable", store_ok);
+  append_available_dates_json(root);
+  bool is_gh2 = greenhouse_id && greenhouse_id[0] && hardware_registry_is_gh2(greenhouse_id);
 
   cJSON *daily_arr = cJSON_AddArrayToObject(root, "dailyHistory");
   int total_slots = 0;
@@ -1421,13 +1470,9 @@ cJSON *telemetry_mgr_get_history_range_json(const char *greenhouse_id,
 
       size_t start_day = (count > 30) ? (count - 30) : 0;
 
-      /* Exactly 3 points per day: Morning (~04:00), Midday (~12:00), Evening (~20:00) */
-      const int target_hours[3] = {4, 12, 20};
-      const int hour_searches[3][8] = {
-        {4, 3, 5, 2, 6, 1, 7, 0},
-        {12, 11, 13, 10, 14, 9, 15, 8},
-        {20, 19, 21, 18, 22, 17, 23, 16}
-      };
+      /* Exactly 3 points per day (8-hour blocks: 00-07, 08-15, 16-23) with true block avg/min/max */
+      const int block_starts[3] = {0, 8, 16};
+      const int block_labels[3] = {4, 12, 20};
 
       for (size_t d = start_day; d < count; d++) {
         unsigned long dt_ul = (unsigned long)rollups[d].date_int;
@@ -1437,34 +1482,63 @@ cJSON *telemetry_mgr_get_history_range_json(const char *greenhouse_id,
         snprintf(short_date, sizeof(short_date), "%02lu/%02lu", dt_ul % 100UL, (dt_ul % 10000UL) / 100UL);
 
         for (int p = 0; p < 3; p++) {
-          int best_h = target_hours[p];
-          bool is_valid = false;
-          for (int i = 0; i < 8; i++) {
-            int cand = hour_searches[p][i];
-            if ((rollups[d].valid_mask & (1U << cand)) != 0) {
-              best_h = cand;
-              is_valid = true;
-              break;
+          float sum_a = 0.0f, min_a = 999.0f, max_a = -999.0f;
+          float sum_h = 0.0f, min_h = 999.0f, max_h = -999.0f;
+          float sum_w = 0.0f;
+          int cnt_a = 0, cnt_h = 0, cnt_w = 0;
+
+          for (int h = block_starts[p]; h < block_starts[p] + 8; h++) {
+            if ((rollups[d].valid_mask & (1U << h)) == 0) continue;
+            float ta = rollups[d].temp_air[h];
+            float hu = rollups[d].humidity[h];
+            float tw = rollups[d].temp_water[h];
+            if (ta != 0.0f) {
+              sum_a += ta;
+              if (ta < min_a) min_a = ta;
+              if (ta > max_a) max_a = ta;
+              cnt_a++;
+            }
+            if (hu != 0.0f) {
+              sum_h += hu;
+              if (hu < min_h) min_h = hu;
+              if (hu > max_h) max_h = hu;
+              cnt_h++;
+            }
+            if (tw != 0.0f) {
+              sum_w += tw;
+              cnt_w++;
             }
           }
+          bool is_valid = (cnt_a > 0 || cnt_h > 0 || cnt_w > 0);
 
           cJSON *slot_obj = cJSON_CreateObject();
           cJSON_AddNumberToObject(slot_obj, "slot", total_slots++);
           char time_str[24];
-          snprintf(time_str, sizeof(time_str), "%s %02d:00", short_date, best_h);
+          snprintf(time_str, sizeof(time_str), "%s %02d:00", short_date, block_labels[p]);
           cJSON_AddStringToObject(slot_obj, "time", time_str);
           cJSON_AddStringToObject(slot_obj, "date", date_buf);
           cJSON_AddBoolToObject(slot_obj, "valid", is_valid);
 
-          if (is_valid) {
-            cJSON_AddNumberToObject(slot_obj, "temperatureC", rollups[d].temp_air[best_h]);
-            cJSON_AddNumberToObject(slot_obj, "temperatureAirC", rollups[d].temp_air[best_h]);
-            cJSON_AddNumberToObject(slot_obj, "temperatureWaterC", rollups[d].temp_water[best_h]);
-            cJSON_AddNumberToObject(slot_obj, "humidityPct", rollups[d].humidity[best_h]);
+          if (is_valid && !is_gh2 && cnt_a > 0) {
+            float avg_a = sum_a / cnt_a;
+            cJSON_AddNumberToObject(slot_obj, "temperatureC", avg_a);
+            cJSON_AddNumberToObject(slot_obj, "temperatureAirC", avg_a);
+            cJSON_AddNumberToObject(slot_obj, "temperatureAirMinC", min_a);
+            cJSON_AddNumberToObject(slot_obj, "temperatureAirMaxC", max_a);
           } else {
             cJSON_AddNullToObject(slot_obj, "temperatureC");
             cJSON_AddNullToObject(slot_obj, "temperatureAirC");
+          }
+          if (is_valid && cnt_w > 0) {
+            cJSON_AddNumberToObject(slot_obj, "temperatureWaterC", sum_w / cnt_w);
+          } else {
             cJSON_AddNullToObject(slot_obj, "temperatureWaterC");
+          }
+          if (is_valid && !is_gh2 && cnt_h > 0) {
+            cJSON_AddNumberToObject(slot_obj, "humidityPct", sum_h / cnt_h);
+            cJSON_AddNumberToObject(slot_obj, "humidityMinPct", min_h);
+            cJSON_AddNumberToObject(slot_obj, "humidityMaxPct", max_h);
+          } else {
             cJSON_AddNullToObject(slot_obj, "humidityPct");
           }
           cJSON_AddItemToArray(daily_arr, slot_obj);
@@ -1509,16 +1583,19 @@ cJSON *telemetry_mgr_get_history_range_json(const char *greenhouse_id,
           cJSON_AddStringToObject(slot_obj, "date", date_buf);
           cJSON_AddBoolToObject(slot_obj, "valid", is_valid);
 
-          if (is_valid) {
+          if (is_valid && !is_gh2) {
             cJSON_AddNumberToObject(slot_obj, "temperatureC", rollups[d].temp_air[h]);
             cJSON_AddNumberToObject(slot_obj, "temperatureAirC", rollups[d].temp_air[h]);
-            cJSON_AddNumberToObject(slot_obj, "temperatureWaterC", rollups[d].temp_water[h]);
             cJSON_AddNumberToObject(slot_obj, "humidityPct", rollups[d].humidity[h]);
           } else {
             cJSON_AddNullToObject(slot_obj, "temperatureC");
             cJSON_AddNullToObject(slot_obj, "temperatureAirC");
-            cJSON_AddNullToObject(slot_obj, "temperatureWaterC");
             cJSON_AddNullToObject(slot_obj, "humidityPct");
+          }
+          if (is_valid && rollups[d].temp_water[h] != 0.0f) {
+            cJSON_AddNumberToObject(slot_obj, "temperatureWaterC", rollups[d].temp_water[h]);
+          } else {
+            cJSON_AddNullToObject(slot_obj, "temperatureWaterC");
           }
           cJSON_AddItemToArray(daily_arr, slot_obj);
         }
@@ -1528,38 +1605,20 @@ cJSON *telemetry_mgr_get_history_range_json(const char *greenhouse_id,
     cJSON_AddNumberToObject(root, "rangeSlots", total_slots);
     cJSON_AddNumberToObject(root, "dailySlots", total_slots);
   } else {
-    /* 24H with specific past date */
+    /* 24H with specific past date: return FULL 288 5-minute slots from /sdcard/telemetry/tlm_YYYYMMDD.dat! */
     cJSON_AddStringToObject(root, "range", "24H");
     cJSON_AddNumberToObject(root, "date", past_date);
 
-    telemetry_day_rollup_t past_day;
-    bool found = (telemetry_store_get_rollup_for_date(past_date, &past_day) == ESP_OK);
-
-    char date_buf[16];
-    snprintf(date_buf, sizeof(date_buf), "%04d-%02d-%02d", past_date / 10000, (past_date % 10000) / 100, past_date % 100);
-
-    for (int h = 0; h < 24; h++) {
-      bool is_valid = found && ((past_day.valid_mask & (1U << h)) != 0);
-      cJSON *slot_obj = cJSON_CreateObject();
-      cJSON_AddNumberToObject(slot_obj, "slot", total_slots++);
-      char time_str[24];
-      snprintf(time_str, sizeof(time_str), "%02d:00", h);
-      cJSON_AddStringToObject(slot_obj, "time", time_str);
-      cJSON_AddStringToObject(slot_obj, "date", date_buf);
-      cJSON_AddBoolToObject(slot_obj, "valid", is_valid);
-
-      if (is_valid) {
-        cJSON_AddNumberToObject(slot_obj, "temperatureC", past_day.temp_air[h]);
-        cJSON_AddNumberToObject(slot_obj, "temperatureAirC", past_day.temp_air[h]);
-        cJSON_AddNumberToObject(slot_obj, "temperatureWaterC", past_day.temp_water[h]);
-        cJSON_AddNumberToObject(slot_obj, "humidityPct", past_day.humidity[h]);
-      } else {
-        cJSON_AddNullToObject(slot_obj, "temperatureC");
-        cJSON_AddNullToObject(slot_obj, "temperatureAirC");
-        cJSON_AddNullToObject(slot_obj, "temperatureWaterC");
-        cJSON_AddNullToObject(slot_obj, "humidityPct");
-      }
-      cJSON_AddItemToArray(daily_arr, slot_obj);
+    telemetry_daily_history_t *past_hist = (telemetry_daily_history_t *)heap_caps_calloc(
+        1, sizeof(telemetry_daily_history_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!past_hist) {
+      past_hist = (telemetry_daily_history_t *)calloc(1, sizeof(telemetry_daily_history_t));
+    }
+    if (past_hist) {
+      (void)telemetry_store_load_history_for_date(past_date, past_hist);
+      append_daily_history_slots_json(daily_arr, past_hist, is_gh2);
+      total_slots = TELEMETRY_DAILY_SLOTS;
+      free(past_hist);
     }
     cJSON_AddNumberToObject(root, "rangeSlots", total_slots);
     cJSON_AddNumberToObject(root, "dailySlots", total_slots);

@@ -36,6 +36,8 @@ import {
   RefreshCw,
   AlertCircle,
   Zap,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { SectionCard, ViewAllButton } from "@/components/ui/cards";
@@ -47,6 +49,7 @@ import { FertigationQueueDashboard } from "@/components/fertigation/FertigationQ
 import { GreenhouseTabs, type GreenhouseTabId } from "@/components/greenhouse/GreenhouseTabs";
 import { FertigationAlerts, type FertigationAlert } from "@/components/greenhouse/FertigationAlerts";
 import { FertigationFab } from "@/components/greenhouse/FertigationFab";
+import { SmartDatePicker } from "@/components/greenhouse/SmartDatePicker";
 import { ScheduleContent } from "@/app/schedule/page";
 import { useToast } from "@/components/ui/toast";
 import { SensorRetryBadge } from "@/components/ui/SensorRetryBadge";
@@ -75,6 +78,7 @@ import {
   downloadEnvironmentalCsv,
   findSeriesExtremes,
   sliceRecentHoursWindow,
+  formatLocalYmd,
   type TargetBand,
 } from "@/lib/telemetry-presentation";
 import { delta, lux, n } from "@/lib/format";
@@ -1103,6 +1107,11 @@ interface EnvironmentalMatrixGridProps {
   windowHours?: 3 | 6 | 12 | 24;
   showTargetBand?: boolean;
   showEnvelope?: boolean;
+  showActuatorStrip?: boolean;
+  layoutMode?: "3col" | "2col" | "1col";
+  sharedZoomRange?: [number, number] | null;
+  onZoomRangeChange?: (next: [number, number] | null) => void;
+  onDrillDownDate?: (isoDate: string) => void;
   events?: Array<{
     time: string;
     title: string;
@@ -1130,6 +1139,11 @@ export function EnvironmentalMatrixGrid({
   windowHours = 24,
   showTargetBand = true,
   showEnvelope = false,
+  showActuatorStrip = true,
+  layoutMode = "3col",
+  sharedZoomRange = null,
+  onZoomRangeChange,
+  onDrillDownDate,
   events,
   activeOnly = false,
   onFocusMetric,
@@ -1138,6 +1152,8 @@ export function EnvironmentalMatrixGrid({
 }: EnvironmentalMatrixGridProps) {
   const [sharedHoverSlot, setSharedHoverSlot] = useState<number | null>(null);
   const hoverTimeoutRef = useRef<number | null>(null);
+  const scrubberRef = useRef<HTMLDivElement>(null);
+  const [scrubberDrag, setScrubberDrag] = useState<{ startX: number; initRange: [number, number] } | null>(null);
 
   const handleHoverSlotChange = useCallback((slot: number | null) => {
     if (hoverTimeoutRef.current !== null) {
@@ -1163,11 +1179,16 @@ export function EnvironmentalMatrixGrid({
         item.id === "vpd"
           ? item.current ?? null
           : (currentForMetric(telemetrySnapshot?.samples ?? [], item.id, telemetrySnapshot) ?? item.current ?? null);
-      const extremes = findSeriesExtremes(pts);
-      const hasData = itemCurrent !== null || extremes.validCount > 0;
-      return { item, pts, itemCurrent, extremes, hasData };
+      const visPts = sharedZoomRange
+        ? pts.slice(Math.max(0, sharedZoomRange[0]), Math.min(pts.length, sharedZoomRange[1] + 1))
+        : pts;
+      const extremes = findSeriesExtremes(visPts);
+      const tir = computeTimeInRange(visPts, item.id, range === "24H" ? 5 : range === "7D" ? 60 : 480);
+      const fullExtremes = findSeriesExtremes(pts);
+      const hasData = itemCurrent !== null || fullExtremes.validCount > 0;
+      return { item, pts, itemCurrent, extremes, tir, hasData };
     });
-  }, [metrics, range, windowHours, smoothingMode, telemetrySnapshot]);
+  }, [metrics, range, windowHours, smoothingMode, telemetrySnapshot, sharedZoomRange]);
 
   const visibleCards = useMemo(() => {
     if (!activeOnly) return prepared;
@@ -1175,17 +1196,201 @@ export function EnvironmentalMatrixGrid({
     return filtered.length > 0 ? filtered : prepared.slice(0, 3);
   }, [prepared, activeOnly]);
 
+  const refPoints = visibleCards[0]?.pts ?? [];
+  const totalSlots = refPoints.length;
+  const zStart = sharedZoomRange ? Math.max(0, Math.min(totalSlots - 1, sharedZoomRange[0])) : 0;
+  const zEnd = sharedZoomRange ? Math.max(zStart + 1, Math.min(totalSlots - 1, sharedZoomRange[1])) : Math.max(0, totalSlots - 1);
+  const isZoomed = Boolean(sharedZoomRange && totalSlots > 1 && (zStart > 0 || zEnd < totalSlots - 1));
+
+  const zoomByFactor = (factor: number) => {
+    if (!onZoomRangeChange || totalSlots < 8) return;
+    const span = Math.max(1, zEnd - zStart);
+    const center = Math.round((zStart + zEnd) / 2);
+    const newSpan = Math.round(span * factor);
+    if (newSpan >= totalSlots - 1) {
+      onZoomRangeChange(null);
+      return;
+    }
+    const clamped = Math.max(6, Math.min(totalSlots - 1, newSpan));
+    let nextS = Math.max(0, center - Math.floor(clamped / 2));
+    let nextE = nextS + clamped;
+    if (nextE > totalSlots - 1) {
+      nextE = totalSlots - 1;
+      nextS = Math.max(0, nextE - clamped);
+    }
+    onZoomRangeChange([nextS, nextE]);
+  };
+
+  const panByFraction = (frac: number) => {
+    if (!onZoomRangeChange || !isZoomed) return;
+    const span = zEnd - zStart;
+    const delta = Math.round(span * frac);
+    let nextS = zStart + delta;
+    let nextE = nextS + span;
+    if (nextS < 0) {
+      nextS = 0;
+      nextE = span;
+    }
+    if (nextE > totalSlots - 1) {
+      nextE = totalSlots - 1;
+      nextS = Math.max(0, nextE - span);
+    }
+    onZoomRangeChange([nextS, nextE]);
+  };
+
+  useEffect(() => {
+    if (!scrubberDrag || !onZoomRangeChange || totalSlots < 2) return;
+    const onMove = (e: PointerEvent) => {
+      const rect = scrubberRef.current?.getBoundingClientRect();
+      if (!rect || !rect.width) return;
+      const dxSlots = Math.round(((e.clientX - scrubberDrag.startX) / rect.width) * (totalSlots - 1));
+      const span = scrubberDrag.initRange[1] - scrubberDrag.initRange[0];
+      let nextS = scrubberDrag.initRange[0] + dxSlots;
+      let nextE = nextS + span;
+      if (nextS < 0) {
+        nextS = 0;
+        nextE = span;
+      }
+      if (nextE > totalSlots - 1) {
+        nextE = totalSlots - 1;
+        nextS = Math.max(0, nextE - span);
+      }
+      onZoomRangeChange([nextS, nextE]);
+    };
+    const onUp = () => setScrubberDrag(null);
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+  }, [scrubberDrag, onZoomRangeChange, totalSlots]);
+
   const hoveredTimeLabel = useMemo(() => {
     if (sharedHoverSlot === null) return null;
     for (const c of visibleCards) {
       const pt = c.pts[sharedHoverSlot];
-      if (pt?.label) return pt.label;
+      if (pt?.label) return pt.date ? `${pt.label} · ${pt.date}` : pt.label;
     }
     return null;
   }, [sharedHoverSlot, visibleCards]);
 
+  const gridColsClass =
+    layoutMode === "1col"
+      ? "grid-cols-1"
+      : layoutMode === "2col"
+      ? "grid-cols-1 md:grid-cols-2"
+      : `grid-cols-1 md:grid-cols-2 ${visibleCards.length <= 2 ? "xl:grid-cols-2" : "xl:grid-cols-3"}`;
+
+  const chartHeightPx = layoutMode === "1col" ? 210 : layoutMode === "2col" ? 185 : 160;
+
   return (
     <div className="mt-3">
+      {/* Master Synchronized Timeline Scrubber & Zoom Bar (Works for 24H, 7D & 30D!) */}
+      {totalSlots >= 8 && onZoomRangeChange && (
+        <div className="mb-2.5 flex flex-col gap-2 rounded-xl border border-white/10 bg-[#04121b]/95 px-3 py-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
+            <div className="flex items-center gap-1.5 font-mono">
+              <span className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-bold ${isZoomed ? "bg-amber-500/20 text-amber-300" : "bg-emerald-500/15 text-emerald-300"}`}>
+                {isZoomed ? "ZOOMED" : `FULL ${range}`}
+              </span>
+              <span className="text-slate-200 font-semibold">
+                {refPoints[zStart]?.label || "00:00"} — {refPoints[zEnd]?.label || "23:59"}
+              </span>
+              <span className="hidden sm:inline text-slate-500">
+                · Ctrl+Scroll Zoom · Shift+Scroll Pan · Drag Brush · Dbl-Click Reset{range !== "24H" ? " · Klik Hari → 24H" : ""}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => zoomByFactor(0.65)}
+                title="Zoom In (atau Ctrl + Scroll Atas)"
+                className="grid h-6 w-6 cursor-pointer place-items-center rounded-md border border-white/10 bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white"
+              >
+                <ZoomIn className="h-3 w-3" />
+              </button>
+              <button
+                type="button"
+                onClick={() => zoomByFactor(1.5)}
+                disabled={!isZoomed}
+                title="Zoom Out (atau Ctrl + Scroll Bawah)"
+                className={`grid h-6 w-6 place-items-center rounded-md border border-white/10 ${isZoomed ? "cursor-pointer bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white" : "cursor-not-allowed bg-white/[0.02] text-slate-600"}`}
+              >
+                <ZoomOut className="h-3 w-3" />
+              </button>
+              {isZoomed && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => panByFraction(-0.35)}
+                    title="Geser Lebih Awal"
+                    className="grid h-6 w-6 cursor-pointer place-items-center rounded-md border border-white/10 bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white"
+                  >
+                    <ChevronLeft className="h-3 w-3" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => panByFraction(0.35)}
+                    title="Geser Lebih Akhir"
+                    className="grid h-6 w-6 cursor-pointer place-items-center rounded-md border border-white/10 bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white"
+                  >
+                    <ChevronRight className="h-3 w-3" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onZoomRangeChange(null)}
+                    className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md border border-amber-400/35 bg-amber-500/15 px-2 font-mono text-[10px] font-bold text-amber-300 hover:bg-amber-500/25"
+                  >
+                    <RotateCcw className="h-2.5 w-2.5" /> Reset 100%
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+
+          {/* Interactive Scrubber Track */}
+          <div
+            ref={scrubberRef}
+            onClick={(e) => {
+              if (!isZoomed || scrubberDrag) return;
+              const rect = scrubberRef.current?.getBoundingClientRect();
+              if (!rect || !rect.width) return;
+              const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+              const targetCenter = Math.round(ratio * (totalSlots - 1));
+              const span = zEnd - zStart;
+              let nextS = Math.max(0, targetCenter - Math.floor(span / 2));
+              let nextE = nextS + span;
+              if (nextE > totalSlots - 1) {
+                nextE = totalSlots - 1;
+                nextS = Math.max(0, nextE - span);
+              }
+              onZoomRangeChange([nextS, nextE]);
+            }}
+            className="relative h-2.5 w-full cursor-pointer overflow-hidden rounded-full bg-slate-800/90"
+            title="Seret jendela hijau untuk menggeser semua grafik Matrix serentak"
+          >
+            <div
+              onPointerDown={(e) => {
+                if (!isZoomed) return;
+                e.stopPropagation();
+                setScrubberDrag({ startX: e.clientX, initRange: [zStart, zEnd] });
+              }}
+              className={`absolute top-0 bottom-0 rounded-full transition-colors ${
+                isZoomed
+                  ? "cursor-grab bg-gradient-to-r from-emerald-400 to-teal-300 shadow-[0_0_10px_rgba(52,211,153,0.45)] active:cursor-grabbing"
+                  : "bg-emerald-500/35"
+              }`}
+              style={{
+                left: `${(zStart / Math.max(1, totalSlots - 1)) * 100}%`,
+                width: `${Math.max(4, ((zEnd - zStart) / Math.max(1, totalSlots - 1)) * 100)}%`,
+              }}
+            />
+          </div>
+        </div>
+      )}
+
       {/* Synchronized Crosshair Readout Bar */}
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#041017]/90 px-3 py-2 font-mono text-[10px]">
         {sharedHoverSlot !== null ? (
@@ -1195,19 +1400,23 @@ export function EnvironmentalMatrixGrid({
               {hoveredTimeLabel ?? `Slot #${sharedHoverSlot}`}
             </span>
             {visibleCards.map(({ item, pts }) => {
-              const v = pts[sharedHoverSlot]?.value ?? null;
+              const pt = pts[sharedHoverSlot];
+              const v = pt?.value ?? null;
               return (
                 <span key={`xhair-${item.id}`} className="inline-flex items-center gap-1 text-slate-300">
                   <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: item.color }} />
                   <span className="text-slate-400">{item.label.split(" ")[0]}:</span>
                   <strong className="text-white">{formatMetricValue(v, item.id)}{v !== null ? item.unit : ""}</strong>
+                  {typeof pt?.min === "number" && typeof pt?.max === "number" && (
+                    <span className="text-[9px] text-slate-500">({formatMetricValue(pt.min, item.id)}–{formatMetricValue(pt.max, item.id)})</span>
+                  )}
                 </span>
               );
             })}
           </div>
         ) : (
           <span className="text-slate-400">
-            ● Synced Crosshair aktif — arahkan kursor ke grafik mana saja untuk membaca seluruh sensor serentak, atau klik <strong className="text-slate-200">Fokus</strong> untuk analisis mendalam.
+            ● Synced Crosshair &amp; Zoom aktif — semua kartu Matrix terikat serentak. Arahkan kursor untuk membaca semua sensor, atau gunakan <strong className="text-slate-200">Ctrl+Scroll</strong> untuk zoom presisi.
           </span>
         )}
         <span className="text-[9px] text-slate-500">
@@ -1215,8 +1424,8 @@ export function EnvironmentalMatrixGrid({
         </span>
       </div>
 
-      <div className={`grid grid-cols-1 gap-4 md:grid-cols-2 ${visibleCards.length <= 2 ? "xl:grid-cols-2" : "xl:grid-cols-3"}`}>
-      {visibleCards.map(({ item, pts: itemPoints, itemCurrent, extremes }) => {
+      <div className={`grid gap-4 ${gridColsClass}`}>
+      {visibleCards.map(({ item, pts: itemPoints, itemCurrent, extremes, tir }) => {
         const displayVal = formatMetricValue(itemCurrent, item.id);
         const evalSt = evaluateMetricStatus(itemCurrent, item.id, item.unit);
         const Icon =
@@ -1244,9 +1453,9 @@ export function EnvironmentalMatrixGrid({
             : evalSt.state === "offline"
             ? "bg-slate-600"
             : "bg-emerald-400/70";
-        const firstLbl = itemPoints[0]?.label || "00:00";
-        const midLbl = itemPoints[Math.floor(itemPoints.length / 2)]?.label || "12:00";
-        const lastLbl = itemPoints[itemPoints.length - 1]?.label || "23:59";
+        const firstLbl = itemPoints[zStart]?.label || itemPoints[0]?.label || "00:00";
+        const midLbl = itemPoints[Math.floor((zStart + zEnd) / 2)]?.label || "12:00";
+        const lastLbl = itemPoints[zEnd]?.label || itemPoints[itemPoints.length - 1]?.label || "23:59";
 
         return (
           <div
@@ -1284,8 +1493,15 @@ export function EnvironmentalMatrixGrid({
                     <div className="flex items-center gap-1.5 text-xs font-bold text-white tracking-tight">
                       <span className="truncate">{item.label}</span>
                       <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusDotClass}`} title={evalSt.label} />
+                      {tir.optimalPct !== null && (
+                        <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-emerald-300">
+                          {tir.optimalPct}% ok
+                        </span>
+                      )}
                     </div>
-                    <div className="text-[10px] text-slate-400 font-mono truncate">{sensorName} · {evalSt.shortLabel}</div>
+                    <div className="text-[10px] text-slate-400 font-mono truncate">
+                      {sensorName} · {evalSt.shortLabel}{isZoomed ? " (Zoom)" : ""}
+                    </div>
                   </div>
                 </div>
 
@@ -1314,20 +1530,31 @@ export function EnvironmentalMatrixGrid({
               </div>
 
               {/* Synchronized Environmental Area Chart */}
-              <div className="mt-2.5 h-[160px]">
+              <div className="mt-2.5" style={{ height: chartHeightPx }}>
                 <AreaChart
                   points={itemPoints}
                   color={item.color}
-                  height={160}
+                  height={chartHeightPx}
                   unit={item.unit}
                   metricId={item.id}
                   metricLabel={item.label}
                   sensorName={sensorName}
                   targetBand={targetBand}
                   showEnvelope={showEnvelope}
+                  showActuatorStrip={showActuatorStrip}
                   events={events}
                   sharedHoverSlot={sharedHoverSlot}
                   onHoverSlotChange={handleHoverSlotChange}
+                  sharedZoomRange={sharedZoomRange}
+                  onZoomRangeChange={onZoomRangeChange}
+                  hideInternalZoomBar={true}
+                  onSlotClick={
+                    range !== "24H" && onDrillDownDate
+                      ? (_slot, pt) => {
+                          if (pt?.isoDate) onDrillDownDate(pt.isoDate);
+                        }
+                      : undefined
+                  }
                   selectedDate={selectedDate}
                   enableTooltip={true}
                   enableZoom={true}
@@ -1336,29 +1563,11 @@ export function EnvironmentalMatrixGrid({
                 />
               </div>
 
-              {/* Card Footer: Dynamic Timeline Range */}
+              {/* Card Footer: Dynamic Zoomed Timeline Range */}
               <div className="mt-1 flex items-center justify-between border-t border-white/5 pt-1.5 text-[9px] text-slate-500 font-mono">
-                {range === "30D" ? (
-                  <>
-                    <span>-30d</span>
-                    <span>-20d</span>
-                    <span>-10d</span>
-                    <span>Today</span>
-                  </>
-                ) : range === "7D" ? (
-                  <>
-                    <span>-6d</span>
-                    <span>-4d</span>
-                    <span>-2d</span>
-                    <span>Today</span>
-                  </>
-                ) : (
-                  <>
-                    <span>{firstLbl}</span>
-                    <span>{midLbl}</span>
-                    <span>{lastLbl}</span>
-                  </>
-                )}
+                <span>{firstLbl}</span>
+                <span>{midLbl}</span>
+                <span>{lastLbl}</span>
               </div>
             </div>
           </div>
@@ -1575,11 +1784,18 @@ function GreenhouseContent() {
   const [chartSmoothingMode, setChartSmoothingMode] = useState<"live" | "avg">("live");
   const [windowHours, setWindowHours] = useState<3 | 6 | 12 | 24>(24);
   const [matrixActiveOnly, setMatrixActiveOnly] = useState<boolean>(true);
+  const [matrixLayout, setMatrixLayout] = useState<"3col" | "2col" | "1col">("3col");
+  const [sharedZoomRange, setSharedZoomRange] = useState<[number, number] | null>(null);
+  const [showActuatorStrip, setShowActuatorStrip] = useState<boolean>(true);
   const [showChartEvents, setShowChartEvents] = useState<boolean>(true);
   const [compareYesterday, setCompareYesterday] = useState<boolean>(false);
   const [yesterdayHistory, setYesterdayHistory] = useState<TelemetryHistoryResponse | null>(null);
   const [yesterdayLoading, setYesterdayLoading] = useState<boolean>(false);
   const [metricCarouselLocked, setMetricCarouselLocked] = useState(true);
+
+  useEffect(() => {
+    setSharedZoomRange(null);
+  }, [range, windowHours, selectedDate]);
   const [selectedOverlays, setSelectedOverlays] = useState<string[]>([]);
   const [showTargetBand, setShowTargetBand] = useState<boolean>(true);
   const [showConfidenceEnvelope, setShowConfidenceEnvelope] = useState<boolean>(false);
@@ -1595,15 +1811,16 @@ function GreenhouseContent() {
 
   const handleRangeChange = async (newRange: RangeId) => {
     setRange(newRange);
+    setSelectedDate("");
+    setSharedZoomRange(null);
     if (!complex?.id || !gh?.id) return;
-    const cached = telemetryService.getCachedHistory(complex.id, gh.id, newRange, selectedDate);
+    const cached = telemetryService.getCachedHistory(complex.id, gh.id, newRange, "");
     if (cached) {
       setTelemetryHistory(cached);
     }
     try {
       const history = await telemetryService.syncHistory(complex.id, gh.id, {
         range: newRange,
-        date: selectedDate ? selectedDate.replace(/[^0-9]/g, "") : undefined,
         limit: 200,
         force: true,
       });
@@ -1615,6 +1832,8 @@ function GreenhouseContent() {
 
   const handleDateChange = async (dateStr: string) => {
     setSelectedDate(dateStr);
+    setRange("24H");
+    setSharedZoomRange(null);
     if (!complex?.id || !gh?.id) return;
     try {
       const history = await telemetryService.syncHistory(complex.id, gh.id, {
@@ -1623,7 +1842,6 @@ function GreenhouseContent() {
         limit: 200,
         force: true,
       });
-      setRange("24H");
       setTelemetryHistory(history);
     } catch {
       // Keep cached state if available
@@ -1745,8 +1963,8 @@ function GreenhouseContent() {
   }, [gh?.id]);
 
   const baseMetrics = useMemo(
-    () => (gh ? environmentMetrics(gh, telemetrySnapshot, telemetryHistory) : []),
-    [gh, bucketSlotKey, telemetryHistory, telemetrySnapshot?.source]
+    () => (gh ? environmentMetrics(gh, telemetrySnapshot, telemetryHistory, undefined, { selectedDate }) : []),
+    [gh, bucketSlotKey, telemetryHistory, telemetrySnapshot?.source, selectedDate]
   );
   const vpdMetric = useMemo(() => {
     const tM = baseMetrics.find((m) => m.id === "temperature") as any;
@@ -1802,10 +2020,12 @@ function GreenhouseContent() {
     };
   }, [compareYesterday, complex?.id, gh?.id, range, selectedDate]);
 
-  const yesterdayMetrics = useMemo(
-    () => (compareYesterday && gh && yesterdayHistory ? environmentMetrics(gh, null, yesterdayHistory) : []),
-    [compareYesterday, gh, yesterdayHistory]
-  );
+  const yesterdayMetrics = useMemo(() => {
+    if (!compareYesterday || !gh || !yesterdayHistory) return [];
+    const baseDate = selectedDate ? new Date(`${selectedDate}T12:00:00`) : new Date();
+    baseDate.setDate(baseDate.getDate() - 1);
+    return environmentMetrics(gh, null, yesterdayHistory, undefined, { selectedDate: formatLocalYmd(baseDate) });
+  }, [compareYesterday, gh, yesterdayHistory, selectedDate]);
 
   // Decoupled Realtime Telemetry: The numeric current readout updates immediately from live RAM (~1s WebSocket),
   // completely separate from the 288-slot 5-minute chart array.
@@ -2749,8 +2969,12 @@ function GreenhouseContent() {
                 title="Environmental Conditions"
                 icon={Activity}
                 iconTone="green"
-                subtitle={`Real-time monitoring • Measured telemetry from ${gh.code}`}
-                className="gh-surface overflow-hidden !rounded-b-2xl !rounded-t-none !border-x !border-b !border-t-0 !border-emerald-400/30 !bg-[#071c25] !shadow-[0_18px_55px_rgba(2,6,23,0.40)] text-slate-100"
+                subtitle={
+                  selectedDate
+                    ? `Mode Arsip • ${selectedDate} (00:00–23:59) • ${gh.code}`
+                    : `Real-time monitoring • Measured telemetry from ${gh.code}`
+                }
+                className="gh-surface overflow-visible !rounded-b-2xl !rounded-t-none !border-x !border-b !border-t-0 !border-emerald-400/30 !bg-[#071c25] !shadow-[0_18px_55px_rgba(2,6,23,0.40)] text-slate-100"
                 action={
                   <div className="flex flex-wrap items-center gap-2">
                     <div className="flex overflow-hidden rounded-xl border border-white/10 bg-black/10 p-0.5">
@@ -2767,29 +2991,13 @@ function GreenhouseContent() {
                         </button>
                       ))}
                     </div>
-                    <div className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-black/20 px-2 py-1">
-                      <input
-                        type="date"
-                        value={selectedDate}
-                        max={new Date().toISOString().slice(0, 10)}
-                        onChange={(e) => void handleDateChange(e.target.value)}
-                        title="Pilih Hari Lain (Past Date)"
-                        className="bg-transparent text-[10px] text-slate-300 outline-none cursor-pointer"
-                      />
-                      {selectedDate && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSelectedDate("");
-                            void handleRangeChange("24H");
-                          }}
-                          className="text-[10px] font-bold text-amber-400 hover:underline cursor-pointer"
-                          title="Kembali ke Hari Ini"
-                        >
-                          ✕
-                        </button>
-                      )}
-                    </div>
+                    <SmartDatePicker
+                      selectedDate={selectedDate}
+                      range={range}
+                      availableDates={telemetryHistory?.availableDates ?? []}
+                      onSelectDate={(ymd) => void handleDateChange(ymd)}
+                      onSelectRange={(r) => void handleRangeChange(r)}
+                    />
                     <button
                       type="button"
                       onClick={handleExportEnvCsv}
@@ -2802,6 +3010,23 @@ function GreenhouseContent() {
                   </div>
                 }
               >
+                {selectedDate && (
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/30 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-200">
+                    <div className="flex items-center gap-2 font-mono">
+                      <span className="h-2 w-2 rounded-full bg-amber-400" />
+                      <span>
+                        <strong>Mode Arsip MicroSD:</strong> menampilkan data penuh <strong>{selectedDate} (00:00–23:59)</strong>.
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleDateChange("")}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-emerald-400/40 bg-emerald-500/20 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/30"
+                    >
+                      <RotateCcw className="h-3 w-3" /> Kembali ke Live Hari Ini
+                    </button>
+                  </div>
+                )}
                 {/* Top environmental metric cards — includes first-class Leaf VPD */}
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7">
                   {metrics.map((item) => {
@@ -3314,19 +3539,42 @@ function GreenhouseContent() {
                         )}
 
                         {chartViewMode === "matrix" && (
-                          <button
-                            type="button"
-                            onClick={() => setMatrixActiveOnly((v) => !v)}
-                            className={`flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1 text-[10px] font-semibold transition ${
-                              matrixActiveOnly
-                                ? "border border-emerald-400/40 bg-emerald-500/15 text-emerald-200"
-                                : "border border-white/10 bg-white/5 text-slate-400 hover:text-white"
-                            }`}
-                            title="Sembunyikan grafik sensor yang sedang standby/belum terpasang"
-                          >
-                            <span className={`h-1.5 w-1.5 rounded-full ${matrixActiveOnly ? "bg-emerald-400" : "bg-slate-500"}`} />
-                            <span>{matrixActiveOnly ? "Sensor Aktif Saja" : `Semua Grafik (${metrics.length})`}</span>
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => setMatrixActiveOnly((v) => !v)}
+                              className={`flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1 text-[10px] font-semibold transition ${
+                                matrixActiveOnly
+                                  ? "border border-emerald-400/40 bg-emerald-500/15 text-emerald-200"
+                                  : "border border-white/10 bg-white/5 text-slate-400 hover:text-white"
+                              }`}
+                              title="Sembunyikan grafik sensor yang sedang standby/belum terpasang"
+                            >
+                              <span className={`h-1.5 w-1.5 rounded-full ${matrixActiveOnly ? "bg-emerald-400" : "bg-slate-500"}`} />
+                              <span>{matrixActiveOnly ? "Sensor Aktif Saja" : `Semua Grafik (${metrics.length})`}</span>
+                            </button>
+
+                            <div className="flex items-center gap-0.5 rounded-lg border border-white/10 bg-black/30 p-0.5">
+                              {([
+                                { id: "3col", label: "3-Col" },
+                                { id: "2col", label: "2-Col" },
+                                { id: "1col", label: "Lebar" },
+                              ] as const).map((opt) => (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  onClick={() => setMatrixLayout(opt.id)}
+                                  className={`cursor-pointer rounded-md px-2 py-1 font-mono text-[10px] font-semibold transition ${
+                                    matrixLayout === opt.id
+                                      ? "bg-emerald-500/90 text-white"
+                                      : "text-slate-400 hover:text-white"
+                                  }`}
+                                >
+                                  {opt.label}
+                                </button>
+                              ))}
+                            </div>
+                          </>
                         )}
                       </div>
 
@@ -3372,6 +3620,20 @@ function GreenhouseContent() {
                         >
                           <span className="h-1.5 w-1.5 rounded-full bg-sky-400" />
                           <span>Events ({chartEvents.length})</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setShowActuatorStrip((v) => !v)}
+                          className={`flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1 text-[10px] font-semibold transition ${
+                            showActuatorStrip
+                              ? "border border-cyan-500/40 bg-cyan-500/15 text-cyan-300 shadow-sm"
+                              : "border border-white/10 bg-white/5 text-slate-400 hover:text-white"
+                          }`}
+                          title="Tampilkan strip nyala aktuator (Blower/Lampu/Fertigasi) di dasar grafik"
+                        >
+                          <span className="h-1.5 w-1.5 rounded-full bg-cyan-400" />
+                          <span>Aktuator</span>
                         </button>
 
                         {chartViewMode === "single" && range === "24H" && (
@@ -3420,6 +3682,14 @@ function GreenhouseContent() {
                         windowHours={windowHours}
                         showTargetBand={showTargetBand}
                         showEnvelope={showConfidenceEnvelope}
+                        showActuatorStrip={showActuatorStrip}
+                        layoutMode={matrixLayout}
+                        sharedZoomRange={sharedZoomRange}
+                        onZoomRangeChange={setSharedZoomRange}
+                        onDrillDownDate={(isoDate) => {
+                          toast(`Membuka detail 24H: ${isoDate}`, "info");
+                          void handleDateChange(isoDate);
+                        }}
                         events={showChartEvents ? chartEvents : undefined}
                         activeOnly={matrixActiveOnly}
                         onFocusMetric={(id) => {
@@ -3534,6 +3804,19 @@ function GreenhouseContent() {
                                   activeOverlays={activeOverlays}
                                   targetBand={showTargetBand ? getTargetBand(active.id) : undefined}
                                   showEnvelope={showConfidenceEnvelope}
+                                  showActuatorStrip={showActuatorStrip}
+                                  sharedZoomRange={sharedZoomRange}
+                                  onZoomRangeChange={setSharedZoomRange}
+                                  onSlotClick={
+                                    range !== "24H"
+                                      ? (_slot, pt) => {
+                                          if (pt?.isoDate) {
+                                            toast(`Membuka detail 24H: ${pt.isoDate}`, "info");
+                                            void handleDateChange(pt.isoDate);
+                                          }
+                                        }
+                                      : undefined
+                                  }
                                   multiSeries={metrics.map((m) => ({
                                     id: m.id,
                                     label: m.label,

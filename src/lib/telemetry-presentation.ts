@@ -100,24 +100,82 @@ function attachDeltasAndMetadata(
   });
 }
 
+export function formatLocalYmd(d: Date = new Date()): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function slotValueAndBounds(
+  hSlot: DailyHistorySlot | undefined,
+  metricId: EnvironmentMetric["id"]
+): { val: number | null; min: number | null; max: number | null } {
+  if (!hSlot || !hSlot.valid) return { val: null, min: null, max: null };
+  if (metricId === "temperature") {
+    return {
+      val: hSlot.temperatureAirC ?? hSlot.temperatureC ?? null,
+      min: hSlot.temperatureAirMinC ?? null,
+      max: hSlot.temperatureAirMaxC ?? null,
+    };
+  }
+  if (metricId === "waterTemperature") {
+    return {
+      val: hSlot.temperatureWaterC ?? null,
+      min: hSlot.temperatureWaterMinC ?? null,
+      max: hSlot.temperatureWaterMaxC ?? null,
+    };
+  }
+  if (metricId === "humidity") {
+    return {
+      val: hSlot.humidityPct ?? null,
+      min: hSlot.humidityMinPct ?? null,
+      max: hSlot.humidityMaxPct ?? null,
+    };
+  }
+  if (metricId === "light") {
+    const luxVal = typeof hSlot.lightLux === "number" && Number.isFinite(hSlot.lightLux) ? Number((hSlot.lightLux / 1000).toFixed(2)) : null;
+    return { val: luxVal, min: null, max: null };
+  }
+  if (metricId === "tank") {
+    return {
+      val: typeof hSlot.waterLevelPct === "number" && Number.isFinite(hSlot.waterLevelPct) ? hSlot.waterLevelPct : null,
+      min: null,
+      max: null,
+    };
+  }
+  if (metricId === "fertigation") {
+    return {
+      val: typeof hSlot.totalLiters === "number" && Number.isFinite(hSlot.totalLiters) ? hSlot.totalLiters : null,
+      min: null,
+      max: null,
+    };
+  }
+  return { val: null, min: null, max: null };
+}
+
 /**
  * Fixed 288-slot daily temperature and environmental history model:
  * - 00:00 to 23:59 (1 point / 5 minutes = 288 points / day)
- * - Past slots: representative value
- * - Current slot: latest valid bucket
- * - Future slots: strictly null (NOT 0°C, NOT previous temperature)
- * - Curve and shaded fill in AreaChart stop at latest available data point
+ * - Today: future slots strictly null; past dates: full 288 slots (00:00-23:59) rendered without today's live bleed!
  */
 function daily24hPoints(
   samples: TelemetrySample[],
   metricId: EnvironmentMetric["id"],
   dailyHistory?: DailyHistorySlot[],
   deviceDate = deviceClock.getTime(),
-  currentValue?: number | null
+  currentValue?: number | null,
+  selectedDateYmd?: string
 ): SeriesPoint[] {
-  const currentSlot = Math.min(287, Math.max(0, Math.floor((deviceDate.getHours() * 60 + deviceDate.getMinutes()) / 5)));
+  const todayYmd = formatLocalYmd(deviceDate);
+  const effectiveYmd = selectedDateYmd && /^\d{4}-\d{2}-\d{2}$/.test(selectedDateYmd) ? selectedDateYmd : todayYmd;
+  const isPastDate = effectiveYmd < todayYmd;
+  const currentSlot = isPastDate
+    ? 287
+    : Math.min(287, Math.max(0, Math.floor((deviceDate.getHours() * 60 + deviceDate.getMinutes()) / 5)));
   const result: SeriesPoint[] = new Array(288);
-  const dateFormatted = deviceDate.toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" });
+  const displayDateObj = isPastDate ? new Date(`${effectiveYmd}T12:00:00`) : deviceDate;
+  const dateFormatted = displayDateObj.toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" });
   const sensor = sensorForMetric(metricId);
 
   // 1. If dailyHistory from ESP32 is present (288 pre-aggregated 5-min buckets):
@@ -125,75 +183,88 @@ function daily24hPoints(
     let hasBackendValues = false;
     for (let i = 0; i < 288; i++) {
       const hSlot = dailyHistory[i];
-      let val: number | null = null;
-      if (hSlot && hSlot.valid) {
-        if (metricId === "temperature") {
-          val = hSlot.temperatureAirC ?? hSlot.temperatureC ?? null;
-        } else if (metricId === "waterTemperature") {
-          val = hSlot.temperatureWaterC ?? null;
-        } else if (metricId === "humidity") {
-          val = hSlot.humidityPct ?? null;
-        }
-      }
+      const { val, min, max } = slotValueAndBounds(hSlot, metricId);
       if (val !== null) hasBackendValues = true;
       const timeStr = hSlot?.time || `${String(Math.floor((i * 5) / 60)).padStart(2, "0")}:${String((i * 5) % 60).padStart(2, "0")}`;
+      const allowed = isPastDate || i <= currentSlot;
       result[i] = {
         label: timeStr,
-        value: i <= currentSlot ? val : null,
+        value: allowed ? val : null,
+        min: allowed ? min : null,
+        max: allowed ? max : null,
+        actuatorMask: allowed ? (hSlot?.actuatorMask ?? 0) : 0,
         slot: i,
         date: dateFormatted,
+        isoDate: hSlot?.date || effectiveYmd,
         sensorName: sensor,
-        status: i > currentSlot ? "Upcoming" : (val !== null ? "Valid" : "No sample"),
+        status: !allowed ? "Upcoming" : (val !== null ? "Valid" : "No sample"),
         quality: val !== null ? "GOOD" : "UNAVAILABLE",
       };
     }
-    if (typeof currentValue === "number" && Number.isFinite(currentValue) && (result[currentSlot]?.value === null || result[currentSlot]?.value === undefined)) {
+    if (!isPastDate && typeof currentValue === "number" && Number.isFinite(currentValue) && (result[currentSlot]?.value === null || result[currentSlot]?.value === undefined)) {
       result[currentSlot] = {
+        ...result[currentSlot],
         label: result[currentSlot]?.label || `${String(Math.floor((currentSlot * 5) / 60)).padStart(2, "0")}:${String((currentSlot * 5) % 60).padStart(2, "0")}`,
         value: Number(currentValue.toFixed(1)),
         slot: currentSlot,
         date: dateFormatted,
+        isoDate: effectiveYmd,
         sensorName: sensor,
         status: "Valid",
         quality: "GOOD",
       };
       hasBackendValues = true;
     }
-    if (hasBackendValues && (metricId === "temperature" || metricId === "waterTemperature" || metricId === "humidity")) {
+    if (hasBackendValues || isPastDate) {
       return attachDeltasAndMetadata(result, metricId, dateFormatted);
     }
   }
 
-  // 2. Aggregate from raw/spooled samples for today into the 288 5-minute buckets
+  // 2. Aggregate from raw/spooled samples for target date into the 288 5-minute buckets
   const metricSamples = samplesForMetric(samples, metricId).filter(usable);
-  const todayStr = deviceDate.toISOString().slice(0, 10);
-  const buckets: { sum: number; count: number }[] = Array.from({ length: 288 }, () => ({ sum: 0, count: 0 }));
+  const buckets: { sum: number; count: number; min: number; max: number }[] = Array.from(
+    { length: 288 },
+    () => ({ sum: 0, count: 0, min: Infinity, max: -Infinity })
+  );
 
   for (const s of metricSamples) {
     const sDate = new Date(s.deviceTimestamp);
     if (isNaN(sDate.getTime())) continue;
-    if (sDate.toISOString().slice(0, 10) !== todayStr && sDate.toDateString() !== deviceDate.toDateString()) continue;
+    if (formatLocalYmd(sDate) !== effectiveYmd) continue;
     const slot = Math.floor((sDate.getHours() * 60 + sDate.getMinutes()) / 5);
     if (slot >= 0 && slot < 288) {
       const v = valueForMetric(s, metricId);
       if (typeof v === "number" && Number.isFinite(v)) {
         buckets[slot].sum += v;
         buckets[slot].count += 1;
+        if (v < buckets[slot].min) buckets[slot].min = v;
+        if (v > buckets[slot].max) buckets[slot].max = v;
       }
     }
   }
 
   for (let i = 0; i < 288; i++) {
     const timeStr = `${String(Math.floor((i * 5) / 60)).padStart(2, "0")}:${String((i * 5) % 60).padStart(2, "0")}`;
-    if (i > currentSlot) {
-      // Future slots must contain null (never 0°C or previous value)
-      result[i] = { label: timeStr, value: null, slot: i, date: dateFormatted, sensorName: sensor, status: "Upcoming", quality: "UNAVAILABLE" };
+    const allowed = isPastDate || i <= currentSlot;
+    if (!allowed) {
+      result[i] = { label: timeStr, value: null, slot: i, date: dateFormatted, isoDate: effectiveYmd, sensorName: sensor, status: "Upcoming", quality: "UNAVAILABLE" };
     } else if (buckets[i].count > 0) {
-      result[i] = { label: timeStr, value: Number((buckets[i].sum / buckets[i].count).toFixed(1)), slot: i, date: dateFormatted, sensorName: sensor, status: "Valid", quality: "GOOD" };
-    } else if (i === currentSlot && typeof currentValue === "number" && Number.isFinite(currentValue)) {
-      result[i] = { label: timeStr, value: Number(currentValue.toFixed(1)), slot: i, date: dateFormatted, sensorName: sensor, status: "Valid", quality: "GOOD" };
+      result[i] = {
+        label: timeStr,
+        value: Number((buckets[i].sum / buckets[i].count).toFixed(1)),
+        min: Number(buckets[i].min.toFixed(1)),
+        max: Number(buckets[i].max.toFixed(1)),
+        slot: i,
+        date: dateFormatted,
+        isoDate: effectiveYmd,
+        sensorName: sensor,
+        status: "Valid",
+        quality: "GOOD",
+      };
+    } else if (!isPastDate && i === currentSlot && typeof currentValue === "number" && Number.isFinite(currentValue)) {
+      result[i] = { label: timeStr, value: Number(currentValue.toFixed(1)), slot: i, date: dateFormatted, isoDate: effectiveYmd, sensorName: sensor, status: "Valid", quality: "GOOD" };
     } else {
-      result[i] = { label: timeStr, value: null, slot: i, date: dateFormatted, sensorName: sensor, status: "No sample", quality: "UNAVAILABLE" };
+      result[i] = { label: timeStr, value: null, slot: i, date: dateFormatted, isoDate: effectiveYmd, sensorName: sensor, status: "No sample", quality: "UNAVAILABLE" };
     }
   }
 
@@ -246,17 +317,20 @@ function pointsFromSlots(slots: DailyHistorySlot[] | undefined, metricId: Enviro
   const now = new Date();
   const dateFormatted = now.toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" });
   const pts: SeriesPoint[] = slots.map((s, idx) => {
-    let val: number | null = null;
-    if (s.valid) {
-      if (metricId === "temperature") val = s.temperatureAirC ?? s.temperatureC ?? null;
-      else if (metricId === "waterTemperature") val = s.temperatureWaterC ?? null;
-      else if (metricId === "humidity") val = s.humidityPct ?? null;
-    }
+    const { val, min, max } = slotValueAndBounds(s, metricId);
+    const isoDate = s.date || (/^\d{4}-\d{2}-\d{2}/.test(s.time || "") ? s.time.slice(0, 10) : undefined);
+    const niceDate = isoDate
+      ? new Date(`${isoDate}T12:00:00`).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" })
+      : dateFormatted;
     return {
       label: s.time || `${idx}`,
       value: val,
+      min,
+      max,
+      actuatorMask: s.actuatorMask ?? 0,
       slot: idx,
-      date: dateFormatted,
+      date: niceDate,
+      isoDate,
       sensorName: sensor,
       status: val !== null ? "Valid" : "No sample",
       quality: val !== null ? "GOOD" : "UNAVAILABLE",
@@ -317,7 +391,7 @@ export function environmentMetrics(
   const baseMetrics = METRIC_DEFS.map((spec) => {
     const currentValue = current ? currentForMetric(samples.length ? samples : (current.samples ?? []), spec.id, current) : null;
 
-    const points24H = daily24hPoints(samples, spec.id, historyRange === "24H" ? historySlots : undefined, deviceDate, currentValue);
+    const points24H = daily24hPoints(samples, spec.id, historyRange === "24H" ? historySlots : undefined, deviceDate, currentValue, options?.selectedDate);
     const points7D = (historyRange === "7D" && historySlots && historySlots.length > 0)
       ? pointsFromSlots(historySlots, spec.id)
       : pointsForRange(samples, spec.id, 24 * 7, currentValue);
@@ -619,11 +693,27 @@ export function deriveVpdSeries(
       prevVpdVal = value;
     }
 
+    let minVpd: number | null = null;
+    let maxVpd: number | null = null;
+    if (!isUpcoming && typeof tPt?.min === "number" && typeof tPt?.max === "number" && typeof hPt?.min === "number" && typeof hPt?.max === "number") {
+      // Highest VPD occurs at max Temp + min RH; lowest VPD occurs at min Temp + max RH
+      const lo = calculateVpd(tPt.min, hPt.max, leafOffsetC)?.vpdLeafKpa ?? null;
+      const hi = calculateVpd(tPt.max, hPt.min, leafOffsetC)?.vpdLeafKpa ?? null;
+      if (lo !== null && hi !== null) {
+        minVpd = Math.min(lo, hi);
+        maxVpd = Math.max(lo, hi);
+      }
+    }
+
     result[i] = {
       label,
       value,
+      min: minVpd,
+      max: maxVpd,
       slot,
       date,
+      isoDate: tPt?.isoDate || hPt?.isoDate,
+      actuatorMask: tPt?.actuatorMask ?? hPt?.actuatorMask ?? 0,
       timestamp,
       sensorName,
       status,
@@ -643,6 +733,8 @@ export interface EnvironmentMetricsOptions {
   includeVpd?: boolean;
   /** Canopy leaf temperature depression in °C. Default: -2.0°C. */
   leafOffsetC?: number;
+  /** Target date YYYY-MM-DD when inspecting a past day (prevents clipping at today's clock). */
+  selectedDate?: string;
 }
 
 /**
@@ -754,6 +846,21 @@ export function calculateStatisticalEnvelopes(
   const upper: (number | null)[] = new Array(len).fill(null);
   const center: (number | null)[] = new Array(len).fill(null);
   const lower: (number | null)[] = new Array(len).fill(null);
+
+  // If points carry true hardware-measured min/max bounds (e.g. 7D/30D firmware rollups), use them directly!
+  const hasNativeBounds = points.some(
+    (p) => typeof p?.min === "number" && Number.isFinite(p.min) && typeof p?.max === "number" && Number.isFinite(p.max)
+  );
+  if (hasNativeBounds) {
+    for (let i = 0; i < len; i++) {
+      const pt = points[i];
+      if (!pt || pt.status === "Upcoming" || typeof pt.value !== "number" || !Number.isFinite(pt.value)) continue;
+      upper[i] = typeof pt.max === "number" && Number.isFinite(pt.max) ? pt.max : pt.value;
+      center[i] = pt.value;
+      lower[i] = typeof pt.min === "number" && Number.isFinite(pt.min) ? pt.min : pt.value;
+    }
+    return { upper, center, lower };
+  }
 
   const win = typeof windowSize === "number" && Number.isFinite(windowSize) && windowSize > 0
     ? Math.floor(windowSize)

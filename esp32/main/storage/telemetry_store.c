@@ -10,10 +10,13 @@
 #include "freertos/task.h"
 #include "hal/microsd_hal.h"
 #include "utils/psram_task.h"
+#include <dirent.h>
 #include <errno.h>
 #include <inttypes.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <time.h>
@@ -89,23 +92,141 @@ static int get_current_date_int(void) {
          tm_buf.tm_mday;
 }
 
+static void init_daily_history_struct(telemetry_daily_history_t *hist, int date_int) {
+  memset(hist, 0, sizeof(*hist));
+  hist->date_int = date_int;
+  hist->temp_air_min = 999.0f;
+  hist->temp_air_max = -999.0f;
+  hist->temp_water_min = 999.0f;
+  hist->temp_water_max = -999.0f;
+  hist->latest_slot = -1;
+  hist->has_data = false;
+}
+
 static void reset_daily_history(int date_int) {
-  memset(&s_daily_history, 0, sizeof(s_daily_history));
-  s_daily_history.date_int = date_int;
-  s_daily_history.temp_air_min = 999.0f;
-  s_daily_history.temp_air_max = -999.0f;
-  s_daily_history.temp_water_min = 999.0f;
-  s_daily_history.temp_water_max = -999.0f;
-  s_daily_history.latest_slot = -1;
-  s_daily_history.has_data = false;
-  for (int i = 0; i < TELEMETRY_DAILY_SLOTS; i++) {
-    s_daily_history.buckets[i].valid = false;
-    s_daily_history.buckets[i].temp_air_valid = false;
-    s_daily_history.buckets[i].temp_water_valid = false;
-    s_daily_history.buckets[i].humidity_valid = false;
-  }
+  init_daily_history_struct(&s_daily_history, date_int);
   ESP_LOGI(TAG, "Initialized fresh 288-slot RAM history for date: %08d",
            date_int);
+}
+
+static uint16_t compact_ui_actuator_mask(uint16_t raw_mask) {
+  uint16_t ui = 0;
+  if (raw_mask & (1U << 0)) ui |= (1U << 0);                     /* Well pump */
+  if (raw_mask & ((1U << 1) | (1U << 3))) ui |= (1U << 1);       /* Fert / Dist / Mixing */
+  if (raw_mask & ((1U << 6) | (1U << 10))) ui |= (1U << 2);      /* Blower / Fan */
+  if (raw_mask & (1U << 9)) ui |= (1U << 3);                     /* Lighting */
+  if (raw_mask & ((1U << 4) | (1U << 5))) ui |= (1U << 4);       /* Dosing A/B */
+  return ui;
+}
+
+static void accumulate_record_into_history(telemetry_daily_history_t *hist,
+                                           const telemetry_record_t *rec,
+                                           int slot) {
+  if (!hist || !rec || slot < 0 || slot >= TELEMETRY_DAILY_SLOTS)
+    return;
+
+  telemetry_daily_bucket_t *b = &hist->buckets[slot];
+  bool temp_air_valid = (rec->flags & TELEMETRY_FLAG_TEMP_AIR_VALID) != 0;
+  bool temp_water_valid = (rec->flags & TELEMETRY_FLAG_TEMP_WATER_VALID) != 0;
+  bool hum_valid = (rec->flags & TELEMETRY_FLAG_HUM_VALID) != 0;
+  bool light_valid = (rec->flags & TELEMETRY_FLAG_LIGHT_VALID) != 0;
+
+  b->valid = true;
+  b->timestamp_ms = rec->timestamp_ms;
+  b->sample_count++;
+  b->actuator_mask |= compact_ui_actuator_mask(rec->actuator_mask);
+  b->water_level_pct = rec->water_level_pct;
+  if (rec->total_liters > b->total_liters) {
+    b->total_liters = rec->total_liters;
+  }
+
+  if (temp_air_valid) {
+    if (!b->temp_air_valid) {
+      b->temp_air_valid = true;
+      b->temp_air = rec->temperature_air_c;
+      b->temp_air_min = rec->temperature_air_c;
+      b->temp_air_max = rec->temperature_air_c;
+      b->sample_count_air = 1;
+    } else {
+      uint16_t ca = b->sample_count_air;
+      b->temp_air = (b->temp_air * ca + rec->temperature_air_c) / (ca + 1);
+      if (rec->temperature_air_c < b->temp_air_min)
+        b->temp_air_min = rec->temperature_air_c;
+      if (rec->temperature_air_c > b->temp_air_max)
+        b->temp_air_max = rec->temperature_air_c;
+      b->sample_count_air++;
+    }
+  }
+
+  if (temp_water_valid) {
+    if (!b->temp_water_valid) {
+      b->temp_water_valid = true;
+      b->temp_water = rec->temperature_water_c;
+      b->temp_water_min = rec->temperature_water_c;
+      b->temp_water_max = rec->temperature_water_c;
+      b->sample_count_water = 1;
+    } else {
+      uint16_t cw = b->sample_count_water;
+      b->temp_water =
+          (b->temp_water * cw + rec->temperature_water_c) / (cw + 1);
+      if (rec->temperature_water_c < b->temp_water_min)
+        b->temp_water_min = rec->temperature_water_c;
+      if (rec->temperature_water_c > b->temp_water_max)
+        b->temp_water_max = rec->temperature_water_c;
+      b->sample_count_water++;
+    }
+  }
+
+  if (hum_valid) {
+    if (!b->humidity_valid) {
+      b->humidity_valid = true;
+      b->humidity = rec->humidity_pct;
+      b->humidity_min = rec->humidity_pct;
+      b->humidity_max = rec->humidity_pct;
+      b->sample_count_hum = 1;
+    } else {
+      uint16_t ch = b->sample_count_hum;
+      b->humidity = (b->humidity * ch + rec->humidity_pct) / (ch + 1);
+      if (rec->humidity_pct < b->humidity_min)
+        b->humidity_min = rec->humidity_pct;
+      if (rec->humidity_pct > b->humidity_max)
+        b->humidity_max = rec->humidity_pct;
+      b->sample_count_hum++;
+    }
+  }
+
+  if (light_valid) {
+    if (!b->light_valid) {
+      b->light_valid = true;
+      b->light_lux = rec->light_lux;
+      b->sample_count_light = 1;
+    } else {
+      uint16_t cl = b->sample_count_light;
+      b->light_lux = (b->light_lux * cl + rec->light_lux) / (cl + 1);
+      b->sample_count_light++;
+    }
+  }
+
+  if (temp_air_valid) {
+    if (!hist->has_data || rec->temperature_air_c < hist->temp_air_min) {
+      hist->temp_air_min = rec->temperature_air_c;
+    }
+    if (!hist->has_data || rec->temperature_air_c > hist->temp_air_max) {
+      hist->temp_air_max = rec->temperature_air_c;
+    }
+    hist->has_data = true;
+  }
+  if (temp_water_valid) {
+    if (!hist->has_data || rec->temperature_water_c < hist->temp_water_min) {
+      hist->temp_water_min = rec->temperature_water_c;
+    }
+    if (!hist->has_data || rec->temperature_water_c > hist->temp_water_max) {
+      hist->temp_water_max = rec->temperature_water_c;
+    }
+  }
+  if (slot > hist->latest_slot) {
+    hist->latest_slot = slot;
+  }
 }
 
 static void snapshot_to_record(const telemetry_snapshot_t *snap,
@@ -187,85 +308,7 @@ static void update_daily_cache_from_record(const telemetry_record_t *rec) {
 
   int minute_of_day = tm_buf.tm_hour * 60 + tm_buf.tm_min;
   int slot = minute_of_day / 5;
-  if (slot < 0 || slot >= TELEMETRY_DAILY_SLOTS)
-    return;
-
-  telemetry_daily_bucket_t *b = &s_daily_history.buckets[slot];
-  bool temp_air_valid = (rec->flags & TELEMETRY_FLAG_TEMP_AIR_VALID) != 0;
-  bool temp_water_valid = (rec->flags & TELEMETRY_FLAG_TEMP_WATER_VALID) != 0;
-  bool hum_valid = (rec->flags & TELEMETRY_FLAG_HUM_VALID) != 0;
-
-  b->valid = true;
-  b->timestamp_ms = rec->timestamp_ms;
-  b->sample_count++;
-
-  if (temp_air_valid) {
-    if (!b->temp_air_valid) {
-      b->temp_air_valid = true;
-      b->temp_air = rec->temperature_air_c;
-      b->temp_air_min = rec->temperature_air_c;
-      b->temp_air_max = rec->temperature_air_c;
-      b->sample_count_air = 1;
-    } else {
-      uint16_t ca = b->sample_count_air;
-      b->temp_air = (b->temp_air * ca + rec->temperature_air_c) / (ca + 1);
-      if (rec->temperature_air_c < b->temp_air_min)
-        b->temp_air_min = rec->temperature_air_c;
-      if (rec->temperature_air_c > b->temp_air_max)
-        b->temp_air_max = rec->temperature_air_c;
-      b->sample_count_air++;
-    }
-  }
-
-  if (temp_water_valid) {
-    if (!b->temp_water_valid) {
-      b->temp_water_valid = true;
-      b->temp_water = rec->temperature_water_c;
-      b->sample_count_water = 1;
-    } else {
-      uint16_t cw = b->sample_count_water;
-      b->temp_water =
-          (b->temp_water * cw + rec->temperature_water_c) / (cw + 1);
-      b->sample_count_water++;
-    }
-  }
-
-  if (hum_valid) {
-    if (!b->humidity_valid) {
-      b->humidity_valid = true;
-      b->humidity = rec->humidity_pct;
-      b->sample_count_hum = 1;
-    } else {
-      uint16_t ch = b->sample_count_hum;
-      b->humidity = (b->humidity * ch + rec->humidity_pct) / (ch + 1);
-      b->sample_count_hum++;
-    }
-  }
-
-  if (temp_air_valid) {
-    if (!s_daily_history.has_data ||
-        rec->temperature_air_c < s_daily_history.temp_air_min) {
-      s_daily_history.temp_air_min = rec->temperature_air_c;
-    }
-    if (!s_daily_history.has_data ||
-        rec->temperature_air_c > s_daily_history.temp_air_max) {
-      s_daily_history.temp_air_max = rec->temperature_air_c;
-    }
-    s_daily_history.has_data = true;
-  }
-  if (temp_water_valid) {
-    if (!s_daily_history.has_data ||
-        rec->temperature_water_c < s_daily_history.temp_water_min) {
-      s_daily_history.temp_water_min = rec->temperature_water_c;
-    }
-    if (!s_daily_history.has_data ||
-        rec->temperature_water_c > s_daily_history.temp_water_max) {
-      s_daily_history.temp_water_max = rec->temperature_water_c;
-    }
-  }
-  if (slot > s_daily_history.latest_slot) {
-    s_daily_history.latest_slot = slot;
-  }
+  accumulate_record_into_history(&s_daily_history, rec, slot);
 }
 
 esp_err_t telemetry_store_append(const telemetry_snapshot_t *snap) {
@@ -646,22 +689,16 @@ void telemetry_store_trigger_flush(void) {
   }
 }
 
-esp_err_t telemetry_store_build_today_rollup(telemetry_day_rollup_t *out_rollup) {
-  if (!out_rollup)
-    return ESP_ERR_INVALID_ARG;
+static void build_rollup_from_history(const telemetry_daily_history_t *hist,
+                                      telemetry_day_rollup_t *out_rollup) {
   memset(out_rollup, 0, sizeof(*out_rollup));
   out_rollup->magic = TELEMETRY_ROLLUP_MAGIC;
   out_rollup->version = TELEMETRY_ROLLUP_VERSION;
-
-  if (!s_cache_mutex || xSemaphoreTake(s_cache_mutex, pdMS_TO_TICKS(100)) != pdTRUE) {
-    return ESP_ERR_TIMEOUT;
-  }
-
-  out_rollup->date_int = (uint32_t)s_daily_history.date_int;
-  out_rollup->temp_air_min = s_daily_history.temp_air_min;
-  out_rollup->temp_air_max = s_daily_history.temp_air_max;
-  out_rollup->temp_water_min = s_daily_history.temp_water_min;
-  out_rollup->temp_water_max = s_daily_history.temp_water_max;
+  out_rollup->date_int = (uint32_t)hist->date_int;
+  out_rollup->temp_air_min = hist->temp_air_min;
+  out_rollup->temp_air_max = hist->temp_air_max;
+  out_rollup->temp_water_min = hist->temp_water_min;
+  out_rollup->temp_water_max = hist->temp_water_max;
 
   for (int h = 0; h < 24; h++) {
     float sum_air = 0.0f, sum_water = 0.0f, sum_hum = 0.0f;
@@ -669,7 +706,7 @@ esp_err_t telemetry_store_build_today_rollup(telemetry_day_rollup_t *out_rollup)
 
     for (int s = 0; s < 12; s++) {
       int slot = h * 12 + s;
-      const telemetry_daily_bucket_t *b = &s_daily_history.buckets[slot];
+      const telemetry_daily_bucket_t *b = &hist->buckets[slot];
       if (b->valid) {
         if (b->temp_air_valid) {
           sum_air += b->temp_air;
@@ -693,10 +730,18 @@ esp_err_t telemetry_store_build_today_rollup(telemetry_day_rollup_t *out_rollup)
       out_rollup->humidity[h] = cnt_hum > 0 ? (sum_hum / cnt_hum) : 0.0f;
     }
   }
-
-  xSemaphoreGive(s_cache_mutex);
   out_rollup->crc32 = esp_rom_crc32_le(0, (const uint8_t *)out_rollup,
                                        offsetof(telemetry_day_rollup_t, crc32));
+}
+
+esp_err_t telemetry_store_build_today_rollup(telemetry_day_rollup_t *out_rollup) {
+  if (!out_rollup)
+    return ESP_ERR_INVALID_ARG;
+  if (!s_cache_mutex || xSemaphoreTake(s_cache_mutex, pdMS_TO_TICKS(100)) != pdTRUE) {
+    return ESP_ERR_TIMEOUT;
+  }
+  build_rollup_from_history(&s_daily_history, out_rollup);
+  xSemaphoreGive(s_cache_mutex);
   return ESP_OK;
 }
 
@@ -786,7 +831,51 @@ esp_err_t telemetry_store_get_rollups(telemetry_day_rollup_t *out_rollups, size_
   if (!microsd_hal_is_mounted())
     return ESP_ERR_NOT_FOUND;
   get_rollups_ctx_t ctx = {.out_rollups = out_rollups, .max_days = max_days, .out_count = out_count};
-  return microsd_hal_exec_sync(get_rollups_worker, &ctx, 15000);
+  esp_err_t err = microsd_hal_exec_sync(get_rollups_worker, &ctx, 15000);
+  if (err != ESP_OK) return err;
+
+  /* Auto-backfill missing past dates that exist as tlm_YYYYMMDD.dat on MicroSD
+   * (e.g. if ESP32 rebooted before midnight rollup persisted) so 7D/30D are never incomplete! */
+  int avail[64];
+  size_t avail_cnt = 0;
+  int today = get_current_date_int();
+  if (telemetry_store_list_available_dates(avail, 64, &avail_cnt) == ESP_OK && avail_cnt > 0) {
+    size_t start_i = (avail_cnt > max_days) ? (avail_cnt - max_days) : 0;
+    bool backfilled_any = false;
+    telemetry_daily_history_t *tmp_hist = NULL;
+
+    for (size_t i = start_i; i < avail_cnt; i++) {
+      int d = avail[i];
+      if (d <= 0 || d == today) continue;
+      bool already = false;
+      for (size_t j = 0; j < *out_count; j++) {
+        if ((int)out_rollups[j].date_int == d) {
+          already = true;
+          break;
+        }
+      }
+      if (!already) {
+        if (!tmp_hist) {
+          tmp_hist = (telemetry_daily_history_t *)heap_caps_calloc(
+              1, sizeof(telemetry_daily_history_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        }
+        if (tmp_hist && telemetry_store_load_history_for_date(d, tmp_hist) == ESP_OK && tmp_hist->has_data) {
+          telemetry_day_rollup_t r;
+          build_rollup_from_history(tmp_hist, &r);
+          if (r.valid_mask != 0) {
+            (void)telemetry_store_record_daily_rollup(&r);
+            backfilled_any = true;
+          }
+        }
+      }
+    }
+    if (tmp_hist) free(tmp_hist);
+    if (backfilled_any) {
+      *out_count = 0;
+      (void)microsd_hal_exec_sync(get_rollups_worker, &ctx, 15000);
+    }
+  }
+  return ESP_OK;
 }
 
 typedef struct {
@@ -829,6 +918,220 @@ esp_err_t telemetry_store_get_rollup_for_date(int date_int, telemetry_day_rollup
   return microsd_hal_exec_sync(get_rollup_for_date_worker, &ctx, 15000);
 }
 
+typedef struct {
+  int date_int;
+  telemetry_daily_history_t *out_history;
+  bool loaded_from_dat;
+} load_date_hist_ctx_t;
+
+static esp_err_t load_history_for_date_worker(void *arg) {
+  load_date_hist_ctx_t *ctx = (load_date_hist_ctx_t *)arg;
+  init_daily_history_struct(ctx->out_history, ctx->date_int);
+  ctx->loaded_from_dat = false;
+
+  char path[128];
+  microsd_hal_lock();
+  get_segment_path(ctx->date_int, path, sizeof(path));
+  FILE *f = fopen(path, "rb");
+  if (!f) {
+    snprintf(path, sizeof(path), TELEM_PATH_FALLBACK, ctx->date_int);
+    f = fopen(path, "rb");
+  }
+  if (f) {
+    const size_t chunk_recs = 32;
+    telemetry_record_t *buf = (telemetry_record_t *)heap_caps_malloc(
+        chunk_recs * sizeof(telemetry_record_t),
+        MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
+    if (!buf) {
+      buf = (telemetry_record_t *)malloc(chunk_recs * sizeof(telemetry_record_t));
+    }
+    if (buf) {
+      size_t n;
+      while ((n = fread(buf, sizeof(telemetry_record_t), chunk_recs, f)) > 0) {
+        for (size_t i = 0; i < n; i++) {
+          const telemetry_record_t *rec = &buf[i];
+          if (rec->magic != TELEMETRY_RECORD_MAGIC) continue;
+          uint32_t expected_crc = esp_rom_crc32_le(
+              0, (const uint8_t *)rec, offsetof(telemetry_record_t, crc32));
+          if (expected_crc != rec->crc32) continue;
+          time_t sec = (time_t)(rec->timestamp_ms / 1000);
+          if (sec < 1700000000) continue;
+          struct tm tm_buf;
+          localtime_r(&sec, &tm_buf);
+          int slot = (tm_buf.tm_hour * 60 + tm_buf.tm_min) / 5;
+          accumulate_record_into_history(ctx->out_history, rec, slot);
+          ctx->loaded_from_dat = true;
+        }
+      }
+      free(buf);
+    }
+    fclose(f);
+  }
+  microsd_hal_unlock();
+  return ctx->loaded_from_dat ? ESP_OK : ESP_ERR_NOT_FOUND;
+}
+
+esp_err_t telemetry_store_load_history_for_date(int date_int, telemetry_daily_history_t *out_history) {
+  if (date_int <= 0 || !out_history)
+    return ESP_ERR_INVALID_ARG;
+
+  /* Fast path: requested date is currently active in RAM */
+  if (s_cache_mutex && xSemaphoreTake(s_cache_mutex, pdMS_TO_TICKS(100)) == pdTRUE) {
+    if (s_daily_history.date_int == date_int && s_daily_history.has_data) {
+      *out_history = s_daily_history;
+      xSemaphoreGive(s_cache_mutex);
+      return ESP_OK;
+    }
+    xSemaphoreGive(s_cache_mutex);
+  }
+
+  init_daily_history_struct(out_history, date_int);
+  if (!microsd_hal_is_mounted())
+    return ESP_ERR_NOT_FOUND;
+
+  load_date_hist_ctx_t ctx = {
+      .date_int = date_int,
+      .out_history = out_history,
+      .loaded_from_dat = false,
+  };
+  if (microsd_hal_exec_sync(load_history_for_date_worker, &ctx, 15000) == ESP_OK && ctx.loaded_from_dat) {
+    return ESP_OK;
+  }
+
+  /* Fallback: expand hourly rollup into 288 slots if raw .dat segment was pruned */
+  telemetry_day_rollup_t rollup;
+  if (telemetry_store_get_rollup_for_date(date_int, &rollup) == ESP_OK) {
+    out_history->temp_air_min = rollup.temp_air_min;
+    out_history->temp_air_max = rollup.temp_air_max;
+    out_history->temp_water_min = rollup.temp_water_min;
+    out_history->temp_water_max = rollup.temp_water_max;
+    for (int h = 0; h < 24; h++) {
+      if ((rollup.valid_mask & (1U << h)) == 0) continue;
+      for (int s = 0; s < 12; s++) {
+        int slot = h * 12 + s;
+        telemetry_daily_bucket_t *b = &out_history->buckets[slot];
+        b->valid = true;
+        b->temp_air_valid = true;
+        b->temp_air = rollup.temp_air[h];
+        b->temp_air_min = rollup.temp_air[h];
+        b->temp_air_max = rollup.temp_air[h];
+        b->humidity_valid = true;
+        b->humidity = rollup.humidity[h];
+        b->humidity_min = rollup.humidity[h];
+        b->humidity_max = rollup.humidity[h];
+        if (rollup.temp_water[h] != 0.0f) {
+          b->temp_water_valid = true;
+          b->temp_water = rollup.temp_water[h];
+          b->temp_water_min = rollup.temp_water[h];
+          b->temp_water_max = rollup.temp_water[h];
+        }
+        out_history->has_data = true;
+        out_history->latest_slot = slot;
+      }
+    }
+    return ESP_OK;
+  }
+  return ESP_ERR_NOT_FOUND;
+}
+
+/* Cached list of available YYYYMMDD dates on MicroSD (60s TTL) */
+#define MAX_CACHED_AVAIL_DATES 64
+static int s_avail_dates_cache[MAX_CACHED_AVAIL_DATES];
+static size_t s_avail_dates_count = 0;
+static int64_t s_avail_dates_last_scan_us = 0;
+
+static void insert_sorted_unique_date(int *arr, size_t *count, size_t cap, int d) {
+  if (d < 20200101 || d > 20991231) return;
+  for (size_t i = 0; i < *count; i++) {
+    if (arr[i] == d) return;
+  }
+  if (*count >= cap) {
+    if (d <= arr[0]) return;
+    arr[0] = d;
+  } else {
+    arr[(*count)++] = d;
+  }
+  /* Simple insertion sort (N <= 64) */
+  for (size_t i = 1; i < *count; i++) {
+    int key = arr[i];
+    size_t j = i;
+    while (j > 0 && arr[j - 1] > key) {
+      arr[j] = arr[j - 1];
+      j--;
+    }
+    arr[j] = key;
+  }
+}
+
+static esp_err_t scan_available_dates_worker(void *arg) {
+  (void)arg;
+  int found[MAX_CACHED_AVAIL_DATES];
+  size_t found_cnt = 0;
+
+  microsd_hal_lock();
+  const char *dirs[2] = {TELEM_DIR_PRIMARY, "/sdcard"};
+  for (int di = 0; di < 2; di++) {
+    DIR *dir = opendir(dirs[di]);
+    if (!dir) continue;
+    struct dirent *ent;
+    while ((ent = readdir(dir)) != NULL) {
+      /* Match tlm_YYYYMMDD.dat (case-insensitive for FAT32) */
+      size_t namelen = strlen(ent->d_name);
+      if (namelen == 16 && strncasecmp(ent->d_name, "tlm_", 4) == 0 &&
+          strcasecmp(ent->d_name + 12, ".dat") == 0) {
+        char digits[9];
+        memcpy(digits, ent->d_name + 4, 8);
+        digits[8] = '\0';
+        int d = atoi(digits);
+        insert_sorted_unique_date(found, &found_cnt, MAX_CACHED_AVAIL_DATES, d);
+      }
+    }
+    closedir(dir);
+  }
+  /* Also include dates present in tlm_rollup.dat */
+  char rpath[128];
+  get_rollup_path(rpath, sizeof(rpath));
+  FILE *rf = fopen(rpath, "rb");
+  if (rf) {
+    telemetry_day_rollup_t rec;
+    while (fread(&rec, sizeof(telemetry_day_rollup_t), 1, rf) == 1) {
+      if (rec.magic == TELEMETRY_ROLLUP_MAGIC && rec.date_int > 0) {
+        insert_sorted_unique_date(found, &found_cnt, MAX_CACHED_AVAIL_DATES, (int)rec.date_int);
+      }
+    }
+    fclose(rf);
+  }
+  microsd_hal_unlock();
+
+  memcpy(s_avail_dates_cache, found, found_cnt * sizeof(int));
+  s_avail_dates_count = found_cnt;
+  s_avail_dates_last_scan_us = esp_timer_get_time();
+  return ESP_OK;
+}
+
+esp_err_t telemetry_store_list_available_dates(int *out_dates, size_t max_dates, size_t *out_count) {
+  if (!out_dates || max_dates == 0 || !out_count)
+    return ESP_ERR_INVALID_ARG;
+  *out_count = 0;
+
+  int64_t now_us = esp_timer_get_time();
+  if (microsd_hal_is_mounted() &&
+      (s_avail_dates_last_scan_us == 0 || (now_us - s_avail_dates_last_scan_us) > 60000000LL)) {
+    (void)microsd_hal_exec_sync(scan_available_dates_worker, NULL, 10000);
+  }
+
+  size_t n = 0;
+  for (size_t i = 0; i < s_avail_dates_count && n < max_dates; i++) {
+    out_dates[n++] = s_avail_dates_cache[i];
+  }
+  int today = get_current_date_int();
+  if (today > 0) {
+    insert_sorted_unique_date(out_dates, &n, max_dates, today);
+  }
+  *out_count = n;
+  return ESP_OK;
+}
+
 static void telemetry_store_task(void *pvParameters) {
   (void)pvParameters;
   s_store_task_handle = xTaskGetCurrentTaskHandle();
@@ -837,15 +1140,30 @@ static void telemetry_store_task(void *pvParameters) {
   vTaskDelay(pdMS_TO_TICKS(2000));
 
   /* Initial boot recovery and cache restoration via internal-SRAM sd_owner_tsk */
+  int restored_date = 0;
   if (microsd_hal_is_mounted()) {
-    (void)telemetry_store_recover();
-    (void)telemetry_store_load_recent_history();
+    int d = get_current_date_int();
+    if (d > 0) {
+      (void)telemetry_store_recover();
+      (void)telemetry_store_load_recent_history();
+      restored_date = d;
+    }
   }
 
   uint32_t cycle = 0;
   while (1) {
     /* Wait up to 5s for batch timeout or explicit task notification */
     (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(5000));
+
+    /* Post-SNTP catch-up: if clock synced AFTER boot (DS3231 was year 2000),
+     * restore today's full 288-slot history from MicroSD as soon as date becomes valid! */
+    int now_date = get_current_date_int();
+    if (restored_date == 0 && now_date > 0 && microsd_hal_is_mounted()) {
+      ESP_LOGI(TAG, "Clock synced to %08d after boot -- restoring MicroSD history...", now_date);
+      (void)telemetry_store_recover();
+      (void)telemetry_store_load_recent_history();
+      restored_date = now_date;
+    }
 
     /* Perform durable batch flush to microSD */
     (void)telemetry_store_flush();

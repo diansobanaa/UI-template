@@ -450,11 +450,22 @@ export interface TelemetrySnapshot {
 export interface DailyHistorySlot {
   slot: number;
   time: string;
+  date?: string; // "YYYY-MM-DD" for 7D/30D drill-down
   valid: boolean;
   temperatureC?: number | null;
   temperatureAirC?: number | null;
+  temperatureAirMinC?: number | null;
+  temperatureAirMaxC?: number | null;
   temperatureWaterC?: number | null;
+  temperatureWaterMinC?: number | null;
+  temperatureWaterMaxC?: number | null;
   humidityPct?: number | null;
+  humidityMinPct?: number | null;
+  humidityMaxPct?: number | null;
+  lightLux?: number | null;
+  waterLevelPct?: number | null;
+  totalLiters?: number | null;
+  actuatorMask?: number;
 }
 
 export interface TelemetryHistoryResponse {
@@ -463,6 +474,7 @@ export interface TelemetryHistoryResponse {
   ghId?: string | null;
   samples: TelemetrySample[];
   dailyHistory?: DailyHistorySlot[];
+  availableDates?: string[];
   range?: "24H" | "7D" | "30D";
   rangeSlots?: number;
   date?: number;

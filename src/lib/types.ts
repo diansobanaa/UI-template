@@ -590,7 +590,11 @@ export interface SeriesPoint {
   slot?: number;
   timestamp?: string; // ISO or local time representation
   date?: string; // date string (e.g. "29 Okt 2026")
-  sensorName?: string; // "DHT22", "DS18B20", "BH1750", etc.
+  isoDate?: string; // canonical YYYY-MM-DD for drill-down navigation
+  min?: number | null; // measured bucket minimum (7D/30D thermal band)
+  max?: number | null; // measured bucket maximum (7D/30D thermal band)
+  actuatorMask?: number; // bitfield: bit0=well, bit1=fert/dist, bit2=blower, bit3=lighting, bit4=dosing
+  sensorName?: string; // "GY-SHT31", "DS18B20", "BH1750", etc.
   quality?: "GOOD" | "UNCERTAIN" | "BAD" | string;
   status?: string; // "Valid", "Stale", "No sample", "Upcoming"
   stale?: boolean;

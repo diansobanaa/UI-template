@@ -60,6 +60,11 @@ export interface AreaChartProps {
   showEnvelope?: boolean;
   sharedHoverSlot?: number | null;
   onHoverSlotChange?: (slot: number | null) => void;
+  sharedZoomRange?: [number, number] | null;
+  onZoomRangeChange?: (range: [number, number] | null) => void;
+  hideInternalZoomBar?: boolean;
+  showActuatorStrip?: boolean;
+  onSlotClick?: (slot: number, point: SeriesPoint) => void;
   events?: ChartEventMarker[];
   enableZoom?: boolean;
   enableTooltip?: boolean;
@@ -219,6 +224,11 @@ export function AreaChart({
   showEnvelope = false,
   sharedHoverSlot,
   onHoverSlotChange,
+  sharedZoomRange,
+  onZoomRangeChange,
+  hideInternalZoomBar = false,
+  showActuatorStrip = false,
+  onSlotClick,
   events,
   enableZoom = true,
   enableTooltip = true,
@@ -248,8 +258,16 @@ export function AreaChart({
   const isDaily288 = points.length === 288;
   const totalSlots = points.length;
 
-  // Zoom & Interactive Range State
-  const [zoomRange, setZoomRange] = useState<[number, number] | null>(null);
+  // Zoom & Interactive Range State (supports controlled sharedZoomRange for synchronized Matrix Grid)
+  const [localZoomRange, setLocalZoomRange] = useState<[number, number] | null>(null);
+  const zoomRange = sharedZoomRange !== undefined ? sharedZoomRange : localZoomRange;
+  const setZoomRange = useCallback(
+    (next: [number, number] | null) => {
+      if (onZoomRangeChange) onZoomRangeChange(next);
+      if (sharedZoomRange === undefined) setLocalZoomRange(next);
+    },
+    [onZoomRangeChange, sharedZoomRange]
+  );
   const [activePreset, setActivePreset] = useState<"1H" | "3H" | "6H" | "12H" | "24H" | null>(null);
 
   // Controlled vs Uncontrolled Hover Crosshair State
@@ -258,9 +276,10 @@ export function AreaChart({
   const [pointerPx, setPointerPx] = useState<{ x: number; y: number } | null>(null);
   const lastEmittedSlotRef = useRef<number | null>(null);
 
-  // Drag-to-Select State
+  // Drag-to-Select (Brush Zoom) & Ctrl+Drag Pan State
   const [dragStartSlot, setDragStartSlot] = useState<number | null>(null);
   const [dragCurrentSlot, setDragCurrentSlot] = useState<number | null>(null);
+  const [panDragOrigin, setPanDragOrigin] = useState<{ clientX: number; range: [number, number] } | null>(null);
   const isDragging = dragStartSlot !== null && dragCurrentSlot !== null;
 
   // Clamp visible range
@@ -547,6 +566,13 @@ export function AreaChart({
     if (isCompact || !enableZoom) return;
     const rect = svgRef.current?.getBoundingClientRect();
     if (!rect) return;
+    // Ctrl+Drag or Middle-Click initiates smooth Pan when zoomed
+    if ((e.ctrlKey || e.metaKey || e.button === 1) && zoomRange) {
+      e.preventDefault();
+      setPanDragOrigin({ clientX: e.clientX, range: [zoomRange[0], zoomRange[1]] });
+      handleInteractionStart();
+      return;
+    }
     const svgX = ((e.clientX - rect.left) / rect.width) * W;
     const slot = slotFromSvgX(svgX);
     setDragStartSlot(slot);
@@ -558,6 +584,26 @@ export function AreaChart({
     if (isCompact) return;
     const rect = svgRef.current?.getBoundingClientRect();
     if (!rect) return;
+
+    if (panDragOrigin) {
+      const dxPx = e.clientX - panDragOrigin.clientX;
+      const span = panDragOrigin.range[1] - panDragOrigin.range[0];
+      const plotPx = rect.width * (plotW / W);
+      const deltaSlots = Math.round((-dxPx / Math.max(1, plotPx)) * span);
+      let nextStart = panDragOrigin.range[0] + deltaSlots;
+      let nextEnd = nextStart + span;
+      if (nextStart < 0) {
+        nextStart = 0;
+        nextEnd = span;
+      }
+      if (nextEnd > totalSlots - 1) {
+        nextEnd = totalSlots - 1;
+        nextStart = Math.max(0, nextEnd - span);
+      }
+      setZoomRange([nextStart, nextEnd]);
+      setActivePreset(null);
+      return;
+    }
 
     const svgX = ((e.clientX - rect.left) / rect.width) * W;
     const slot = slotFromSvgX(svgX);
@@ -578,49 +624,102 @@ export function AreaChart({
   };
 
   const handlePointerUp = () => {
+    if (panDragOrigin) {
+      setPanDragOrigin(null);
+      return;
+    }
     if (dragStartSlot !== null && dragCurrentSlot !== null) {
       const diff = Math.abs(dragCurrentSlot - dragStartSlot);
-      if (diff >= 3 && enableZoom) {
+      if (diff >= 3 && enableZoom && totalSlots >= 8) {
         const start = Math.min(dragStartSlot, dragCurrentSlot);
         const end = Math.max(dragStartSlot, dragCurrentSlot);
         setZoomRange([start, end]);
         setActivePreset(null);
+      } else if (diff <= 1 && onSlotClick) {
+        const pt = points[dragStartSlot];
+        if (pt) onSlotClick(dragStartSlot, pt);
       }
     }
     setDragStartSlot(null);
     setDragCurrentSlot(null);
   };
 
-  const handleWheel = (e: React.WheelEvent<SVGSVGElement>) => {
-    if (isCompact || !enableZoom) return;
-    e.preventDefault();
-    const rect = svgRef.current?.getBoundingClientRect();
-    if (!rect) return;
+  // Native non-passive Wheel Listener:
+  // - Ctrl + Scroll (or trackpad pinch): smooth cursor-anchored Zoom In / Zoom Out (works on 24H, 7D, 30D!)
+  // - Shift + Scroll: horizontal Pan when zoomed
+  // - Plain Scroll: passes through untouched so page scrolling is never hijacked
+  const wheelStateRef = useRef({ visibleStart, visibleEnd, totalSlots, enableZoom, isCompact, zoomRange, padL, plotW, W });
+  wheelStateRef.current = { visibleStart, visibleEnd, totalSlots, enableZoom, isCompact, zoomRange, padL, plotW, W };
 
-    const svgX = ((e.clientX - rect.left) / rect.width) * W;
-    const centerSlot = slotFromSvgX(svgX);
-    const currentSpan = visibleEnd - visibleStart;
+  useEffect(() => {
+    const svgEl = svgRef.current;
+    if (!svgEl) return;
+    const onNativeWheel = (e: WheelEvent) => {
+      const st = wheelStateRef.current;
+      if (st.isCompact || !st.enableZoom || st.totalSlots < 8) return;
 
-    const factor = e.deltaY < 0 ? 0.75 : 1.35;
-    let newSpan = Math.round(currentSpan * factor);
-    if (newSpan < 6) newSpan = 6;
-    if (newSpan >= totalSlots) {
-      setZoomRange(null);
-      setActivePreset("24H");
-      return;
-    }
+      // Shift + Scroll => Pan left/right when zoomed
+      if (e.shiftKey && !e.ctrlKey && !e.metaKey && st.zoomRange) {
+        e.preventDefault();
+        const span = st.visibleEnd - st.visibleStart;
+        const step = Math.max(1, Math.round(span * 0.18));
+        const delta = e.deltaY > 0 ? step : -step;
+        let nextStart = st.visibleStart + delta;
+        let nextEnd = nextStart + span;
+        if (nextStart < 0) {
+          nextStart = 0;
+          nextEnd = span;
+        }
+        if (nextEnd > st.totalSlots - 1) {
+          nextEnd = st.totalSlots - 1;
+          nextStart = Math.max(0, nextEnd - span);
+        }
+        setZoomRange([nextStart, nextEnd]);
+        setActivePreset(null);
+        return;
+      }
 
-    let newStart = Math.max(0, centerSlot - Math.floor(newSpan / 2));
-    let newEnd = newStart + newSpan;
-    if (newEnd > totalSlots - 1) {
-      newEnd = totalSlots - 1;
-      newStart = Math.max(0, newEnd - newSpan);
-    }
-    setZoomRange([newStart, newEnd]);
-    setActivePreset(null);
-  };
+      // Ctrl + Scroll (or Cmd/Pinch) => Cursor-anchored Zoom In / Out
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      const rect = svgEl.getBoundingClientRect();
+      if (!rect.width) return;
+
+      const svgX = ((e.clientX - rect.left) / rect.width) * st.W;
+      const ratio = Math.max(0, Math.min(1, (svgX - st.padL) / Math.max(1, st.plotW)));
+      const currentSpan = Math.max(1, st.visibleEnd - st.visibleStart);
+      const anchorSlot = st.visibleStart + ratio * currentSpan;
+
+      const factor = e.deltaY < 0 ? 0.72 : 1.38;
+      const minSpan = Math.min(6, Math.max(3, Math.floor(st.totalSlots / 6)));
+      const newSpan = Math.round(currentSpan * factor);
+
+      if (newSpan >= st.totalSlots - 1) {
+        setZoomRange(null);
+        setActivePreset("24H");
+        return;
+      }
+      const clampedSpan = Math.max(minSpan, Math.min(st.totalSlots - 1, newSpan));
+      let nextStart = Math.round(anchorSlot - ratio * clampedSpan);
+      let nextEnd = nextStart + clampedSpan;
+      if (nextStart < 0) {
+        nextStart = 0;
+        nextEnd = clampedSpan;
+      }
+      if (nextEnd > st.totalSlots - 1) {
+        nextEnd = st.totalSlots - 1;
+        nextStart = Math.max(0, nextEnd - clampedSpan);
+      }
+      setZoomRange([nextStart, nextEnd]);
+      setActivePreset(null);
+    };
+
+    svgEl.addEventListener("wheel", onNativeWheel, { passive: false });
+    return () => svgEl.removeEventListener("wheel", onNativeWheel);
+  }, [setZoomRange]);
 
   const handlePointerLeave = () => {
+    if (panDragOrigin) setPanDragOrigin(null);
     if (!isDragging) {
       setLocalHoverSlot(null);
       setPointerPx(null);
@@ -724,28 +823,32 @@ export function AreaChart({
       style={{ height }}
       aria-label="Environmental Telemetry Interactive Chart"
     >
-      {/* Top Header / Interactive Range Toolbar */}
-      {enableZoom && isDaily288 && (
+      {/* Top Header / Interactive Range Toolbar (enabled for 24H, 7D & 30D unless controlled externally) */}
+      {enableZoom && !hideInternalZoomBar && totalSlots >= 8 && (
         <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1.5 px-1 text-[10px]">
           <div className="flex items-center gap-1">
             <span className="font-semibold text-slate-400 text-[10px] uppercase tracking-wider">Zoom:</span>
-            {(["1H", "3H", "6H", "12H", "24H"] as const).map((r) => {
-              const isSelected = activePreset === r || (!zoomRange && r === "24H");
-              return (
-                <button
-                  key={r}
-                  type="button"
-                  onClick={() => applyPreset(r)}
-                  className={`cursor-pointer rounded px-2 py-0.5 font-bold transition ${
-                    isSelected
-                      ? "bg-emerald-500 text-white shadow-sm ring-1 ring-emerald-400/50"
-                      : "bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white"
-                  }`}
-                >
-                  {r}
-                </button>
-              );
-            })}
+            {isDaily288 ? (
+              (["1H", "3H", "6H", "12H", "24H"] as const).map((r) => {
+                const isSelected = activePreset === r || (!zoomRange && r === "24H");
+                return (
+                  <button
+                    key={r}
+                    type="button"
+                    onClick={() => applyPreset(r)}
+                    className={`cursor-pointer rounded px-2 py-0.5 font-bold transition ${
+                      isSelected
+                        ? "bg-emerald-500 text-white shadow-sm ring-1 ring-emerald-400/50"
+                        : "bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white"
+                    }`}
+                  >
+                    {r}
+                  </button>
+                );
+              })
+            ) : (
+              <span className="text-[9px] text-slate-500 font-mono">Ctrl+Scroll / Drag Brush</span>
+            )}
           </div>
 
           {isBackfilling && (
@@ -797,13 +900,13 @@ export function AreaChart({
         <svg
           ref={svgRef}
           viewBox={`0 0 ${W} ${H}`}
-          className="w-full h-full cursor-crosshair touch-none"
+          className={`w-full h-full touch-none ${panDragOrigin ? "cursor-grabbing" : "cursor-crosshair"}`}
           preserveAspectRatio="none"
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerLeave={handlePointerLeave}
-          onWheel={handleWheel}
+          onDoubleClick={() => { if (enableZoom && zoomRange) resetZoom(); }}
         >
           <defs>
             {/* 1. Multi-stop Primary Area Curve Gradient */}
@@ -1017,6 +1120,38 @@ export function AreaChart({
                 </g>
               );
             })}
+
+          {/* Actuator Duty Strip along baseline (bit1=Fert/Dist emerald, bit2=Blower sky, bit3=Lighting amber) */}
+          {showActuatorStrip && !isCompact && (
+            <g className="pointer-events-none">
+              {points.slice(visibleStart, visibleEnd + 1).map((pt, offset) => {
+                const mask = pt?.actuatorMask ?? 0;
+                if (!mask) return null;
+                const slot = visibleStart + offset;
+                const bx = x(slot);
+                const bw = Math.max(3, plotW / Math.max(1, visibleEnd - visibleStart + 1));
+                const fill =
+                  (mask & 0x04) !== 0
+                    ? "#38bdf8" // Blower Fan
+                    : (mask & 0x02) !== 0
+                    ? "#10b981" // Fertigation / Dist
+                    : (mask & 0x08) !== 0
+                    ? "#f59e0b" // Lighting
+                    : "#06b6d4"; // Well / Other
+                return (
+                  <rect
+                    key={`act-${slot}`}
+                    x={bx - bw / 2}
+                    y={H - padB - 4}
+                    width={bw}
+                    height={4}
+                    fill={fill}
+                    opacity="0.85"
+                  />
+                );
+              })}
+            </g>
+          )}
 
           {/* Fertigation Event Markers along timeline */}
           {events &&

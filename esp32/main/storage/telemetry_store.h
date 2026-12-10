@@ -40,20 +40,30 @@ typedef struct __attribute__((packed)) {
     uint32_t crc32;           /* CRC32 of all preceding bytes */
 } telemetry_record_t;
 
-/* 5-minute bucket in RAM */
+/* 5-minute bucket in RAM (stored in PSRAM EXT_RAM_BSS_ATTR) */
 typedef struct {
     bool     valid;
     bool     temp_air_valid;
     bool     temp_water_valid;
     bool     humidity_valid;
+    bool     light_valid;
     float    temp_air;
     float    temp_water;
     float    humidity;
+    float    light_lux;
+    float    water_level_pct;
+    float    total_liters;
     float    temp_air_min;
     float    temp_air_max;
+    float    temp_water_min;
+    float    temp_water_max;
+    float    humidity_min;
+    float    humidity_max;
+    uint16_t actuator_mask;   /* compact UI bitfield: b0=well, b1=fert/dist, b2=blower, b3=light, b4=dosing */
     uint16_t sample_count_air;
     uint16_t sample_count_water;
     uint16_t sample_count_hum;
+    uint16_t sample_count_light;
     uint16_t sample_count;
     int64_t  timestamp_ms;
 } telemetry_daily_bucket_t;
@@ -144,6 +154,12 @@ esp_err_t telemetry_store_get_rollups(telemetry_day_rollup_t *out_rollups, size_
 
 /** Find and read rollup for a specific date (YYYYMMDD) from microSD. */
 esp_err_t telemetry_store_get_rollup_for_date(int date_int, telemetry_day_rollup_t *out_rollup);
+
+/** Load full 288-slot (5-min) daily history for a specific past date (YYYYMMDD) from microSD .dat (with rollup fallback). */
+esp_err_t telemetry_store_load_history_for_date(int date_int, telemetry_daily_history_t *out_history);
+
+/** List sorted dates (YYYYMMDD) that have recorded telemetry on microSD (60s RAM cached). */
+esp_err_t telemetry_store_list_available_dates(int *out_dates, size_t max_dates, size_t *out_count);
 
 #ifdef __cplusplus
 }
