@@ -1,3 +1,22 @@
+## SP-085-ENVIRONMENTAL-24H-INTERACTIVE-SUITE — Aktivasi Penuh Container Environmental 24H (Crosshair, Window Zoom, Compare Yesterday, Events, Peak/Min)
+- **Date**: 2026-12-10
+- **Status**: COMPLETE & BUILD/TEST VERIFIED (Frontend Build PASS `1,802.83 kB`, `npm test` E2E Contract PASS; tidak ada perubahan firmware).
+- **Objective**:
+  1. Menambahkan `findSeriesExtremes()` dan `sliceRecentHoursWindow()` di `src/lib/telemetry-presentation.ts`.
+  2. Mengaktifkan toolbar interaktif terpadu di dalam container **Environmental 24H** (`src/app/greenhouse/[ghId]/page.tsx`) yang bekerja di **kedua mode** (`Matrix Grid` & `Single Focus`):
+     - Preset jendela zoom cepat **`3H / 6H / 12H / 24H`** dengan label sumbu-X dinamis.
+     - Filter **`Sensor Aktif Saja` vs `Semua Grafik (7)`** pada Matrix Grid agar kartu sensor standby tidak memenuhi layar.
+     - Toggle **`Target Band`**, **`Confidence`**, dan **`Events`** yang kini aktif di Matrix Grid maupun Single Focus.
+     - **`Synced Crosshair Bar`** di bagian atas Matrix Grid yang menampilkan pembacaan seluruh sensor serentak saat kursor melintasi timestamp mana pun.
+     - Timestamp **`Peak ↑ @HH:MM`** & **`Low ↓ @HH:MM`** serta tombol **Expand ke Single Focus** di setiap kartu Matrix Grid.
+     - Fitur **`vs Kemarin`** (mengambil histori 24H hari sebelumnya dari MicroSD ESP32 dan menampilkannya sebagai kurva overlay putus-putus kuning di Single Focus).
+     - Menghentikan auto-jump carousel 5 detik secara default (`metricCarouselLocked = true`) dengan tombol toggle **`Auto-Cycle`** opsional.
+- **Verification Results**:
+  - `npm run build` (`tsc -b && vite build`): **PASS** (`dist/index.html` `1,802.83 kB`, 0 TypeScript errors).
+  - `npm test` (`verify_e2e_contracts.mjs --mock`): **PASS** (28 OpenAPI endpoints, 26 ESP32 handlers, E2E REST PASS).
+- **Changed Files**:
+  - `src/lib/telemetry-presentation.ts`, `src/app/greenhouse/[ghId]/page.tsx`, `AI_PROGRESS.md`, `AI_HANDOVER.md`.
+
 ## SP-084-ADVANCED-ENVIRONMENTAL-CONDITIONS-UI — Upgrade Analitik Agronomi & UI Environmental Conditions
 - **Date**: 2026-12-10
 - **Status**: COMPLETE & BUILD/TEST VERIFIED (Frontend Build PASS `1,793.16 kB`, `npm test` E2E Contract PASS; tidak ada perubahan firmware).

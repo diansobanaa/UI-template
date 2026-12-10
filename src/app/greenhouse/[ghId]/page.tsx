@@ -73,6 +73,8 @@ import {
   computeDliMol,
   smoothSeriesPoints,
   downloadEnvironmentalCsv,
+  findSeriesExtremes,
+  sliceRecentHoursWindow,
   type TargetBand,
 } from "@/lib/telemetry-presentation";
 import { delta, lux, n } from "@/lib/format";
@@ -1098,6 +1100,20 @@ interface EnvironmentalMatrixGridProps {
   ghId: string;
   telemetryRetries?: any;
   smoothingMode?: "live" | "avg";
+  windowHours?: 3 | 6 | 12 | 24;
+  showTargetBand?: boolean;
+  showEnvelope?: boolean;
+  events?: Array<{
+    time: string;
+    title: string;
+    type: "fertigation" | "schedule" | "alert" | "system";
+    status?: string;
+    details?: string;
+    waterL?: number;
+    recipeName?: string;
+  }>;
+  activeOnly?: boolean;
+  onFocusMetric?: (metricId: (typeof METRIC_TABS)[number]["id"]) => void;
   onInteractionChange?: (active: boolean) => void;
   isBackfilling?: boolean;
 }
@@ -1111,6 +1127,12 @@ export function EnvironmentalMatrixGrid({
   ghId,
   telemetryRetries,
   smoothingMode = "live",
+  windowHours = 24,
+  showTargetBand = true,
+  showEnvelope = false,
+  events,
+  activeOnly = false,
+  onFocusMetric,
   onInteractionChange,
   isBackfilling,
 }: EnvironmentalMatrixGridProps) {
@@ -1132,15 +1154,69 @@ export function EnvironmentalMatrixGrid({
     }
   }, []);
 
+  const prepared = useMemo(() => {
+    return metrics.map((item) => {
+      const rawRange = (item as unknown as { ranges: Record<RangeId, SeriesPoint[]> }).ranges[range] ?? [];
+      const sliced = range === "24H" ? sliceRecentHoursWindow(rawRange, windowHours) : rawRange;
+      const pts = smoothingMode === "avg" ? smoothSeriesPoints(sliced, 12) : sliced;
+      const itemCurrent =
+        item.id === "vpd"
+          ? item.current ?? null
+          : (currentForMetric(telemetrySnapshot?.samples ?? [], item.id, telemetrySnapshot) ?? item.current ?? null);
+      const extremes = findSeriesExtremes(pts);
+      const hasData = itemCurrent !== null || extremes.validCount > 0;
+      return { item, pts, itemCurrent, extremes, hasData };
+    });
+  }, [metrics, range, windowHours, smoothingMode, telemetrySnapshot]);
+
+  const visibleCards = useMemo(() => {
+    if (!activeOnly) return prepared;
+    const filtered = prepared.filter((p) => p.hasData);
+    return filtered.length > 0 ? filtered : prepared.slice(0, 3);
+  }, [prepared, activeOnly]);
+
+  const hoveredTimeLabel = useMemo(() => {
+    if (sharedHoverSlot === null) return null;
+    for (const c of visibleCards) {
+      const pt = c.pts[sharedHoverSlot];
+      if (pt?.label) return pt.label;
+    }
+    return null;
+  }, [sharedHoverSlot, visibleCards]);
+
   return (
-    <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-      {metrics.map((item) => {
-        const rawPoints = (item as unknown as { ranges: Record<RangeId, typeof item.points> }).ranges[range] ?? [];
-        const itemPoints = smoothingMode === "avg" ? smoothSeriesPoints(rawPoints, 12) : rawPoints;
-        const itemCurrent =
-          item.id === "vpd"
-            ? item.current ?? null
-            : (currentForMetric(telemetrySnapshot?.samples ?? [], item.id, telemetrySnapshot) ?? item.current ?? null);
+    <div className="mt-3">
+      {/* Synchronized Crosshair Readout Bar */}
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#041017]/90 px-3 py-2 font-mono text-[10px]">
+        {sharedHoverSlot !== null ? (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span className="inline-flex items-center gap-1.5 rounded-md bg-emerald-500/20 px-2 py-0.5 font-bold text-emerald-300">
+              <Clock className="h-3 w-3" />
+              {hoveredTimeLabel ?? `Slot #${sharedHoverSlot}`}
+            </span>
+            {visibleCards.map(({ item, pts }) => {
+              const v = pts[sharedHoverSlot]?.value ?? null;
+              return (
+                <span key={`xhair-${item.id}`} className="inline-flex items-center gap-1 text-slate-300">
+                  <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: item.color }} />
+                  <span className="text-slate-400">{item.label.split(" ")[0]}:</span>
+                  <strong className="text-white">{formatMetricValue(v, item.id)}{v !== null ? item.unit : ""}</strong>
+                </span>
+              );
+            })}
+          </div>
+        ) : (
+          <span className="text-slate-400">
+            ● Synced Crosshair aktif — arahkan kursor ke grafik mana saja untuk membaca seluruh sensor serentak, atau klik <strong className="text-slate-200">Fokus</strong> untuk analisis mendalam.
+          </span>
+        )}
+        <span className="text-[9px] text-slate-500">
+          {visibleCards.length}/{prepared.length} grafik · {range === "24H" && windowHours < 24 ? `Last ${windowHours}H` : range}
+        </span>
+      </div>
+
+      <div className={`grid grid-cols-1 gap-4 md:grid-cols-2 ${visibleCards.length <= 2 ? "xl:grid-cols-2" : "xl:grid-cols-3"}`}>
+      {visibleCards.map(({ item, pts: itemPoints, itemCurrent, extremes }) => {
         const displayVal = formatMetricValue(itemCurrent, item.id);
         const evalSt = evaluateMetricStatus(itemCurrent, item.id, item.unit);
         const Icon =
@@ -1157,7 +1233,7 @@ export function EnvironmentalMatrixGrid({
             : Wind;
 
         const sensorName = sensorForMetric(item.id);
-        const targetBand = getTargetBand(item.id);
+        const targetBand = showTargetBand ? getTargetBand(item.id) : undefined;
         const statusDotClass =
           evalSt.state === "optimal"
             ? "bg-emerald-400"
@@ -1168,22 +1244,25 @@ export function EnvironmentalMatrixGrid({
             : evalSt.state === "offline"
             ? "bg-slate-600"
             : "bg-emerald-400/70";
+        const firstLbl = itemPoints[0]?.label || "00:00";
+        const midLbl = itemPoints[Math.floor(itemPoints.length / 2)]?.label || "12:00";
+        const lastLbl = itemPoints[itemPoints.length - 1]?.label || "23:59";
 
         return (
           <div
             key={`matrix-${item.id}`}
-            className="group/card relative rounded-2xl border border-white/10 bg-slate-900/60 p-1.5 shadow-2xl backdrop-blur-md transition-all duration-300 hover:border-white/20 hover:shadow-[0_0_20px_rgba(255,255,255,0.05)]"
+            className="group/card relative rounded-2xl border border-white/10 bg-slate-900/60 p-1.5 shadow-2xl backdrop-blur-md transition-all duration-300 hover:border-emerald-400/30 hover:shadow-[0_0_20px_rgba(16,185,129,0.08)]"
           >
             {/* Specular Top Hairline Reflection */}
             <div className="absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-white/15 to-transparent" />
 
             {/* Inner Core Enclosure */}
             <div className="flex flex-col justify-between rounded-xl border border-white/5 bg-[#05131b]/95 p-3.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.06)]">
-              {/* Card Header: Icon, Label, Current Reading & Sensor Badge */}
+              {/* Card Header: Icon, Label, Current Reading & Focus Action */}
               <div className="flex items-start justify-between gap-2">
-                <div className="flex items-center gap-2.5">
+                <div className="flex items-center gap-2.5 min-w-0">
                   <span
-                    className={`grid h-8 w-8 place-items-center rounded-lg ring-1 shadow-sm ${
+                    className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg ring-1 shadow-sm ${
                       item.id === "temperature"
                         ? "bg-red-500/15 text-red-300 ring-red-400/20"
                         : item.id === "waterTemperature"
@@ -1195,45 +1274,58 @@ export function EnvironmentalMatrixGrid({
                         : item.id === "light"
                         ? "bg-amber-500/15 text-amber-300 ring-amber-400/20"
                         : item.id === "tank"
-                        ? "bg-violet-500/15 text-violet-300 ring-violet-400/20"
+                        ? "bg-indigo-500/15 text-indigo-300 ring-indigo-400/20"
                         : "bg-emerald-500/15 text-emerald-300 ring-emerald-400/20"
                     }`}
                   >
                     <Icon className="h-4 w-4" />
                   </span>
-                  <div>
+                  <div className="min-w-0">
                     <div className="flex items-center gap-1.5 text-xs font-bold text-white tracking-tight">
-                      <span>{item.label}</span>
-                      <span className={`h-1.5 w-1.5 rounded-full ${statusDotClass}`} title={evalSt.label} />
+                      <span className="truncate">{item.label}</span>
+                      <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusDotClass}`} title={evalSt.label} />
                     </div>
-                    <div className="text-[10px] text-slate-400 font-mono">Sensor: {sensorName}</div>
+                    <div className="text-[10px] text-slate-400 font-mono truncate">{sensorName} · {evalSt.shortLabel}</div>
                   </div>
                 </div>
 
-                <div className="text-right">
-                  <div className="text-lg font-black text-white tracking-tight font-mono">
-                    {displayVal} <span className="text-xs font-medium text-slate-400 font-sans">{item.unit}</span>
+                <div className="flex items-start gap-2 shrink-0">
+                  <div className="text-right">
+                    <div className="text-lg font-black text-white tracking-tight font-mono leading-none">
+                      {displayVal} <span className="text-xs font-medium text-slate-400 font-sans">{item.unit}</span>
+                    </div>
+                    <div className="mt-1 text-[9px] text-slate-400 font-mono">
+                      {extremes.maxVal !== null && extremes.minVal !== null
+                        ? `↑${formatMetricValue(extremes.maxVal, item.id)}${extremes.maxTime ? ` @${extremes.maxTime}` : ""} · ↓${formatMetricValue(extremes.minVal, item.id)}`
+                        : "Standby"}
+                    </div>
                   </div>
-                  <div className="text-[9px] text-slate-400 font-mono">
-                    {item.min !== null && item.max !== null
-                      ? `${formatMetricValue(item.min, item.id)} – ${formatMetricValue(item.max, item.id)}`
-                      : "–"}
-                  </div>
+                  {onFocusMetric && (
+                    <button
+                      type="button"
+                      onClick={() => onFocusMetric(item.id as (typeof METRIC_TABS)[number]["id"])}
+                      title={`Buka ${item.label} di Single Focus`}
+                      className="grid h-7 w-7 cursor-pointer place-items-center rounded-lg border border-white/10 bg-white/[0.04] text-slate-400 transition hover:border-emerald-400/40 hover:bg-emerald-500/15 hover:text-emerald-300"
+                    >
+                      <Maximize2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                 </div>
               </div>
 
               {/* Synchronized Environmental Area Chart */}
-              <div className="mt-2.5 h-[155px]">
+              <div className="mt-2.5 h-[160px]">
                 <AreaChart
                   points={itemPoints}
                   color={item.color}
-                  height={155}
+                  height={160}
                   unit={item.unit}
                   metricId={item.id}
                   metricLabel={item.label}
                   sensorName={sensorName}
                   targetBand={targetBand}
-                  showEnvelope={true}
+                  showEnvelope={showEnvelope}
+                  events={events}
                   sharedHoverSlot={sharedHoverSlot}
                   onHoverSlotChange={handleHoverSlotChange}
                   selectedDate={selectedDate}
@@ -1244,7 +1336,7 @@ export function EnvironmentalMatrixGrid({
                 />
               </div>
 
-              {/* Card Footer: Timeline Milestone Range */}
+              {/* Card Footer: Dynamic Timeline Range */}
               <div className="mt-1 flex items-center justify-between border-t border-white/5 pt-1.5 text-[9px] text-slate-500 font-mono">
                 {range === "30D" ? (
                   <>
@@ -1262,11 +1354,9 @@ export function EnvironmentalMatrixGrid({
                   </>
                 ) : (
                   <>
-                    <span>00:00</span>
-                    <span>06:00</span>
-                    <span>12:00</span>
-                    <span>18:00</span>
-                    <span>23:59</span>
+                    <span>{firstLbl}</span>
+                    <span>{midLbl}</span>
+                    <span>{lastLbl}</span>
                   </>
                 )}
               </div>
@@ -1274,6 +1364,7 @@ export function EnvironmentalMatrixGrid({
           </div>
         );
       })}
+      </div>
     </div>
   );
 }
@@ -1482,7 +1573,13 @@ function GreenhouseContent() {
   const [metric, setMetric] = useState<(typeof METRIC_TABS)[number]["id"]>("temperature");
   const [chartViewMode, setChartViewMode] = useState<"matrix" | "single">("matrix");
   const [chartSmoothingMode, setChartSmoothingMode] = useState<"live" | "avg">("live");
-  const [metricCarouselLocked, setMetricCarouselLocked] = useState(false);
+  const [windowHours, setWindowHours] = useState<3 | 6 | 12 | 24>(24);
+  const [matrixActiveOnly, setMatrixActiveOnly] = useState<boolean>(true);
+  const [showChartEvents, setShowChartEvents] = useState<boolean>(true);
+  const [compareYesterday, setCompareYesterday] = useState<boolean>(false);
+  const [yesterdayHistory, setYesterdayHistory] = useState<TelemetryHistoryResponse | null>(null);
+  const [yesterdayLoading, setYesterdayLoading] = useState<boolean>(false);
+  const [metricCarouselLocked, setMetricCarouselLocked] = useState(true);
   const [selectedOverlays, setSelectedOverlays] = useState<string[]>([]);
   const [showTargetBand, setShowTargetBand] = useState<boolean>(true);
   const [showConfidenceEnvelope, setShowConfidenceEnvelope] = useState<boolean>(false);
@@ -1671,9 +1768,43 @@ function GreenhouseContent() {
 
   const active = metrics.find((m) => m.id === metric) ?? metrics[0];
   const rawActivePoints = active ? (active as unknown as { ranges: Record<RangeId, typeof active.points> }).ranges[range] ?? [] : [];
+  const slicedActivePoints = useMemo(
+    () => (range === "24H" ? sliceRecentHoursWindow(rawActivePoints, windowHours) : rawActivePoints),
+    [rawActivePoints, range, windowHours]
+  );
   const activePoints = useMemo(
-    () => (chartSmoothingMode === "avg" ? smoothSeriesPoints(rawActivePoints, 12) : rawActivePoints),
-    [rawActivePoints, chartSmoothingMode]
+    () => (chartSmoothingMode === "avg" ? smoothSeriesPoints(slicedActivePoints, 12) : slicedActivePoints),
+    [slicedActivePoints, chartSmoothingMode]
+  );
+  const activeExtremes = useMemo(() => findSeriesExtremes(activePoints), [activePoints]);
+
+  // Fetch yesterday's 24H telemetry from ESP32 MicroSD when Compare Yesterday is toggled ON
+  useEffect(() => {
+    if (!compareYesterday || !complex?.id || !gh?.id || range !== "24H") return;
+    let cancelled = false;
+    const baseDate = selectedDate ? new Date(`${selectedDate}T12:00:00`) : new Date();
+    baseDate.setDate(baseDate.getDate() - 1);
+    const ymd = baseDate.toISOString().slice(0, 10).replace(/[^0-9]/g, "");
+    setYesterdayLoading(true);
+    telemetryService
+      .syncHistory(complex.id, gh.id, { range: "24H", date: ymd, limit: 200, force: false })
+      .then((hist) => {
+        if (!cancelled) setYesterdayHistory(hist);
+      })
+      .catch(() => {
+        if (!cancelled) setYesterdayHistory(null);
+      })
+      .finally(() => {
+        if (!cancelled) setYesterdayLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [compareYesterday, complex?.id, gh?.id, range, selectedDate]);
+
+  const yesterdayMetrics = useMemo(
+    () => (compareYesterday && gh && yesterdayHistory ? environmentMetrics(gh, null, yesterdayHistory) : []),
+    [compareYesterday, gh, yesterdayHistory]
   );
 
   // Decoupled Realtime Telemetry: The numeric current readout updates immediately from live RAM (~1s WebSocket),
@@ -1796,6 +1927,35 @@ function GreenhouseContent() {
 
     const specs: ActiveOverlaySpec[] = [];
     const primaryUnit = active.unit;
+    const prepOverlayPts = (pts: SeriesPoint[]): SeriesPoint[] => {
+      const sliced = range === "24H" ? sliceRecentHoursWindow(pts, windowHours) : pts;
+      return chartSmoothingMode === "avg" ? smoothSeriesPoints(sliced, 12) : sliced;
+    };
+
+    // Compare Yesterday overlay (same axis, amber dashed)
+    if (compareYesterday && range === "24H" && yesterdayMetrics.length > 0) {
+      let yPts: SeriesPoint[] = [];
+      if (active.id === "vpd") {
+        const yT = (yesterdayMetrics.find((m) => m.id === "temperature") as any)?.ranges?.["24H"] ?? [];
+        const yH = (yesterdayMetrics.find((m) => m.id === "humidity") as any)?.ranges?.["24H"] ?? [];
+        yPts = deriveVpdSeries(yT, yH);
+      } else {
+        yPts = (yesterdayMetrics.find((m) => m.id === active.id) as any)?.ranges?.["24H"] ?? [];
+      }
+      const preppedY = prepOverlayPts(yPts);
+      if (preppedY.some((p) => typeof p.value === "number" && Number.isFinite(p.value))) {
+        specs.push({
+          metricId: `${active.id}_yesterday`,
+          label: `${active.label} (Kemarin)`,
+          color: "#f59e0b",
+          unit: active.unit,
+          useSecondaryAxis: false,
+          strokeDasharray: "6 4",
+          strokeWidth: 1.8,
+          points: preppedY,
+        });
+      }
+    }
 
     for (const oId of selectedOverlays) {
       if (oId === "temperature" && tempMetric) {
@@ -1807,7 +1967,7 @@ function GreenhouseContent() {
           useSecondaryAxis: primaryUnit !== "°C",
           strokeDasharray: "5 3",
           strokeWidth: 2.0,
-          points: (tempMetric as unknown as { ranges: Record<RangeId, typeof tempMetric.points> }).ranges[range] ?? [],
+          points: prepOverlayPts((tempMetric as unknown as { ranges: Record<RangeId, typeof tempMetric.points> }).ranges[range] ?? []),
         });
       } else if (oId === "humidity" && humMetric) {
         specs.push({
@@ -1818,7 +1978,7 @@ function GreenhouseContent() {
           useSecondaryAxis: primaryUnit !== "%",
           strokeDasharray: "4 3",
           strokeWidth: 2.0,
-          points: (humMetric as unknown as { ranges: Record<RangeId, typeof humMetric.points> }).ranges[range] ?? [],
+          points: prepOverlayPts((humMetric as unknown as { ranges: Record<RangeId, typeof humMetric.points> }).ranges[range] ?? []),
         });
       } else if (oId === "waterTemperature" && waterTempMetric) {
         specs.push({
@@ -1829,7 +1989,7 @@ function GreenhouseContent() {
           useSecondaryAxis: primaryUnit !== "°C",
           strokeDasharray: "5 3",
           strokeWidth: 2.0,
-          points: (waterTempMetric as unknown as { ranges: Record<RangeId, typeof waterTempMetric.points> }).ranges[range] ?? [],
+          points: prepOverlayPts((waterTempMetric as unknown as { ranges: Record<RangeId, typeof waterTempMetric.points> }).ranges[range] ?? []),
         });
       } else if (oId === "vpd" && tempMetric && humMetric) {
         const tempPts = (tempMetric as unknown as { ranges: Record<RangeId, typeof tempMetric.points> }).ranges[range] ?? [];
@@ -1843,12 +2003,12 @@ function GreenhouseContent() {
           useSecondaryAxis: primaryUnit !== "kPa",
           strokeDasharray: "3 3",
           strokeWidth: 2.0,
-          points: vpdPts,
+          points: prepOverlayPts(vpdPts),
         });
       }
     }
     return specs;
-  }, [chartViewMode, selectedOverlays, active, tempMetric, humMetric, waterTempMetric, range]);
+  }, [chartViewMode, selectedOverlays, active, tempMetric, humMetric, waterTempMetric, range, windowHours, chartSmoothingMode, compareYesterday, yesterdayMetrics]);
 
   const selectMetric = (id: (typeof METRIC_TABS)[number]["id"]) => {
     setMetric(id);
@@ -3129,6 +3289,125 @@ function GreenhouseContent() {
                       </div>
                     </div>
 
+                    {/* Unified Advanced Toolbar for Environmental 24H (Works in BOTH Matrix Grid & Single Focus) */}
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#030e14]/75 px-3 py-2">
+                      {/* Left: Quick Time Window Zoom (24H) + Active Filter */}
+                      <div className="flex flex-wrap items-center gap-2">
+                        {range === "24H" && (
+                          <div className="flex items-center gap-1 rounded-lg border border-white/10 bg-black/30 p-0.5">
+                            {([3, 6, 12, 24] as const).map((hrs) => (
+                              <button
+                                key={`win-${hrs}`}
+                                type="button"
+                                onClick={() => setWindowHours(hrs)}
+                                className={`cursor-pointer rounded-md px-2 py-1 font-mono text-[10px] font-semibold transition ${
+                                  windowHours === hrs
+                                    ? "bg-emerald-500/90 text-white shadow-sm"
+                                    : "text-slate-400 hover:text-white"
+                                }`}
+                                title={hrs === 24 ? "Tampilkan penuh 24 jam" : `Fokus ${hrs} jam terakhir`}
+                              >
+                                {hrs}H
+                              </button>
+                            ))}
+                          </div>
+                        )}
+
+                        {chartViewMode === "matrix" && (
+                          <button
+                            type="button"
+                            onClick={() => setMatrixActiveOnly((v) => !v)}
+                            className={`flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1 text-[10px] font-semibold transition ${
+                              matrixActiveOnly
+                                ? "border border-emerald-400/40 bg-emerald-500/15 text-emerald-200"
+                                : "border border-white/10 bg-white/5 text-slate-400 hover:text-white"
+                            }`}
+                            title="Sembunyikan grafik sensor yang sedang standby/belum terpasang"
+                          >
+                            <span className={`h-1.5 w-1.5 rounded-full ${matrixActiveOnly ? "bg-emerald-400" : "bg-slate-500"}`} />
+                            <span>{matrixActiveOnly ? "Sensor Aktif Saja" : `Semua Grafik (${metrics.length})`}</span>
+                          </button>
+                        )}
+                      </div>
+
+                      {/* Right: Layer Toggles (Target Band, Confidence Ribbon, Events, vs Kemarin, Auto-Cycle) */}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setShowTargetBand((v) => !v)}
+                          className={`flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1 text-[10px] font-semibold transition ${
+                            showTargetBand
+                              ? "border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 shadow-sm"
+                              : "border border-white/10 bg-white/5 text-slate-400 hover:text-white"
+                          }`}
+                          title="Tampilkan koridor target agronomis pada grafik"
+                        >
+                          <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                          <span>Target Band</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setShowConfidenceEnvelope((v) => !v)}
+                          className={`flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1 text-[10px] font-semibold transition ${
+                            showConfidenceEnvelope
+                              ? "border border-teal-500/40 bg-teal-500/15 text-teal-300 shadow-sm"
+                              : "border border-white/10 bg-white/5 text-slate-400 hover:text-white"
+                          }`}
+                          title="Tampilkan pita statistik Min/Avg/Max (Confidence Ribbon)"
+                        >
+                          <span className="h-1.5 w-1.5 rounded-full bg-teal-400" />
+                          <span>Confidence</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setShowChartEvents((v) => !v)}
+                          className={`flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1 text-[10px] font-semibold transition ${
+                            showChartEvents
+                              ? "border border-sky-500/40 bg-sky-500/15 text-sky-300 shadow-sm"
+                              : "border border-white/10 bg-white/5 text-slate-400 hover:text-white"
+                          }`}
+                          title="Tampilkan penanda jadwal & fertigasi di garis grafik"
+                        >
+                          <span className="h-1.5 w-1.5 rounded-full bg-sky-400" />
+                          <span>Events ({chartEvents.length})</span>
+                        </button>
+
+                        {chartViewMode === "single" && range === "24H" && (
+                          <button
+                            type="button"
+                            onClick={() => setCompareYesterday((v) => !v)}
+                            className={`flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1 text-[10px] font-semibold transition ${
+                              compareYesterday
+                                ? "border border-amber-500/40 bg-amber-500/15 text-amber-300 shadow-sm"
+                                : "border border-white/10 bg-white/5 text-slate-400 hover:text-white"
+                            }`}
+                            title="Bandingkan kurva hari ini dengan data kemarin dari MicroSD"
+                          >
+                            <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+                            <span>{yesterdayLoading ? "Memuat..." : "vs Kemarin"}</span>
+                          </button>
+                        )}
+
+                        {chartViewMode === "single" && (
+                          <button
+                            type="button"
+                            onClick={() => setMetricCarouselLocked((v) => !v)}
+                            className={`flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1 text-[10px] font-semibold transition ${
+                              !metricCarouselLocked
+                                ? "border border-violet-500/40 bg-violet-500/15 text-violet-300 shadow-sm"
+                                : "border border-white/10 bg-white/5 text-slate-400 hover:text-white"
+                            }`}
+                            title="Putar otomatis antar-parameter setiap 5 detik (Mode Kiosk)"
+                          >
+                            <span className={`h-1.5 w-1.5 rounded-full ${!metricCarouselLocked ? "bg-violet-400 animate-pulse" : "bg-slate-500"}`} />
+                            <span>{!metricCarouselLocked ? "Auto-Cycle ON" : "Auto-Cycle"}</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
                     {chartViewMode === "matrix" ? (
                       <EnvironmentalMatrixGrid
                         metrics={metrics as any}
@@ -3138,6 +3417,15 @@ function GreenhouseContent() {
                         complexId={complex?.id ?? ""}
                         ghId={gh?.id ?? ""}
                         smoothingMode={chartSmoothingMode}
+                        windowHours={windowHours}
+                        showTargetBand={showTargetBand}
+                        showEnvelope={showConfidenceEnvelope}
+                        events={showChartEvents ? chartEvents : undefined}
+                        activeOnly={matrixActiveOnly}
+                        onFocusMetric={(id) => {
+                          selectMetric(id);
+                          setChartViewMode("single");
+                        }}
                         onInteractionChange={(activeInter) => {
                           if (activeInter) setMetricCarouselLocked(true);
                         }}
@@ -3147,7 +3435,7 @@ function GreenhouseContent() {
                       <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
                         <div className="min-w-0 rounded-2xl border border-white/10 bg-slate-900/60 p-1.5 shadow-2xl backdrop-blur-md">
                           <div className="flex flex-col justify-between h-full rounded-xl border border-white/5 bg-[#06171f]/95 p-3.5 backdrop-blur-md shadow-[inset_0_1px_1px_rgba(255,255,255,0.08)]">
-                            {/* Multi-Series Overlay & Guidance Control Bar */}
+                            {/* Multi-Series Overlay Bar */}
                             <div className="mb-3 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-white/5 bg-[#030e14]/60 px-3 py-2">
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
@@ -3202,47 +3490,40 @@ function GreenhouseContent() {
                                 )}
                               </div>
 
-                              <div className="flex items-center gap-1.5">
-                                {active && getTargetBand(active.id) && (
-                                  <button
-                                    type="button"
-                                    onClick={() => setShowTargetBand((v) => !v)}
-                                    className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[10px] font-semibold transition cursor-pointer ${
-                                      showTargetBand
-                                        ? "border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 shadow-sm"
-                                        : "border border-white/10 bg-white/5 text-slate-400 hover:text-white"
-                                    }`}
-                                    title="Toggle Agronomic Target Corridor"
-                                  >
-                                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                                    <span>Target Band</span>
-                                  </button>
+                              <div className="flex items-center gap-2 font-mono text-[10px] text-slate-400">
+                                {activeExtremes.maxVal !== null && (
+                                  <span>
+                                    Peak <strong className="text-rose-300">{formatMetricValue(activeExtremes.maxVal, active?.id)}{active?.unit}</strong>
+                                    {activeExtremes.maxTime ? <span className="text-slate-500"> @{activeExtremes.maxTime}</span> : null}
+                                  </span>
                                 )}
-
-                                <button
-                                  type="button"
-                                  onClick={() => setShowConfidenceEnvelope((v) => !v)}
-                                  className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[10px] font-semibold transition cursor-pointer ${
-                                    showConfidenceEnvelope
-                                      ? "border border-teal-500/40 bg-teal-500/15 text-teal-300 shadow-sm"
-                                      : "border border-white/10 bg-white/5 text-slate-400 hover:text-white"
-                                  }`}
-                                  title="Toggle Statistical Min/Avg/Max Confidence Ribbon"
-                                >
-                                  <span className="h-1.5 w-1.5 rounded-full bg-teal-400" />
-                                  <span>Confidence Ribbon</span>
-                                </button>
+                                {activeExtremes.minVal !== null && (
+                                  <span>
+                                    Low <strong className="text-sky-300">{formatMetricValue(activeExtremes.minVal, active?.id)}{active?.unit}</strong>
+                                    {activeExtremes.minTime ? <span className="text-slate-500"> @{activeExtremes.minTime}</span> : null}
+                                  </span>
+                                )}
                               </div>
                             </div>
 
                             <div className="flex items-center justify-between px-1 text-[10px] text-slate-400">
-                              <span>{active ? (active.unit === "°C" ? "°C" : active.unit) : ""}</span>
-                              <span className="font-mono">{range === "30D" ? "30 Days (90 pts)" : range === "7D" ? "7 Days (168 pts)" : selectedDate ? `Date: ${selectedDate}` : "24 Hours"}</span>
+                              <span>{active ? `${active.label} (${active.unit})` : ""}</span>
+                              <span className="font-mono">
+                                {range === "30D"
+                                  ? "30 Days (90 pts)"
+                                  : range === "7D"
+                                    ? "7 Days (168 pts)"
+                                    : selectedDate
+                                      ? `Date: ${selectedDate}${windowHours < 24 ? ` · Last ${windowHours}H` : ""}`
+                                      : windowHours < 24
+                                        ? `Last ${windowHours} Hours (${chartSmoothingMode === "avg" ? "1h Avg" : "5m Live"})`
+                                        : `24 Hours (${chartSmoothingMode === "avg" ? "1h Avg" : "5m Live"})`}
+                              </span>
                             </div>
                             <div className="mt-1 h-[245px]">
                               {active && (
                                 <AreaChart
-                                  key={`${gh?.id ?? ""}-${metric}-${range}-${selectedDate}`}
+                                  key={`${gh?.id ?? ""}-${metric}-${range}-${windowHours}-${chartSmoothingMode}-${selectedDate}`}
                                   points={activePoints}
                                   color={active.color || "#22d3a1"}
                                   height={245}
@@ -3258,10 +3539,12 @@ function GreenhouseContent() {
                                     label: m.label,
                                     unit: m.unit,
                                     color: m.color,
-                                    points: (m as unknown as { ranges: Record<RangeId, typeof m.points> }).ranges[range],
+                                    points: range === "24H"
+                                      ? sliceRecentHoursWindow((m as unknown as { ranges: Record<RangeId, typeof m.points> }).ranges[range] ?? [], windowHours)
+                                      : (m as unknown as { ranges: Record<RangeId, typeof m.points> }).ranges[range],
                                     sensorName: sensorForMetric(m.id),
                                   }))}
-                                  events={chartEvents}
+                                  events={showChartEvents ? chartEvents : undefined}
                                   selectedDate={selectedDate}
                                   enableTooltip={true}
                                   enableZoom={true}
@@ -3272,12 +3555,15 @@ function GreenhouseContent() {
                                 />
                               )}
                             </div>
-                            <div className="mt-1 grid grid-cols-6 text-[9px] text-slate-500 font-mono">
+                            <div className="mt-1 flex items-center justify-between text-[9px] text-slate-500 font-mono">
                               {range === "30D"
-                                ? ['-30d', '-24d', '-18d', '-12d', '-6d', 'Today'].map((t) => <span key={t}>{t}</span>)
+                                ? ["-30d", "-24d", "-18d", "-12d", "-6d", "Today"].map((t) => <span key={t}>{t}</span>)
                                 : range === "7D"
-                                  ? ['-6d', '-5d', '-4d', '-3d', '-2d', 'Today'].map((t) => <span key={t}>{t}</span>)
-                                  : ['00:00', '04:00', '08:00', '12:00', '16:00', '20:00'].map((t) => <span key={t}>{t}</span>)}
+                                  ? ["-6d", "-5d", "-4d", "-3d", "-2d", "Today"].map((t) => <span key={t}>{t}</span>)
+                                  : [0, 0.2, 0.4, 0.6, 0.8, 1].map((frac, i) => {
+                                      const ptIdx = Math.min(activePoints.length - 1, Math.max(0, Math.floor(frac * (activePoints.length - 1))));
+                                      return <span key={`xtick-${i}`}>{activePoints[ptIdx]?.label || ""}</span>;
+                                    })}
                             </div>
                           </div>
                         </div>

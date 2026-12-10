@@ -1105,3 +1105,64 @@ export function downloadEnvironmentalCsv(params: {
   URL.revokeObjectURL(url);
   return exported;
 }
+
+export interface SeriesExtremes {
+  minVal: number | null;
+  minTime: string | null;
+  maxVal: number | null;
+  maxTime: string | null;
+  validCount: number;
+}
+
+/**
+ * Finds the min and max measured values along with the exact timestamp label when each occurred.
+ */
+export function findSeriesExtremes(points: SeriesPoint[] | undefined): SeriesExtremes {
+  if (!Array.isArray(points) || points.length === 0) {
+    return { minVal: null, minTime: null, maxVal: null, maxTime: null, validCount: 0 };
+  }
+  let minVal = Infinity;
+  let minTime: string | null = null;
+  let maxVal = -Infinity;
+  let maxTime: string | null = null;
+  let validCount = 0;
+
+  for (const p of points) {
+    if (p?.status === "Upcoming" || typeof p?.value !== "number" || !Number.isFinite(p.value)) continue;
+    validCount++;
+    if (p.value < minVal) {
+      minVal = p.value;
+      minTime = p.label || null;
+    }
+    if (p.value > maxVal) {
+      maxVal = p.value;
+      maxTime = p.label || null;
+    }
+  }
+  if (validCount === 0) {
+    return { minVal: null, minTime: null, maxVal: null, maxTime: null, validCount: 0 };
+  }
+  return { minVal, minTime, maxVal, maxTime, validCount };
+}
+
+/**
+ * Slices a 288-slot (5-min) 24H series to the most recent N hours up to the latest valid slot
+ * (or current device slot), preserving original timestamps and re-indexing slots 0..k for crisp rendering.
+ */
+export function sliceRecentHoursWindow(points: SeriesPoint[], hours: 3 | 6 | 12 | 24): SeriesPoint[] {
+  if (!Array.isArray(points) || points.length !== 288 || hours === 24) return points;
+  const windowSlots = hours * 12; // 12 slots per hour (5-min buckets)
+  let endSlot = -1;
+  for (let i = points.length - 1; i >= 0; i--) {
+    if (points[i]?.status !== "Upcoming" && typeof points[i]?.value === "number" && Number.isFinite(points[i].value as number)) {
+      endSlot = i;
+      break;
+    }
+  }
+  if (endSlot < 0) {
+    const now = deviceClock.getTime();
+    endSlot = Math.min(287, Math.max(windowSlots - 1, Math.floor((now.getHours() * 60 + now.getMinutes()) / 5)));
+  }
+  const startSlot = Math.max(0, endSlot - windowSlots + 1);
+  return points.slice(startSlot, endSlot + 1).map((p, idx) => ({ ...p, slot: idx }));
+}
