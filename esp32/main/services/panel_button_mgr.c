@@ -1,5 +1,6 @@
 #include "services/panel_button_mgr.h"
 #include "services/well_pump_mgr.h"
+#include "services/event_mgr.h"
 #include "hal/button_hal.h"
 #include "hal/actuator_hal.h"
 #include "hal/tft_hal.h"
@@ -39,9 +40,11 @@ static const char *TAG = "PANEL_BTN_MGR";
  * does NOT reset schedules/recipes/crop data. It only enables/disables SoftAP
  * WiFi interface. All local operations and safety interlocks remain active.
  */
-#define MODE_BTN_SOFTAP_HOLD_MS   3000  /* 3 second hold to toggle SoftAP */
-#define MODE_BTN_SHORT_PRESS_MAX  500   /* < 500ms = short press (TFT switch) */
-#define WELL_PUMP_BTN_COOLDOWN_MS 2000  /* Minimum 2s lockout between physical Well Pump toggles (anti-bounce / anti-EMI) */
+#define MODE_BTN_SOFTAP_HOLD_MS           3000  /* 3 second hold to toggle SoftAP */
+#define MODE_BTN_SHORT_PRESS_MAX          500   /* < 500ms = short press (TFT switch) */
+#define ACTUATOR_BTN_COOLDOWN_MS          2000  /* Minimum 2s lockout between normal physical toggles (anti-bounce / anti-EMI) */
+#define ACTUATOR_BTN_PANIC_LOCKOUT_MS     5000  /* Sliding 5s re-energize lockout after panic multi-press */
+#define ACTUATOR_BTN_PANIC_ON_PRESSES     2     /* 2 extra presses during 2s post-ON guard = panic force-OFF override */
 
 typedef struct {
     button_id_t btn;
@@ -49,11 +52,19 @@ typedef struct {
     uint32_t duration_ms;
 } panel_btn_event_t;
 
+typedef struct {
+    int64_t last_on_toggle_us;      /* Timestamp of last physical OFF->ON (0 if turned OFF or started remotely) */
+    int64_t lockout_until_us;       /* Re-energize (OFF->ON) blocked until this timestamp */
+    uint8_t suppressed_on_presses;  /* Extra presses seen while ON during 2s post-ON bounce guard */
+    bool panic_active;              /* True while sliding 5s panic OFF lockout is active */
+} actuator_btn_guard_t;
+
 static QueueHandle_t s_panel_btn_queue = NULL;
 static TaskHandle_t s_panel_worker_handle = NULL;
 static uint8_t s_button4_press_count = 0;
 static int64_t s_button4_window_start_us = 0;
-static int64_t s_well_pump_last_toggle_us = 0;
+static actuator_btn_guard_t s_well_pump_guard = {0};
+static actuator_btn_guard_t s_lighting_guard = {0};
 static TimerHandle_t s_button4_action_timer = NULL;
 static TimerHandle_t s_softap_btn_timer = NULL;
 static bool s_mode_long_fired = false;
@@ -104,30 +115,22 @@ static void softap_btn_timer_callback(TimerHandle_t xTimer)
     }
 }
 
-static void toggle_well_pump_manual(void)
+static bool well_pump_is_on_cb(void)
 {
-    int64_t now_us = esp_timer_get_time();
-    if (s_well_pump_last_toggle_us != 0) {
-        int64_t elapsed_ms = (now_us - s_well_pump_last_toggle_us) / 1000LL;
-        if (elapsed_ms < WELL_PUMP_BTN_COOLDOWN_MS) {
-            ESP_LOGI(TAG, "Button 2 ignored: cooldown active (%lld/%d ms).",
-                     (long long)elapsed_ms, WELL_PUMP_BTN_COOLDOWN_MS);
-            return;
-        }
-    }
-
-    /* Delegate directly to centralized Well Pump manager; stamp cooldown only
-     * when the physical state actually toggled so post-switching EMI / release
-     * bounce cannot immediately flip the pump back. */
-    bool before_on = actuator_hal_get_state(ACTUATOR_WELL_PUMP);
-    well_pump_toggle_physical();
-    bool after_on = actuator_hal_get_state(ACTUATOR_WELL_PUMP);
-    if (before_on != after_on) {
-        s_well_pump_last_toggle_us = esp_timer_get_time();
-    }
+    return actuator_hal_get_state(ACTUATOR_WELL_PUMP);
 }
 
-static void toggle_lighting_manual(void)
+static void well_pump_force_off_cb(void)
+{
+    (void)well_pump_manual_stop("PANIC_BUTTON_STOP");
+}
+
+static bool lighting_is_on_cb(void)
+{
+    return actuator_hal_get_state(ACTUATOR_GH_LIGHT);
+}
+
+static void lighting_toggle_raw_cb(void)
 {
     /* Official single actuator command entry point for physical lighting button toggle */
     bool current_on = actuator_hal_get_state(ACTUATOR_GH_LIGHT);
@@ -138,6 +141,116 @@ static void toggle_lighting_manual(void)
     ESP_LOGI(TAG, "Physical lighting button toggle: %s -> %s (result: %s)",
              current_on ? "ON" : "OFF", desired_on ? "ON" : "OFF",
              esp_err_to_name(err));
+}
+
+static void lighting_force_off_cb(void)
+{
+    esp_err_t err = actuator_hal_request(ACTUATOR_GH_LIGHT, false,
+                                         ACTUATOR_SOURCE_SAFETY,
+                                         "physical_panic_stop");
+    ESP_LOGW(TAG, "Physical lighting PANIC FORCE-OFF executed (result: %s)",
+             esp_err_to_name(err));
+}
+
+/* Fail-safe operator button controller (shared by Well Pump & Lighting):
+ * 1. Normal OFF->ON / ON->OFF: instant (~60ms debounce) with 2s anti-bounce/EMI guard.
+ * 2. Panic override while ON (<2s after ON): 1st extra edge ignored (bounce/EMI);
+ *    2nd+ rapid press bypasses guard, forces OFF immediately, and latches 5s lockout.
+ * 3. Panic mash while OFF (during lockout): never re-energizes; re-asserts physical OFF
+ *    and slides the 5s re-energize lockout forward from the latest press.
+ * 4. Stopping a remote (Web UI / Schedule) ON session always works on 1st press (0 delay). */
+static void handle_actuator_button_press(actuator_btn_guard_t *guard,
+                                         const char *label,
+                                         const char *component_id,
+                                         bool (*get_state_fn)(void),
+                                         void (*toggle_fn)(void),
+                                         void (*force_off_fn)(void))
+{
+    int64_t now_us = esp_timer_get_time();
+    bool currently_on = get_state_fn();
+
+    if (currently_on) {
+        int64_t since_on_ms = (guard->last_on_toggle_us != 0)
+                                  ? ((now_us - guard->last_on_toggle_us) / 1000LL)
+                                  : ACTUATOR_BTN_COOLDOWN_MS;
+
+        if (since_on_ms < ACTUATOR_BTN_COOLDOWN_MS) {
+            guard->suppressed_on_presses++;
+            if (guard->suppressed_on_presses < ACTUATOR_BTN_PANIC_ON_PRESSES) {
+                ESP_LOGI(TAG, "%s button ignored: post-ON bounce guard (%lld/%d ms, count=%u).",
+                         label, (long long)since_on_ms, ACTUATOR_BTN_COOLDOWN_MS,
+                         (unsigned)guard->suppressed_on_presses);
+                return;
+            }
+
+            ESP_LOGW(TAG, "PANIC STOP [%s]: rapid multi-press while ON (%lld ms after ON) — forcing OFF + %ds lockout!",
+                     label, (long long)since_on_ms, ACTUATOR_BTN_PANIC_LOCKOUT_MS / 1000);
+            force_off_fn();
+            int64_t done_us = esp_timer_get_time();
+            guard->last_on_toggle_us = 0;
+            guard->lockout_until_us = done_us + ((int64_t)ACTUATOR_BTN_PANIC_LOCKOUT_MS * 1000LL);
+            guard->suppressed_on_presses = 0;
+            guard->panic_active = true;
+            (void)event_mgr_log(LOG_LEVEL_WARNING, "SAFETY", "PANIC_STOP_TRIGGERED",
+                                "Operator multi-press panic stop forced physical actuator OFF (5s re-energize lockout).",
+                                component_id);
+            return;
+        }
+
+        /* Normal ON -> OFF (after >= 2s or remote-started): stop immediately */
+        toggle_fn();
+        int64_t done_us = esp_timer_get_time();
+        guard->last_on_toggle_us = 0;
+        guard->lockout_until_us = done_us + ((int64_t)ACTUATOR_BTN_COOLDOWN_MS * 1000LL);
+        guard->suppressed_on_presses = 0;
+        guard->panic_active = false;
+        return;
+    }
+
+    /* Currently OFF */
+    if (now_us < guard->lockout_until_us) {
+        /* Repeated press while OFF inside lockout window -> PANIC SAFETY PROTOCOL:
+         * Never turn back ON; force-assert OFF and slide lockout to 5s from this press. */
+        bool first_panic = !guard->panic_active;
+        guard->panic_active = true;
+        guard->suppressed_on_presses = 0;
+        force_off_fn();
+        int64_t done_us = esp_timer_get_time();
+        guard->lockout_until_us = done_us + ((int64_t)ACTUATOR_BTN_PANIC_LOCKOUT_MS * 1000LL);
+        if (first_panic) {
+            ESP_LOGW(TAG, "PANIC STOP [%s]: repeated press during OFF lockout — ensuring OFF + %ds sliding lockout.",
+                     label, ACTUATOR_BTN_PANIC_LOCKOUT_MS / 1000);
+            (void)event_mgr_log(LOG_LEVEL_WARNING, "SAFETY", "PANIC_STOP_TRIGGERED",
+                                "Repeated physical button presses kept actuator forced OFF (5s sliding lockout).",
+                                component_id);
+        } else {
+            ESP_LOGW(TAG, "PANIC STOP [%s]: additional mash — keeping OFF, lockout extended %ds.",
+                     label, ACTUATOR_BTN_PANIC_LOCKOUT_MS / 1000);
+        }
+        return;
+    }
+
+    /* Normal OFF -> ON (lockout expired) */
+    guard->panic_active = false;
+    guard->suppressed_on_presses = 0;
+    toggle_fn();
+    if (get_state_fn()) {
+        guard->last_on_toggle_us = esp_timer_get_time();
+    }
+}
+
+static void toggle_well_pump_manual(void)
+{
+    handle_actuator_button_press(&s_well_pump_guard, "Well Pump", "pump_well",
+                                 well_pump_is_on_cb, well_pump_toggle_physical,
+                                 well_pump_force_off_cb);
+}
+
+static void toggle_lighting_manual(void)
+{
+    handle_actuator_button_press(&s_lighting_guard, "Lighting", "gh_lighting",
+                                 lighting_is_on_cb, lighting_toggle_raw_cb,
+                                 lighting_force_off_cb);
 }
 
 static void process_panel_button_event(const panel_btn_event_t *evt)
@@ -219,13 +332,14 @@ static void process_panel_button_event(const panel_btn_event_t *evt)
 
     switch (btn) {
         case BUTTON_MANUAL_A: /* Button 2: GPIO 39 */
-            ESP_LOGI(TAG, "Button 2 pressed: Toggling Well Pump manual (30-min limit, %dms cooldown)...",
-                     WELL_PUMP_BTN_COOLDOWN_MS);
+            ESP_LOGI(TAG, "Button 2 pressed: Well Pump manual toggle (30-min limit, %dms cooldown, %ds panic lockout)...",
+                     ACTUATOR_BTN_COOLDOWN_MS, ACTUATOR_BTN_PANIC_LOCKOUT_MS / 1000);
             toggle_well_pump_manual();
             break;
 
         case BUTTON_LIGHTING: /* Lighting Button: GPIO 46 */
-            ESP_LOGI(TAG, "Button Lighting pressed: Toggling Greenhouse Lighting manual...");
+            ESP_LOGI(TAG, "Button Lighting pressed: GH Lighting manual toggle (%dms cooldown, %ds panic lockout)...",
+                     ACTUATOR_BTN_COOLDOWN_MS, ACTUATOR_BTN_PANIC_LOCKOUT_MS / 1000);
             toggle_lighting_manual();
             break;
 
@@ -337,9 +451,10 @@ esp_err_t panel_button_mgr_init(void)
     }
 
     ESP_LOGI(TAG, "  Button 1 (GPIO 0 / BOOT): short press = TFT screen switch, long press 3s = SoftAP toggle");
-    ESP_LOGI(TAG, "  Button 2 (GPIO %d): manual Well Pump toggle (30-min limit, %dms cooldown)",
-             PIN_BTN_MANUAL_A, WELL_PUMP_BTN_COOLDOWN_MS);
-    ESP_LOGI(TAG, "  Button Lighting (GPIO %d): manual Greenhouse Lighting toggle", PIN_BTN_LIGHTING);
+    ESP_LOGI(TAG, "  Button 2 (GPIO %d): manual Well Pump toggle (30-min limit, %dms cooldown, %ds panic stop lockout)",
+             PIN_BTN_MANUAL_A, ACTUATOR_BTN_COOLDOWN_MS, ACTUATOR_BTN_PANIC_LOCKOUT_MS / 1000);
+    ESP_LOGI(TAG, "  Button Lighting (GPIO %d): manual Greenhouse Lighting toggle (%dms cooldown, %ds panic stop lockout)",
+             PIN_BTN_LIGHTING, ACTUATOR_BTN_COOLDOWN_MS, ACTUATOR_BTN_PANIC_LOCKOUT_MS / 1000);
 
     if (PIN_BTN_RESERVED >= 0) {
         ESP_LOGI(TAG, "  Button 4 (GPIO %d): 2x force router connect, 3x toggle Direct Local Mode", PIN_BTN_RESERVED);

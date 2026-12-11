@@ -1,3 +1,20 @@
+## SP-096-PANIC-MULTIPRESS-SAFETY-STOP — Protokol Keselamatan Panic Multi-Press Force-OFF + Sliding 5s Lockout (Well Pump & Lighting)
+- **Date**: 2026-12-12
+- **Status**: COMPLETE (SOFTWARE BUILD VERIFIED: ESP32 Firmware Build PASS `0x1ba720` bytes / 42% free [ESP-IDF `v5.5.5`], 0 warnings; menunggu deploy OTA/USB & uji fisik pada hardware).
+- **Objective**:
+  - Menambahkan protokol keselamatan standar industri (*Fail-Safe OFF Priority*) pada tombol fisik **Well Pump (`GPIO 39`)** dan **Greenhouse Lighting (`GPIO 46`)** di `esp32/main/services/panel_button_mgr.c` agar penekanan berulang saat panik **tidak pernah** menyalakan ulang aktuator dan selalu memastikan aktuator mati seketika.
+  1. **Unified Fail-Safe Button Guard (`handle_actuator_button_press`):**
+     - **Normal ON/OFF:** tetap instan (~60 ms debounce) dengan jeda normal `2000 ms` antar-toggle untuk mencegah *release bounce* & EMI 220V.
+     - **Remote-Start 0-Delay Stop:** memakai `last_on_toggle_us` (hanya dicatat saat tombol fisik menyalakan), sehingga mematikan sesi dari Web UI / Jadwal selalu langsung bekerja pada klik pertama (~60 ms).
+     - **Panic Override saat Baru Nyala (< 2s):** 1 glitch/bounce pasca-ON diabaikan (stabilitas), tetapi **≥ 2 klik cepat saat ON** langsung mem-bypass guard 2 detik, mengeksekusi *unconditional force-OFF* (`well_pump_manual_stop("PANIC_BUTTON_STOP")` / `actuator_hal_request(ACTUATOR_GH_LIGHT, false, ACTUATOR_SOURCE_SAFETY, "physical_panic_stop")`), mengunci ulang jadwal aktif (untuk Well Pump), mencatat event `PANIC_STOP_TRIGGERED`, dan memasang **lockout 5 detik**.
+     - **Panic Mash saat Sudah OFF (Sliding 5s Lockout):** setiap tekanan tambahan selama masa lockout tidak pernah menyalakan kembali aktuator, mengirim ulang perintah fisik OFF secara idempoten (bypass anti-spam via `ACTUATOR_SOURCE_SAFETY`), dan **menggeser (*slide*) lockout re-energize ke 5 detik** sejak tekanan terakhir — aktuator baru bisa dinyalakan lagi setelah tombol tenang penuh selama 5 detik.
+- **Verification Results**:
+  - ESP32 Build (`scripts/build_esp32.ps1`, ESP-IDF `v5.5.5`): **PASS** (`agrotech_esp32.bin` `0x1ba720` bytes, `0x1458e0` bytes / 42% free, 0 errors, 0 warnings).
+  - Physical hardware verification: **PENDING** (menunggu deploy OTA/USB ke unit ESP32-S3).
+- **Changed Files**:
+  - Firmware: `esp32/main/services/panel_button_mgr.c`.
+  - Canonical Docs: `docs/COMPONENT_PIN_MAP.md`, `AI_PROGRESS.md`, `AI_HANDOVER.md`.
+
 ## SP-095-WELL-PUMP-PHYSICAL-BUTTON-HARDENING — Stabilisasi Tombol Fisik Well Pump (Debounce 60 ms, Cooldown 2 Detik, Safety-Lock Parity & Internal RAM Stack)
 - **Date**: 2026-12-12
 - **Status**: COMPLETE (SOFTWARE BUILD VERIFIED: ESP32 Firmware Build PASS `0x1ba200` bytes / 42% free [ESP-IDF `v5.5.5`], 0 warnings; menunggu deploy OTA/USB & uji fisik pada hardware).
