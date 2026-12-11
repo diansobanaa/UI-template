@@ -405,10 +405,13 @@ static cJSON *build_current_json_from_snap(const char *greenhouse_id,
 
   const bool is_gh2 = hardware_registry_is_gh2(greenhouse_id);
   const bool gh_temp_valid = is_gh2 ? snap->temp_gh2_valid : snap->temp_valid;
-  const float gh_temp_c = is_gh2 ? snap->temperature_gh2_c : snap->temperature_c;
-  const bool gh_hum_valid = is_gh2 ? snap->humidity_gh2_valid : snap->humidity_valid;
+  const float gh_temp_c =
+      is_gh2 ? snap->temperature_gh2_c : snap->temperature_c;
+  const bool gh_hum_valid =
+      is_gh2 ? snap->humidity_gh2_valid : snap->humidity_valid;
   const float gh_hum_pct = is_gh2 ? snap->humidity_gh2_pct : snap->humidity_pct;
-  const bool gh_float_ok = is_gh2 ? snap->float_lower_gh2_ok : snap->float_lower_ok;
+  const bool gh_float_ok =
+      is_gh2 ? snap->float_lower_gh2_ok : snap->float_lower_ok;
 
   cJSON *values = cJSON_AddObjectToObject(root, "values");
   if (gh_temp_valid) {
@@ -419,7 +422,8 @@ static cJSON *build_current_json_from_snap(const char *greenhouse_id,
     cJSON_AddNullToObject(values, "temperatureAirC");
   }
   if (snap->temp_gh2_valid) {
-    cJSON_AddNumberToObject(values, "temperatureAirGh2C", snap->temperature_gh2_c);
+    cJSON_AddNumberToObject(values, "temperatureAirGh2C",
+                            snap->temperature_gh2_c);
   } else {
     cJSON_AddNullToObject(values, "temperatureAirGh2C");
   }
@@ -469,7 +473,8 @@ static cJSON *build_current_json_from_snap(const char *greenhouse_id,
   }
   sensor_retry_state_t light_st = SENSOR_RETRY_STATE_ONLINE;
   uint8_t light_cnt = 0;
-  if (sensor_hal_get_retry_info("sensor_light", &light_st, &light_cnt) == ESP_OK) {
+  if (sensor_hal_get_retry_info("sensor_light", &light_st, &light_cnt) ==
+      ESP_OK) {
     cJSON_AddStringToObject(values, "lightRetryState",
                             sensor_retry_state_to_str(light_st));
     cJSON_AddNumberToObject(values, "lightRetryCount", light_cnt);
@@ -519,8 +524,10 @@ static cJSON *build_history_snapshot_json(const char *greenhouse_id,
   cJSON_AddStringToObject(s_water, "deviceTimestamp", snap->timestamp);
   cJSON_AddStringToObject(s_water, "source", "TEMPERATURE");
   cJSON_AddStringToObject(s_water, "unit", "C");
-  cJSON_AddStringToObject(s_water, "quality", snap->temp_water_valid ? "GOOD" : "BAD");
-  cJSON_AddStringToObject(s_water, "measurementType", snap->temp_water_valid ? "MEASURED" : "UNAVAILABLE");
+  cJSON_AddStringToObject(s_water, "quality",
+                          snap->temp_water_valid ? "GOOD" : "BAD");
+  cJSON_AddStringToObject(s_water, "measurementType",
+                          snap->temp_water_valid ? "MEASURED" : "UNAVAILABLE");
   if (snap->temp_water_valid)
     cJSON_AddNumberToObject(s_water, "value", snap->temperature_water_c);
   else
@@ -528,15 +535,21 @@ static cJSON *build_history_snapshot_json(const char *greenhouse_id,
   cJSON_AddItemToArray(samples, s_water);
 
   const bool is_gh2_ram = hardware_registry_is_gh2(greenhouse_id);
-  const bool ram_temp_valid = is_gh2_ram ? snap->temp_gh2_valid : snap->temp_valid;
-  const float ram_temp_c = is_gh2_ram ? snap->temperature_gh2_c : snap->temperature_c;
-  const bool ram_hum_valid = is_gh2_ram ? snap->humidity_gh2_valid : snap->humidity_valid;
-  const float ram_hum_pct = is_gh2_ram ? snap->humidity_gh2_pct : snap->humidity_pct;
-  const bool ram_float_ok = is_gh2_ram ? snap->float_lower_gh2_ok : snap->float_lower_ok;
+  const bool ram_temp_valid =
+      is_gh2_ram ? snap->temp_gh2_valid : snap->temp_valid;
+  const float ram_temp_c =
+      is_gh2_ram ? snap->temperature_gh2_c : snap->temperature_c;
+  const bool ram_hum_valid =
+      is_gh2_ram ? snap->humidity_gh2_valid : snap->humidity_valid;
+  const float ram_hum_pct =
+      is_gh2_ram ? snap->humidity_gh2_pct : snap->humidity_pct;
+  const bool ram_float_ok =
+      is_gh2_ram ? snap->float_lower_gh2_ok : snap->float_lower_ok;
 
   /* GY-SHT31 Air Temperature (GH 1 = 0x44, GH 2 = 0x45) */
   cJSON *s_temp = cJSON_CreateObject();
-  cJSON_AddStringToObject(s_temp, "componentId", is_gh2_ram ? "sensor_sht31_gh2" : "sensor_dht22");
+  cJSON_AddStringToObject(s_temp, "componentId",
+                          is_gh2_ram ? "sensor_sht31_gh2" : "sensor_dht22");
   cJSON_AddStringToObject(s_temp, "metricId", "TEMPERATURE");
   if (greenhouse_id && greenhouse_id[0])
     cJSON_AddStringToObject(s_temp, "ghId", greenhouse_id);
@@ -544,7 +557,8 @@ static cJSON *build_history_snapshot_json(const char *greenhouse_id,
   cJSON_AddStringToObject(s_temp, "source", "TEMPERATURE");
   cJSON_AddStringToObject(s_temp, "unit", "C");
   cJSON_AddStringToObject(s_temp, "quality", ram_temp_valid ? "GOOD" : "BAD");
-  cJSON_AddStringToObject(s_temp, "measurementType", ram_temp_valid ? "MEASURED" : "UNAVAILABLE");
+  cJSON_AddStringToObject(s_temp, "measurementType",
+                          ram_temp_valid ? "MEASURED" : "UNAVAILABLE");
   if (ram_temp_valid)
     cJSON_AddNumberToObject(s_temp, "value", ram_temp_c);
   else
@@ -553,7 +567,9 @@ static cJSON *build_history_snapshot_json(const char *greenhouse_id,
 
   /* GY-SHT31 Humidity (GH 1 = 0x44, GH 2 = 0x45) */
   cJSON *s_hum = cJSON_CreateObject();
-  cJSON_AddStringToObject(s_hum, "componentId", is_gh2_ram ? "sensor_sht31_gh2_hum" : "sensor_dht22_hum");
+  cJSON_AddStringToObject(s_hum, "componentId",
+                          is_gh2_ram ? "sensor_sht31_gh2_hum"
+                                     : "sensor_dht22_hum");
   cJSON_AddStringToObject(s_hum, "metricId", "HUMIDITY");
   if (greenhouse_id && greenhouse_id[0])
     cJSON_AddStringToObject(s_hum, "ghId", greenhouse_id);
@@ -561,7 +577,8 @@ static cJSON *build_history_snapshot_json(const char *greenhouse_id,
   cJSON_AddStringToObject(s_hum, "source", "HUMIDITY");
   cJSON_AddStringToObject(s_hum, "unit", "%");
   cJSON_AddStringToObject(s_hum, "quality", ram_hum_valid ? "GOOD" : "BAD");
-  cJSON_AddStringToObject(s_hum, "measurementType", ram_hum_valid ? "MEASURED" : "UNAVAILABLE");
+  cJSON_AddStringToObject(s_hum, "measurementType",
+                          ram_hum_valid ? "MEASURED" : "UNAVAILABLE");
   if (ram_hum_valid)
     cJSON_AddNumberToObject(s_hum, "value", ram_hum_pct);
   else
@@ -570,7 +587,8 @@ static cJSON *build_history_snapshot_json(const char *greenhouse_id,
 
   /* Float Lower Level Switch (GH 1 = GPIO 10, GH 2 = GPIO 2) */
   cJSON *s_float = cJSON_CreateObject();
-  cJSON_AddStringToObject(s_float, "componentId", is_gh2_ram ? "float_lower_gh2" : "float_lower");
+  cJSON_AddStringToObject(s_float, "componentId",
+                          is_gh2_ram ? "float_lower_gh2" : "float_lower");
   cJSON_AddStringToObject(s_float, "metricId", "LEVEL");
   if (greenhouse_id && greenhouse_id[0])
     cJSON_AddStringToObject(s_float, "ghId", greenhouse_id);
@@ -601,10 +619,13 @@ static cJSON *build_history_snapshot_json(const char *greenhouse_id,
   /* Values summary (GH-aware when greenhouse_id maps to GH 2) */
   const bool is_gh2 = hardware_registry_is_gh2(greenhouse_id);
   const bool gh_temp_valid = is_gh2 ? snap->temp_gh2_valid : snap->temp_valid;
-  const float gh_temp_c = is_gh2 ? snap->temperature_gh2_c : snap->temperature_c;
-  const bool gh_hum_valid = is_gh2 ? snap->humidity_gh2_valid : snap->humidity_valid;
+  const float gh_temp_c =
+      is_gh2 ? snap->temperature_gh2_c : snap->temperature_c;
+  const bool gh_hum_valid =
+      is_gh2 ? snap->humidity_gh2_valid : snap->humidity_valid;
   const float gh_hum_pct = is_gh2 ? snap->humidity_gh2_pct : snap->humidity_pct;
-  const bool gh_float_ok = is_gh2 ? snap->float_lower_gh2_ok : snap->float_lower_ok;
+  const bool gh_float_ok =
+      is_gh2 ? snap->float_lower_gh2_ok : snap->float_lower_ok;
 
   cJSON *values = cJSON_AddObjectToObject(root, "values");
   if (gh_temp_valid) {
@@ -615,11 +636,13 @@ static cJSON *build_history_snapshot_json(const char *greenhouse_id,
     cJSON_AddNullToObject(values, "temperatureAirC");
   }
   if (snap->temp_gh2_valid)
-    cJSON_AddNumberToObject(values, "temperatureAirGh2C", snap->temperature_gh2_c);
+    cJSON_AddNumberToObject(values, "temperatureAirGh2C",
+                            snap->temperature_gh2_c);
   else
     cJSON_AddNullToObject(values, "temperatureAirGh2C");
   if (snap->temp_water_valid)
-    cJSON_AddNumberToObject(values, "temperatureWaterC", snap->temperature_water_c);
+    cJSON_AddNumberToObject(values, "temperatureWaterC",
+                            snap->temperature_water_c);
   else
     cJSON_AddNullToObject(values, "temperatureWaterC");
   if (gh_hum_valid)
@@ -656,7 +679,8 @@ static cJSON *build_history_snapshot_json(const char *greenhouse_id,
   }
   sensor_retry_state_t light_st = SENSOR_RETRY_STATE_ONLINE;
   uint8_t light_cnt = 0;
-  if (sensor_hal_get_retry_info("sensor_light", &light_st, &light_cnt) == ESP_OK) {
+  if (sensor_hal_get_retry_info("sensor_light", &light_st, &light_cnt) ==
+      ESP_OK) {
     cJSON_AddStringToObject(values, "lightRetryState",
                             sensor_retry_state_to_str(light_st));
     cJSON_AddNumberToObject(values, "lightRetryCount", light_cnt);
@@ -734,13 +758,26 @@ cJSON *telemetry_mgr_build_stream_batch_json(const char *greenhouse_id,
     size_t head = s_ring_head;
     size_t start_idx =
         (head + TELEMETRY_RING_CAPACITY - count) % TELEMETRY_RING_CAPACITY;
+    int limit = (max_samples < 16) ? max_samples : 16;
 
-    for (size_t i = 0;
-         i < count && local_count < max_samples && local_count < 16; i++) {
+    /* Always select the NEWEST up to `limit` samples (chronological order) so
+     * initial WS subscribe and post-idle reconnects/actuator transitions deliver
+     * live state immediately instead of replaying minutes-old backlog from seq 1. */
+    size_t first_match = count;
+    for (size_t i = 0; i < count; i++) {
       size_t idx = (start_idx + i) % TELEMETRY_RING_CAPACITY;
-      if (from_seq > 0 && s_ring_buffer[idx].sequence <= from_seq)
-        continue;
-      local_items[local_count++] = s_ring_buffer[idx];
+      if (from_seq == 0 || s_ring_buffer[idx].sequence > from_seq) {
+        first_match = i;
+        break;
+      }
+    }
+    if (first_match < count) {
+      size_t avail = count - first_match;
+      size_t copy_start = (avail > (size_t)limit) ? (count - (size_t)limit) : first_match;
+      for (size_t i = copy_start; i < count && local_count < limit; i++) {
+        size_t idx = (start_idx + i) % TELEMETRY_RING_CAPACITY;
+        local_items[local_count++] = s_ring_buffer[idx];
+      }
     }
     xSemaphoreGive(s_ring_mutex);
   }
@@ -776,11 +813,13 @@ cJSON *telemetry_mgr_build_stream_batch_json(const char *greenhouse_id,
     else
       cJSON_AddNullToObject(sample_obj, "humidityPct");
     if (item->temp_gh2_valid)
-      cJSON_AddNumberToObject(sample_obj, "temperatureAirGh2C", item->temperature_gh2_c);
+      cJSON_AddNumberToObject(sample_obj, "temperatureAirGh2C",
+                              item->temperature_gh2_c);
     else
       cJSON_AddNullToObject(sample_obj, "temperatureAirGh2C");
     if (item->humidity_gh2_valid)
-      cJSON_AddNumberToObject(sample_obj, "humidityGh2Pct", item->humidity_gh2_pct);
+      cJSON_AddNumberToObject(sample_obj, "humidityGh2Pct",
+                              item->humidity_gh2_pct);
     else
       cJSON_AddNullToObject(sample_obj, "humidityGh2Pct");
     if (item->light_valid)
@@ -789,7 +828,8 @@ cJSON *telemetry_mgr_build_stream_batch_json(const char *greenhouse_id,
       cJSON_AddNullToObject(sample_obj, "lightLux");
     cJSON_AddNumberToObject(sample_obj, "waterLevelPct", item->water_level_pct);
     cJSON_AddBoolToObject(sample_obj, "floatLowerOk", item->float_lower_ok);
-    cJSON_AddBoolToObject(sample_obj, "floatLowerGh2Ok", item->float_lower_gh2_ok);
+    cJSON_AddBoolToObject(sample_obj, "floatLowerGh2Ok",
+                          item->float_lower_gh2_ok);
     cJSON_AddNumberToObject(sample_obj, "flowRateLpm", item->flow_rate_lpm);
     cJSON_AddNumberToObject(sample_obj, "totalLiters", item->total_liters);
 
@@ -845,17 +885,20 @@ cJSON *telemetry_mgr_build_stream_batch_json(const char *greenhouse_id,
       else
         cJSON_AddNullToObject(sample_obj, "humidityPct");
       if (latest.temp_gh2_valid)
-        cJSON_AddNumberToObject(sample_obj, "temperatureAirGh2C", latest.temperature_gh2_c);
+        cJSON_AddNumberToObject(sample_obj, "temperatureAirGh2C",
+                                latest.temperature_gh2_c);
       else
         cJSON_AddNullToObject(sample_obj, "temperatureAirGh2C");
       if (latest.humidity_gh2_valid)
-        cJSON_AddNumberToObject(sample_obj, "humidityGh2Pct", latest.humidity_gh2_pct);
+        cJSON_AddNumberToObject(sample_obj, "humidityGh2Pct",
+                                latest.humidity_gh2_pct);
       else
         cJSON_AddNullToObject(sample_obj, "humidityGh2Pct");
       cJSON_AddNumberToObject(sample_obj, "waterLevelPct",
                               latest.water_level_pct);
       cJSON_AddBoolToObject(sample_obj, "floatLowerOk", latest.float_lower_ok);
-      cJSON_AddBoolToObject(sample_obj, "floatLowerGh2Ok", latest.float_lower_gh2_ok);
+      cJSON_AddBoolToObject(sample_obj, "floatLowerGh2Ok",
+                            latest.float_lower_gh2_ok);
       cJSON_AddNumberToObject(sample_obj, "flowRateLpm", latest.flow_rate_lpm);
       cJSON_AddNumberToObject(sample_obj, "totalLiters", latest.total_liters);
 
@@ -935,21 +978,21 @@ static void telemetry_persistence_task(void *pvParameters) {
       UBaseType_t hwm = uxTaskGetStackHighWaterMark(NULL);
       unsigned hwm_bytes = (unsigned)(hwm * sizeof(StackType_t));
       if (hwm_bytes < 256) {
-        ESP_LOGW(TAG,
-                 "MEM tele_persist_task stack_hwm LOW=%u B free_int=%u largest=%u "
-                 "min_free=%u",
-                 hwm_bytes,
-                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
-                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
-                 (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
+        ESP_LOGW(
+            TAG,
+            "MEM tele_persist_task stack_hwm LOW=%u B free_int=%u largest=%u "
+            "min_free=%u",
+            hwm_bytes, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+            (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+            (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
       } else {
-        ESP_LOGI(TAG,
-                 "MEM tele_persist_task stack_hwm=%u B free_int=%u largest=%u "
-                 "min_free=%u",
-                 hwm_bytes,
-                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
-                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
-                 (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
+        ESP_LOGI(
+            TAG,
+            "MEM tele_persist_task stack_hwm=%u B free_int=%u largest=%u "
+            "min_free=%u",
+            hwm_bytes, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+            (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+            (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
       }
     }
   }
@@ -1088,7 +1131,8 @@ static void telemetry_sampler_task(void *pvParameters) {
     s_snapshot.total_liters = sensors.total_liters_fert_fs400a;
     s_snapshot.well_pump_on = actuator_hal_get_state(ACTUATOR_WELL_PUMP);
     s_snapshot.dist_pump_on = actuator_hal_get_state(ACTUATOR_DIST_PUMP);
-    s_snapshot.dist_pump_gh2_on = actuator_hal_get_state(ACTUATOR_DIST_PUMP_GH2);
+    s_snapshot.dist_pump_gh2_on =
+        actuator_hal_get_state(ACTUATOR_DIST_PUMP_GH2);
     s_snapshot.raw_submersible_on =
         actuator_hal_get_state(ACTUATOR_RAW_SUBMERSIBLE);
     s_snapshot.mixing_pump_on = actuator_hal_get_state(ACTUATOR_MIXING_PUMP);
@@ -1223,7 +1267,8 @@ static uint64_t parse_cursor(const char *value) {
 }
 
 static void append_available_dates_json(cJSON *root) {
-  if (!root) return;
+  if (!root)
+    return;
   cJSON *arr = cJSON_AddArrayToObject(root, "availableDates");
   int dates[64];
   size_t cnt = 0;
@@ -1231,16 +1276,17 @@ static void append_available_dates_json(cJSON *root) {
     for (size_t i = 0; i < cnt; i++) {
       int d = dates[i];
       char buf[16];
-      snprintf(buf, sizeof(buf), "%04d-%02d-%02d", d / 10000, (d % 10000) / 100, d % 100);
+      snprintf(buf, sizeof(buf), "%04d-%02d-%02d", d / 10000, (d % 10000) / 100,
+               d % 100);
       cJSON_AddItemToArray(arr, cJSON_CreateString(buf));
     }
   }
 }
 
-static void append_daily_history_slots_json(cJSON *daily_arr,
-                                            const telemetry_daily_history_t *hist,
-                                            bool is_gh2) {
-  if (!daily_arr || !hist) return;
+static void append_daily_history_slots_json(
+    cJSON *daily_arr, const telemetry_daily_history_t *hist, bool is_gh2) {
+  if (!daily_arr || !hist)
+    return;
   char date_buf[16] = {0};
   if (hist->date_int > 0) {
     snprintf(date_buf, sizeof(date_buf), "%04d-%02d-%02d",
@@ -1302,7 +1348,8 @@ cJSON *telemetry_mgr_get_history_json(const char *greenhouse_id,
   if (limit <= 0 || limit > 100)
     limit = 50;
   uint64_t after = parse_cursor(after_sequence);
-  bool is_gh2 = greenhouse_id && greenhouse_id[0] && hardware_registry_is_gh2(greenhouse_id);
+  bool is_gh2 = greenhouse_id && greenhouse_id[0] &&
+                hardware_registry_is_gh2(greenhouse_id);
 
   cJSON *root = cJSON_CreateObject();
   cJSON *items = cJSON_AddArrayToObject(root, "items");
@@ -1323,7 +1370,8 @@ cJSON *telemetry_mgr_get_history_json(const char *greenhouse_id,
   cJSON_AddStringToObject(root, "range", "24H");
   append_available_dates_json(root);
 
-  /* 1. Add Full 24-Hour 288-Slot Daily Model (00:00 to 23:59, 5-minute buckets) */
+  /* 1. Add Full 24-Hour 288-Slot Daily Model (00:00 to 23:59, 5-minute buckets)
+   */
   cJSON *daily_arr = cJSON_AddArrayToObject(root, "dailyHistory");
   const telemetry_daily_history_t *hist = telemetry_store_lock_daily_history();
   if (hist != NULL) {
@@ -1369,7 +1417,8 @@ cJSON *telemetry_mgr_get_history_json(const char *greenhouse_id,
   }
 
   for (size_t i = 0; i < local_count; i++) {
-    cJSON *snap_json = build_history_snapshot_json(greenhouse_id, &local_items[i]);
+    cJSON *snap_json =
+        build_history_snapshot_json(greenhouse_id, &local_items[i]);
     if (snap_json) {
       cJSON_AddItemToArray(items, snap_json);
       returned++;
@@ -1408,7 +1457,8 @@ cJSON *telemetry_mgr_get_history_json(const char *greenhouse_id,
 }
 
 static int parse_date_int(const char *date_str) {
-  if (!date_str || !date_str[0]) return 0;
+  if (!date_str || !date_str[0])
+    return 0;
   char clean[16] = {0};
   int idx = 0;
   for (int i = 0; date_str[i] && idx < 15; i++) {
@@ -1419,8 +1469,9 @@ static int parse_date_int(const char *date_str) {
   return atoi(clean);
 }
 
-static const telemetry_day_rollup_t *find_rollup_by_date(
-    const telemetry_day_rollup_t *rollups, size_t count, uint32_t date_int) {
+static const telemetry_day_rollup_t *
+find_rollup_by_date(const telemetry_day_rollup_t *rollups, size_t count,
+                    uint32_t date_int) {
   for (size_t i = 0; i < count; i++) {
     if (rollups[i].date_int == date_int) {
       return &rollups[i];
@@ -1429,8 +1480,9 @@ static const telemetry_day_rollup_t *find_rollup_by_date(
   return NULL;
 }
 
-static uint32_t resolve_calendar_anchor_date(const telemetry_day_rollup_t *rollups,
-                                             size_t count) {
+static uint32_t
+resolve_calendar_anchor_date(const telemetry_day_rollup_t *rollups,
+                             size_t count) {
   time_t now = time(NULL);
   if (now >= 1700000000) {
     struct tm tm_buf;
@@ -1448,7 +1500,8 @@ static uint32_t resolve_calendar_anchor_date(const telemetry_day_rollup_t *rollu
 }
 
 static uint32_t date_int_subtract_days(uint32_t anchor_ymd, int days_back) {
-  if (anchor_ymd < 20000101) return 0;
+  if (anchor_ymd < 20000101)
+    return 0;
   struct tm t;
   memset(&t, 0, sizeof(t));
   t.tm_year = (int)(anchor_ymd / 10000) - 1900;
@@ -1457,7 +1510,8 @@ static uint32_t date_int_subtract_days(uint32_t anchor_ymd, int days_back) {
   t.tm_hour = 12;
   t.tm_isdst = -1;
   time_t ts = mktime(&t);
-  if (ts == (time_t)-1) return anchor_ymd;
+  if (ts == (time_t)-1)
+    return anchor_ymd;
   struct tm out_tm;
   localtime_r(&ts, &out_tm);
   return (uint32_t)((out_tm.tm_year + 1900) * 10000 +
@@ -1479,7 +1533,8 @@ cJSON *telemetry_mgr_get_history_range_json(const char *greenhouse_id,
   cJSON *root = cJSON_CreateObject();
   cJSON_AddArrayToObject(root, "items");
   cJSON_AddStringToObject(root, "deviceId",
-                          st && st->device_id[0] ? st->device_id : "unknown-device");
+                          st && st->device_id[0] ? st->device_id
+                                                 : "unknown-device");
   cJSON_AddStringToObject(root, "complexId",
                           st && st->complex_id[0] ? st->complex_id : "");
   if (greenhouse_id && greenhouse_id[0])
@@ -1488,17 +1543,20 @@ cJSON *telemetry_mgr_get_history_range_json(const char *greenhouse_id,
     cJSON_AddNullToObject(root, "ghId");
 
   telemetry_store_status_t store_status;
-  bool store_ok = (telemetry_store_get_status(&store_status) == ESP_OK && !store_status.is_degraded);
+  bool store_ok = (telemetry_store_get_status(&store_status) == ESP_OK &&
+                   !store_status.is_degraded);
   cJSON_AddBoolToObject(root, "storageAvailable", store_ok);
   append_available_dates_json(root);
-  bool is_gh2 = greenhouse_id && greenhouse_id[0] && hardware_registry_is_gh2(greenhouse_id);
+  bool is_gh2 = greenhouse_id && greenhouse_id[0] &&
+                hardware_registry_is_gh2(greenhouse_id);
 
   cJSON *daily_arr = cJSON_AddArrayToObject(root, "dailyHistory");
   int total_slots = 0;
 
   if (range && strcmp(range, "30D") == 0) {
     cJSON_AddStringToObject(root, "range", "30D");
-    telemetry_day_rollup_t *rollups = (telemetry_day_rollup_t *)calloc(32, sizeof(telemetry_day_rollup_t));
+    telemetry_day_rollup_t *rollups =
+        (telemetry_day_rollup_t *)calloc(32, sizeof(telemetry_day_rollup_t));
     if (rollups) {
       size_t count = 0;
       (void)telemetry_store_get_rollups(rollups, 30, &count);
@@ -1519,20 +1577,24 @@ cJSON *telemetry_mgr_get_history_range_json(const char *greenhouse_id,
         }
       }
 
-      /* Strict 30-day calendar grid (anchor-29 .. anchor) x 3 blocks = 90 slots */
+      /* Strict 30-day calendar grid (anchor-29 .. anchor) x 3 blocks = 90 slots
+       */
       const int block_starts[3] = {0, 8, 16};
       const int block_labels[3] = {4, 12, 20};
       uint32_t anchor_date = resolve_calendar_anchor_date(rollups, count);
 
       for (int back = 29; back >= 0; back--) {
         uint32_t cal_date = date_int_subtract_days(anchor_date, back);
-        const telemetry_day_rollup_t *r = cal_date > 0 ? find_rollup_by_date(rollups, count, cal_date) : NULL;
+        const telemetry_day_rollup_t *r =
+            cal_date > 0 ? find_rollup_by_date(rollups, count, cal_date) : NULL;
 
         unsigned long dt_ul = (unsigned long)cal_date;
         char date_buf[16];
         char short_date[16];
-        snprintf(date_buf, sizeof(date_buf), "%04lu-%02lu-%02lu", dt_ul / 10000UL, (dt_ul % 10000UL) / 100UL, dt_ul % 100UL);
-        snprintf(short_date, sizeof(short_date), "%02lu/%02lu", dt_ul % 100UL, (dt_ul % 10000UL) / 100UL);
+        snprintf(date_buf, sizeof(date_buf), "%04lu-%02lu-%02lu",
+                 dt_ul / 10000UL, (dt_ul % 10000UL) / 100UL, dt_ul % 100UL);
+        snprintf(short_date, sizeof(short_date), "%02lu/%02lu", dt_ul % 100UL,
+                 (dt_ul % 10000UL) / 100UL);
 
         for (int p = 0; p < 3; p++) {
           float sum_a = 0.0f, min_a = 999.0f, max_a = -999.0f;
@@ -1542,20 +1604,25 @@ cJSON *telemetry_mgr_get_history_range_json(const char *greenhouse_id,
 
           if (r) {
             for (int h = block_starts[p]; h < block_starts[p] + 8; h++) {
-              if ((r->valid_mask & (1U << h)) == 0) continue;
+              if ((r->valid_mask & (1U << h)) == 0)
+                continue;
               float ta = r->temp_air[h];
               float hu = r->humidity[h];
               float tw = r->temp_water[h];
               if (ta > 0.01f || ta < -0.01f) {
                 sum_a += ta;
-                if (ta < min_a) min_a = ta;
-                if (ta > max_a) max_a = ta;
+                if (ta < min_a)
+                  min_a = ta;
+                if (ta > max_a)
+                  max_a = ta;
                 cnt_a++;
               }
               if (hu > 0.01f) {
                 sum_h += hu;
-                if (hu < min_h) min_h = hu;
-                if (hu > max_h) max_h = hu;
+                if (hu < min_h)
+                  min_h = hu;
+                if (hu > max_h)
+                  max_h = hu;
                 cnt_h++;
               }
               if (tw > 0.01f || tw < -0.01f) {
@@ -1572,7 +1639,8 @@ cJSON *telemetry_mgr_get_history_range_json(const char *greenhouse_id,
           cJSON *slot_obj = cJSON_CreateObject();
           cJSON_AddNumberToObject(slot_obj, "slot", total_slots++);
           char time_str[24];
-          snprintf(time_str, sizeof(time_str), "%s %02d:00", short_date, block_labels[p]);
+          snprintf(time_str, sizeof(time_str), "%s %02d:00", short_date,
+                   block_labels[p]);
           cJSON_AddStringToObject(slot_obj, "time", time_str);
           cJSON_AddStringToObject(slot_obj, "date", date_buf);
           cJSON_AddBoolToObject(slot_obj, "valid", is_valid);
@@ -1588,7 +1656,8 @@ cJSON *telemetry_mgr_get_history_range_json(const char *greenhouse_id,
             cJSON_AddNullToObject(slot_obj, "temperatureAirC");
           }
           if (has_water) {
-            cJSON_AddNumberToObject(slot_obj, "temperatureWaterC", sum_w / cnt_w);
+            cJSON_AddNumberToObject(slot_obj, "temperatureWaterC",
+                                    sum_w / cnt_w);
           } else {
             cJSON_AddNullToObject(slot_obj, "temperatureWaterC");
           }
@@ -1608,7 +1677,8 @@ cJSON *telemetry_mgr_get_history_range_json(const char *greenhouse_id,
     cJSON_AddNumberToObject(root, "dailySlots", total_slots);
   } else if (range && strcmp(range, "7D") == 0) {
     cJSON_AddStringToObject(root, "range", "7D");
-    telemetry_day_rollup_t *rollups = (telemetry_day_rollup_t *)calloc(10, sizeof(telemetry_day_rollup_t));
+    telemetry_day_rollup_t *rollups =
+        (telemetry_day_rollup_t *)calloc(10, sizeof(telemetry_day_rollup_t));
     if (rollups) {
       size_t count = 0;
       (void)telemetry_store_get_rollups(rollups, 7, &count);
@@ -1629,24 +1699,30 @@ cJSON *telemetry_mgr_get_history_range_json(const char *greenhouse_id,
         }
       }
 
-      /* Strict 7-day calendar grid (anchor-6 .. anchor) x 24 hours = 168 slots */
+      /* Strict 7-day calendar grid (anchor-6 .. anchor) x 24 hours = 168 slots
+       */
       uint32_t anchor_date = resolve_calendar_anchor_date(rollups, count);
 
       for (int back = 6; back >= 0; back--) {
         uint32_t cal_date = date_int_subtract_days(anchor_date, back);
-        const telemetry_day_rollup_t *r = cal_date > 0 ? find_rollup_by_date(rollups, count, cal_date) : NULL;
+        const telemetry_day_rollup_t *r =
+            cal_date > 0 ? find_rollup_by_date(rollups, count, cal_date) : NULL;
 
         unsigned long dt_ul = (unsigned long)cal_date;
         char date_buf[16];
         char short_date[16];
-        snprintf(date_buf, sizeof(date_buf), "%04lu-%02lu-%02lu", dt_ul / 10000UL, (dt_ul % 10000UL) / 100UL, dt_ul % 100UL);
-        snprintf(short_date, sizeof(short_date), "%02lu/%02lu", dt_ul % 100UL, (dt_ul % 10000UL) / 100UL);
+        snprintf(date_buf, sizeof(date_buf), "%04lu-%02lu-%02lu",
+                 dt_ul / 10000UL, (dt_ul % 10000UL) / 100UL, dt_ul % 100UL);
+        snprintf(short_date, sizeof(short_date), "%02lu/%02lu", dt_ul % 100UL,
+                 (dt_ul % 10000UL) / 100UL);
 
         for (int h = 0; h < 24; h++) {
           bool raw_valid = (r != NULL) && ((r->valid_mask & (1U << h)) != 0);
-          bool has_air = raw_valid && !is_gh2 && (r->temp_air[h] > 0.01f || r->temp_air[h] < -0.01f);
+          bool has_air = raw_valid && !is_gh2 &&
+                         (r->temp_air[h] > 0.01f || r->temp_air[h] < -0.01f);
           bool has_hum = raw_valid && !is_gh2 && (r->humidity[h] > 0.01f);
-          bool has_water = raw_valid && (r->temp_water[h] > 0.01f || r->temp_water[h] < -0.01f);
+          bool has_water = raw_valid && (r->temp_water[h] > 0.01f ||
+                                         r->temp_water[h] < -0.01f);
           bool is_valid = (has_air || has_hum || has_water);
 
           cJSON *slot_obj = cJSON_CreateObject();
@@ -1659,7 +1735,8 @@ cJSON *telemetry_mgr_get_history_range_json(const char *greenhouse_id,
 
           if (has_air) {
             cJSON_AddNumberToObject(slot_obj, "temperatureC", r->temp_air[h]);
-            cJSON_AddNumberToObject(slot_obj, "temperatureAirC", r->temp_air[h]);
+            cJSON_AddNumberToObject(slot_obj, "temperatureAirC",
+                                    r->temp_air[h]);
           } else {
             cJSON_AddNullToObject(slot_obj, "temperatureC");
             cJSON_AddNullToObject(slot_obj, "temperatureAirC");
@@ -1670,7 +1747,8 @@ cJSON *telemetry_mgr_get_history_range_json(const char *greenhouse_id,
             cJSON_AddNullToObject(slot_obj, "humidityPct");
           }
           if (has_water) {
-            cJSON_AddNumberToObject(slot_obj, "temperatureWaterC", r->temp_water[h]);
+            cJSON_AddNumberToObject(slot_obj, "temperatureWaterC",
+                                    r->temp_water[h]);
           } else {
             cJSON_AddNullToObject(slot_obj, "temperatureWaterC");
           }
@@ -1682,14 +1760,18 @@ cJSON *telemetry_mgr_get_history_range_json(const char *greenhouse_id,
     cJSON_AddNumberToObject(root, "rangeSlots", total_slots);
     cJSON_AddNumberToObject(root, "dailySlots", total_slots);
   } else {
-    /* 24H with specific past date: return FULL 288 5-minute slots from /sdcard/telemetry/tlm_YYYYMMDD.dat! */
+    /* 24H with specific past date: return FULL 288 5-minute slots from
+     * /sdcard/telemetry/tlm_YYYYMMDD.dat! */
     cJSON_AddStringToObject(root, "range", "24H");
     cJSON_AddNumberToObject(root, "date", past_date);
 
-    telemetry_daily_history_t *past_hist = (telemetry_daily_history_t *)heap_caps_calloc(
-        1, sizeof(telemetry_daily_history_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    telemetry_daily_history_t *past_hist =
+        (telemetry_daily_history_t *)heap_caps_calloc(
+            1, sizeof(telemetry_daily_history_t),
+            MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!past_hist) {
-      past_hist = (telemetry_daily_history_t *)calloc(1, sizeof(telemetry_daily_history_t));
+      past_hist = (telemetry_daily_history_t *)calloc(
+          1, sizeof(telemetry_daily_history_t));
     }
     if (past_hist) {
       (void)telemetry_store_load_history_for_date(past_date, past_hist);
@@ -1703,7 +1785,9 @@ cJSON *telemetry_mgr_get_history_range_json(const char *greenhouse_id,
 
   cJSON_AddNumberToObject(root, "nextSequence", 0);
   cJSON_AddNumberToObject(root, "earliestSequence", 0);
-  cJSON_AddNumberToObject(root, "latestSequence", (double)(s_next_sequence > 1 ? s_next_sequence - 1 : 0));
+  cJSON_AddNumberToObject(
+      root, "latestSequence",
+      (double)(s_next_sequence > 1 ? s_next_sequence - 1 : 0));
   cJSON_AddBoolToObject(root, "hasMore", false);
   cJSON_AddNullToObject(root, "nextCursor");
   return root;

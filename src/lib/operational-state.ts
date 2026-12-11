@@ -1199,8 +1199,10 @@ export function updateComplexRuntime(complexId: string, data: {
     floatLowerGh2Ok?: boolean;
   };
 }): void {
-  const complex = snapshot.complexes.find((item) => item.id === complexId);
+  const complex = snapshot.complexes.find((item) => item.id === complexId)
+    ?? (snapshot.complexes.length === 1 ? snapshot.complexes[0] : undefined);
   if (!complex) return;
+  const resolvedComplexId = complex.id;
 
   let complexChanged = false;
   const next = structuredClone(complex);
@@ -1248,7 +1250,7 @@ export function updateComplexRuntime(complexId: string, data: {
     replaceComplex(next);
   }
 
-  const ghs = snapshot.greenhouses.filter((item) => item.complexId === complexId);
+  const ghs = snapshot.greenhouses.filter((item) => item.complexId === resolvedComplexId);
   if (ghs.length && (data.online !== undefined || data.sensors || data.actuators)) {
     ghs.forEach((greenhouse, ghIdx) => {
       const isGh2 = ghIdx === 1;
@@ -1275,6 +1277,7 @@ export function updateComplexRuntime(complexId: string, data: {
         const nextMix = data.actuators.mixingPump !== undefined ? Boolean(data.actuators.mixingPump) : prevAct.mixingPump;
         if (
           prevAct.lighting !== nextLight ||
+          prevAct.ghLighting !== nextLight ||
           prevAct.blowerFan !== nextBlower ||
           prevAct.distPump !== nextDist ||
           prevAct.inletValve !== nextValve ||
@@ -1283,6 +1286,7 @@ export function updateComplexRuntime(complexId: string, data: {
           updated.telemetry.actuators = {
             ...prevAct,
             lighting: nextLight,
+            ghLighting: nextLight,
             blowerFan: nextBlower,
             distPump: nextDist,
             inletValve: nextValve,

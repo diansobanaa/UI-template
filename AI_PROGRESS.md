@@ -1,3 +1,26 @@
+## SP-098-LIGHTING-WEBSOCKET-REALTIME-SYNC-FIX — Perbaikan Sinkronisasi Status Lampu (Button 3 / GPIO 46 & Command OFF) ke Web UI (~100 ms)
+- **Date**: 2026-12-12
+- **Status**: COMPLETE & VERIFIED ON PHYSICAL HARDWARE (Frontend Build PASS `1,858.16 kB`, `npm test` E2E Contract PASS, ESP32 Build & Flash `COM3` PASS `0x1bad00` bytes / 42% free [ESP-IDF `v5.5.5`], Live WebSocket End-to-End Verification on `192.168.0.160` PASS: `WS INITIAL seq=7` live, `LIGHT_ON` WS push `101 ms` `lighting=True`, `LIGHT_OFF` WS push `126 ms` `lighting=False`).
+- **Objective**:
+  - Memperbaiki masalah status Lampu Greenhouse di Web UI tidak berubah saat tombol fisik Lampu (`Button 3 / GPIO 46`) ditekan atau dimatikan lewat perintah `LIGHT_OFF`:
+  1. **`esp32/main/services/telemetry_mgr.c` (`telemetry_mgr_build_stream_batch_json`):**
+     - Sebelumnya, loop ring buffer mengambil sampel dari **ujung terlama (`start_idx`)** sehingga initial subscribe (`max_samples=1`) mengirim `sequence 1` (8+ menit lalu) dan `ws_broadcast_batch()` tertahan memutar ulang backlog 16 sampel lama per broadcast selama bermenit-menit.
+     - Diperbaiki agar selalu memilih hingga `limit` sampel **terbaru (tail ring buffer, tetap berurutan kronologis)** sehingga initial subscribe & transisi aktuator langsung mengirim status live terkini.
+  2. **`esp32/main/hal/actuator_hal.c` (`actuator_role_matches`, `actuator_hal_stop_component`, `actuator_hal_force_off_component`):**
+     - Menghapus alias terlalu luas `"light"` pada `actuator_role_matches(ACTUATOR_GH_LIGHT)` yang bertabrakan dengan `sensor_lux` (`role: "LIGHT"`), yang sebelumnya membuat `resolve_configured_actuator(ACTUATOR_GH_LIGHT)` gagal (`ESP_ERR_INVALID_STATE`) dan membuat `s_actuators[ACTUATOR_GH_LIGHT].state` nyangkut `true` setelah `actuator_hal_stop_component()`.
+     - Menambahkan sinkronisasi `s_actuators[i].state = false` langsung berdasarkan pin PCF8574 (`pcf_pin_stop` / `pcf_pin`) serta menambahkan pemanggilan `telemetry_mgr_trigger_transition("ACTUATOR_STATE_CHANGE")` pada `actuator_hal_stop_component()` dan `actuator_hal_force_off_component()`.
+  3. **`src/lib/operational-state.ts` (`updateComplexRuntime`):**
+     - Menyinkronkan kedua kunci `lighting` dan `ghLighting` pada `updated.telemetry.actuators` serta menambahkan fallback aman single-complex saat `complexId` belum cocok.
+- **Verification Results**:
+  - Frontend Build (`npm run build`): **PASS** (`dist/index.html` `1,858.16 kB`, 0 TypeScript errors).
+  - E2E Contract Test (`npm test`): **PASS** (28 OpenAPI endpoints, 26 ESP32 handlers, Mock E2E REST PASS).
+  - ESP32 Build & USB Flash (`scripts/flash_esp32.ps1 -Port COM3`, ESP-IDF `v5.5.5`): **PASS** (`agrotech_esp32.bin` `0x1bad00` bytes, 42% free, hash verified `25.4s`).
+  - Live WebSocket Hardware Verification (`192.168.0.160`): **PASS** — `WS INITIAL` langsung `seq=7` (sinkron dengan `/telemetry/current`), `LIGHT_ON` push dalam **`101 ms`** (`lighting=True, ghLighting=True`), `LIGHT_OFF` push dalam **`126 ms`** (`lighting=False, ghLighting=False`).
+- **Changed Files**:
+  - Firmware: `esp32/main/services/telemetry_mgr.c`, `esp32/main/hal/actuator_hal.c`.
+  - Frontend: `src/lib/operational-state.ts`.
+  - Canonical Docs: `docs/ACTUATOR_CONTROL_ARCHITECTURE.md`, `AI_PROGRESS.md`, `AI_HANDOVER.md`.
+
 ## SP-097-PANIC-STOP-BUZZER-TFT-FEEDBACK-AND-COM3-VERIFY — Umpan Balik Buzzer & Layar Merah TFT `PANIC STOP` + Flash `COM3` & Uji Live Hardware
 - **Date**: 2026-12-12
 - **Status**: COMPLETE & LIVE HARDWARE BOOT/API VERIFIED (Build & Flash `COM3` PASS `0x1bac00` bytes / 42% free [ESP-IDF `v5.5.5`], Live `COM3` Boot PASS: I2C `4/4` [`0x20`, `0x44`, `0x57`, `0x68`], MicroSD `7431 MB` Phase C/D PASS, TFT ST7735 PASS, `panel_btn_worker` Internal RAM PASS, Heap `78.7 KB` internal `integrity=OK`; Live API `192.168.0.160` PASS: Well Pump ON/OFF 4s stabil 0 phantom trigger + Buzzer Test PASS; uji tekan fisik oleh operator siap dilakukan).

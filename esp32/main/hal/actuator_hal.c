@@ -388,8 +388,7 @@ static bool actuator_role_matches(actuator_id_t id, const char *role)
         (strcasecmp(role, "GH_LIGHT") == 0 ||
          strcasecmp(role, "LIGHTING") == 0 ||
          strcasecmp(role, "gh_lighting") == 0 ||
-         strcasecmp(role, "gh_light") == 0 ||
-         strcasecmp(role, "light") == 0)) return true;
+         strcasecmp(role, "gh_light") == 0)) return true;
     if (id == ACTUATOR_ERROR_LAMP && (strcasecmp(role, "ALARM_LAMP") == 0 || strcasecmp(role, "ERROR_BEACON") == 0 || strcasecmp(role, "ERROR_LAMP") == 0)) return true;
     if (id == ACTUATOR_BUZZER && (strcasecmp(role, "ALARM_BUZZER") == 0 || strcasecmp(role, "BUZZER") == 0)) return true;
     if (id == ACTUATOR_BLOWER_FAN &&
@@ -1104,6 +1103,17 @@ esp_err_t actuator_hal_stop_component(const char *component_id, actuator_owner_t
         }
     }
     runtime_set_locked(component_id, false, ACTUATOR_OWNER_NONE);
+    if (pcf_pin_stop <= 7) {
+        for (int i = 0; i < ACTUATOR_MAX_COUNT; ++i) {
+            uint8_t a_pcf = 0xFF;
+            if (is_pcf8574_actuator((actuator_id_t)i, &a_pcf) && a_pcf == pcf_pin_stop) {
+                s_actuators[i].state = false;
+                if (s_actuators[i].owner == owner || owner == ACTUATOR_OWNER_SAFETY || is_light) {
+                    s_actuators[i].owner = ACTUATOR_OWNER_NONE;
+                }
+            }
+        }
+    }
     for (int i = 0; i < ACTUATOR_MAX_COUNT; ++i) {
         hw_component_info_t mapped;
         if (resolve_configured_actuator((actuator_id_t)i, &mapped) == ESP_OK && strcmp(mapped.component_id, component_id) == 0) {
@@ -1122,6 +1132,10 @@ esp_err_t actuator_hal_stop_component(const char *component_id, actuator_owner_t
     } else if (was_on && (strcasestr(info.role, "LIGHT") || strcasestr(info.component_id, "light"))) {
         (void)event_mgr_log(LOG_LEVEL_INFO, "ACTUATOR", "LIGHTING_OFF",
                             "Greenhouse lighting stopped.", info.component_id);
+    }
+    if (was_on) {
+        extern void telemetry_mgr_trigger_transition(const char *reason);
+        telemetry_mgr_trigger_transition("ACTUATOR_STATE_CHANGE");
     }
     return ESP_OK;
 }
@@ -1159,6 +1173,13 @@ esp_err_t actuator_hal_force_off_component(const char *component_id)
 
             runtime_set_locked(component_id, false, ACTUATOR_OWNER_SAFETY);
             for (int i = 0; i < ACTUATOR_MAX_COUNT; ++i) {
+                uint8_t a_pcf = 0xFF;
+                if (is_pcf8574_actuator((actuator_id_t)i, &a_pcf) && a_pcf == pcf_pin) {
+                    s_actuators[i].state = false;
+                    s_actuators[i].owner = ACTUATOR_OWNER_SAFETY;
+                }
+            }
+            for (int i = 0; i < ACTUATOR_MAX_COUNT; ++i) {
                 hw_component_info_t mapped;
                 if (resolve_configured_actuator((actuator_id_t)i, &mapped) == ESP_OK && strcmp(mapped.component_id, component_id) == 0) {
                     s_actuators[i].state = false;
@@ -1170,6 +1191,10 @@ esp_err_t actuator_hal_force_off_component(const char *component_id)
             if (was_on && (strcasestr(info.role, "PUMP") || strcasestr(info.supported_type_id, "PUMP"))) {
                 (void)event_mgr_log(LOG_LEVEL_INFO, "ACTUATOR", "PUMP_STOPPED",
                                     "Configured pump force-stopped by safety authority.", info.component_id);
+            }
+            if (was_on) {
+                extern void telemetry_mgr_trigger_transition(const char *reason);
+                telemetry_mgr_trigger_transition("ACTUATOR_STATE_CHANGE");
             }
             return ESP_OK;
         }
@@ -1215,6 +1240,10 @@ esp_err_t actuator_hal_force_off_component(const char *component_id)
                           strcasestr(info.supported_type_id, "FAN") || strcasestr(info.supported_type_id, "BLOWER"))) {
         (void)event_mgr_log(LOG_LEVEL_INFO, "ACTUATOR", "FAN_STOPPED",
                             "Configured fan force-stopped by safety authority.", info.component_id);
+    }
+    if (was_on) {
+        extern void telemetry_mgr_trigger_transition(const char *reason);
+        telemetry_mgr_trigger_transition("ACTUATOR_STATE_CHANGE");
     }
     return ESP_OK;
 }
