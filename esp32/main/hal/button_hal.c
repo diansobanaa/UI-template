@@ -20,19 +20,19 @@ typedef struct {
 static button_state_t s_buttons[BUTTON_MAX_COUNT] = {
     [BUTTON_MODE] = {.gpio = PIN_BTN_MODE,
                      .current_state = false,
-                     .last_raw_state = true,
+                     .last_raw_state = false,
                      .stable_count = 0},
     [BUTTON_MANUAL_A] = {.gpio = PIN_BTN_MANUAL_A,
                          .current_state = false,
-                         .last_raw_state = true,
+                         .last_raw_state = false,
                          .stable_count = 0},
     [BUTTON_LIGHTING] = {.gpio = PIN_BTN_LIGHTING,
                          .current_state = false,
-                         .last_raw_state = true,
+                         .last_raw_state = false,
                          .stable_count = 0},
     [BUTTON_RESERVED] = {.gpio = PIN_BTN_RESERVED,
                          .current_state = false,
-                         .last_raw_state = true,
+                         .last_raw_state = false,
                          .stable_count = 0},
 };
 
@@ -91,6 +91,13 @@ esp_err_t button_hal_init(button_event_cb_t cb) {
 #endif
 
   if (mask != 0) {
+    /* Reset button pins first so JTAG/strapping defaults (e.g. GPIO 39 MTCK,
+     * GPIO 46) cleanly hand over IO_MUX ownership to GPIO input with pull-up. */
+    for (int i = 0; i < BUTTON_MAX_COUNT; ++i) {
+      if (s_buttons[i].gpio >= 0) {
+        gpio_reset_pin(s_buttons[i].gpio);
+      }
+    }
     gpio_config_t btn_conf = {.mode = GPIO_MODE_INPUT,
                               .pull_up_en = GPIO_PULLUP_ENABLE,
                               .pull_down_en = GPIO_PULLDOWN_DISABLE,
@@ -99,6 +106,16 @@ esp_err_t button_hal_init(button_event_cb_t cb) {
     esp_err_t err = gpio_config(&btn_conf);
     if (err != ESP_OK)
       return err;
+
+    /* Seed initial raw state from actual pin level to avoid boot-time edge glitch */
+    for (int i = 0; i < BUTTON_MAX_COUNT; ++i) {
+      if (s_buttons[i].gpio >= 0) {
+        bool raw = (gpio_get_level(s_buttons[i].gpio) == 0);
+        s_buttons[i].current_state = raw;
+        s_buttons[i].last_raw_state = raw;
+        s_buttons[i].stable_count = 0;
+      }
+    }
   }
 
   ESP_LOGI(TAG,
@@ -128,7 +145,7 @@ void button_hal_poll(void) {
 
     if (raw_level == s_buttons[i].last_raw_state) {
       s_buttons[i].stable_count++;
-      if (s_buttons[i].stable_count >= 2) { /* ~40ms at 20ms poll */
+      if (s_buttons[i].stable_count >= 3) { /* ~60ms stable (4 x 20ms samples) — fast response, rejects EMI glitches */
         if (s_buttons[i].current_state != raw_level) {
           s_buttons[i].current_state = raw_level;
           if (raw_level) {

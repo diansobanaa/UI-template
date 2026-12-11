@@ -274,15 +274,15 @@ void well_pump_toggle_physical(void)
     bool schedule_active = scheduler_is_well_pump_schedule_active(now, NULL, NULL, 0);
     if (!s_mutex || xSemaphoreTake(s_mutex, portMAX_DELAY) != pdTRUE) return;
 
-    if (actuator_hal_is_emergency_stopped()) {
-        ESP_LOGW(TAG, "Physical toggle ignored: System in EMERGENCY STOP.");
-        xSemaphoreGive(s_mutex);
-        return;
-    }
-
     bool currently_on = actuator_hal_get_state(ACTUATOR_WELL_PUMP);
 
     if (!currently_on) {
+        if (actuator_hal_is_emergency_stopped() || !safety_monitor_allows_commands()) {
+            ESP_LOGW(TAG, "Physical toggle ON ignored: Emergency Stop or safety lock active (fault=%s).",
+                     safety_monitor_get_fault_code());
+            xSemaphoreGive(s_mutex);
+            return;
+        }
         esp_err_t err = well_pump_apply_relay(true, ACTUATOR_OWNER_MANUAL);
         if (err == ESP_OK) {
             s_manual_session_active = true;

@@ -1,3 +1,26 @@
+## SP-095-WELL-PUMP-PHYSICAL-BUTTON-HARDENING — Stabilisasi Tombol Fisik Well Pump (Debounce 60 ms, Cooldown 2 Detik, Safety-Lock Parity & Internal RAM Stack)
+- **Date**: 2026-12-12
+- **Status**: COMPLETE (SOFTWARE BUILD VERIFIED: ESP32 Firmware Build PASS `0x1ba200` bytes / 42% free [ESP-IDF `v5.5.5`], 0 warnings; menunggu deploy OTA/USB & uji fisik pada hardware).
+- **Objective**:
+  - Mengatasi masalah tombol fisik Well Pump (`GPIO 39` / `PIN_BTN_MANUAL_A`) yang tidak stabil (pompa sempat menyala sebentar lalu langsung mati) sambil menjaga respons instan demi keselamatan operator.
+  1. **`esp32/main/hal/button_hal.c`:**
+     - Menambahkan `gpio_reset_pin()` eksplisit sebelum `gpio_config()` untuk seluruh pin tombol aktif agar pin JTAG/strapping (`GPIO 39 MTCK`, `GPIO 46`) bersih sebagai GPIO input pull-up.
+     - Melakukan seeding `current_state` & `last_raw_state` dari pembacaan level pin aktual saat boot (menghindari glitch edge awal).
+     - Menaikkan debounce dari `40 ms` (`stable_count >= 2`) ke **`60 ms` (`stable_count >= 3` pada polling `20 ms`)** — tetap instan bagi operator (~0,06 detik) tetapi menolak spike EMI/bounce singkat beban AC 220V.
+  2. **`esp32/main/services/panel_button_mgr.c`:**
+     - Menambahkan lockout / cooldown anti-bounce & anti-EMI **`WELL_PUMP_BTN_COOLDOWN_MS = 2000` (2 detik)** pasca-transisi ON/OFF pada `toggle_well_pump_manual()` (hanya dicatat ketika status pompa benar-benar berubah, sehingga stop darurat tombol fisik atas sesi Web UI/Schedule tetap 0-delay).
+     - Memindahkan stack `panel_btn_worker` dari PSRAM (`psram_task_create_pinned`) ke **Internal RAM (`4096 B`)** untuk mencegah crash *PSRAM cache-disable* ketika `well_pump_logger_stop_cycle()` menulis ke `/spiffs/well_pump.log` saat MicroSD fallback.
+     - Memperbaiki log teks durasi tombol fisik dari `(15-min limit)` menjadi `(30-min limit, 2000ms cooldown)` agar konsisten dengan `WELL_PUMP_MAX_MANUAL_RUNTIME_SEC`.
+  3. **`esp32/main/services/well_pump_mgr.c`:**
+     - Menyamakan validasi keamanan `OFF → ON` pada `well_pump_toggle_physical()` dengan `well_pump_manual_start()` dan `well_pump_monitor_task()` (`actuator_hal_is_emergency_stopped() || !safety_monitor_allows_commands()`) sehingga pompa tidak pernah sempat nyala 250 ms lalu dimatikan paksa oleh `SAFETY_LOCK`.
+     - Menjamin transisi **`ON → OFF` via tombol fisik SELALU diizinkan** demi keselamatan operator meski safety fault/E-Stop sedang aktif.
+- **Verification Results**:
+  - ESP32 Build (`scripts/build_esp32.ps1`, ESP-IDF `v5.5.5`): **PASS** (`agrotech_esp32.bin` `0x1ba200` bytes, `0x145e00` bytes / 42% free, 0 errors, 0 warnings pada berkas yang diubah).
+  - Physical hardware verification: **PENDING** (menunggu deploy OTA/USB ke unit ESP32-S3 dan uji tekan tombol fisik di lapangan).
+- **Changed Files**:
+  - Firmware: `esp32/main/hal/button_hal.c`, `esp32/main/services/panel_button_mgr.c`, `esp32/main/services/well_pump_mgr.c`.
+  - Canonical Docs: `docs/COMPONENT_PIN_MAP.md`, `AI_PROGRESS.md`, `AI_HANDOVER.md`.
+
 ## SP-094-PPM-MODE-ESP32-AUTHORITATIVE — Fertigation Target → PPM Mode (ESP32-Authoritative Feed-Forward Calibration, Runtime Resolver & Web UI)
 - **Date**: 2026-12-11
 - **Status**: COMPLETE & VERIFIED (Frontend Build PASS `1,858.06 kB`, `npm test` E2E Contract PASS, 6/6 PPM Execution-Plan Assertions PASS, ESP32 Firmware Build PASS `0x1ba070` bytes / 42% free [ESP-IDF v5.5.5], Live WiFi OTA `deploy_ota.ps1` PASS `23.07s` ke `ota_0` di `192.168.0.120`, Live Hardware API Verification PASS: NVS v1→v2 lossless migration terverifikasi + `nutrientPpm` aktif + validasi HTTP `422` aktif).

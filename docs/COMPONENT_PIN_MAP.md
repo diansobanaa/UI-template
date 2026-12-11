@@ -161,7 +161,7 @@ This document specifies the exact mapping from the physical pins of each discret
 | **Lower Float GH 2** | Terminal B | Reed Switch Contact B | **ESP32 GND** | Ground Return | Ground | 0V Reference | **CONFIGURED** |
 | **Button 1 (MODE)** | Terminal 1 | **TFT Display Screen Switch** (Cycles Screens)| **ESP32 GPIO 0** (Right-14) | Tactile Switch | Input | Active-LOW (0=Push) | **ACCEPTABLE CAVEAT** |
 | **Button 1 (MODE)** | Terminal 2 | Ground Return | **ESP32 GND** | Ground Return | Ground | 0V Reference | **VERIFIED** |
-| **Button 2 (MAN A)**| Terminal 1 | **Manual Well Pump Toggle** (5-Min Auto-Off)  | **ESP32 GPIO 39** (Right-9) | Tactile Switch | Input | Active-LOW (0=Push) | **VERIFIED SAFE** |
+| **Button 2 (MAN A)**| Terminal 1 | **Manual Well Pump Toggle** (30-Min Auto-Off, 2s Cooldown) | **ESP32 GPIO 39** (Right-9) | Tactile Switch | Input | Active-LOW (0=Push) | **VERIFIED SAFE** |
 | **Button 2 (MAN A)**| Terminal 2 | Ground Return | **ESP32 GND** | Ground Return | Ground | 0V Reference | **VERIFIED** |
 | **Button Lighting** | Terminal 1 | **Manual Greenhouse Lighting Toggle** | **ESP32 GPIO 46** (Left-14) | Tactile Switch | Input | Active-LOW (0=Push) | **VERIFIED SAFE (PULL-UP)** |
 | **Button Lighting** | Terminal 2 | Ground Return | **ESP32 GND** | Ground Return | Ground | 0V Reference | **VERIFIED** |
@@ -172,7 +172,7 @@ This document specifies the exact mapping from the physical pins of each discret
 
 *Button & Sensor Functional Rules:*
 - **Button 1 (GPIO 0):** Advances ST7735 display to the next diagnostic view on each press (Diagnostic $\to$ Sensors $\to$ Actuators $\to$ Network/Time). Disconnected from old Auto/Manual mode toggle.
-- **Button 2 (GPIO 39):** Manual toggle for Deep Well Pump. State 1 (OFF $\to$ ON) starts a non-blocking 5-minute software timer. State 2 (ON $\to$ OFF) shuts down immediately and cancels the timer. If 5 minutes elapses, automatically turns OFF. Strictly blocked if Lower Float is DRY (`PIN_IN_FLOAT_LOWER` = 1) or Emergency Stop is latched.
+- **Button 2 (GPIO 39):** Manual toggle for Deep Well Pump (`button_hal` 60 ms stable debounce + `panel_button_mgr` 2-second post-toggle anti-bounce/anti-EMI cooldown, `gpio_reset_pin(39)` on init). Triggers immediately upon stable press: OFF $\to$ ON starts a non-blocking 30-minute (`1800 s`) software timer (rejected cleanly if Emergency Stop or safety fault is latched); ON $\to$ OFF shuts down immediately and cancels the timer (always permitted for operator safety). Held press does not auto-repeat.
 - **Button Lighting (GPIO 46):** Manual toggle for Greenhouse Lighting. Configured with internal pull-up (HIGH when open). Pressing momentarily triggers a single toggle event through the central `actuator_hal_request(ACTUATOR_GH_LIGHT)` path. Debounced, held press does not repeatedly toggle.
 - **GPIO 1 (TFT SPI3 MOSI):** Reassigned from retired DHT22 to dedicated ST7735 `SPI3_HOST` MOSI (SP-079).
 - **GPIO 41:** Permanently abandoned in firmware. Header pin physically fried due to past reverse-polarity / overvoltage. Do not connect.

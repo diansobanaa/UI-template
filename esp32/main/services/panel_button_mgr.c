@@ -9,7 +9,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/timers.h"
 #include "freertos/queue.h"
-#include "utils/psram_task.h"
+#include "freertos/task.h"
 #include "esp_heap_caps.h"
 #include "driver/gpio.h"
 #include "esp_timer.h"
@@ -41,6 +41,7 @@ static const char *TAG = "PANEL_BTN_MGR";
  */
 #define MODE_BTN_SOFTAP_HOLD_MS   3000  /* 3 second hold to toggle SoftAP */
 #define MODE_BTN_SHORT_PRESS_MAX  500   /* < 500ms = short press (TFT switch) */
+#define WELL_PUMP_BTN_COOLDOWN_MS 2000  /* Minimum 2s lockout between physical Well Pump toggles (anti-bounce / anti-EMI) */
 
 typedef struct {
     button_id_t btn;
@@ -52,6 +53,7 @@ static QueueHandle_t s_panel_btn_queue = NULL;
 static TaskHandle_t s_panel_worker_handle = NULL;
 static uint8_t s_button4_press_count = 0;
 static int64_t s_button4_window_start_us = 0;
+static int64_t s_well_pump_last_toggle_us = 0;
 static TimerHandle_t s_button4_action_timer = NULL;
 static TimerHandle_t s_softap_btn_timer = NULL;
 static bool s_mode_long_fired = false;
@@ -104,8 +106,25 @@ static void softap_btn_timer_callback(TimerHandle_t xTimer)
 
 static void toggle_well_pump_manual(void)
 {
-    /* Delegate directly to centralized Well Pump manager with 15-minute runtime ceiling */
+    int64_t now_us = esp_timer_get_time();
+    if (s_well_pump_last_toggle_us != 0) {
+        int64_t elapsed_ms = (now_us - s_well_pump_last_toggle_us) / 1000LL;
+        if (elapsed_ms < WELL_PUMP_BTN_COOLDOWN_MS) {
+            ESP_LOGI(TAG, "Button 2 ignored: cooldown active (%lld/%d ms).",
+                     (long long)elapsed_ms, WELL_PUMP_BTN_COOLDOWN_MS);
+            return;
+        }
+    }
+
+    /* Delegate directly to centralized Well Pump manager; stamp cooldown only
+     * when the physical state actually toggled so post-switching EMI / release
+     * bounce cannot immediately flip the pump back. */
+    bool before_on = actuator_hal_get_state(ACTUATOR_WELL_PUMP);
     well_pump_toggle_physical();
+    bool after_on = actuator_hal_get_state(ACTUATOR_WELL_PUMP);
+    if (before_on != after_on) {
+        s_well_pump_last_toggle_us = esp_timer_get_time();
+    }
 }
 
 static void toggle_lighting_manual(void)
@@ -200,7 +219,8 @@ static void process_panel_button_event(const panel_btn_event_t *evt)
 
     switch (btn) {
         case BUTTON_MANUAL_A: /* Button 2: GPIO 39 */
-            ESP_LOGI(TAG, "Button 2 pressed: Toggling Well Pump manual (15-min limit)...");
+            ESP_LOGI(TAG, "Button 2 pressed: Toggling Well Pump manual (30-min limit, %dms cooldown)...",
+                     WELL_PUMP_BTN_COOLDOWN_MS);
             toggle_well_pump_manual();
             break;
 
@@ -224,7 +244,7 @@ static void process_panel_button_event(const panel_btn_event_t *evt)
 static void panel_btn_worker_task(void *pvParameters)
 {
     (void)pvParameters;
-    ESP_LOGI(TAG, "Panel button worker task started (Core 1, PSRAM stack).");
+    ESP_LOGI(TAG, "Panel button worker task started (Core 1, internal RAM stack).");
     panel_btn_event_t evt;
     while (1) {
         if (xQueueReceive(s_panel_btn_queue, &evt, portMAX_DELAY) == pdTRUE) {
@@ -264,16 +284,18 @@ esp_err_t panel_button_mgr_init(void)
     }
 
     if (!s_panel_worker_handle) {
-        s_panel_worker_handle = psram_task_create_pinned(
-            panel_btn_worker_task,
-            "panel_btn_worker",
-            8192,
-            NULL,
-            5,
-            &s_panel_worker_handle,
-            1 /* Pin to Core 1 */
-        );
-        if (!s_panel_worker_handle) {
+        /* STACK-SAFETY: Allocated in internal RAM (4096 B) to prevent PSRAM
+         * cache-disable crashes when well_pump_logger writes to SPIFFS on stop. */
+        if (xTaskCreatePinnedToCore(
+                panel_btn_worker_task,
+                "panel_btn_worker",
+                4096,
+                NULL,
+                5,
+                &s_panel_worker_handle,
+                1 /* Pin to Core 1 */
+            ) != pdPASS) {
+            s_panel_worker_handle = NULL;
             ESP_LOGE(TAG, "Failed to create panel button worker task");
             return ESP_ERR_NO_MEM;
         }
@@ -315,7 +337,8 @@ esp_err_t panel_button_mgr_init(void)
     }
 
     ESP_LOGI(TAG, "  Button 1 (GPIO 0 / BOOT): short press = TFT screen switch, long press 3s = SoftAP toggle");
-    ESP_LOGI(TAG, "  Button 2 (GPIO %d): manual Well Pump toggle (15-min limit)", PIN_BTN_MANUAL_A);
+    ESP_LOGI(TAG, "  Button 2 (GPIO %d): manual Well Pump toggle (30-min limit, %dms cooldown)",
+             PIN_BTN_MANUAL_A, WELL_PUMP_BTN_COOLDOWN_MS);
     ESP_LOGI(TAG, "  Button Lighting (GPIO %d): manual Greenhouse Lighting toggle", PIN_BTN_LIGHTING);
 
     if (PIN_BTN_RESERVED >= 0) {
