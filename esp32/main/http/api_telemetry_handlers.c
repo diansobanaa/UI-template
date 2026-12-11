@@ -16,7 +16,7 @@
 
 static const char *TAG = "API_TELEMETRY";
 
-#define MAX_WS_CLIENTS 4
+#define MAX_WS_CLIENTS 6
 
 typedef struct {
   int fd;
@@ -220,8 +220,8 @@ static void ws_broadcast_batch(void) {
   if (!s_server_handle)
     return;
 
-  size_t max_clients = 10;
-  int client_fds[10];
+  size_t max_clients = 12;
+  int client_fds[12];
   if (httpd_get_client_list(s_server_handle, &max_clients, client_fds) !=
       ESP_OK) {
     return;

@@ -1,24 +1,24 @@
-# AI HANDOVER - SP-098-LIGHTING-WEBSOCKET-REALTIME-SYNC-FIX (latest)
+# AI HANDOVER - SP-099-WEBSOCKET-ZOMBIE-WATCHDOG-AND-EQUIPMENT-REALTIME-SYNC (latest)
 
 ## Status
-COMPLETE & VERIFIED ON PHYSICAL HARDWARE (`COM3` + `192.168.0.160`) — Frontend Build PASS `1,858.16 kB`, `npm test` PASS, ESP32 Build & Flash `COM3` PASS `0x1bad00` bytes / 42% free [ESP-IDF `v5.5.5`], Live WebSocket Lighting ON/OFF Sync PASS (`101 ms` ON / `126 ms` OFF).
-**Safe Point**: `SP-098`
+COMPLETE & VERIFIED ON PHYSICAL HARDWARE (`COM3` + `192.168.0.160`) — Frontend Build PASS `1,859.55 kB`, `npm test` PASS, ESP32 Build & Flash `COM3` PASS `0x1bad00` bytes / 42% free [ESP-IDF `v5.5.5`], Live WebSocket ON/OFF Sync PASS.
+**Safe Point**: `SP-099`
 
-### 1. Summary of Changes (`SP-098`)
-- **`esp32/main/services/telemetry_mgr.c`:**
-  - Fixed `telemetry_mgr_build_stream_batch_json()` to pull the **newest** up to `limit` samples from the tail of the RAM ring buffer (in chronological order) instead of starting from the oldest `start_idx` entry (`seq=1` from 8+ minutes ago), eliminating multi-minute WebSocket lag on initial subscribe and actuator transitions.
-- **`esp32/main/hal/actuator_hal.c`:**
-  - Removed overly-broad `"light"` alias in `actuator_role_matches(ACTUATOR_GH_LIGHT)` that collided with `sensor_lux` (`role: "LIGHT"`), which previously prevented `resolve_configured_actuator(ACTUATOR_GH_LIGHT)` from clearing `s_actuators[ACTUATOR_GH_LIGHT].state` on stop.
-  - Added direct PCF8574 pin state sync (`s_actuators[i].state = false`) and `telemetry_mgr_trigger_transition("ACTUATOR_STATE_CHANGE")` to both `actuator_hal_stop_component()` and `actuator_hal_force_off_component()`.
-- **`src/lib/operational-state.ts`:**
-  - Synchronized both `lighting` and `ghLighting` in `updateComplexRuntime()` with single-complex fallback resolution.
-- **`docs/ACTUATOR_CONTROL_ARCHITECTURE.md`:** Documented tail-first WebSocket batching, stop/force-off transition triggers, and `ACTUATOR_GH_LIGHT` vs `sensor_lux` role isolation.
+### 1. Summary of Changes (`SP-099`)
+- **`src/lib/api/telemetry-stream.ts`:**
+  - Added 5s watchdog detecting zombie/half-open WebSockets (`> 22s` without a frame after ESP32 reboot/flash) → calls `forceReconnect()` + `refreshCurrentSnapshot()`, keeps actuator state refreshed while reconnecting, and resyncs immediately on tab `visibilitychange` or `agrotech:esp32-endpoint-changed`.
+- **`src/lib/api/esp32-client.ts` & `src/lib/api/backend-client.ts`:**
+  - Aligned `createTelemetryWebSocket()` to fall back to `getActiveBootstrapIp()` identically to REST `this.path()`, and emit `agrotech:esp32-endpoint-changed` whenever `setActiveEsp32Endpoint()` updates the controller URL.
+- **`src/app/equipment/page.tsx`:**
+  - Subscribed to `telemetryStreamManager` so `/equipment` hardware badges (`ghLighting`, `wellPump`, `blowerFan`, etc.) update in real time instead of waiting 10s.
+- **`esp32/main/http/api_telemetry_handlers.c`:**
+  - Raised `client_fds[12]` (`max_clients = 12`) to match `http_server.c` `config.max_open_sockets = 12` and raised `MAX_WS_CLIENTS` from `4` to `6`.
 
 ### 2. Verification Evidence
-- **Frontend Build (`npm run build`):** PASS (`dist/index.html` `1,858.16 kB`, 0 TypeScript errors).
+- **Frontend Build (`npm run build`):** PASS (`dist/index.html` `1,859.55 kB`, 0 TypeScript errors).
 - **E2E Contract Test (`npm test`):** PASS (28 OpenAPI endpoints, 26 ESP32 handlers).
-- **ESP32 Build & USB Flash (`scripts/flash_esp32.ps1 -Port COM3`, ESP-IDF `v5.5.5`):** PASS (`agrotech_esp32.bin` `0x1bad00` bytes, 42% free, `25.4s`).
-- **Live Hardware WebSocket Test (`192.168.0.160`):** PASS — `WS INITIAL` immediately matched live `seq=7`, `LIGHT_ON` pushed `lighting=True, ghLighting=True` in **`101 ms`**, `LIGHT_OFF` pushed `lighting=False, ghLighting=False` in **`126 ms`**.
+- **ESP32 Build & Flash (`scripts/flash_esp32.ps1 -Port COM3`, ESP-IDF `v5.5.5`):** PASS (`agrotech_esp32.bin` `0x1bad00` bytes, 42% free).
+- **Live Hardware WebSocket Test (`192.168.0.160`):** PASS (`WS INIT` → `WS ON True/True` → `WS OFF False/False`).
 
 ### 3. Next Action
-- Operator verifies physical Button 3 (`GPIO 46`, Lighting) on the enclosure while viewing the Greenhouse page in Web UI (remember to ensure Web UI points to ESP32 IP `192.168.0.160` if IP changed from `192.168.0.120`, and refresh/rebuild frontend if running `npm run dev`).
+- Hard-refresh the Web UI tab (`Ctrl+F5`) once to load the updated `telemetry-stream.ts` watchdog code, then test Button 3 (`GPIO 46`) on `/greenhouse/[ghId]` and `/equipment`. If still not updating on a specific page, note which URL/route is open in the browser so we can inspect that exact view.

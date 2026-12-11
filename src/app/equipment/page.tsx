@@ -10,6 +10,7 @@ import {
   HardwareModuleGroupId,
 } from "@/lib/data/gpioPinMap";
 import { esp32Client } from "@/lib/api/esp32-client";
+import { telemetryStreamManager } from "@/lib/api/telemetry-stream";
 import { EquipmentConnectionBanner } from "@/components/ui/equipment/EquipmentConnectionBanner";
 import { ComplexSwitcher } from "@/components/layout/bits";
 
@@ -159,7 +160,20 @@ function EquipmentContent() {
   useEffect(() => {
     loadLiveStatus();
     const timer = window.setInterval(loadLiveStatus, 10000);
-    return () => window.clearInterval(timer);
+    const unsubWs = telemetryStreamManager.subscribe((batch) => {
+      const latest = batch?.samples?.[batch.samples.length - 1] as any;
+      if (latest?.actuators) {
+        setLiveStatus((prev) =>
+          prev
+            ? { ...prev, actuators: { ...(prev.actuators || {}), ...latest.actuators } }
+            : { actuators: latest.actuators }
+        );
+      }
+    });
+    return () => {
+      window.clearInterval(timer);
+      unsubWs();
+    };
   }, [loadLiveStatus]);
 
   const gh1 = ghs[0];

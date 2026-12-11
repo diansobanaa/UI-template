@@ -328,9 +328,10 @@ export class Esp32Client {
   ): WebSocket {
     const wsProtocol = typeof window !== "undefined" && window.location.protocol === "https:" ? "wss:" : "ws:";
     const isRemoteHost = typeof window !== "undefined" && window.location.hostname !== "localhost" && window.location.hostname !== "127.0.0.1";
+    const resolvedBase = this.config.esp32BaseUrl || (typeof window !== "undefined" ? getActiveBootstrapIp() || undefined : undefined);
     const hostOrUrl = (isRemoteHost && typeof window !== "undefined")
       ? window.location.host
-      : (this.config.esp32BaseUrl || (typeof window !== "undefined" ? window.location.host : "localhost"));
+      : (resolvedBase || (typeof window !== "undefined" ? window.location.host : "localhost"));
     const cleanBase = hostOrUrl.replace(/^https?:\/\//, "").replace(/\/$/, "");
     const url = `${wsProtocol}//${cleanBase}/api/v1/telemetry/stream`;
     const ws = new WebSocket(url);

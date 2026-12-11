@@ -38,6 +38,8 @@ class TelemetryStreamManager {
   private ws: WebSocket | null = null;
   private isConnecting = false;
   private reconnectTimeout: ReturnType<typeof setTimeout> | null = null;
+  private watchdogInterval: ReturnType<typeof setInterval> | null = null;
+  private lastFrameAt = 0;
   private backoffDelayMs = 2000;
   private readonly maxBackoffMs = 15000;
   private listeners = new Set<TelemetryBatchListener>();
@@ -60,7 +62,56 @@ class TelemetryStreamManager {
     if (typeof window !== "undefined") {
       // Connect on module initialization in browser environment
       this.connect();
+      this.startWatchdog();
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") {
+          void this.refreshCurrentSnapshot();
+          if (!this.isConnected || (this.lastFrameAt > 0 && Date.now() - this.lastFrameAt > 20000)) {
+            this.forceReconnect();
+          }
+        }
+      });
+      window.addEventListener("agrotech:esp32-endpoint-changed", () => {
+        this.forceReconnect();
+      });
     }
+  }
+
+  private startWatchdog(): void {
+    if (this.watchdogInterval || typeof window === "undefined") return;
+    // Detect half-open / zombie WebSocket after ESP32 reboot or WiFi drop (ESP32 cadence is <=10s)
+    this.watchdogInterval = setInterval(() => {
+      const now = Date.now();
+      if (this.isConnected && this.lastFrameAt > 0 && now - this.lastFrameAt > 22000) {
+        this.forceReconnect();
+        void this.refreshCurrentSnapshot();
+      } else if (!this.isConnected) {
+        // Keep actuator/sensor state fresh while WS is reconnecting
+        void this.refreshCurrentSnapshot();
+      }
+    }, 5000);
+  }
+
+  forceReconnect(): void {
+    if (this.reconnectTimeout) {
+      clearTimeout(this.reconnectTimeout);
+      this.reconnectTimeout = null;
+    }
+    if (this.ws) {
+      try {
+        this.ws.onopen = null;
+        this.ws.onmessage = null;
+        this.ws.onerror = null;
+        this.ws.onclose = null;
+        this.ws.close();
+      } catch {}
+      this.ws = null;
+    }
+    this.isConnecting = false;
+    this.isConnected = false;
+    this.isReconnecting = true;
+    this.emitConnection();
+    this.connect();
   }
 
   setActiveContext(complexId: string, ghId: string, range = "24H"): void {
@@ -96,6 +147,7 @@ class TelemetryStreamManager {
         this.isConnecting = false;
         this.isConnected = true;
         this.isReconnecting = false;
+        this.lastFrameAt = Date.now();
         this.emitConnection();
         this.backoffDelayMs = 2000; // Reset backoff on successful connect
         try {
@@ -119,6 +171,7 @@ class TelemetryStreamManager {
   private handleBatch(batch: TelemetryStreamBatch): void {
     if (!batch || batch.type !== "telemetry_batch") return;
 
+    this.lastFrameAt = Date.now();
     this.latestBatch = batch;
     if (batch.streamMode) this.streamMode = batch.streamMode;
     if (batch.cadenceSec) this.cadenceSec = batch.cadenceSec;

@@ -50,12 +50,16 @@ export const isDirectEsp32Enabled = (): boolean =>
 
 export function setActiveEsp32Endpoint(endpoint: string): void {
   const normalized = endpoint.trim().replace(/\/+$/, "");
+  const prev = defaultConfig.esp32BaseUrl;
   if (isRemoteHost && typeof window !== "undefined" && normalized && !normalized.startsWith(window.location.origin)) {
     defaultConfig.esp32BaseUrl = window.location.origin;
   } else {
     defaultConfig.esp32BaseUrl = normalized || undefined;
   }
   defaultConfig.directEsp32Enabled = Boolean(normalized) && import.meta.env.VITE_ENABLE_DIRECT_ESP32 !== "false";
+  if (typeof window !== "undefined" && defaultConfig.esp32BaseUrl !== prev) {
+    window.dispatchEvent(new Event("agrotech:esp32-endpoint-changed"));
+  }
 }
 
 export function getActiveEsp32Endpoint(): string | undefined {

@@ -1,3 +1,26 @@
+## SP-099-WEBSOCKET-ZOMBIE-WATCHDOG-AND-EQUIPMENT-REALTIME-SYNC — Perbaikan Zombie WebSocket Pasca-Reboot ESP32, URL Fallback, Sinkronisasi `/equipment` & Kapasitas 12 Socket WS
+- **Date**: 2026-12-12
+- **Status**: COMPLETE & VERIFIED ON PHYSICAL HARDWARE (Frontend Build PASS `1,859.55 kB`, `npm test` PASS, ESP32 Build & Flash `COM3` PASS `0x1bad00` bytes / 42% free [ESP-IDF `v5.5.5`], Live WebSocket ON/OFF Verification on `192.168.0.160` PASS).
+- **Objective**:
+  - Memperbaiki kegagalan pembaruan status Lampu (`Button 3 / GPIO 46`) pada tab browser yang sudah terbuka sebelum ESP32 reboot/flash atau pada halaman `/equipment`:
+  1. **`src/lib/api/telemetry-stream.ts`:**
+     - Menambahkan **Zombie WebSocket Watchdog (5s check, 22s stale threshold)**: saat ESP32 reboot tanpa mengirim TCP FIN, socket browser yang nyangkut half-open (`OPEN`) otomatis ditutup paksa dan disambung ulang (`forceReconnect()`), ditambah fallback `refreshCurrentSnapshot()` setiap 5s selama WS sedang reconnecting serta resinkronisasi instan saat tab kembali aktif (`visibilitychange`) atau endpoint ESP32 berubah (`agrotech:esp32-endpoint-changed`).
+  2. **`src/lib/api/esp32-client.ts` & `src/lib/api/backend-client.ts`:**
+     - Menambahkan fallback `getActiveBootstrapIp()` pada `createTelemetryWebSocket()` agar konsisten dengan REST `this.path()`, dan memancarkan event `agrotech:esp32-endpoint-changed` saat `setActiveEsp32Endpoint()` mengganti alamat ESP32.
+  3. **`src/app/equipment/page.tsx`:**
+     - Menambahkan langganan `telemetryStreamManager.subscribe()` agar badge status `Greenhouse Lighting`, `Well Pump`, `Blower Fan`, dll. di halaman `/equipment` langsung berubah real-time tanpa menunggu polling 10 detik.
+  4. **`esp32/main/http/api_telemetry_handlers.c`:**
+     - Menyamakan kapasitas `client_fds[12]` (`max_clients = 12`) dengan `config.max_open_sockets = 12` di `http_server.c` serta menaikkan `MAX_WS_CLIENTS` dari `4` ke `6` agar `httpd_get_client_list()` tidak gagal diam-diam saat browser membuka banyak koneksi paralel.
+- **Verification Results**:
+  - Frontend Build (`npm run build`): **PASS** (`dist/index.html` `1,859.55 kB`, 0 TypeScript errors).
+  - E2E Contract Test (`npm test`): **PASS** (28 OpenAPI endpoints, 26 ESP32 handlers).
+  - ESP32 Build & Flash `COM3` (`ESP-IDF v5.5.5`): **PASS** (`agrotech_esp32.bin` `0x1bad00` bytes, 42% free).
+  - Live Hardware WebSocket Test (`192.168.0.160`): **PASS** (`WS INIT seq=7 False` → `WS ON True/True` → `WS OFF False/False`).
+- **Changed Files**:
+  - Firmware: `esp32/main/http/api_telemetry_handlers.c`.
+  - Frontend: `src/lib/api/telemetry-stream.ts`, `src/lib/api/esp32-client.ts`, `src/lib/api/backend-client.ts`, `src/app/equipment/page.tsx`.
+  - Canonical Docs: `AI_PROGRESS.md`, `AI_HANDOVER.md`.
+
 ## SP-098-LIGHTING-WEBSOCKET-REALTIME-SYNC-FIX — Perbaikan Sinkronisasi Status Lampu (Button 3 / GPIO 46 & Command OFF) ke Web UI (~100 ms)
 - **Date**: 2026-12-12
 - **Status**: COMPLETE & VERIFIED ON PHYSICAL HARDWARE (Frontend Build PASS `1,858.16 kB`, `npm test` E2E Contract PASS, ESP32 Build & Flash `COM3` PASS `0x1bad00` bytes / 42% free [ESP-IDF `v5.5.5`], Live WebSocket End-to-End Verification on `192.168.0.160` PASS: `WS INITIAL seq=7` live, `LIGHT_ON` WS push `101 ms` `lighting=True`, `LIGHT_OFF` WS push `126 ms` `lighting=False`).
