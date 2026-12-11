@@ -5,6 +5,7 @@
 #include "driver/spi_master.h"
 #include "esp_attr.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "hal/actuator_hal.h"
@@ -33,6 +34,10 @@ static bool s_tft_available = false;
 static tft_screen_id_t s_current_screen = TFT_SCREEN_HOME;
 static TaskHandle_t s_tft_task_handle = NULL;
 static bool s_need_full_redraw = false;
+static volatile int64_t s_panic_banner_until_us = 0;
+static volatile bool s_panic_banner_redraw = false;
+static bool s_panic_banner_active = false;
+static char s_panic_banner_label[20] = {0};
 static volatile bool s_tft_pause_requested = false;
 static volatile int s_tft_pause_depth = 0;
 static volatile tft_state_t s_tft_state = TFT_STATE_UNINITIALIZED;
@@ -1679,6 +1684,38 @@ static void tft_render_current_screen_dynamic(void) {
   }
 }
 
+static void tft_render_panic_banner(uint32_t rem_sec, bool full_redraw) {
+  if (full_redraw) {
+    tft_fill_screen(TFT_COLOR_BLACK);
+    /* High-visibility RED top header bar */
+    tft_fill_rect(0, 0, 128, 34, TFT_COLOR_RED);
+    tft_draw_string(4, 9, "PANIC STOP", TFT_COLOR_WHITE, TFT_COLOR_RED, 2);
+
+    /* Alert card with yellow border */
+    tft_fill_rect(4, 42, 120, 70, TFT_COLOR_CARD_BG);
+    tft_draw_rect(4, 42, 120, 70, TFT_COLOR_YELLOW);
+
+    const char *lbl = s_panic_banner_label[0] ? s_panic_banner_label : "ACTUATOR";
+    size_t lbl_len = strlen(lbl);
+    uint16_t lbl_x = (lbl_len < 20) ? (uint16_t)((128 - (lbl_len * 6)) / 2) : 6;
+    tft_draw_string(lbl_x, 54, lbl, TFT_COLOR_WHITE, TFT_COLOR_CARD_BG, 1);
+    tft_draw_string(10, 72, "FORCE OFF", TFT_COLOR_YELLOW, TFT_COLOR_CARD_BG, 2);
+    tft_draw_string(13, 96, "SAFETY INTERLOCK", TFT_COLOR_GRAY, TFT_COLOR_CARD_BG, 1);
+
+    /* Bottom countdown pill frame */
+    tft_fill_rect(4, 120, 120, 32, TFT_COLOR_DARKGRAY);
+    tft_draw_rect(4, 120, 120, 32, TFT_COLOR_ORANGE);
+  }
+
+  /* Update countdown text inside bottom pill without full-screen flicker */
+  char lock_buf[16];
+  snprintf(lock_buf, sizeof(lock_buf), "LOCK: %us", (unsigned)rem_sec);
+  tft_fill_rect(6, 124, 116, 24, TFT_COLOR_DARKGRAY);
+  size_t len = strlen(lock_buf);
+  uint16_t tx = (len < 10) ? (uint16_t)((128 - (len * 12)) / 2) : 8;
+  tft_draw_string(tx, 128, lock_buf, TFT_COLOR_ORANGE, TFT_COLOR_DARKGRAY, 2);
+}
+
 static void tft_screen_task(void *pvParameters) {
   (void)pvParameters;
   ESP_LOGI(TAG,
@@ -1689,13 +1726,28 @@ static void tft_screen_task(void *pvParameters) {
           xSemaphoreTake(s_tft_render_mutex, 0) == pdTRUE) {
         if (!s_tft_pause_requested) {
           s_tft_state = TFT_STATE_RENDERING;
-          if (s_need_full_redraw) {
-            s_need_full_redraw = false;
-            ESP_LOGI(TAG, "TFT rendering screen %d (full redraw)",
-                     (int)s_current_screen);
-            tft_render_current_screen_full();
+          int64_t now_us = esp_timer_get_time();
+          if (s_panic_banner_until_us > 0 && now_us < s_panic_banner_until_us) {
+            int64_t rem_us = s_panic_banner_until_us - now_us;
+            uint32_t rem_sec = (uint32_t)((rem_us + 999999LL) / 1000000LL);
+            bool do_full = !s_panic_banner_active || s_panic_banner_redraw;
+            s_panic_banner_active = true;
+            s_panic_banner_redraw = false;
+            tft_render_panic_banner(rem_sec, do_full);
           } else {
-            tft_render_current_screen_dynamic();
+            if (s_panic_banner_active) {
+              s_panic_banner_active = false;
+              s_panic_banner_until_us = 0;
+              s_need_full_redraw = true;
+            }
+            if (s_need_full_redraw) {
+              s_need_full_redraw = false;
+              ESP_LOGI(TAG, "TFT rendering screen %d (full redraw)",
+                       (int)s_current_screen);
+              tft_render_current_screen_full();
+            } else {
+              tft_render_current_screen_dynamic();
+            }
           }
           s_tft_state = TFT_STATE_IDLE;
           s_tft_first_frame_done = true;
@@ -1706,6 +1758,30 @@ static void tft_screen_task(void *pvParameters) {
       }
     }
     ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000));
+  }
+}
+
+void tft_request_refresh(void) {
+  if (!s_tft_available)
+    return;
+  if (s_tft_task_handle) {
+    xTaskNotifyGive(s_tft_task_handle);
+  }
+}
+
+void tft_show_panic_banner(const char *actuator_label, uint32_t lockout_ms) {
+  if (!s_tft_available)
+    return;
+  const char *next_lbl = (actuator_label && actuator_label[0]) ? actuator_label : "ACTUATOR";
+  bool label_changed = (strncmp(s_panic_banner_label, next_lbl, sizeof(s_panic_banner_label) - 1) != 0);
+  if (!s_panic_banner_active || label_changed) {
+    strncpy(s_panic_banner_label, next_lbl, sizeof(s_panic_banner_label) - 1);
+    s_panic_banner_label[sizeof(s_panic_banner_label) - 1] = '\0';
+    s_panic_banner_redraw = true;
+  }
+  s_panic_banner_until_us = esp_timer_get_time() + ((int64_t)lockout_ms * 1000LL);
+  if (s_tft_task_handle) {
+    xTaskNotifyGive(s_tft_task_handle);
   }
 }
 

@@ -170,6 +170,18 @@ void tft_show_screen(tft_screen_id_t screen_id);
  */
 tft_screen_id_t tft_get_current_screen(void);
 
+/**
+ * @brief Wake TFT refresh task immediately (non-blocking) to reflect actuator state changes.
+ */
+void tft_request_refresh(void);
+
+/**
+ * @brief Display a high-visibility timed PANIC STOP alert banner with live lockout countdown,
+ * then automatically restore the previous screen when the lockout expires.
+ * Thread-safe and non-blocking (renders on tft_screen_task).
+ */
+void tft_show_panic_banner(const char *actuator_label, uint32_t lockout_ms);
+
 #ifdef __cplusplus
 }
 #endif

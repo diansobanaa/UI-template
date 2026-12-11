@@ -1,5 +1,6 @@
 #include "services/panel_button_mgr.h"
 #include "services/well_pump_mgr.h"
+#include "services/alarm_mgr.h"
 #include "services/event_mgr.h"
 #include "hal/button_hal.h"
 #include "hal/actuator_hal.h"
@@ -191,6 +192,8 @@ static void handle_actuator_button_press(actuator_btn_guard_t *guard,
             guard->lockout_until_us = done_us + ((int64_t)ACTUATOR_BTN_PANIC_LOCKOUT_MS * 1000LL);
             guard->suppressed_on_presses = 0;
             guard->panic_active = true;
+            (void)alarm_mgr_trigger_feedback_beep(3, 100, 100);
+            tft_show_panic_banner(label, ACTUATOR_BTN_PANIC_LOCKOUT_MS);
             (void)event_mgr_log(LOG_LEVEL_WARNING, "SAFETY", "PANIC_STOP_TRIGGERED",
                                 "Operator multi-press panic stop forced physical actuator OFF (5s re-energize lockout).",
                                 component_id);
@@ -204,6 +207,8 @@ static void handle_actuator_button_press(actuator_btn_guard_t *guard,
         guard->lockout_until_us = done_us + ((int64_t)ACTUATOR_BTN_COOLDOWN_MS * 1000LL);
         guard->suppressed_on_presses = 0;
         guard->panic_active = false;
+        (void)alarm_mgr_trigger_feedback_beep(1, 100, 50);
+        tft_request_refresh();
         return;
     }
 
@@ -217,13 +222,16 @@ static void handle_actuator_button_press(actuator_btn_guard_t *guard,
         force_off_fn();
         int64_t done_us = esp_timer_get_time();
         guard->lockout_until_us = done_us + ((int64_t)ACTUATOR_BTN_PANIC_LOCKOUT_MS * 1000LL);
+        tft_show_panic_banner(label, ACTUATOR_BTN_PANIC_LOCKOUT_MS);
         if (first_panic) {
+            (void)alarm_mgr_trigger_feedback_beep(3, 100, 100);
             ESP_LOGW(TAG, "PANIC STOP [%s]: repeated press during OFF lockout — ensuring OFF + %ds sliding lockout.",
                      label, ACTUATOR_BTN_PANIC_LOCKOUT_MS / 1000);
             (void)event_mgr_log(LOG_LEVEL_WARNING, "SAFETY", "PANIC_STOP_TRIGGERED",
                                 "Repeated physical button presses kept actuator forced OFF (5s sliding lockout).",
                                 component_id);
         } else {
+            (void)alarm_mgr_trigger_feedback_beep(1, 100, 50);
             ESP_LOGW(TAG, "PANIC STOP [%s]: additional mash — keeping OFF, lockout extended %ds.",
                      label, ACTUATOR_BTN_PANIC_LOCKOUT_MS / 1000);
         }
@@ -236,19 +244,24 @@ static void handle_actuator_button_press(actuator_btn_guard_t *guard,
     toggle_fn();
     if (get_state_fn()) {
         guard->last_on_toggle_us = esp_timer_get_time();
+        (void)alarm_mgr_trigger_feedback_beep(1, 100, 50);
+        tft_request_refresh();
+    } else {
+        /* Blocked by safety interlock / E-Stop: double short warning beep */
+        (void)alarm_mgr_trigger_feedback_beep(2, 100, 100);
     }
 }
 
 static void toggle_well_pump_manual(void)
 {
-    handle_actuator_button_press(&s_well_pump_guard, "Well Pump", "pump_well",
+    handle_actuator_button_press(&s_well_pump_guard, "WELL PUMP", "pump_well",
                                  well_pump_is_on_cb, well_pump_toggle_physical,
                                  well_pump_force_off_cb);
 }
 
 static void toggle_lighting_manual(void)
 {
-    handle_actuator_button_press(&s_lighting_guard, "Lighting", "gh_lighting",
+    handle_actuator_button_press(&s_lighting_guard, "LIGHTING", "gh_lighting",
                                  lighting_is_on_cb, lighting_toggle_raw_cb,
                                  lighting_force_off_cb);
 }

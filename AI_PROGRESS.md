@@ -1,3 +1,27 @@
+## SP-097-PANIC-STOP-BUZZER-TFT-FEEDBACK-AND-COM3-VERIFY — Umpan Balik Buzzer & Layar Merah TFT `PANIC STOP` + Flash `COM3` & Uji Live Hardware
+- **Date**: 2026-12-12
+- **Status**: COMPLETE & LIVE HARDWARE BOOT/API VERIFIED (Build & Flash `COM3` PASS `0x1bac00` bytes / 42% free [ESP-IDF `v5.5.5`], Live `COM3` Boot PASS: I2C `4/4` [`0x20`, `0x44`, `0x57`, `0x68`], MicroSD `7431 MB` Phase C/D PASS, TFT ST7735 PASS, `panel_btn_worker` Internal RAM PASS, Heap `78.7 KB` internal `integrity=OK`; Live API `192.168.0.160` PASS: Well Pump ON/OFF 4s stabil 0 phantom trigger + Buzzer Test PASS; uji tekan fisik oleh operator siap dilakukan).
+- **Objective**:
+  1. **Audio Feedback Buzzer (`esp32/main/services/alarm_mgr.h`, `alarm_mgr.c`):**
+     - Menambahkan `alarm_mgr_trigger_feedback_beep(beep_count, on_ms, off_ms)` non-blocking terintegrasi pada `alarm_pattern_task` (`50 ms` tick), menyalakan pulsa pertama instan tanpa delay 50 ms, dan selalu mengalah (*yield*) terhadap alarm aktif berprioritas lebih tinggi (`CRITICAL` / `SAFETY_FAULT`).
+     - Pola umpan balik tombol fisik: `1× 100 ms` (toggle normal ON/OFF), `2× 100 ms` (ditolak safety/E-Stop), **`3× 100 ms` cepat (Panic Stop aktif)**.
+  2. **Visual Feedback TFT ST7735 (`esp32/main/hal/tft_hal.h`, `tft_hal.c`):**
+     - Menambahkan `tft_show_panic_banner(actuator_label, lockout_ms)` dan `tft_request_refresh()` non-blocking yang langsung membangunkan `tft_screen_task` (`xTaskNotifyGive`) untuk menampilkan layar darurat merah **`PANIC STOP`** + nama aktuator (`WELL PUMP` / `LIGHTING`) + **`FORCE OFF`** + hitung mundur live **`LOCK: 5s → 1s`** (tanpa flicker saat lockout ter-slide), lalu otomatis mengembalikan layar normal saat lockout selesai.
+  3. **Integrasi Tombol Panel (`esp32/main/services/panel_button_mgr.c`):**
+     - Menghubungkan buzzer & TFT feedback pada seluruh jalur normal toggle, rejection, panic override (< 2s), dan panic sliding lockout (5s).
+- **Verification Results**:
+  - Build & USB Flash (`scripts/flash_esp32.ps1 -Port COM3`, ESP-IDF `v5.5.5`): **PASS** (`agrotech_esp32.bin` `0x1bac00` bytes, 42% free, hash verified, `25.4s`).
+  - Live `COM3` Boot Verification: **PASS** — I2C `4/4` (`0x20` PCF8574, `0x44` SHT31, `0x57` EEPROM, `0x68` DS3231), MicroSD `7431 MB` (`Phase C & D R/W PASS`), TFT ST7735 `128×160` HOME frame PASS, `panel_btn_worker` Internal RAM PASS, `Button 2 (GPIO 39)` & `Button Lighting (GPIO 46)` terkonfigurasi (`2000ms cooldown, 5s panic stop lockout`), STA IP `192.168.0.160`, Heap `internal=78715 free, largest=31744, integrity=OK`.
+  - Live Hardware API Verification (`192.168.0.160`):
+    - `GET /api/v1/health`: `HEALTHY / RUNNING / STA_CONNECTED`.
+    - `POST /api/v1/alarms/test`: **PASS** (`buzzerAudible=true`, `activePattern="TEST"`).
+    - `POST /api/v1/well-pump` ON (60s) → 4s check → OFF: **PASS** (`PCF8574 P0 -> ON/OFF err=ESP_OK`, 0 phantom trigger pada `GPIO 39`, log siklus tersimpan).
+    - Audit log historis `/api/v1/well-pump/logs` mengonfirmasi insiden sebelumnya (`01:30–01:35` durasi `2s/4s/9s` sumber `manual tombol fisik`) adalah *spurious/bounce toggle* pada tombol fisik sebelum perbaikan.
+  - Physical button press & panic-mash test by operator on enclosure buttons (`GPIO 39`, `GPIO 46`): **READY FOR OPERATOR FIELD TEST**.
+- **Changed Files**:
+  - Firmware: `esp32/main/services/alarm_mgr.h`, `esp32/main/services/alarm_mgr.c`, `esp32/main/hal/tft_hal.h`, `esp32/main/hal/tft_hal.c`, `esp32/main/services/panel_button_mgr.c`.
+  - Canonical Docs: `docs/COMPONENT_PIN_MAP.md`, `AI_PROGRESS.md`, `AI_HANDOVER.md`.
+
 ## SP-096-PANIC-MULTIPRESS-SAFETY-STOP — Protokol Keselamatan Panic Multi-Press Force-OFF + Sliding 5s Lockout (Well Pump & Lighting)
 - **Date**: 2026-12-12
 - **Status**: COMPLETE (SOFTWARE BUILD VERIFIED: ESP32 Firmware Build PASS `0x1ba720` bytes / 42% free [ESP-IDF `v5.5.5`], 0 warnings; menunggu deploy OTA/USB & uji fisik pada hardware).

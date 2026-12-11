@@ -24,6 +24,12 @@ static alarm_priority_t s_silenced_max_prio = ALARM_PRIO_NONE;
 static bool s_test_active = false;
 static int64_t s_test_end_ms = 0;
 
+static bool s_feedback_active = false;
+static int64_t s_feedback_start_ms = 0;
+static uint8_t s_feedback_beeps = 0;
+static uint16_t s_feedback_on_ms = 100;
+static uint16_t s_feedback_off_ms = 100;
+
 static alarm_pattern_t s_current_pattern = ALARM_PATTERN_OFF;
 static uint32_t s_pattern_step_ms = 0;
 static bool s_buzzer_physical_on = false;
@@ -146,6 +152,19 @@ static void alarm_pattern_task(void *arg) {
                 break;
         }
 
+        // 5b. Short tactile/safety feedback beep (yields to any higher-priority active alarm)
+        if (s_feedback_active) {
+            int64_t elapsed_ms = now_ms - s_feedback_start_ms;
+            int64_t total_ms = (int64_t)s_feedback_beeps * (int64_t)s_feedback_on_ms +
+                               (int64_t)(s_feedback_beeps > 0 ? s_feedback_beeps - 1 : 0) * (int64_t)s_feedback_off_ms;
+            if (elapsed_ms < 0 || elapsed_ms >= total_ms) {
+                s_feedback_active = false;
+            } else if (desired_pattern == ALARM_PATTERN_OFF) {
+                int64_t period_ms = (int64_t)s_feedback_on_ms + (int64_t)s_feedback_off_ms;
+                desired_buzzer_on = (period_ms > 0) && ((elapsed_ms % period_ms) < (int64_t)s_feedback_on_ms);
+            }
+        }
+
         // 6. Actuate physical buzzer on change
         if (desired_buzzer_on != s_buzzer_physical_on) {
             s_buzzer_physical_on = desired_buzzer_on;
@@ -167,6 +186,7 @@ esp_err_t alarm_mgr_init(void) {
     s_silenced = false;
     s_silenced_max_prio = ALARM_PRIO_NONE;
     s_test_active = false;
+    s_feedback_active = false;
     s_current_pattern = ALARM_PATTERN_OFF;
     s_pattern_step_ms = 0;
     s_buzzer_physical_on = false;
@@ -502,6 +522,32 @@ esp_err_t alarm_mgr_trigger_test(uint32_t duration_ms) {
                         "Physical buzzer test triggered by operator.", NULL);
     ESP_LOGI(TAG, "Physical buzzer test started for %lu ms.", (unsigned long)duration_ms);
 
+    return ESP_OK;
+}
+
+esp_err_t alarm_mgr_trigger_feedback_beep(uint8_t beep_count, uint16_t on_ms, uint16_t off_ms) {
+    if (!s_mutex) return ESP_ERR_INVALID_STATE;
+    if (beep_count == 0) return ESP_ERR_INVALID_ARG;
+    if (beep_count > 4) beep_count = 4;
+    if (on_ms < 50) on_ms = 50;
+    if (on_ms > 500) on_ms = 500;
+    if (off_ms < 50) off_ms = 50;
+    if (off_ms > 500) off_ms = 500;
+
+    if (xSemaphoreTake(s_mutex, pdMS_TO_TICKS(50)) != pdTRUE) return ESP_ERR_TIMEOUT;
+
+    s_feedback_active = true;
+    s_feedback_start_ms = get_now_ms();
+    s_feedback_beeps = beep_count;
+    s_feedback_on_ms = on_ms;
+    s_feedback_off_ms = off_ms;
+
+    if (s_current_pattern == ALARM_PATTERN_OFF && !s_buzzer_physical_on) {
+        s_buzzer_physical_on = true;
+        actuator_hal_buzzer_set_raw(true);
+    }
+
+    xSemaphoreGive(s_mutex);
     return ESP_OK;
 }
 

@@ -86,6 +86,16 @@ esp_err_t alarm_mgr_silence(bool silence);
 esp_err_t alarm_mgr_trigger_test(uint32_t duration_ms);
 
 /**
+ * @brief Trigger a non-blocking short tactile/safety beep sequence (e.g. panic stop confirmation).
+ * Respects higher-priority active audible alarms without interrupting them.
+ *
+ * @param beep_count Number of beeps (1..4)
+ * @param on_ms Duration of each ON pulse in ms (50..500)
+ * @param off_ms Gap between pulses in ms (50..500)
+ */
+esp_err_t alarm_mgr_trigger_feedback_beep(uint8_t beep_count, uint16_t on_ms, uint16_t off_ms);
+
+/**
  * @brief Get highest active alarm priority currently registered.
  */
 alarm_priority_t alarm_mgr_get_highest_priority(void);
