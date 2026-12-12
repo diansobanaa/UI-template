@@ -1,3 +1,29 @@
+## SP-102-DS18B20-GLITCH-HARDENING-AND-3X30S-OVERTEMP-CONFIRM — Hardening Driver 1-Wire DS18B20 (Fix Pull-Down Bug, Open-Drain, Filter POR 85°C & Spike) + Konfirmasi Suhu Air 3× Setiap 30 Detik Sebelum E-Stop
+- **Date**: 2026-12-12
+- **Status**: COMPLETE & VERIFIED (FIRMWARE BUILD PASS — `ESP-IDF v5.5.5`, `agrotech_esp32.bin` `0x1bbde0` bytes / 42% free, 0 errors, 0 new warnings; ready for WiFi OTA deployment & field verification).
+- **Root Cause Analysis (False Nighttime `WATER_TEMP_HIGH` > 45 °C E-Stop from 21 °C Normal)**:
+  1. **DS18B20 Power-On Reset (`85.00 °C` / `0x0550`) lolos CRC-8 & range check:** `ds18b20_read_result()` hanya memfilter `<= -55 °C || >= 125 °C`, sehingga nilai POR `85.00 °C` akibat brownout rail 3.3V / EMI switching relay / konversi `0x44` terlewat diterima sebagai `SENSOR_STATE_VALID`.
+  2. **Bug enum pull-up GPIO 17 (`sensor_hal.c:887`):** `gpio_set_pull_mode(PIN_IN_TEMP_DS18B20, GPIO_PULLUP_ENABLE)` meneruskan nilai `1` (`GPIO_PULLDOWN_ONLY` pada `gpio_pull_mode_t`), yang justru mengaktifkan internal pull-down ~45 kΩ pada bus 1-Wire.
+  3. **Timing bit-bang & push-pull:** `gpio_set_direction()` per bit menambah latensi di dalam jendela sampling `< 15 µs` 1-Wire dan berisiko pulsa push-pull singkat.
+  4. **Single-sample instant E-Stop (`safety_monitor.c:327`):** 1 sampel glitch langsung memicu `WATER_TEMP_HIGH` + E-Stop global tanpa konfirmasi sampel ulang, serta pesan alarm tidak menyertakan suhu terukur dan tertunda 2 detik di belakang `EMERGENCY_STOP_ACTIVE`.
+- **Objective & Completed Work**:
+  1. **Driver DS18B20 & Glitch Hardening (`esp32/main/hal/sensor_hal.h`, `esp32/main/hal/sensor_hal.c`):**
+     - Menambahkan `int64_t temp_updated_ms` di `sensor_readings_t` untuk melacak kesegaran sampel DS18B20 yang benar-benar baru.
+     - Memperbaiki inisialisasi `GPIO 17` menjadi `GPIO_MODE_INPUT_OUTPUT_OD` eksplisit (`pull_up_en = GPIO_PULLUP_ENABLE`, `pull_down_en = GPIO_PULLDOWN_DISABLE`) dan mengubah `ds18b20_reset` / `ds18b20_write_bit` / `ds18b20_read_bit` ke kontrol level Open-Drain (`0` = tarik LOW, `1` = lepas bus; sampling ~11–12 µs `< 15 µs`).
+     - Menolak sentinel POR `+85.00 °C` (`raw == 0x0550`) serta validasi byte konfigurasi scratchpad `(scratchpad[4] & 0x9F) == 0x1F`.
+     - Menambahkan *Plausibility / Slew-Rate Guard* (`|ΔT| > 15.0 °C` ditahan 1× dan langsung diverifikasi ulang lewat konversi baru dalam 2 detik) serta *transient-glitch latch* 2 retry tanpa memajukan `temp_updated_ms`.
+  2. **Konfirmasi Over-Temperature 3× Setiap 30 Detik (`esp32/main/services/safety_monitor.c`):**
+     - Mengganti instant trip `WATER_TEMP_HIGH` dengan state machine non-blocking: anomali awal `> 45.0 °C` dicatat sebagai `WATER_TEMP_ANOMALY_PENDING` (log `WARN`, belum E-Stop), lalu diverifikasi ulang **3 kali berturut-turut dengan interval 30 detik (~90 detik total)** menggunakan pembacaan DS18B20 yang benar-benar baru (`temp_updated_ms` maju & fresh `≤ 60 s`).
+     - Jika suhu turun `≤ 45.0 °C` atau sensor menjadi unavailable/stale sebelum 3/3 terkonfirmasi, state dibatalkan otomatis (`WATER_TEMP_ANOMALY_CLEARED`).
+     - Jika 3/3 tetap `> 45.0 °C`, memicu E-Stop global `WATER_TEMP_HIGH` dengan pesan diagnostik suhu terukur (`confirmed 3/3 every 30s, measured: %.2f C`).
+     - Memindahkan `alarm_mgr_raise(ALARM_PRIO_CRITICAL, fault_code, ...)` tepat setelah `actuator_hal_emergency_stop()` sebelum `command_mgr_notify_safety_trip()` agar timestamp alarm penyebab sejajar dengan E-Stop, serta mereset state konfirmasi saat `safety_monitor_request_recovery()`.
+- **Verification Results**:
+  - ESP32 Firmware Build (`scripts/build_esp32.ps1`, ESP-IDF `v5.5.5`): **PASS** (`agrotech_esp32.bin` `0x1bbde0` bytes, 42% free, 0 errors, 0 new warnings).
+  - Physical / Live OTA Verification: **PENDING** (firmware binary siap di-OTA ke controller GH).
+- **Changed Files**:
+  - Firmware: `esp32/main/hal/sensor_hal.h`, `esp32/main/hal/sensor_hal.c`, `esp32/main/services/safety_monitor.c`.
+  - Canonical Docs: `docs/COMPONENT_PIN_MAP.md`, `docs/HARDWARE_WIRING_MAP.md`, `AI_PROGRESS.md`, `AI_HANDOVER.md`.
+
 ## SP-101-PHYSICAL-ESTOP-RELEASE-AND-LIVE-OTA-VERIFY — Pelepasan Emergency Stop via Tombol Fisik (`MODE` 3s), Banner Status TFT & Verifikasi Live OTA (`ota_1` / `192.168.0.170`)
 - **Date**: 2026-12-12
 - **Status**: COMPLETE & VERIFIED ON LIVE OTA HARDWARE (`192.168.0.170` / `ota_1`, `ESP-IDF v5.5.5` Build PASS `0x1bb4e0` bytes / 42% free, Live WiFi OTA `COMMITTED` → `ota_1` PASS, Live `GET /api/v1/alarms` `createdAtIso` / `resolvedAtIso` PASS, Live `RUNNING / HEALTHY` PASS; uji tekan fisik tombol `MODE` 3 detik di panel GH siap diuji langsung oleh operator).

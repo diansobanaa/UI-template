@@ -24,8 +24,12 @@
 #include <stdlib.h>
 
 static const char *TAG = "SAFETY_MONITOR";
-#define SAFETY_SENSOR_STALE_MS          15000ULL
-#define SAFETY_DEFAULT_FLOW_TIMEOUT_SEC 30U
+#define SAFETY_SENSOR_STALE_MS                  15000ULL
+#define SAFETY_WATER_TEMP_THRESHOLD_C           45.0f
+#define SAFETY_WATER_TEMP_CONFIRM_COUNT         3U       /* 3 follow-up checks every 30s before E-Stop */
+#define SAFETY_WATER_TEMP_CONFIRM_INTERVAL_MS   30000LL  /* 30s between confirmation checks (~90s total) */
+#define SAFETY_WATER_TEMP_SAMPLE_STALE_MS       60000LL  /* Max age of DS18B20 reading for valid check */
+#define SAFETY_DEFAULT_FLOW_TIMEOUT_SEC         30U
 #define SAFETY_DEFAULT_PUMP_MAX_SEC     3600U  /* 60 minutes (Pompa Air / Distribusi / Sumur) */
 #define SAFETY_DEFAULT_FAN_MAX_SEC      28800U /* 8 hours (Exhaust Fan / Blower) */
 #define SAFETY_DEFAULT_DOSING_MAX_SEC   3600U  /* 60 minutes (Pompa Dosing Nutrisi / Asam) */
@@ -55,6 +59,12 @@ static int64_t s_fert_dry_first_seen_us = 0;
 static int64_t s_fert_dry_first_seen_us_gh2 = 0;
 static bool s_tank_low_gh1_tripped = false;
 static bool s_tank_low_gh2_tripped = false;
+
+/* Water over-temperature 3x30s confirmation state (SP-102) */
+static bool s_water_temp_pending = false;
+static uint8_t s_water_temp_confirm_count = 0;
+static int64_t s_water_temp_next_check_ms = 0;
+static int64_t s_water_temp_last_sample_ms = 0;
 
 static void copy_out(char *dst, size_t dst_len, const char *src)
 {
@@ -221,9 +231,10 @@ static void safety_set_fault(const char *code, const char *message, bool global_
         if (!actuator_hal_is_emergency_stopped()) {
             actuator_hal_emergency_stop();
         }
-        (void)command_mgr_notify_safety_trip(fault_code, message ? message : "Safety fault");
-        // Centralized Alarm Integration: raise critical priority audible/visual alarm
+        // Centralized Alarm Integration: raise critical fault alarm immediately after
+        // actuator shutdown (before command_mgr notification) so fault timestamp aligns with E-Stop.
         (void)alarm_mgr_raise(ALARM_PRIO_CRITICAL, fault_code, message ? message : "Critical safety trip", NULL, NULL);
+        (void)command_mgr_notify_safety_trip(fault_code, message ? message : "Safety fault");
     } else {
         if (strcmp(fault_code, "TANK_LOW") != 0) {
             (void)alarm_mgr_raise(ALARM_PRIO_SAFETY_FAULT, fault_code, message ? message : "Safety operational fault", NULL, NULL);
@@ -324,8 +335,83 @@ static void safety_monitor_task(void *arg)
                     }
                 }
 #endif
-                if (sensors.temp_state == SENSOR_STATE_VALID && sensors.temperature_c > 45.0f) {
-                    safety_set_fault("WATER_TEMP_HIGH", "Water temperature exceeded 45.0 C.", true, false);
+                /* Water Over-Temperature Interlock with 3x 30-second Confirmation (SP-102):
+                 * On initial anomaly (> 45.0 C), do NOT trigger immediate E-Stop.
+                 * Wait and re-check 3 times spaced 30 seconds apart (~90s total), verifying
+                 * that each check uses a fresh DS18B20 conversion (temp_updated_ms advanced).
+                 * Only if all 3 checks confirm > 45.0 C does the system trigger WATER_TEMP_HIGH
+                 * global Emergency Stop. Auto-cancels immediately if temperature drops <= 45.0 C
+                 * or if sensor becomes unavailable/stale. */
+                {
+                    const int64_t temp_now_ms = esp_timer_get_time() / 1000LL;
+                    const bool water_temp_valid =
+                        (sensors.temp_state == SENSOR_STATE_VALID && sensors.temp_updated_ms > 0);
+                    const bool water_temp_fresh =
+                        water_temp_valid &&
+                        ((temp_now_ms - sensors.temp_updated_ms) <= SAFETY_WATER_TEMP_SAMPLE_STALE_MS);
+
+                    if (water_temp_fresh && sensors.temperature_c > SAFETY_WATER_TEMP_THRESHOLD_C) {
+                        if (!s_water_temp_pending) {
+                            s_water_temp_pending = true;
+                            s_water_temp_confirm_count = 0;
+                            s_water_temp_last_sample_ms = sensors.temp_updated_ms;
+                            s_water_temp_next_check_ms = temp_now_ms + SAFETY_WATER_TEMP_CONFIRM_INTERVAL_MS;
+                            char warn_msg[128];
+                            snprintf(warn_msg, sizeof(warn_msg),
+                                     "Water temp anomaly %.2f C (> %.1f C): confirming %ux every 30s before E-Stop.",
+                                     sensors.temperature_c, SAFETY_WATER_TEMP_THRESHOLD_C,
+                                     (unsigned)SAFETY_WATER_TEMP_CONFIRM_COUNT);
+                            ESP_LOGW(TAG, "%s", warn_msg);
+                            (void)event_mgr_log(LOG_LEVEL_WARNING, "SAFETY", "WATER_TEMP_ANOMALY_PENDING",
+                                                warn_msg, "temp_ds18b20");
+                        } else if (temp_now_ms >= s_water_temp_next_check_ms) {
+                            if (sensors.temp_updated_ms > s_water_temp_last_sample_ms) {
+                                s_water_temp_last_sample_ms = sensors.temp_updated_ms;
+                                s_water_temp_next_check_ms = temp_now_ms + SAFETY_WATER_TEMP_CONFIRM_INTERVAL_MS;
+                                if (s_water_temp_confirm_count < SAFETY_WATER_TEMP_CONFIRM_COUNT) {
+                                    s_water_temp_confirm_count++;
+                                }
+                                if (s_water_temp_confirm_count >= SAFETY_WATER_TEMP_CONFIRM_COUNT) {
+                                    char fault_msg[128];
+                                    snprintf(fault_msg, sizeof(fault_msg),
+                                             "Water temperature exceeded %.1f C (confirmed %u/%u every 30s, measured: %.2f C).",
+                                             SAFETY_WATER_TEMP_THRESHOLD_C,
+                                             (unsigned)SAFETY_WATER_TEMP_CONFIRM_COUNT,
+                                             (unsigned)SAFETY_WATER_TEMP_CONFIRM_COUNT,
+                                             sensors.temperature_c);
+                                    safety_set_fault("WATER_TEMP_HIGH", fault_msg, true, false);
+                                } else {
+                                    char step_msg[128];
+                                    snprintf(step_msg, sizeof(step_msg),
+                                             "Water temp anomaly check %u/%u still high (%.2f C); next check in 30s.",
+                                             (unsigned)s_water_temp_confirm_count,
+                                             (unsigned)SAFETY_WATER_TEMP_CONFIRM_COUNT,
+                                             sensors.temperature_c);
+                                    ESP_LOGW(TAG, "%s", step_msg);
+                                    (void)event_mgr_log(LOG_LEVEL_WARNING, "SAFETY", "WATER_TEMP_ANOMALY_CHECK",
+                                                        step_msg, "temp_ds18b20");
+                                }
+                            }
+                        }
+                    } else if (s_water_temp_pending) {
+                        if (water_temp_fresh) {
+                            char clear_msg[128];
+                            snprintf(clear_msg, sizeof(clear_msg),
+                                     "Water temp anomaly cleared before E-Stop (%.2f C <= %.1f C at check %u/%u).",
+                                     sensors.temperature_c, SAFETY_WATER_TEMP_THRESHOLD_C,
+                                     (unsigned)s_water_temp_confirm_count,
+                                     (unsigned)SAFETY_WATER_TEMP_CONFIRM_COUNT);
+                            ESP_LOGI(TAG, "%s", clear_msg);
+                            (void)event_mgr_log(LOG_LEVEL_INFO, "SAFETY", "WATER_TEMP_ANOMALY_CLEARED",
+                                                clear_msg, "temp_ds18b20");
+                        } else {
+                            ESP_LOGW(TAG, "Water temp anomaly confirmation cancelled: DS18B20 unavailable/stale.");
+                        }
+                        s_water_temp_pending = false;
+                        s_water_temp_confirm_count = 0;
+                        s_water_temp_next_check_ms = 0;
+                        s_water_temp_last_sample_ms = 0;
+                    }
                 }
 
                 /* Per-GH Independent Low-Level Dry-Run Protection (SP-081):
@@ -749,9 +835,15 @@ esp_err_t safety_monitor_request_recovery(char *out_reason_code, size_t reason_c
         copy_out(out_reason, reason_len, "Safety sensors are not fresh enough for recovery.");
         return ESP_ERR_INVALID_STATE;
     }
-    if (sensors.temp_state == SENSOR_STATE_VALID && sensors.temperature_c > 45.0f) {
+    const int64_t rec_now_ms = esp_timer_get_time() / 1000LL;
+    const bool rec_temp_fresh =
+        (sensors.temp_state == SENSOR_STATE_VALID && sensors.temp_updated_ms > 0 &&
+         (rec_now_ms - sensors.temp_updated_ms) <= SAFETY_WATER_TEMP_SAMPLE_STALE_MS);
+    if (rec_temp_fresh && sensors.temperature_c > SAFETY_WATER_TEMP_THRESHOLD_C) {
         copy_out(out_reason_code, reason_code_len, "WATER_TEMP_HIGH");
-        copy_out(out_reason, reason_len, "Water temperature remains above the safety threshold (45.0 C).");
+        snprintf(out_reason, reason_len,
+                 "Water temperature remains above the safety threshold (%.2f C > %.1f C).",
+                 sensors.temperature_c, SAFETY_WATER_TEMP_THRESHOLD_C);
         return ESP_ERR_INVALID_STATE;
     }
 
@@ -767,6 +859,10 @@ esp_err_t safety_monitor_request_recovery(char *out_reason_code, size_t reason_c
     s_fault_code[0] = '\0';
     s_fault_message[0] = '\0';
     s_maintenance_required = false;
+    s_water_temp_pending = false;
+    s_water_temp_confirm_count = 0;
+    s_water_temp_next_check_ms = 0;
+    s_water_temp_last_sample_ms = 0;
     (void)storage_mgr_set_estop(false);
     xSemaphoreGive(s_mutex);
 
@@ -813,9 +909,15 @@ esp_err_t safety_monitor_recover_component(const char *component_id,
         copy_out(out_reason, reason_len, "Safety sensors are not fresh enough for recovery.");
         return ESP_ERR_INVALID_STATE;
     }
-    if (sensors.temp_state == SENSOR_STATE_VALID && sensors.temperature_c > 45.0f) {
+    const int64_t comp_now_ms = esp_timer_get_time() / 1000LL;
+    const bool comp_temp_fresh =
+        (sensors.temp_state == SENSOR_STATE_VALID && sensors.temp_updated_ms > 0 &&
+         (comp_now_ms - sensors.temp_updated_ms) <= SAFETY_WATER_TEMP_SAMPLE_STALE_MS);
+    if (comp_temp_fresh && sensors.temperature_c > SAFETY_WATER_TEMP_THRESHOLD_C) {
         copy_out(out_reason_code, reason_code_len, "WATER_TEMP_HIGH");
-        copy_out(out_reason, reason_len, "Water temperature remains above the safety threshold.");
+        snprintf(out_reason, reason_len,
+                 "Water temperature remains above the safety threshold (%.2f C > %.1f C).",
+                 sensors.temperature_c, SAFETY_WATER_TEMP_THRESHOLD_C);
         return ESP_ERR_INVALID_STATE;
     }
 

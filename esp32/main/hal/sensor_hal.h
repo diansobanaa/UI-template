@@ -85,6 +85,7 @@ typedef struct {
 typedef struct {
     float temperature_c;
     sensor_state_t temp_state;
+    int64_t temp_updated_ms;       /* Monotonic ms of last accepted DS18B20 sample */
 
     /* GY-SHT31 ENVIRONMENTAL SENSOR GH 1 (I2C 0x44, legacy dht22_* field names) */
     float dht22_temperature_c;

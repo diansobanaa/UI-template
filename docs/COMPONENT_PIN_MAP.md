@@ -79,7 +79,7 @@ This document specifies the exact mapping from the physical pins of each discret
 | **DS18B20** | **VCC** (Red) | Power Supply (3.3V) | **3.3V DC Rail** (ESP32 3V3) | DC Power | Power Input | 3.3V DC Nominal | **VERIFIED** |
 | **DS18B20** | **DAT** (Yellow/White)| 1-Wire Serial Data | **ESP32 GPIO 17** (Left-10) | 1-Wire Bus | Bi-directional | Open-Drain (+4.7kΩ) | **VERIFIED** |
 
-*Note: Requires a 4.7 kΩ pull-up resistor connected between DAT (GPIO 17) and the 3.3V DC rail.*
+*Note: Requires a 4.7 kΩ pull-up resistor connected between DAT (GPIO 17) and the 3.3V DC rail. Firmware (`sensor_hal.c`, SP-102) configures GPIO 17 in `GPIO_MODE_INPUT_OUTPUT_OD` with internal pull-up enabled / pull-down disabled, rejects the DS18B20 Power-On Reset sentinel (`85.00 °C` / `0x0550`) and invalid config bytes (`(scratchpad[4] & 0x9F) != 0x1F`), and applies a 1-step spike re-verification guard (`|ΔT| > 15 °C`) before publishing readings. Over-temperature Emergency Stop (`WATER_TEMP_HIGH`, `> 45.0 °C`) in `safety_monitor.c` requires **3 consecutive confirmed checks every 30 seconds (~90 s total)** with fresh DS18B20 samples before latching E-Stop.*
 
 ---
 
@@ -254,7 +254,7 @@ This document specifies the exact mapping from the physical pins of each discret
 - Operating current is ~30 mA at ~2.7 kHz tone (~85 dB @ 10 cm).
 - Must NEVER be driven directly from ESP32 GPIO (max recommended pin source: 20-40 mA causes pin degradation / voltage sag).
 - Defaults to OFF (safe LOW) during boot.
-- Activated into CRITICAL pattern (urgent 200ms ON / 150ms OFF) upon Emergency Stop, Tamper Trip, Water Temp > 45°C, or latched boot recovery.
+- Activated into CRITICAL pattern (urgent 200ms ON / 150ms OFF) upon Emergency Stop, Tamper Trip, Water Temp > 45°C (after 3× 30s confirmed fresh DS18B20 checks), or latched boot recovery.
 - Activated into INTERMITTENT warning pattern (200ms ON / 150ms OFF / 200ms ON / 2000ms OFF) upon operational safety faults (TANK_LOW, FLOW_TIMEOUT, ACTUATOR_MAX_RUNTIME, SAFETY_SENSOR_STALE).
 - Controlled authoritatively by Centralized Alarm Manager (`alarm_mgr`), supporting Silence, Acknowledge, and bounded Test (800ms) without compromising safety shutdowns.
 

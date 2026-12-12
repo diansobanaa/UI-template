@@ -185,8 +185,9 @@ static const uint8_t s_font5x7[][5] = {
     {0x08, 0x08, 0x2A, 0x1C, 0x08}, // ~
 };
 
-/* Internal-SRAM SPI transaction descriptor (never on tft_screen_task's PSRAM stack).
- * Callers of tft_write_cmd / tft_write_data are serialized by s_tft_render_mutex. */
+/* Internal-SRAM SPI transaction descriptor (never on tft_screen_task's PSRAM
+ * stack). Callers of tft_write_cmd / tft_write_data are serialized by
+ * s_tft_render_mutex. */
 static spi_transaction_t s_tft_trans;
 
 static esp_err_t tft_write_cmd(uint8_t cmd) {
@@ -529,7 +530,8 @@ static void draw_screen1_header(const struct tm *ti, bool full) {
     tft_draw_string(2, 13, cgh_fit, TFT_COLOR_WHITE, TFT_COLOR_BLACK, 1);
     tft_draw_bitmap(52, 3, s_icon_wifi, 7, 7, TFT_COLOR_CYAN, TFT_COLOR_BLACK);
     tft_fill_rect(61, 4, 3, 3,
-                  network_mgr_is_connected() ? TFT_COLOR_GREEN : TFT_COLOR_ORANGE);
+                  network_mgr_is_connected() ? TFT_COLOR_GREEN
+                                             : TFT_COLOR_ORANGE);
     tft_fill_rect(0, 22, TFT_WIDTH_PX, 1, TFT_COLOR_DARKGRAY);
     s_prev_net_state = -1;
     s_prev_header_mday = -1;
@@ -540,8 +542,9 @@ static void draw_screen1_header(const struct tm *ti, bool full) {
   if (full || cur_net != s_prev_net_state) {
     s_prev_net_state = cur_net;
     tft_fill_rect(61, 4, 3, 3,
-                  cur_net == 2 ? TFT_COLOR_GREEN
-                               : (cur_net == 1 ? TFT_COLOR_YELLOW : TFT_COLOR_RED));
+                  cur_net == 2
+                      ? TFT_COLOR_GREEN
+                      : (cur_net == 1 ? TFT_COLOR_YELLOW : TFT_COLOR_RED));
     if (cur_net == 2) {
       tft_draw_string(52, 13, "STA", TFT_COLOR_GREEN, TFT_COLOR_BLACK, 1);
     } else if (cur_net == 1) {
@@ -583,8 +586,7 @@ static void draw_screen1_process(bool full) {
   }
 
   if (estop) {
-    tft_draw_bitmap(4, 27, s_icon_play, 7, 7, TFT_COLOR_RED,
-                    TFT_COLOR_CARD_BG);
+    tft_draw_bitmap(4, 27, s_icon_play, 7, 7, TFT_COLOR_RED, TFT_COLOR_CARD_BG);
     tft_draw_string(14, 27, "E-STOP AKTIF  ", TFT_COLOR_RED, TFT_COLOR_CARD_BG,
                     1);
     tft_draw_string(14, 37, "Aktuator Kunci", TFT_COLOR_ORANGE,
@@ -610,7 +612,8 @@ static void draw_screen1_process(bool full) {
     tft_fill_rect(100, 27, 25, 8, TFT_COLOR_GREEN);
     tft_draw_string(104, 27, "MIX", TFT_COLOR_BLACK, TFT_COLOR_GREEN, 1);
 
-    uint32_t target = qsum.raw_water_target_ml > 0 ? qsum.raw_water_target_ml : 1;
+    uint32_t target =
+        qsum.raw_water_target_ml > 0 ? qsum.raw_water_target_ml : 1;
     uint32_t fill_px = (qsum.raw_water_actual_ml * 110) / target;
     if (fill_px < 6)
       fill_px = 6;
@@ -622,8 +625,9 @@ static void draw_screen1_process(bool full) {
   } else if (delivery_active) {
     tft_draw_bitmap(4, 27, s_icon_pump, 7, 7, TFT_COLOR_CYAN,
                     TFT_COLOR_CARD_BG);
-    const char *title = (f1_on && f2_on) ? "KIRIM GH1+GH2 "
-                        : (f2_on ? "KIRIM GH2 [P2]" : "KIRIM GH1 [P1]");
+    const char *title = (f1_on && f2_on)
+                            ? "KIRIM GH1+GH2 "
+                            : (f2_on ? "KIRIM GH2 [P2]" : "KIRIM GH1 [P1]");
     tft_draw_string(14, 27, title, TFT_COLOR_WHITE, TFT_COLOR_CARD_BG, 1);
     tft_draw_string(14, 37, "Distribusi ON ", TFT_COLOR_CYAN, TFT_COLOR_CARD_BG,
                     1);
@@ -633,8 +637,8 @@ static void draw_screen1_process(bool full) {
   } else if (pump_on) {
     tft_draw_bitmap(4, 27, s_icon_faucet, 7, 7, TFT_COLOR_YELLOW,
                     TFT_COLOR_CARD_BG);
-    tft_draw_string(14, 27, "WELL PUMP ON  ", TFT_COLOR_WHITE, TFT_COLOR_CARD_BG,
-                    1);
+    tft_draw_string(14, 27, "WELL PUMP ON  ", TFT_COLOR_WHITE,
+                    TFT_COLOR_CARD_BG, 1);
     tft_draw_string(14, 37, "Isi Air Baku  ", TFT_COLOR_YELLOW,
                     TFT_COLOR_CARD_BG, 1);
     tft_fill_rect(100, 27, 25, 8, TFT_COLOR_YELLOW);
@@ -645,8 +649,8 @@ static void draw_screen1_process(bool full) {
                     TFT_COLOR_CARD_BG);
     tft_draw_string(14, 27, "SISTEM: IDLE  ", TFT_COLOR_WHITE,
                     TFT_COLOR_CARD_BG, 1);
-    tft_draw_string(14, 37, "Siap Otomatis ", TFT_COLOR_GRAY,
-                    TFT_COLOR_CARD_BG, 1);
+    tft_draw_string(14, 37, "Siap Otomatis ", TFT_COLOR_GRAY, TFT_COLOR_CARD_BG,
+                    1);
     tft_fill_rect(100, 27, 25, 8, TFT_COLOR_DARKGRAY);
     tft_draw_string(104, 27, "RDY", TFT_COLOR_GREEN, TFT_COLOR_DARKGRAY, 1);
     tft_fill_rect(14, 48, 110, 3, TFT_COLOR_DARKGRAY);
@@ -755,12 +759,13 @@ static void draw_screen1_zones_and_footer(bool full) {
     tft_draw_string(88, 148, "[1/4]>", TFT_COLOR_WHITE, TFT_COLOR_DARKGRAY, 1);
   }
 
-  /* GH 1 Pills: Float (X=24..49), Pump P1 (X=52..75), Valve V1 (X=78..101), Shared Mix (X=104..124) */
+  /* GH 1 Pills: Float (X=24..49), Pump P1 (X=52..75), Valve V1 (X=78..101),
+   * Shared Mix (X=104..124) */
   uint16_t fl1_bg = sr.float_lower_ok ? 0x03E0 : TFT_COLOR_ORANGE;
   tft_fill_rect(24, 108, 25, 10, fl1_bg);
   tft_draw_string(25, 109, sr.float_lower_ok ? "F:OK" : "F:DR",
-                  sr.float_lower_ok ? TFT_COLOR_WHITE : TFT_COLOR_BLACK,
-                  fl1_bg, 1);
+                  sr.float_lower_ok ? TFT_COLOR_WHITE : TFT_COLOR_BLACK, fl1_bg,
+                  1);
 
   tft_fill_rect(52, 108, 23, 10, f1_on ? TFT_COLOR_GREEN : TFT_COLOR_DARKGRAY);
   tft_draw_string(57, 109, "P1", f1_on ? TFT_COLOR_BLACK : TFT_COLOR_GRAY,
@@ -774,7 +779,8 @@ static void draw_screen1_zones_and_footer(bool full) {
   tft_draw_string(108, 109, "MX", mix_on ? TFT_COLOR_BLACK : TFT_COLOR_GRAY,
                   mix_on ? TFT_COLOR_CYAN : TFT_COLOR_DARKGRAY, 1);
 
-  /* GH 2 Pills: Float (X=24..49), Pump P2 (X=52..75), Valve V2 (X=78..101), SHT31 0x45 (X=104..124) */
+  /* GH 2 Pills: Float (X=24..49), Pump P2 (X=52..75), Valve V2 (X=78..101),
+   * SHT31 0x45 (X=104..124) */
   uint16_t fl2_bg = sr.float_lower_gh2_ok ? 0x03E0 : TFT_COLOR_ORANGE;
   tft_fill_rect(24, 128, 25, 10, fl2_bg);
   tft_draw_string(25, 129, sr.float_lower_gh2_ok ? "F:OK" : "F:DR",
@@ -798,7 +804,8 @@ static void draw_screen1_zones_and_footer(bool full) {
   /* Footer Dynamic Indicators (X=3..44 Safety, X=46..82 MicroSD) */
   if (actuator_hal_is_emergency_stopped()) {
     tft_draw_string(3, 148, "E-STOP", TFT_COLOR_RED, TFT_COLOR_DARKGRAY, 1);
-  } else if (safety_monitor_is_tamper_open() || safety_monitor_is_tamper_latched()) {
+  } else if (safety_monitor_is_tamper_open() ||
+             safety_monitor_is_tamper_latched()) {
     tft_draw_string(3, 148, "TAMPER", TFT_COLOR_ORANGE, TFT_COLOR_DARKGRAY, 1);
   } else {
     tft_draw_string(3, 148, "SAFE  ", TFT_COLOR_GREEN, TFT_COLOR_DARKGRAY, 1);
@@ -924,7 +931,8 @@ static void draw_screen2_actuator_matrix(bool full) {
       }
     }
 
-    // Row 1 Icons & Titles (3 chars at x+9..25 so ON/OF badge at x+27..39 never overlaps)
+    // Row 1 Icons & Titles (3 chars at x+9..25 so ON/OF badge at x+27..39 never
+    // overlaps)
     tft_draw_bitmap(col_xs[0] + 2, row_ys[0] + 3, s_icon_faucet, 7, 7,
                     TFT_COLOR_CYAN, TFT_COLOR_CARD_BG);
     tft_draw_string(col_xs[0] + 9, row_ys[0] + 3, "WEL", TFT_COLOR_WHITE,
@@ -973,7 +981,8 @@ static void draw_screen2_actuator_matrix(bool full) {
                   p_on ? TFT_COLOR_GREEN : TFT_COLOR_DARKGRAY,
                   TFT_COLOR_CARD_BG);
 
-  // Tile 2: Fertigasi GH 1 & GH 2 (crisp dual mini-pills P1 / P2 inside 41px tile)
+  // Tile 2: Fertigasi GH 1 & GH 2 (crisp dual mini-pills P1 / P2 inside 41px
+  // tile)
   tft_fill_rect(col_xs[1] + 27, row_ys[0] + 3, 13, 8,
                 f_on ? TFT_COLOR_GREEN : TFT_COLOR_DARKGRAY);
   tft_draw_string(col_xs[1] + 28, row_ys[0] + 3, f_on ? "ON" : "OF",
@@ -1365,8 +1374,8 @@ static void draw_screen3_active_batch(bool full) {
       st_col = TFT_COLOR_CYAN;
     char st_buf[10];
     snprintf(st_buf, sizeof(st_buf), "%.8s", q.runtime_state);
-    tft_draw_string(card_x + 66, card_y + 14, st_buf, st_col,
-                    TFT_COLOR_CARD_BG, 1);
+    tft_draw_string(card_x + 66, card_y + 14, st_buf, st_col, TFT_COLOR_CARD_BG,
+                    1);
 
     char raw_buf[24];
     snprintf(raw_buf, sizeof(raw_buf), "Air:%lu/%luml",
@@ -1448,8 +1457,7 @@ static void draw_screen3_queue_list(bool full) {
                     TFT_COLOR_CARD_BG, 1);
 
     char line2[28];
-    snprintf(line2, sizeof(line2), "Total Antrean: %u  ",
-             (unsigned)q_count);
+    snprintf(line2, sizeof(line2), "Total Antrean: %u  ", (unsigned)q_count);
     tft_draw_string(card_x + 4, card_y + 27, line2, TFT_COLOR_CYAN,
                     TFT_COLOR_CARD_BG, 1);
     tft_draw_string(card_x + 4, card_y + 37, "FIFO Serial+Valve", 0x03E0,
@@ -1565,7 +1573,8 @@ static void draw_screen4_dynamic_fields(void) {
   /* Row Y=125: Safety & Tamper State */
   if (actuator_hal_is_emergency_stopped()) {
     tft_draw_string(30, 125, "E-STOP LOCK ", TFT_COLOR_RED, TFT_COLOR_BLACK, 1);
-  } else if (safety_monitor_is_tamper_open() || safety_monitor_is_tamper_latched()) {
+  } else if (safety_monitor_is_tamper_open() ||
+             safety_monitor_is_tamper_latched()) {
     tft_draw_string(30, 125, "TAMPER OPEN ", TFT_COLOR_ORANGE, TFT_COLOR_BLACK,
                     1);
   } else {
@@ -1702,12 +1711,15 @@ static void tft_render_panic_banner(uint32_t rem_sec, bool full_redraw) {
     tft_fill_rect(4, 42, 120, 70, TFT_COLOR_CARD_BG);
     tft_draw_rect(4, 42, 120, 70, TFT_COLOR_YELLOW);
 
-    const char *lbl = s_panic_banner_label[0] ? s_panic_banner_label : "ACTUATOR";
+    const char *lbl =
+        s_panic_banner_label[0] ? s_panic_banner_label : "ACTUATOR";
     size_t lbl_len = strlen(lbl);
     uint16_t lbl_x = (lbl_len < 20) ? (uint16_t)((128 - (lbl_len * 6)) / 2) : 6;
     tft_draw_string(lbl_x, 54, lbl, TFT_COLOR_WHITE, TFT_COLOR_CARD_BG, 1);
-    tft_draw_string(10, 72, "FORCE OFF", TFT_COLOR_YELLOW, TFT_COLOR_CARD_BG, 2);
-    tft_draw_string(13, 96, "SAFETY INTERLOCK", TFT_COLOR_GRAY, TFT_COLOR_CARD_BG, 1);
+    tft_draw_string(10, 72, "FORCE OFF", TFT_COLOR_YELLOW, TFT_COLOR_CARD_BG,
+                    2);
+    tft_draw_string(13, 96, "SAFETY INTERLOCK", TFT_COLOR_GRAY,
+                    TFT_COLOR_CARD_BG, 1);
 
     /* Bottom countdown pill frame */
     tft_fill_rect(4, 120, 120, 32, TFT_COLOR_DARKGRAY);
@@ -1724,14 +1736,18 @@ static void tft_render_panic_banner(uint32_t rem_sec, bool full_redraw) {
 }
 
 static void tft_render_status_banner(void) {
-  uint16_t hdr_bg = s_status_banner_is_error ? TFT_COLOR_RED : TFT_COLOR_DARKGREEN;
-  uint16_t border = s_status_banner_is_error ? TFT_COLOR_YELLOW : TFT_COLOR_GREEN;
-  uint16_t line1_fg = s_status_banner_is_error ? TFT_COLOR_YELLOW : TFT_COLOR_GREEN;
+  uint16_t hdr_bg =
+      s_status_banner_is_error ? TFT_COLOR_RED : TFT_COLOR_DARKGREEN;
+  uint16_t border =
+      s_status_banner_is_error ? TFT_COLOR_YELLOW : TFT_COLOR_GREEN;
+  uint16_t line1_fg =
+      s_status_banner_is_error ? TFT_COLOR_YELLOW : TFT_COLOR_GREEN;
 
   tft_fill_screen(TFT_COLOR_BLACK);
   tft_fill_rect(0, 0, 128, 34, hdr_bg);
 
-  const char *hdr = s_status_banner_header[0] ? s_status_banner_header : "STATUS";
+  const char *hdr =
+      s_status_banner_header[0] ? s_status_banner_header : "STATUS";
   size_t hdr_len = strlen(hdr);
   uint8_t hdr_scale = (hdr_len <= 10) ? 2 : 1;
   uint16_t hdr_x = (hdr_len * 6 * hdr_scale < 128)
@@ -1746,14 +1762,16 @@ static void tft_render_status_banner(void) {
   const char *l1 = s_status_banner_line1[0] ? s_status_banner_line1 : "";
   if (l1[0]) {
     size_t l1_len = strlen(l1);
-    uint16_t l1_x = (l1_len * 6 < 120) ? (uint16_t)((128 - (l1_len * 6)) / 2) : 6;
+    uint16_t l1_x =
+        (l1_len * 6 < 120) ? (uint16_t)((128 - (l1_len * 6)) / 2) : 6;
     tft_draw_string(l1_x, 68, l1, line1_fg, TFT_COLOR_CARD_BG, 1);
   }
 
   const char *l2 = s_status_banner_line2[0] ? s_status_banner_line2 : "";
   if (l2[0]) {
     size_t l2_len = strlen(l2);
-    uint16_t l2_x = (l2_len * 6 < 120) ? (uint16_t)((128 - (l2_len * 6)) / 2) : 6;
+    uint16_t l2_x =
+        (l2_len * 6 < 120) ? (uint16_t)((128 - (l2_len * 6)) / 2) : 6;
     tft_draw_string(l2_x, 96, l2, TFT_COLOR_WHITE, TFT_COLOR_CARD_BG, 1);
   }
 }
@@ -1777,7 +1795,8 @@ static void tft_screen_task(void *pvParameters) {
             s_panic_banner_redraw = false;
             s_status_banner_active = false;
             tft_render_panic_banner(rem_sec, do_full);
-          } else if (s_status_banner_until_us > 0 && now_us < s_status_banner_until_us) {
+          } else if (s_status_banner_until_us > 0 &&
+                     now_us < s_status_banner_until_us) {
             if (s_panic_banner_active) {
               s_panic_banner_active = false;
               s_panic_banner_until_us = 0;
@@ -1827,14 +1846,17 @@ void tft_request_refresh(void) {
 void tft_show_panic_banner(const char *actuator_label, uint32_t lockout_ms) {
   if (!s_tft_available)
     return;
-  const char *next_lbl = (actuator_label && actuator_label[0]) ? actuator_label : "ACTUATOR";
-  bool label_changed = (strncmp(s_panic_banner_label, next_lbl, sizeof(s_panic_banner_label) - 1) != 0);
+  const char *next_lbl =
+      (actuator_label && actuator_label[0]) ? actuator_label : "ACTUATOR";
+  bool label_changed = (strncmp(s_panic_banner_label, next_lbl,
+                                sizeof(s_panic_banner_label) - 1) != 0);
   if (!s_panic_banner_active || label_changed) {
     strncpy(s_panic_banner_label, next_lbl, sizeof(s_panic_banner_label) - 1);
     s_panic_banner_label[sizeof(s_panic_banner_label) - 1] = '\0';
     s_panic_banner_redraw = true;
   }
-  s_panic_banner_until_us = esp_timer_get_time() + ((int64_t)lockout_ms * 1000LL);
+  s_panic_banner_until_us =
+      esp_timer_get_time() + ((int64_t)lockout_ms * 1000LL);
   if (s_tft_task_handle) {
     xTaskNotifyGive(s_tft_task_handle);
   }
@@ -1882,7 +1904,8 @@ tft_screen_id_t tft_get_current_screen(void) { return s_current_screen; }
 tft_state_t tft_hal_get_state(void) { return s_tft_state; }
 
 bool tft_hal_wait_idle(uint32_t timeout_ms) {
-  if (!s_tft_available) return true;
+  if (!s_tft_available)
+    return true;
   TickType_t start = xTaskGetTickCount();
   TickType_t limit = pdMS_TO_TICKS(timeout_ms);
   while ((xTaskGetTickCount() - start) < limit) {
@@ -1901,7 +1924,8 @@ void tft_hal_pause_and_wait_idle(void) {
   }
   s_tft_pause_requested = true;
   if (s_tft_pause_depth == 0 && s_tft_render_mutex) {
-    /* Blocks until any in-flight TFT render completes and sets TFT_STATE_IDLE */
+    /* Blocks until any in-flight TFT render completes and sets TFT_STATE_IDLE
+     */
     xSemaphoreTake(s_tft_render_mutex, portMAX_DELAY);
   }
   s_tft_pause_depth++;
@@ -1936,7 +1960,8 @@ static void tft_run_st7735_init_sequence(void) {
   if (!s_spi_dev)
     return;
 
-  // Cold-Boot Safe Hardware Reset Sequence (extended pulse for external PSU rail rise)
+  // Cold-Boot Safe Hardware Reset Sequence (extended pulse for external PSU
+  // rail rise)
   gpio_set_level((gpio_num_t)PIN_TFT_RST, 1);
   vTaskDelay(pdMS_TO_TICKS(10));
   gpio_set_level((gpio_num_t)PIN_TFT_RST, 0);
@@ -1947,7 +1972,8 @@ static void tft_run_st7735_init_sequence(void) {
   // ST7735 Initialization Sequence (128x160 resolution)
   esp_err_t init_tx_err = tft_write_cmd(0x01); // Software Reset
   if (init_tx_err != ESP_OK) {
-    ESP_LOGE(TAG, "TFT initial SPI cmd 0x01 failed: %s", esp_err_to_name(init_tx_err));
+    ESP_LOGE(TAG, "TFT initial SPI cmd 0x01 failed: %s",
+             esp_err_to_name(init_tx_err));
   }
   vTaskDelay(pdMS_TO_TICKS(150));
 
@@ -2023,7 +2049,8 @@ static void tft_run_st7735_init_sequence(void) {
                              0x2E, 0x2E, 0x37, 0x3F, 0x00, 0x00, 0x02, 0x10};
   tft_write_data(gamma_n, sizeof(gamma_n));
 
-  // Clear full 128x160 GRAM to BLACK BEFORE Display ON so panel never shows blank white
+  // Clear full 128x160 GRAM to BLACK BEFORE Display ON so panel never shows
+  // blank white
   s_tft_available = true;
   tft_fill_screen(TFT_COLOR_BLACK);
 
@@ -2043,14 +2070,14 @@ esp_err_t tft_hal_init(void) {
 #else
   s_tft_state = TFT_STATE_INITIALIZING;
   s_tft_first_frame_done = false;
-  ESP_LOGI(
-      TAG,
-      "Initializing ST7735 1.8\" TFT on dedicated SPI3_HOST "
-      "(SCK=%d, MOSI=%d, CS=%d, DC=%d, RST=%d)...",
-      PIN_TFT_SCK, PIN_TFT_MOSI, PIN_TFT_CS, PIN_TFT_DC, PIN_TFT_RST);
+  ESP_LOGI(TAG,
+           "Initializing ST7735 1.8\" TFT on dedicated SPI3_HOST "
+           "(SCK=%d, MOSI=%d, CS=%d, DC=%d, RST=%d)...",
+           PIN_TFT_SCK, PIN_TFT_MOSI, PIN_TFT_CS, PIN_TFT_DC, PIN_TFT_RST);
 
   // 1. Reset & configure DC and RST control GPIOs cleanly
-  //    (GPIO 42 is JTAG MTMS by default on ESP32-S3 — gpio_reset_pin detaches JTAG mux;
+  //    (GPIO 42 is JTAG MTMS by default on ESP32-S3 — gpio_reset_pin detaches
+  //    JTAG mux;
   //     PIN_TFT_CS is owned exclusively by ESP-IDF SPI3_HOST master driver)
   gpio_reset_pin((gpio_num_t)PIN_TFT_DC);
   gpio_reset_pin((gpio_num_t)PIN_TFT_RST);
@@ -2072,7 +2099,8 @@ esp_err_t tft_hal_init(void) {
   gpio_set_level((gpio_num_t)PIN_TFT_DC, 1);
   gpio_set_level((gpio_num_t)PIN_TFT_RST, 1);
 
-  // 2. Initialize dedicated SPI3_HOST bus for TFT (isolated from MicroSD SPI2_HOST)
+  // 2. Initialize dedicated SPI3_HOST bus for TFT (isolated from MicroSD
+  // SPI2_HOST)
   spi_bus_config_t tft_buscfg = {
       .miso_io_num = -1, /* ST7735 is write-only */
       .mosi_io_num = PIN_TFT_MOSI,
@@ -2092,12 +2120,13 @@ esp_err_t tft_hal_init(void) {
 
   // 3. Attach TFT device to dedicated SPI3_HOST bus
   //    Use 1 MHz for maximum signal integrity across GPIO Matrix + jumper wires
-  //    (2048-byte DMA batches keep full-screen clear ~330 ms and 1 Hz updates ~20 ms)
+  //    (2048-byte DMA batches keep full-screen clear ~330 ms and 1 Hz updates
+  //    ~20 ms)
   spi_device_interface_config_t devcfg = {
       .clock_speed_hz = 1 * 1000 * 1000,
       .mode = 0,                  // SPI mode 0
       .spics_io_num = PIN_TFT_CS, // CS pin GPIO 14
-      .queue_size = 1,            /* polling transmit only, no queued transactions */
+      .queue_size = 1, /* polling transmit only, no queued transactions */
       .flags = 0};
 
   ret = spi_bus_add_device(SPI3_HOST, &devcfg, &s_spi_dev);

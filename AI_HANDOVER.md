@@ -1,25 +1,26 @@
-# AI HANDOVER - SP-101-PHYSICAL-ESTOP-RELEASE-AND-LIVE-OTA-VERIFY (latest)
+# AI HANDOVER - SP-102-DS18B20-GLITCH-HARDENING-AND-3X30S-OVERTEMP-CONFIRM (latest)
 
 ## Status
-COMPLETE & VERIFIED ON LIVE OTA HARDWARE (`esp32-esp32-gh-01.local` / `192.168.0.170`, partition `ota_1`) — ESP32 Firmware Build PASS (`0x1bb4e0` bytes / 42% free, ESP-IDF `v5.5.5`), WiFi OTA Upload & Commit PASS (`23.5 s` → `ota_1`, `RUNNING / HEALTHY`), Live `GET /api/v1/alarms` `createdAtIso` & `resolvedAtIso` PASS.
-**Safe Point**: `SP-101`
+COMPLETE (FIRMWARE BUILD PASS) — ESP32 Firmware Build PASS (`0x1bbde0` bytes / 42% free, ESP-IDF `v5.5.5`, 0 errors, 0 new warnings). Ready for WiFi OTA upload and on-site verification.
+**Safe Point**: `SP-102`
 
-### 1. Summary of Changes (`SP-101`)
-- **`esp32/main/services/panel_button_mgr.c`:**
-  - Moved `BUTTON_MODE` (`GPIO 0`) 3s long-press execution out of `Tmr Svc` timer callback onto `panel_btn_worker_task` (bumped Internal RAM stack `4096 B → 5120 B`) to prevent stack overflow or flash-cache crashes during WiFi SoftAP toggle or NVS/SPIFFS safety recovery.
-  - Added context-aware `handle_mode_long_press()`:
-    - When `EMERGENCY_STOP` or `SAFETY_FAULT` is active: calls `safety_monitor_request_recovery()` (all actuators remain OFF), triggers `telemetry_mgr_trigger_transition("SAFETY_RECOVERY")`, plays 2× confirm beeps + green TFT `E-STOP OFF / SYSTEM SAFE` banner (`2.5 s`). If a physical hazard remains active (`WATER_TEMP_HIGH`, `SAFETY_SENSOR_STALE`, `MAINTENANCE_REQUIRED`), denies release with 3× rapid beeps + red TFT `RESUME DENY` banner showing the exact blocking reason (`3 s`).
-    - When in `NORMAL` mode: safely toggles SoftAP / Direct Local Mode with 1× short beep + green TFT `SOFTAP ON / OFF` banner (`2 s`) without error.
-- **`esp32/main/hal/tft_hal.h` & `esp32/main/hal/tft_hal.c`:**
-  - Added thread-safe, non-blocking `tft_show_status_banner(header, line1, line2, is_error, duration_ms)` rendered on `tft_screen_task` (below `PANIC STOP` priority) with automatic screen restore.
-- **`docs/COMPONENT_PIN_MAP.md`:**
-  - Documented Button 1 (`GPIO 0`) dual-mode 3s long-press behavior (E-Stop release vs SoftAP toggle).
+### 1. Summary of Changes (`SP-102`)
+- **`esp32/main/hal/sensor_hal.h` & `esp32/main/hal/sensor_hal.c`:**
+  - Added `int64_t temp_updated_ms` to `sensor_readings_t` to track fresh accepted DS18B20 conversions.
+  - Fixed critical GPIO 17 pull-mode enum bug (`gpio_set_pull_mode(..., GPIO_PULLUP_ENABLE)` previously passed `1` = `GPIO_PULLDOWN_ONLY`), migrating `PIN_IN_TEMP_DS18B20` to explicit `GPIO_MODE_INPUT_OUTPUT_OD` with `pull_up_en = GPIO_PULLUP_ENABLE` / `pull_down_en = GPIO_PULLDOWN_DISABLE`.
+  - Updated 1-Wire bit-banging (`ds18b20_reset`, `ds18b20_write_bit`, `ds18b20_read_bit`) to pure open-drain level switching (`0` = drive LOW, `1` = release HIGH) for `< 15 µs` read-slot accuracy and zero push-pull contention.
+  - Rejected DS18B20 Power-On Reset sentinel **`+85.00 °C` (`raw == 0x0550`)** and invalid scratchpad config register bytes (`(scratchpad[4] & 0x9F) != 0x1F`), immediately triggering a fresh `0x44` re-conversion on fast retry (`2 s`).
+  - Added 1-step spike re-verification (`|ΔT| > 15.0 °C` held once and re-converted in `2 s`) and 2-retry transient-glitch latch (without advancing `temp_updated_ms`).
+- **`esp32/main/services/safety_monitor.c`:**
+  - Replaced single-sample instant `WATER_TEMP_HIGH` E-Stop with a non-blocking **3× every 30 seconds (~90 s)** confirmation state machine requiring fresh DS18B20 readings (`temp_updated_ms` advanced, age `≤ 60 s`) at each check. Auto-cancels immediately if temperature drops `≤ 45.0 °C` or sensor becomes unavailable/stale.
+  - Included measured temperature and confirmation count (`confirmed 3/3 every 30s, measured: %.2f C`) in fault and recovery-denial messages.
+  - Aligned `alarm_mgr_raise(ALARM_PRIO_CRITICAL, fault_code, ...)` right after `actuator_hal_emergency_stop()` (before `command_mgr_notify_safety_trip()`) so fault cause timestamp matches E-Stop without 2-second lag, and cleared pending over-temp state on recovery.
+- **Canonical Docs:**
+  - Updated `docs/COMPONENT_PIN_MAP.md` and `docs/HARDWARE_WIRING_MAP.md` (Section 2.4, 2.13, and 3.1).
 
 ### 2. Verification Evidence
-- **ESP32 Firmware Build (`scripts/build_esp32.ps1`, ESP-IDF `v5.5.5`):** PASS (`agrotech_esp32.bin` `0x1bb4e0` bytes, 42% free, 0 errors/warnings).
-- **Live WiFi OTA (`192.168.0.169` → DHCP reboot `192.168.0.170`):** PASS (`1773.22 KB` in `23.5 s`, `COMMITTED` to `ota_1`, `uptimeSec=177`, `runtimeState=RUNNING`, `health=HEALTHY`).
-- **Live Alarm Wall-Clock Verification (`GET /api/v1/alarms` on `192.168.0.170`):** PASS (`createdAtIso: "2026-12-12T05:35:21Z"`, `resolvedAtIso: "2026-12-12T05:35:22Z"`, restored cleanly to `RUNNING` / `0` active alarms).
-- **Physical Panel Button 1 (`GPIO 0`) Hold Test:** Ready for on-site physical operator verification in the GH.
+- **ESP32 Firmware Build (`scripts/build_esp32.ps1`, ESP-IDF `v5.5.5`):** PASS (`agrotech_esp32.bin` `0x1bbde0` bytes, 42% free, 0 errors, 0 new warnings).
+- **Physical / Live Hardware Verification:** Pending WiFi OTA flash (`scripts/deploy_ota.ps1`) to controller and physical check of 4.7 kΩ pull-up / DS18B20 wiring at the GH panel.
 
 ### 3. Next Action
-- Operator can verify physical `MODE (GPIO 0)` 3s hold in the GH (both in normal mode for SoftAP toggle and during E-Stop for physical release), and hard-refresh Web UI (`Ctrl+F5`) to see alarm wall-clock times (`HH:MM:SS`) in `AlarmManagerOverlay`. Note that controller DHCP IP is currently `192.168.0.170` (`esp32-esp32-gh-01.local`).
+- Deploy the compiled `esp32/build/agrotech_esp32.bin` via WiFi OTA (`scripts/deploy_ota.ps1`) once the ESP32 controller is reachable on LAN, and verify physical DS18B20 4.7 kΩ pull-up resistor & cable routing away from 220V AC relay/pump wires.

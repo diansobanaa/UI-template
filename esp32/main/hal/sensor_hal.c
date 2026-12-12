@@ -110,6 +110,14 @@ static ds18b20_state_t s_ds18b20_state = DS18B20_STATE_IDLE;
 static uint32_t s_ds18b20_start_tick = 0;
 static portMUX_TYPE s_ds18b20_mux = portMUX_INITIALIZER_UNLOCKED;
 
+/* DS18B20 transient-glitch latch & spike-verification state (SP-102) */
+static float s_last_valid_ds_temp = 0.0f;
+static bool s_has_valid_ds_temp = false;
+static uint8_t s_ds_fail_streak = 0;
+static uint8_t s_ds_spike_streak = 0;
+#define DS18B20_TRANSIENT_LATCH_MAX_FAILS 2U
+#define DS18B20_SPIKE_DELTA_THRESHOLD_C   15.0f
+
 static sensor_retry_tracker_t s_ds18b20_tracker = {
     .state = SENSOR_RETRY_STATE_ONLINE,
     .retry_count = 0,
@@ -240,6 +248,7 @@ esp_err_t sensor_hal_manual_retry(const char *sensor_id) {
     s_ds18b20_tracker.next_retry_ms = 0;
     s_ds18b20_tracker.last_attempt_ms = -(int64_t)DS18B20_POLL_INTERVAL_MS;
     s_ds18b20_state = DS18B20_STATE_IDLE;
+    s_ds_spike_streak = 0;
 
     if (s_sensor_lock &&
         xSemaphoreTake(s_sensor_lock, pdMS_TO_TICKS(50)) == pdTRUE) {
@@ -366,13 +375,16 @@ static uint8_t ds18b20_calc_crc8(const uint8_t *data, size_t len) {
   return crc;
 }
 
-/* Minimal 1-Wire DS18B20 Driver with Critical Section Protection */
+/* Minimal 1-Wire DS18B20 Driver (Open-Drain + Critical Section Protection)
+ * Uses GPIO_MODE_INPUT_OUTPUT_OD configured in sensor_hal_init():
+ *   level 0 -> actively pulls bus LOW
+ *   level 1 -> releases bus (Hi-Z, pulled HIGH by external 4.7k pull-up)
+ * Avoids push-pull contention and gpio_set_direction() overhead inside 1-Wire slots. */
 static esp_err_t ds18b20_reset(gpio_num_t pin) {
-  gpio_set_direction(pin, GPIO_MODE_OUTPUT);
   gpio_set_level(pin, 0);
   ets_delay_us(480);
   portENTER_CRITICAL(&s_ds18b20_mux);
-  gpio_set_direction(pin, GPIO_MODE_INPUT);
+  gpio_set_level(pin, 1); /* Release open-drain bus */
   ets_delay_us(70);
   int presence = gpio_get_level(pin);
   portEXIT_CRITICAL(&s_ds18b20_mux);
@@ -382,16 +394,15 @@ static esp_err_t ds18b20_reset(gpio_num_t pin) {
 
 static void ds18b20_write_bit(gpio_num_t pin, int bit) {
   portENTER_CRITICAL(&s_ds18b20_mux);
-  gpio_set_direction(pin, GPIO_MODE_OUTPUT);
   gpio_set_level(pin, 0);
   if (bit) {
     ets_delay_us(6);
-    gpio_set_direction(pin, GPIO_MODE_INPUT);
+    gpio_set_level(pin, 1);
     portEXIT_CRITICAL(&s_ds18b20_mux);
     ets_delay_us(64);
   } else {
     ets_delay_us(60);
-    gpio_set_direction(pin, GPIO_MODE_INPUT);
+    gpio_set_level(pin, 1);
     portEXIT_CRITICAL(&s_ds18b20_mux);
     ets_delay_us(10);
   }
@@ -399,11 +410,10 @@ static void ds18b20_write_bit(gpio_num_t pin, int bit) {
 
 static int ds18b20_read_bit(gpio_num_t pin) {
   portENTER_CRITICAL(&s_ds18b20_mux);
-  gpio_set_direction(pin, GPIO_MODE_OUTPUT);
   gpio_set_level(pin, 0);
   ets_delay_us(2);
-  gpio_set_direction(pin, GPIO_MODE_INPUT);
-  ets_delay_us(10);
+  gpio_set_level(pin, 1); /* Release open-drain bus */
+  ets_delay_us(9);        /* Sample ~11-12 us after falling edge (< 15 us spec) */
   int bit = gpio_get_level(pin);
   portEXIT_CRITICAL(&s_ds18b20_mux);
   ets_delay_us(55);
@@ -484,7 +494,28 @@ static sensor_state_t ds18b20_read_result(gpio_num_t pin, float *out_temp) {
       continue;
     }
 
+    /* Validate DS18B20 configuration register format: bit7=0, bits4..0=11111
+     * (valid values: 0x1F, 0x3F, 0x5F, 0x7F). Guards against rare noise frames
+     * that pass 8-bit CRC by chance. */
+    if ((scratchpad[4] & 0x9F) != 0x1F) {
+      ESP_LOGW(TAG, "DS18B20 invalid config byte 0x%02X (attempt %d/3)",
+               scratchpad[4], attempt + 1);
+      ets_delay_us(10000);
+      continue;
+    }
+
     int16_t raw = (int16_t)((scratchpad[1] << 8) | scratchpad[0]);
+    /* Reject DS18B20 Power-On Reset (POR) sentinel +85.00 C (0x0550 = 1360).
+     * Occurs when the probe experiences a brief VCC brownout or misses Convert T
+     * (0x44) — its CRC-8 is still valid! Return immediately so the poll state
+     * machine issues a fresh 0x44 conversion on the fast retry cadence. */
+    if (raw == 0x0550) {
+      ESP_LOGW(TAG,
+               "DS18B20 returned Power-On Reset value 85.00 C (0x0550) — "
+               "rejecting as brownout/missed conversion; scheduling fresh re-convert");
+      return SENSOR_STATE_INVALID;
+    }
+
     float temp = (float)raw / 16.0f;
 
     /* Physical range check (-55 C to +125 C) */
@@ -882,9 +913,16 @@ esp_err_t sensor_hal_init(void) {
   gpio_pullup_en(PIN_IN_FLOAT_LOWER_GH2);
   gpio_pulldown_dis(PIN_IN_FLOAT_LOWER_GH2);
 
-  /* 3. Configure 1-Wire DS18B20 pin */
-  gpio_set_direction(PIN_IN_TEMP_DS18B20, GPIO_MODE_INPUT);
-  gpio_set_pull_mode(PIN_IN_TEMP_DS18B20, GPIO_PULLUP_ENABLE);
+  /* 3. Configure 1-Wire DS18B20 pin (Open-Drain + Pull-Up enabled, Pull-Down disabled).
+   * FIX(SP-102): Previously called gpio_set_pull_mode(..., GPIO_PULLUP_ENABLE) which
+   * passed value 1 (GPIO_PULLDOWN_ONLY in gpio_pull_mode_t!), weakening the 1-Wire bus. */
+  gpio_config_t ds_conf = {.mode = GPIO_MODE_INPUT_OUTPUT_OD,
+                           .pull_up_en = GPIO_PULLUP_ENABLE,
+                           .pull_down_en = GPIO_PULLDOWN_DISABLE,
+                           .intr_type = GPIO_INTR_DISABLE,
+                           .pin_bit_mask = (1ULL << PIN_IN_TEMP_DS18B20)};
+  ESP_ERROR_CHECK(gpio_config(&ds_conf));
+  gpio_set_level(PIN_IN_TEMP_DS18B20, 1); /* Release bus HIGH (external 4.7k pull-up) */
 
   /* 4. Configure Tamper Loop Security Pin */
 #if FEATURE_TAMPER_LOOP_ENABLED
@@ -1238,28 +1276,60 @@ esp_err_t sensor_hal_poll(void) {
             s_ds18b20_tracker.state = SENSOR_RETRY_STATE_RETRYING;
           }
         }
-        s_current_readings.temp_state =
-            (s_ds18b20_tracker.state == SENSOR_RETRY_STATE_RETRY_EXHAUSTED)
-                ? SENSOR_STATE_RETRY_EXHAUSTED
-                : SENSOR_STATE_DISCONNECTED;
+        s_ds_fail_streak++;
+        if (s_ds18b20_tracker.state == SENSOR_RETRY_STATE_RETRY_EXHAUSTED) {
+          s_has_valid_ds_temp = false;
+          s_current_readings.temp_state = SENSOR_STATE_RETRY_EXHAUSTED;
+        } else if (!s_has_valid_ds_temp ||
+                   s_ds_fail_streak > DS18B20_TRANSIENT_LATCH_MAX_FAILS) {
+          s_has_valid_ds_temp = false;
+          s_current_readings.temp_state = SENSOR_STATE_DISCONNECTED;
+        }
       }
     }
   } else if (s_ds18b20_state == DS18B20_STATE_WAIT_CONV) {
     if ((xTaskGetTickCount() - s_ds18b20_start_tick) >= pdMS_TO_TICKS(750)) {
-      s_current_readings.temp_state =
+      sensor_state_t ds_res =
           ds18b20_read_result(PIN_IN_TEMP_DS18B20, &temp_val);
-      if (s_current_readings.temp_state == SENSOR_STATE_VALID) {
-        if (s_ds18b20_tracker.in_failure_episode || s_ds_is_periodic_probe) {
-          ESP_LOGI(TAG, "[SENSOR_RETRY] DS18B20 recovery successful");
+      if (ds_res == SENSOR_STATE_VALID) {
+        /* Plausibility / Slew-Rate Guard (SP-102):
+         * A single >15 C jump in one 20s poll window is physically implausible for a
+         * nutrient tank. Hold the prior valid reading once and schedule an immediate
+         * fresh re-conversion (2s) before accepting into telemetry/safety. */
+        float delta_c = temp_val - s_last_valid_ds_temp;
+        if (delta_c < 0.0f)
+          delta_c = -delta_c;
+        if (s_has_valid_ds_temp && delta_c > DS18B20_SPIKE_DELTA_THRESHOLD_C &&
+            s_ds_spike_streak == 0) {
+          s_ds_spike_streak = 1;
+          s_last_ds18b20_poll_ms =
+              ds_now_ms - DS18B20_POLL_INTERVAL_MS + DS18B20_RETRY_INTERVAL_MS;
+          ESP_LOGW(TAG,
+                   "DS18B20 sudden jump rejected pending re-verify: %.2f C -> %.2f C "
+                   "(delta=%.2f C > %.1f C); re-converting in %d ms",
+                   s_last_valid_ds_temp, temp_val, delta_c,
+                   DS18B20_SPIKE_DELTA_THRESHOLD_C, DS18B20_RETRY_INTERVAL_MS);
+        } else {
+          if (s_ds18b20_tracker.in_failure_episode || s_ds_is_periodic_probe) {
+            ESP_LOGI(TAG, "[SENSOR_RETRY] DS18B20 recovery successful");
+          }
+          s_ds18b20_tracker.in_failure_episode = false;
+          s_ds18b20_tracker.retry_count = 0;
+          s_ds18b20_tracker.state = SENSOR_RETRY_STATE_ONLINE;
+          s_ds_fail_streak = 0;
+          s_ds_spike_streak = 0;
+          s_last_valid_ds_temp = temp_val;
+          s_has_valid_ds_temp = true;
+          s_current_readings.temperature_c = temp_val;
+          s_current_readings.temp_state = SENSOR_STATE_VALID;
+          s_current_readings.temp_updated_ms = ds_now_ms;
+          s_last_ds18b20_poll_ms = ds_now_ms;
+          ESP_LOGI(TAG, "DS18B20 read success on GPIO %d: Water Temp=%.2f C",
+                   PIN_IN_TEMP_DS18B20, temp_val);
         }
-        s_ds18b20_tracker.in_failure_episode = false;
-        s_ds18b20_tracker.retry_count = 0;
-        s_ds18b20_tracker.state = SENSOR_RETRY_STATE_ONLINE;
-        s_current_readings.temperature_c = temp_val;
-        s_last_ds18b20_poll_ms = ds_now_ms;
-        ESP_LOGI(TAG, "DS18B20 read success on GPIO %d: Water Temp=%.2f C",
-                 PIN_IN_TEMP_DS18B20, temp_val);
       } else {
+        s_ds_spike_streak = 0;
+        s_ds_fail_streak++;
         if (s_ds_is_periodic_probe) {
           s_ds18b20_tracker.state = SENSOR_RETRY_STATE_RETRY_EXHAUSTED;
           s_ds18b20_tracker.in_failure_episode = false;
@@ -1284,8 +1354,15 @@ esp_err_t sensor_hal_poll(void) {
           }
         }
         if (s_ds18b20_tracker.state == SENSOR_RETRY_STATE_RETRY_EXHAUSTED) {
+          s_has_valid_ds_temp = false;
           s_current_readings.temp_state = SENSOR_STATE_RETRY_EXHAUSTED;
+        } else if (!s_has_valid_ds_temp ||
+                   s_ds_fail_streak > DS18B20_TRANSIENT_LATCH_MAX_FAILS) {
+          s_has_valid_ds_temp = false;
+          s_current_readings.temp_state = ds_res;
         }
+        /* Else: preserve last valid temperature_c and temp_state=VALID through
+         * brief 1-2 retry transients WITHOUT advancing temp_updated_ms. */
       }
       s_ds18b20_state = DS18B20_STATE_IDLE;
     }

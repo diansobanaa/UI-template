@@ -222,8 +222,8 @@ export function AddFertigationDrawer({
       repeat: isFallbackMode
         ? "Every Day"
         : trigger === "days-of-week"
-        ? (days.join(", ") as RepeatMode)
-        : repeat,
+          ? (days.join(", ") as RepeatMode)
+          : repeat,
       intervalHours: currentIntervalHours,
       intervalMin: currentIntervalMin,
       date: !isFallbackMode && trigger === "specific-date" ? date : undefined,
@@ -251,8 +251,8 @@ export function AddFertigationDrawer({
           const val = idx === 0
             ? (recipe.dosingAml ?? (recipe as any).nutrientAml ?? 150)
             : idx === 1
-            ? (recipe.dosingBml ?? (recipe as any).nutrientBml ?? 150)
-            : undefined;
+              ? (recipe.dosingBml ?? (recipe as any).nutrientBml ?? 150)
+              : undefined;
           if (val != null) {
             map[comp.componentId] = String(val);
           }
@@ -402,9 +402,9 @@ export function AddFertigationDrawer({
       rawWaterStartThresholdPercent: number(rawWaterStartThresholdPercent, { label: "Threshold (%)", positive: true, min: 1, max: 100 }),
       ppm: targetMode === "ppm"
         ? (!nutrientPpmCal?.calibrated
-            ? "Kalibrasi Nutrisi PPM belum dilakukan di ESP32. Lakukan kalibrasi terlebih dahulu di halaman Kalibrasi."
-            : number(ppm, { label: "Target PPM", positive: true, max: NUTRIENT_PPM_MAX_TARGET }) ||
-              (ppmTranslation && !ppmTranslation.valid ? (ppmTranslation.error || "Target PPM tidak valid.") : null))
+          ? "Kalibrasi Nutrisi PPM belum dilakukan di ESP32. Lakukan kalibrasi terlebih dahulu di halaman Kalibrasi."
+          : number(ppm, { label: "Target PPM", positive: true, max: NUTRIENT_PPM_MAX_TARGET }) ||
+          (ppmTranslation && !ppmTranslation.valid ? (ppmTranslation.error || "Target PPM tidak valid.") : null))
         : null,
       dosingChannels:
         targetMode === "volume" && dosingComponents.length > 0
@@ -427,13 +427,13 @@ export function AddFertigationDrawer({
     form.submit(async () => {
       const currentChannels = targetMode === "volume"
         ? dosingComponents
-            .map((c) => ({
-              componentId: c.componentId,
-              requestedMl: Number(dosingChannels[c.componentId] || 0),
-              ...(c.calibrationId ? { calibrationId: c.calibrationId } : {}),
-              ...(c.calibrationVersion ? { calibrationVersion: c.calibrationVersion } : {}),
-            }))
-            .filter((c) => c.requestedMl > 0)
+          .map((c) => ({
+            componentId: c.componentId,
+            requestedMl: Number(dosingChannels[c.componentId] || 0),
+            ...(c.calibrationId ? { calibrationId: c.calibrationId } : {}),
+            ...(c.calibrationVersion ? { calibrationVersion: c.calibrationVersion } : {}),
+          }))
+          .filter((c) => c.requestedMl > 0)
         : [];
 
       const targetW = Number(water) || recipe?.waterL || 80;
@@ -441,55 +441,55 @@ export function AddFertigationDrawer({
       const chA = targetMode === "ppm" && ppmResolved?.valid
         ? ppmResolved.dosingAml
         : Number(
-            currentChannels[0]?.requestedMl ||
-            dosingChannels[dosingComponents[0]?.componentId] ||
-            (recipe as any)?.dosingAml ||
-            (recipe as any)?.nutrientAml ||
-            recipe?.dosingChannels?.[0]?.requestedMl ||
-            Math.round(targetW * 1.875)
-          );
+          currentChannels[0]?.requestedMl ||
+          dosingChannels[dosingComponents[0]?.componentId] ||
+          (recipe as any)?.dosingAml ||
+          (recipe as any)?.nutrientAml ||
+          recipe?.dosingChannels?.[0]?.requestedMl ||
+          Math.round(targetW * 1.875)
+        );
       const chB = targetMode === "ppm" && ppmResolved?.valid
         ? ppmResolved.dosingBml
         : Number(
-            currentChannels[1]?.requestedMl ||
-            dosingChannels[dosingComponents[1]?.componentId] ||
-            (recipe as any)?.dosingBml ||
-            (recipe as any)?.nutrientBml ||
-            recipe?.dosingChannels?.[1]?.requestedMl ||
-            Math.round(targetW * 1.875)
-          );
+          currentChannels[1]?.requestedMl ||
+          dosingChannels[dosingComponents[1]?.componentId] ||
+          (recipe as any)?.dosingBml ||
+          (recipe as any)?.nutrientBml ||
+          recipe?.dosingChannels?.[1]?.requestedMl ||
+          Math.round(targetW * 1.875)
+        );
 
       const finalChannels = targetMode === "ppm" && ppmResolved?.valid
         ? [
-            {
-              componentId: dosingComponents[0]?.componentId || "pump_dosing_a",
-              requestedMl: ppmResolved.dosingAml,
-              ...(dosingComponents[0]?.calibrationId ? { calibrationId: dosingComponents[0].calibrationId } : {}),
-              ...(dosingComponents[0]?.calibrationVersion ? { calibrationVersion: dosingComponents[0].calibrationVersion } : {}),
-            },
-            {
-              componentId: dosingComponents[1]?.componentId || "pump_dosing_b",
-              requestedMl: ppmResolved.dosingBml,
-              ...(dosingComponents[1]?.calibrationId ? { calibrationId: dosingComponents[1].calibrationId } : {}),
-              ...(dosingComponents[1]?.calibrationVersion ? { calibrationVersion: dosingComponents[1].calibrationVersion } : {}),
-            },
-          ]
+          {
+            componentId: dosingComponents[0]?.componentId || "pump_dosing_a",
+            requestedMl: ppmResolved.dosingAml,
+            ...(dosingComponents[0]?.calibrationId ? { calibrationId: dosingComponents[0].calibrationId } : {}),
+            ...(dosingComponents[0]?.calibrationVersion ? { calibrationVersion: dosingComponents[0].calibrationVersion } : {}),
+          },
+          {
+            componentId: dosingComponents[1]?.componentId || "pump_dosing_b",
+            requestedMl: ppmResolved.dosingBml,
+            ...(dosingComponents[1]?.calibrationId ? { calibrationId: dosingComponents[1].calibrationId } : {}),
+            ...(dosingComponents[1]?.calibrationVersion ? { calibrationVersion: dosingComponents[1].calibrationVersion } : {}),
+          },
+        ]
         : currentChannels.length > 0
-        ? currentChannels
-        : (recipe?.dosingChannels && recipe.dosingChannels.length > 0)
-        ? recipe.dosingChannels
-        : [
-            { componentId: dosingComponents[0]?.componentId || "dosing_a", requestedMl: chA },
-            { componentId: dosingComponents[1]?.componentId || "dosing_b", requestedMl: chB },
-          ];
+          ? currentChannels
+          : (recipe?.dosingChannels && recipe.dosingChannels.length > 0)
+            ? recipe.dosingChannels
+            : [
+              { componentId: dosingComponents[0]?.componentId || "dosing_a", requestedMl: chA },
+              { componentId: dosingComponents[1]?.componentId || "dosing_b", requestedMl: chB },
+            ];
 
       const finalTrigger = isFallbackMode ? "specific-time" : trigger;
       const finalTime = isFallbackMode ? "" : time;
       const finalRepeat = isFallbackMode
         ? "Every Day"
         : trigger === "days-of-week"
-        ? (days.join(", ") as RepeatMode)
-        : repeat;
+          ? (days.join(", ") as RepeatMode)
+          : repeat;
       const finalIntervalMin = !isFallbackMode && trigger === "interval"
         ? Math.max(1, ((intervalH.trim() === "" ? 0 : Number(intervalH)) * 60) + (intervalM.trim() === "" ? 0 : Number(intervalM)))
         : undefined;
@@ -655,11 +655,10 @@ export function AddFertigationDrawer({
                     </div>
                     {recipeMessage && (
                       <div
-                        className={`flex items-start gap-2 rounded-lg p-2.5 text-xs font-medium leading-relaxed ${
-                          recipeMessage.type === "success"
+                        className={`flex items-start gap-2 rounded-lg p-2.5 text-xs font-medium leading-relaxed ${recipeMessage.type === "success"
                             ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
                             : "bg-amber-50 text-amber-800 border border-amber-200"
-                        }`}
+                          }`}
                       >
                         {recipeMessage.type === "success" ? (
                           <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 mt-0.5" />
@@ -781,11 +780,10 @@ export function AddFertigationDrawer({
                               key={preset}
                               type="button"
                               onClick={() => setMixingLeadTimeMinutes(String(preset))}
-                              className={`rounded-full px-2.5 py-1 font-mono text-[11px] font-semibold transition-all duration-200 active:scale-95 ${
-                                isActive
+                              className={`rounded-full px-2.5 py-1 font-mono text-[11px] font-semibold transition-all duration-200 active:scale-95 ${isActive
                                   ? "border border-cyan-400/50 bg-cyan-500/25 text-cyan-200 shadow-[0_0_12px_rgba(6,182,212,0.25)] ring-1 ring-cyan-400/30"
                                   : "border border-white/10 bg-white/5 text-slate-400 hover:border-white/20 hover:text-slate-200"
-                              }`}
+                                }`}
                             >
                               {preset}m{preset === 15 ? " (Std)" : ""}
                             </button>
@@ -841,9 +839,8 @@ export function AddFertigationDrawer({
                             key={d}
                             type="button"
                             onClick={() => setDays((prev) => (active ? prev.filter((x) => x !== d) : [...prev, d]))}
-                            className={`h-9 w-12 cursor-pointer rounded-lg border text-[13px] font-medium transition ${
-                              active ? "border-blue-600 bg-blue-600 text-white" : "border-slate-200 bg-white text-slate-600 hover:border-slate-300"
-                            }`}
+                            className={`h-9 w-12 cursor-pointer rounded-lg border text-[13px] font-medium transition ${active ? "border-blue-600 bg-blue-600 text-white" : "border-slate-200 bg-white text-slate-600 hover:border-slate-300"
+                              }`}
                           >
                             {d}
                           </button>
@@ -910,11 +907,10 @@ export function AddFertigationDrawer({
                                 setIntervalH(p.h);
                                 setIntervalM(p.m);
                               }}
-                              className={`rounded-full px-2.5 py-0.5 font-mono text-[11px] font-medium transition ${
-                                isActive
+                              className={`rounded-full px-2.5 py-0.5 font-mono text-[11px] font-medium transition ${isActive
                                   ? "border border-blue-600 bg-blue-50 text-blue-700 font-semibold"
                                   : "border border-slate-200 bg-white text-slate-600 hover:border-slate-300"
-                              }`}
+                                }`}
                             >
                               {p.label}
                             </button>

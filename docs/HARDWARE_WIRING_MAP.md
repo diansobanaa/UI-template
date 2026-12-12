@@ -77,6 +77,12 @@ ESP32 GPIO 17 ─────────────┴────────
 ESP32 GND ───────────────────────────────────── GND (Black Wire)
 ```
 
+* **Firmware Signal & Safety Interlock Policy (SP-102):**
+  - `GPIO 17` is configured as `GPIO_MODE_INPUT_OUTPUT_OD` (true open-drain, internal pull-up enabled, internal pull-down disabled) to eliminate push-pull contention and keep 1-Wire read sampling strictly within the `< 15 µs` specification.
+  - `ds18b20_read_result()` rejects the DS18B20 Power-On Reset sentinel **`+85.00 °C` (`raw = 0x0550`)** (brownout / missed `Convert T 0x44`) and invalid configuration register bytes (`(scratchpad[4] & 0x9F) != 0x1F`), immediately triggering a fresh re-conversion on retry without corrupting telemetry.
+  - A single sudden jump `|ΔT| > 15.0 °C` is held once and verified with a fresh `2 s` re-conversion before publication.
+  - `WATER_TEMP_HIGH` (`> 45.0 °C`) global Emergency Stop in `safety_monitor.c` requires **3 consecutive confirmed fresh checks spaced 30 seconds apart (~90 s total)** after the initial anomaly; if temperature returns `≤ 45.0 °C` or the sensor becomes unavailable/stale during the confirmation window, the pending E-Stop is automatically cancelled.
+
 ---
 
 ### 3.2. Real-Time Clock (DS3231 I2C Module)
