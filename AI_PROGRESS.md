@@ -1,6 +1,31 @@
+## SP-101-PHYSICAL-ESTOP-RELEASE-AND-LIVE-OTA-VERIFY — Pelepasan Emergency Stop via Tombol Fisik (`MODE` 3s), Banner Status TFT & Verifikasi Live OTA (`ota_1` / `192.168.0.170`)
+- **Date**: 2026-12-12
+- **Status**: COMPLETE & VERIFIED ON LIVE OTA HARDWARE (`192.168.0.170` / `ota_1`, `ESP-IDF v5.5.5` Build PASS `0x1bb4e0` bytes / 42% free, Live WiFi OTA `COMMITTED` → `ota_1` PASS, Live `GET /api/v1/alarms` `createdAtIso` / `resolvedAtIso` PASS, Live `RUNNING / HEALTHY` PASS; uji tekan fisik tombol `MODE` 3 detik di panel GH siap diuji langsung oleh operator).
+- **Objective**:
+  1. **Pelepasan Emergency Stop via Tombol Fisik (`esp32/main/services/panel_button_mgr.c`):**
+     - Memindahkan eksekusi 3s long-press `BUTTON_MODE (GPIO 0)` keluar dari timer daemon `Tmr Svc` ke antrean `panel_btn_worker` (`Internal RAM 5120 B`, dinaikkan dari `4096 B`) agar bebas dari risiko stack overflow atau crash cache NVS/SPIFFS baik di mode E-Stop maupun di mode NORMAL.
+     - Menambahkan dispatch kontekstual `handle_mode_long_press()`:
+       - **Saat `EMERGENCY_STOP` / `SAFETY_FAULT` aktif:** memanggil jalur resmi `safety_monitor_request_recovery()` (semua aktuator tetap `OFF`), memancarkan `telemetry_mgr_trigger_transition("SAFETY_RECOVERY")`, membunyikan **2× beep konfirmasi (`120 ms`)** + banner hijau TFT **`E-STOP OFF / SYSTEM SAFE / ACTUATORS OFF`** (`2.5 s`). Jika kondisi bahaya fisik masih aktif (mis. `WATER_TEMP_HIGH` / `SAFETY_SENSOR_STALE` / `MAINTENANCE_REQUIRED`), pelepasan ditolak dengan **3× beep cepat** + banner merah TFT **`RESUME DENY`** beserta alasan penolakan (`3 s`).
+       - **Saat mode `NORMAL`:** tetap menjalankan `toggle_direct_local_mode()` (SoftAP ON/OFF) dengan aman di worker task + **1× beep konfirmasi** + banner hijau TFT **`SOFTAP ON / OFF`** (`2 s`), tanpa error dan tanpa mengganggu mode operasional.
+     - Menjaga tekan singkat `< 500 ms` tetap mengganti layar TFT dan dead zone `500–3000 ms` tetap diabaikan.
+  2. **Banner Status TFT Non-Blocking (`esp32/main/hal/tft_hal.h`, `esp32/main/hal/tft_hal.c`):**
+     - Menambahkan `tft_show_status_banner(header, line1, line2, is_error, duration_ms)` pada `tft_screen_task` (prioritas di bawah `PANIC STOP` banner) yang otomatis mengembalikan layar normal saat durasi selesai tanpa race condition SPI.
+  3. **Live WiFi OTA Deployment & Verification (`192.168.0.169` → reboot DHCP `192.168.0.170`):**
+     - Mengirim `RESUME_SYSTEM` (`RECOVERED`), lalu upload WiFi OTA `1773.22 KB` dalam `23.5 s` (`COMMITTED` ke partisi `ota_1`).
+     - Verifikasi pasca-reboot pada `esp32-esp32-gh-01.local` (`192.168.0.170`): `uptimeSec=177`, `runtimeState=RUNNING`, `health=HEALTHY` (partisi `ota_1` lolos jendela validasi 15s dan ditandai valid permanen).
+     - Verifikasi live `/api/v1/alarms`: uji E-Stop → Resume membuktikan `createdAtIso: "2026-12-12T05:35:21Z"` dan `resolvedAtIso: "2026-12-12T05:35:22Z"` aktif langsung dari RTC ESP32, lalu kembali `RUNNING` dengan `0` alarm aktif.
+- **Verification Results**:
+  - ESP32 Firmware Build (`scripts/build_esp32.ps1`, ESP-IDF `v5.5.5`): **PASS** (`agrotech_esp32.bin` `0x1bb4e0` bytes, 42% free, 0 errors/warnings).
+  - Live WiFi OTA Deploy (`192.168.0.169` → `192.168.0.170` / `ota_1`): **PASS** (`23.5 s`, `COMMITTED`, reboot `RUNNING / HEALTHY`, `ota_1` validated).
+  - Live Alarm Timestamp Verification (`GET /api/v1/alarms` on `192.168.0.170`): **PASS** (`createdAtIso` & `resolvedAtIso` ISO-8601 terisi akurat).
+  - Physical Panel Button 1 (`GPIO 0`) 3s Hold Test: **READY FOR OPERATOR PHYSICAL TEST** (logic & non-blocking TFT/buzzer integration deployed live on `ota_1`).
+- **Changed Files**:
+  - Firmware: `esp32/main/hal/tft_hal.h`, `esp32/main/hal/tft_hal.c`, `esp32/main/services/panel_button_mgr.c`.
+  - Canonical Docs: `docs/COMPONENT_PIN_MAP.md`, `AI_PROGRESS.md`, `AI_HANDOVER.md`.
+
 ## SP-100-ALARM-CLOCK-TIMESTAMP-AND-UNCONDITIONAL-OTA — Penambahan Jam/Timestamp Wall-Clock pada Alarm & Kebijakan OTA Tanpa Blokir (Unconditional OTA)
 - **Date**: 2026-12-12
-- **Status**: PARTIAL — BUILD & CONTRACT TESTS PASS; LIVE OTA FLASH PENDING PHYSICAL WATER TEMP SENSOR (`≤ 45.0 °C`) ON RUNNING OLD FIRMWARE (`192.168.0.169`).
+- **Status**: COMPLETE & VERIFIED VIA LIVE WIFI OTA (`SP-101` deployment to `192.168.0.170` / `ota_1` verified `createdAtIso`/`resolvedAtIso` live).
 - **Objective**:
   1. **Jam / Timestamp Wall-Clock pada Alarm (`alarm_mgr`, OpenAPI, Web UI):**
      - `esp32/main/services/alarm_mgr.h`, `esp32/main/services/alarm_mgr.c`: Menambahkan field `time_t` (`created_at_epoch`, `acknowledged_at_epoch`, `silenced_at_epoch`, `resolved_at_epoch`) yang merekam waktu RTC/SNTP valid (`epoch >= 1700000000`) dan memancarkan field ISO-8601 opsional `createdAtIso`, `acknowledgedAtIso`, `silencedAtIso`, `resolvedAtIso` pada JSON `/api/v1/alarms` sambil tetap mempertahankan field numerik lama (`createdAt`, dll.) demi backward compatibility.

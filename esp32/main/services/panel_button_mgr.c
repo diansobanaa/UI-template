@@ -2,6 +2,8 @@
 #include "services/well_pump_mgr.h"
 #include "services/alarm_mgr.h"
 #include "services/event_mgr.h"
+#include "services/safety_monitor.h"
+#include "services/telemetry_mgr.h"
 #include "hal/button_hal.h"
 #include "hal/actuator_hal.h"
 #include "hal/tft_hal.h"
@@ -15,6 +17,7 @@
 #include "esp_heap_caps.h"
 #include "driver/gpio.h"
 #include "esp_timer.h"
+#include <string.h>
 
 static const char *TAG = "PANEL_BTN_MGR";
 
@@ -50,6 +53,7 @@ static const char *TAG = "PANEL_BTN_MGR";
 typedef struct {
     button_id_t btn;
     bool pressed;
+    bool long_press;
     uint32_t duration_ms;
 } panel_btn_event_t;
 
@@ -68,7 +72,7 @@ static actuator_btn_guard_t s_well_pump_guard = {0};
 static actuator_btn_guard_t s_lighting_guard = {0};
 static TimerHandle_t s_button4_action_timer = NULL;
 static TimerHandle_t s_softap_btn_timer = NULL;
-static bool s_mode_long_fired = false;
+static volatile bool s_mode_long_fired = false;
 
 static void reset_button4_sequence(void)
 {
@@ -102,18 +106,69 @@ static void toggle_direct_local_mode(void)
     }
 }
 
-/* SOFTAP-BTN: Timer callback — fires when MODE button (GPIO 0) is held 3s.
- * Toggles SoftAP / Direct Local Mode immediately (no need to wait for release).
- * Safety: verifies button is still pressed to avoid false trigger from
- * release event not yet processed by polling task (20ms poll interval). */
+/* MODE-BTN (GPIO 0) 3s long-press timer callback.
+ * STACK-SAFETY: NEVER run Wi-Fi SoftAP toggle or safety recovery inside Tmr Svc
+ * (small daemon stack). Instead, enqueue a long_press event onto
+ * s_panel_btn_queue so panel_btn_worker_task (5120 B internal RAM stack)
+ * executes it safely without stack overflow or NVS/SPIFFS cache crashes. */
 static void softap_btn_timer_callback(TimerHandle_t xTimer)
 {
     (void)xTimer;
     if (button_hal_is_pressed(BUTTON_MODE)) {
         s_mode_long_fired = true;
-        ESP_LOGI(TAG, "MODE button long-press (3s) — toggling SoftAP / Direct Local Mode");
-        toggle_direct_local_mode();
+        panel_btn_event_t evt = {
+            .btn = BUTTON_MODE,
+            .pressed = true,
+            .long_press = true,
+            .duration_ms = MODE_BTN_SOFTAP_HOLD_MS,
+        };
+        if (s_panel_btn_queue) {
+            (void)xQueueSend(s_panel_btn_queue, &evt, 0);
+        }
     }
+}
+
+static void handle_mode_long_press(void)
+{
+    bool safety_blocked = actuator_hal_is_emergency_stopped() || !safety_monitor_allows_commands();
+    if (safety_blocked) {
+        char reason_code[48] = {0};
+        char reason_msg[128] = {0};
+        ESP_LOGI(TAG, "MODE button 3s long-press while E-STOP/SAFETY_FAULT active -> requesting physical recovery...");
+        esp_err_t err = safety_monitor_request_recovery(reason_code, sizeof(reason_code),
+                                                        reason_msg, sizeof(reason_msg));
+        if (err == ESP_OK) {
+            ESP_LOGI(TAG, "Physical E-STOP release SUCCEEDED (all actuators remain OFF).");
+            telemetry_mgr_trigger_transition("SAFETY_RECOVERY");
+            alarm_mgr_trigger_feedback_beep(2, 120, 100);
+            tft_show_status_banner("E-STOP OFF", "SYSTEM SAFE", "ACTUATORS OFF", false, 2500);
+        } else {
+            const char *sub = reason_code[0] ? reason_code : "HAZARD ACTIVE";
+            if (strcmp(reason_code, "WATER_TEMP_HIGH") == 0) {
+                sub = "WATER TEMP > 45C";
+            } else if (strcmp(reason_code, "SAFETY_SENSOR_STALE") == 0) {
+                sub = "SENSOR STALE";
+            } else if (strcmp(reason_code, "MAINTENANCE_REQUIRED") == 0) {
+                sub = "MAINT REQUIRED";
+            }
+            ESP_LOGW(TAG, "Physical E-STOP release BLOCKED: %s (%s)",
+                     reason_code[0] ? reason_code : "UNKNOWN",
+                     reason_msg[0] ? reason_msg : "Hazard still active");
+            alarm_mgr_trigger_feedback_beep(3, 100, 80);
+            tft_show_status_banner("RESUME DENY", sub, "CHECK HAZARD", true, 3000);
+        }
+        return;
+    }
+
+    /* Normal operating mode: toggle SoftAP / Direct Local Mode cleanly in worker task */
+    ESP_LOGI(TAG, "MODE button 3s long-press in NORMAL mode -> toggling SoftAP / Direct Local Mode");
+    toggle_direct_local_mode();
+    bool ap_on = network_mgr_is_direct_local_mode();
+    alarm_mgr_trigger_feedback_beep(1, 100, 0);
+    tft_show_status_banner(ap_on ? "SOFTAP ON" : "SOFTAP OFF",
+                           ap_on ? "DIRECT LOCAL" : "ROUTER MODE",
+                           ap_on ? "192.168.4.1" : "NORMAL MODE",
+                           false, 2000);
 }
 
 static bool well_pump_is_on_cb(void)
@@ -313,6 +368,10 @@ static void process_panel_button_event(const panel_btn_event_t *evt)
      * which was disabled when GPIO 41 was reclaimed by DHT22.
      */
     if (btn == BUTTON_MODE) {
+        if (evt->long_press) {
+            handle_mode_long_press();
+            return;
+        }
         if (pressed) {
             /* Press leading edge: start long-press timer */
             s_mode_long_fired = false;
@@ -324,15 +383,16 @@ static void process_panel_button_event(const panel_btn_event_t *evt)
             /* Release trailing edge: stop timer, decide action */
             if (s_softap_btn_timer) xTimerStop(s_softap_btn_timer, 0);
             if (s_mode_long_fired) {
-                /* Long-press already triggered SoftAP — suppress TFT switch */
-                ESP_LOGI(TAG, "MODE button released after long-press (SoftAP toggled).");
+                /* Long-press already handled (E-Stop release or SoftAP toggle) — suppress TFT switch */
+                s_mode_long_fired = false;
+                ESP_LOGI(TAG, "MODE button released after 3s long-press.");
             } else {
                 if (duration_ms < MODE_BTN_SHORT_PRESS_MAX) {
                     /* Short press: TFT screen switch (existing behavior) */
                     ESP_LOGI(TAG, "Button 1 short press (%lu ms): Switching TFT display screen...", (unsigned long)duration_ms);
                     tft_show_next_screen();
                 } else {
-                    /* Medium press: dead zone — prevents accidental SoftAP from medium-length TFT presses */
+                    /* Medium press: dead zone — prevents accidental long-press from medium-length TFT presses */
                     ESP_LOGI(TAG, "Button 1 medium press (%lu ms): Ignored (dead zone 500-3000ms).", (unsigned long)duration_ms);
                 }
             }
@@ -388,6 +448,7 @@ static void on_panel_button_event(button_id_t btn, bool pressed)
     panel_btn_event_t evt = {
         .btn = btn,
         .pressed = pressed,
+        .long_press = false,
         .duration_ms = (!pressed) ? button_hal_get_last_press_duration_ms(btn) : 0,
     };
 
@@ -411,12 +472,13 @@ esp_err_t panel_button_mgr_init(void)
     }
 
     if (!s_panel_worker_handle) {
-        /* STACK-SAFETY: Allocated in internal RAM (4096 B) to prevent PSRAM
-         * cache-disable crashes when well_pump_logger writes to SPIFFS on stop. */
+        /* STACK-SAFETY: Allocated in internal RAM (5120 B) to prevent PSRAM
+         * cache-disable crashes during NVS/SPIFFS writes (well_pump_logger,
+         * safety_monitor_request_recovery, and SoftAP toggle). */
         if (xTaskCreatePinnedToCore(
                 panel_btn_worker_task,
                 "panel_btn_worker",
-                4096,
+                5120,
                 NULL,
                 5,
                 &s_panel_worker_handle,
@@ -463,7 +525,7 @@ esp_err_t panel_button_mgr_init(void)
         return err;
     }
 
-    ESP_LOGI(TAG, "  Button 1 (GPIO 0 / BOOT): short press = TFT screen switch, long press 3s = SoftAP toggle");
+    ESP_LOGI(TAG, "  Button 1 (GPIO 0 / BOOT): short press = TFT switch, long press 3s = Release E-Stop (if latched) or SoftAP toggle (normal)");
     ESP_LOGI(TAG, "  Button 2 (GPIO %d): manual Well Pump toggle (30-min limit, %dms cooldown, %ds panic stop lockout)",
              PIN_BTN_MANUAL_A, ACTUATOR_BTN_COOLDOWN_MS, ACTUATOR_BTN_PANIC_LOCKOUT_MS / 1000);
     ESP_LOGI(TAG, "  Button Lighting (GPIO %d): manual Greenhouse Lighting toggle (%dms cooldown, %ds panic stop lockout)",

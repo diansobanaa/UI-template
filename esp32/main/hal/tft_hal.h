@@ -182,6 +182,15 @@ void tft_request_refresh(void);
  */
 void tft_show_panic_banner(const char *actuator_label, uint32_t lockout_ms);
 
+/**
+ * @brief Display a timed status/alert banner (green for confirmation, red for
+ * blocked/error) and automatically restore the previous TFT screen when done.
+ * Thread-safe and non-blocking (renders on tft_screen_task).
+ */
+void tft_show_status_banner(const char *header, const char *line1,
+                            const char *line2, bool is_error,
+                            uint32_t duration_ms);
+
 #ifdef __cplusplus
 }
 #endif

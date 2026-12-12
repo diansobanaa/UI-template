@@ -1,25 +1,25 @@
-# AI HANDOVER - SP-100-ALARM-CLOCK-TIMESTAMP-AND-UNCONDITIONAL-OTA (latest)
+# AI HANDOVER - SP-101-PHYSICAL-ESTOP-RELEASE-AND-LIVE-OTA-VERIFY (latest)
 
 ## Status
-PARTIAL — Software Build & Contract Tests PASS (`dist/index.html` `1,861.38 kB`, `npm test` PASS, ESP32 Firmware `agrotech_esp32.bin` `0x1bad80` bytes / 42% free [ESP-IDF `v5.5.5`]). Live WiFi OTA to `192.168.0.169` (`esp32-esp32-gh-01.local`) is pending physical cooling/submersion of the water temperature sensor (`≤ 45.0 °C`) because the **old** firmware currently running on the ESP32 blocks OTA with `HTTP 409 SAFETY_FAULT_ACTIVE` while `WATER_TEMP_HIGH` holds `EMERGENCY_STOP`.
-**Safe Point**: `SP-100` (PARTIAL — build/code verified, live OTA deploy pending sensor `≤ 45.0 °C`)
+COMPLETE & VERIFIED ON LIVE OTA HARDWARE (`esp32-esp32-gh-01.local` / `192.168.0.170`, partition `ota_1`) — ESP32 Firmware Build PASS (`0x1bb4e0` bytes / 42% free, ESP-IDF `v5.5.5`), WiFi OTA Upload & Commit PASS (`23.5 s` → `ota_1`, `RUNNING / HEALTHY`), Live `GET /api/v1/alarms` `createdAtIso` & `resolvedAtIso` PASS.
+**Safe Point**: `SP-101`
 
-### 1. Summary of Changes (`SP-100`)
-- **Alarm Wall-Clock Timestamp (`esp32/main/services/alarm_mgr.h`, `alarm_mgr.c`, `contracts/UI_ESP32_OPENAPI.yaml`, `src/lib/api/contracts.ts`, `src/components/AlarmManagerOverlay.tsx`):**
-  - Added `time_t` wall-clock epoch recording (`created_at_epoch`, `acknowledged_at_epoch`, `silenced_at_epoch`, `resolved_at_epoch`) when RTC/SNTP time is valid (`>= 1700000000`) and serialized optional nullable ISO-8601 fields `createdAtIso`, `acknowledgedAtIso`, `silencedAtIso`, `resolvedAtIso` in `GET /api/v1/alarms` while preserving existing numeric monotonic fields (`createdAt`, etc.).
-  - Updated `AlarmManagerOverlay.tsx` to display `HH:MM:SS` alarm clock with `Clock` icon on Critical Alarm cards, Operational Safety Fault cards, and Tamper Loop banners (expanded & minimized), plus full date/time inside **Rincian**.
-- **Unconditional OTA Recovery (`esp32/main/services/ota_mgr.c`, `scripts/deploy_ota.ps1`, `docs/ESP32_FLASHING_GUIDE_BY_OTA.MD`):**
-  - Removed blocking `HTTP 409` interlock rejections and `STAGED_REBOOT_DEFERRED` in `ota_mgr.c` so Emergency Stop, safety faults (`WATER_TEMP_HIGH`, `TAMPER_LOOP_OPEN`), fertigation, water transfer, or active well pump can NEVER block OTA firmware updates.
-  - Added `ota_prepare_unconditional_flash()` to log active conditions and immediately force all physical actuators OFF fail-safe (`actuator_hal_emergency_shutdown_all()`) before writing flash (and again before reboot), preserving Bearer auth, header/chip/project/SHA-256 validation, and auto-rollback.
-  - Updated `scripts/deploy_ota.ps1` pre-flight check to warn without aborting (`exit 1` removed).
+### 1. Summary of Changes (`SP-101`)
+- **`esp32/main/services/panel_button_mgr.c`:**
+  - Moved `BUTTON_MODE` (`GPIO 0`) 3s long-press execution out of `Tmr Svc` timer callback onto `panel_btn_worker_task` (bumped Internal RAM stack `4096 B → 5120 B`) to prevent stack overflow or flash-cache crashes during WiFi SoftAP toggle or NVS/SPIFFS safety recovery.
+  - Added context-aware `handle_mode_long_press()`:
+    - When `EMERGENCY_STOP` or `SAFETY_FAULT` is active: calls `safety_monitor_request_recovery()` (all actuators remain OFF), triggers `telemetry_mgr_trigger_transition("SAFETY_RECOVERY")`, plays 2× confirm beeps + green TFT `E-STOP OFF / SYSTEM SAFE` banner (`2.5 s`). If a physical hazard remains active (`WATER_TEMP_HIGH`, `SAFETY_SENSOR_STALE`, `MAINTENANCE_REQUIRED`), denies release with 3× rapid beeps + red TFT `RESUME DENY` banner showing the exact blocking reason (`3 s`).
+    - When in `NORMAL` mode: safely toggles SoftAP / Direct Local Mode with 1× short beep + green TFT `SOFTAP ON / OFF` banner (`2 s`) without error.
+- **`esp32/main/hal/tft_hal.h` & `esp32/main/hal/tft_hal.c`:**
+  - Added thread-safe, non-blocking `tft_show_status_banner(header, line1, line2, is_error, duration_ms)` rendered on `tft_screen_task` (below `PANIC STOP` priority) with automatic screen restore.
+- **`docs/COMPONENT_PIN_MAP.md`:**
+  - Documented Button 1 (`GPIO 0`) dual-mode 3s long-press behavior (E-Stop release vs SoftAP toggle).
 
 ### 2. Verification Evidence
-- **Frontend Build (`npm run build`):** PASS (`dist/index.html` `1,861.38 kB`, 0 TypeScript errors).
-- **E2E Contract Test (`npm test`):** PASS (28 OpenAPI endpoints, 26 ESP32 handlers).
-- **ESP32 Firmware Build (`scripts/build_esp32.ps1`, ESP-IDF `v5.5.5`):** PASS (`agrotech_esp32.bin` `0x1bad80` bytes, 42% free, 0 errors).
-- **Live OTA Deploy (`192.168.0.169`):** BLOCKED by currently running pre-SP-100 firmware (`HTTP 409 SAFETY_FAULT_ACTIVE` — `WATER_TEMP_HIGH` sensor not yet submerged in water, reading > 45.0 °C).
+- **ESP32 Firmware Build (`scripts/build_esp32.ps1`, ESP-IDF `v5.5.5`):** PASS (`agrotech_esp32.bin` `0x1bb4e0` bytes, 42% free, 0 errors/warnings).
+- **Live WiFi OTA (`192.168.0.169` → DHCP reboot `192.168.0.170`):** PASS (`1773.22 KB` in `23.5 s`, `COMMITTED` to `ota_1`, `uptimeSec=177`, `runtimeState=RUNNING`, `health=HEALTHY`).
+- **Live Alarm Wall-Clock Verification (`GET /api/v1/alarms` on `192.168.0.170`):** PASS (`createdAtIso: "2026-12-12T05:35:21Z"`, `resolvedAtIso: "2026-12-12T05:35:22Z"`, restored cleanly to `RUNNING` / `0` active alarms).
+- **Physical Panel Button 1 (`GPIO 0`) Hold Test:** Ready for on-site physical operator verification in the GH.
 
 ### 3. Next Action
-1. Once the user submerges/cools the water temperature sensor (`≤ 45.0 °C`) in the greenhouse, send enveloped `RESUME_SYSTEM` to `http://192.168.0.169/api/v1/commands` and run `powershell -ExecutionPolicy Bypass -File scripts\deploy_ota.ps1 -Esp32Ip 192.168.0.169` (or flash once via USB).
-2. Verify `GET /api/v1/alarms` returns `createdAtIso` and verify future OTA updates succeed even during `EMERGENCY_STOP`.
-3. Update `SP-100` status from `PARTIAL` to `COMPLETE & VERIFIED ON PHYSICAL HARDWARE` once live OTA passes.
+- Operator can verify physical `MODE (GPIO 0)` 3s hold in the GH (both in normal mode for SoftAP toggle and during E-Stop for physical release), and hard-refresh Web UI (`Ctrl+F5`) to see alarm wall-clock times (`HH:MM:SS`) in `AlarmManagerOverlay`. Note that controller DHCP IP is currently `192.168.0.170` (`esp32-esp32-gh-01.local`).

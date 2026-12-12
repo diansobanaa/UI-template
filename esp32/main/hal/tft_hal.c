@@ -38,6 +38,13 @@ static volatile int64_t s_panic_banner_until_us = 0;
 static volatile bool s_panic_banner_redraw = false;
 static bool s_panic_banner_active = false;
 static char s_panic_banner_label[20] = {0};
+static volatile int64_t s_status_banner_until_us = 0;
+static volatile bool s_status_banner_redraw = false;
+static bool s_status_banner_active = false;
+static volatile bool s_status_banner_is_error = false;
+static char s_status_banner_header[18] = {0};
+static char s_status_banner_line1[20] = {0};
+static char s_status_banner_line2[20] = {0};
 static volatile bool s_tft_pause_requested = false;
 static volatile int s_tft_pause_depth = 0;
 static volatile tft_state_t s_tft_state = TFT_STATE_UNINITIALIZED;
@@ -1716,6 +1723,41 @@ static void tft_render_panic_banner(uint32_t rem_sec, bool full_redraw) {
   tft_draw_string(tx, 128, lock_buf, TFT_COLOR_ORANGE, TFT_COLOR_DARKGRAY, 2);
 }
 
+static void tft_render_status_banner(void) {
+  uint16_t hdr_bg = s_status_banner_is_error ? TFT_COLOR_RED : TFT_COLOR_DARKGREEN;
+  uint16_t border = s_status_banner_is_error ? TFT_COLOR_YELLOW : TFT_COLOR_GREEN;
+  uint16_t line1_fg = s_status_banner_is_error ? TFT_COLOR_YELLOW : TFT_COLOR_GREEN;
+
+  tft_fill_screen(TFT_COLOR_BLACK);
+  tft_fill_rect(0, 0, 128, 34, hdr_bg);
+
+  const char *hdr = s_status_banner_header[0] ? s_status_banner_header : "STATUS";
+  size_t hdr_len = strlen(hdr);
+  uint8_t hdr_scale = (hdr_len <= 10) ? 2 : 1;
+  uint16_t hdr_x = (hdr_len * 6 * hdr_scale < 128)
+                       ? (uint16_t)((128 - (hdr_len * 6 * hdr_scale)) / 2)
+                       : 4;
+  uint16_t hdr_y = (hdr_scale == 2) ? 9 : 13;
+  tft_draw_string(hdr_x, hdr_y, hdr, TFT_COLOR_WHITE, hdr_bg, hdr_scale);
+
+  tft_fill_rect(4, 46, 120, 84, TFT_COLOR_CARD_BG);
+  tft_draw_rect(4, 46, 120, 84, border);
+
+  const char *l1 = s_status_banner_line1[0] ? s_status_banner_line1 : "";
+  if (l1[0]) {
+    size_t l1_len = strlen(l1);
+    uint16_t l1_x = (l1_len * 6 < 120) ? (uint16_t)((128 - (l1_len * 6)) / 2) : 6;
+    tft_draw_string(l1_x, 68, l1, line1_fg, TFT_COLOR_CARD_BG, 1);
+  }
+
+  const char *l2 = s_status_banner_line2[0] ? s_status_banner_line2 : "";
+  if (l2[0]) {
+    size_t l2_len = strlen(l2);
+    uint16_t l2_x = (l2_len * 6 < 120) ? (uint16_t)((128 - (l2_len * 6)) / 2) : 6;
+    tft_draw_string(l2_x, 96, l2, TFT_COLOR_WHITE, TFT_COLOR_CARD_BG, 1);
+  }
+}
+
 static void tft_screen_task(void *pvParameters) {
   (void)pvParameters;
   ESP_LOGI(TAG,
@@ -1733,11 +1775,24 @@ static void tft_screen_task(void *pvParameters) {
             bool do_full = !s_panic_banner_active || s_panic_banner_redraw;
             s_panic_banner_active = true;
             s_panic_banner_redraw = false;
+            s_status_banner_active = false;
             tft_render_panic_banner(rem_sec, do_full);
-          } else {
+          } else if (s_status_banner_until_us > 0 && now_us < s_status_banner_until_us) {
             if (s_panic_banner_active) {
               s_panic_banner_active = false;
               s_panic_banner_until_us = 0;
+            }
+            if (!s_status_banner_active || s_status_banner_redraw) {
+              s_status_banner_active = true;
+              s_status_banner_redraw = false;
+              tft_render_status_banner();
+            }
+          } else {
+            if (s_panic_banner_active || s_status_banner_active) {
+              s_panic_banner_active = false;
+              s_panic_banner_until_us = 0;
+              s_status_banner_active = false;
+              s_status_banner_until_us = 0;
               s_need_full_redraw = true;
             }
             if (s_need_full_redraw) {
@@ -1780,6 +1835,29 @@ void tft_show_panic_banner(const char *actuator_label, uint32_t lockout_ms) {
     s_panic_banner_redraw = true;
   }
   s_panic_banner_until_us = esp_timer_get_time() + ((int64_t)lockout_ms * 1000LL);
+  if (s_tft_task_handle) {
+    xTaskNotifyGive(s_tft_task_handle);
+  }
+}
+
+void tft_show_status_banner(const char *header, const char *line1,
+                            const char *line2, bool is_error,
+                            uint32_t duration_ms) {
+  if (!s_tft_available)
+    return;
+  strncpy(s_status_banner_header, (header && header[0]) ? header : "STATUS",
+          sizeof(s_status_banner_header) - 1);
+  s_status_banner_header[sizeof(s_status_banner_header) - 1] = '\0';
+  strncpy(s_status_banner_line1, line1 ? line1 : "",
+          sizeof(s_status_banner_line1) - 1);
+  s_status_banner_line1[sizeof(s_status_banner_line1) - 1] = '\0';
+  strncpy(s_status_banner_line2, line2 ? line2 : "",
+          sizeof(s_status_banner_line2) - 1);
+  s_status_banner_line2[sizeof(s_status_banner_line2) - 1] = '\0';
+  s_status_banner_is_error = is_error;
+  s_status_banner_redraw = true;
+  s_status_banner_until_us =
+      esp_timer_get_time() + ((int64_t)duration_ms * 1000LL);
   if (s_tft_task_handle) {
     xTaskNotifyGive(s_tft_task_handle);
   }
