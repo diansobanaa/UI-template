@@ -68,6 +68,39 @@ const HUMAN_MESSAGES: Record<string, { title: string; explanation: string; actio
   },
 };
 
+function formatAlarmClock(iso?: string | null, uptimeMs?: number | null): string {
+  if (iso) {
+    const d = new Date(iso);
+    if (!Number.isNaN(d.getTime())) {
+      return d.toLocaleTimeString("id-ID", {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hour12: false,
+      });
+    }
+  }
+  return uptimeMs != null ? `Uptime ${Math.round(uptimeMs / 1000)}s` : "--:--:--";
+}
+
+function formatAlarmDateTime(iso?: string | null, uptimeMs?: number | null): string {
+  if (iso) {
+    const d = new Date(iso);
+    if (!Number.isNaN(d.getTime())) {
+      return d.toLocaleString("id-ID", {
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hour12: false,
+      });
+    }
+  }
+  return uptimeMs != null ? `Uptime ${Math.round(uptimeMs / 1000)}s` : "-";
+}
+
 export function AlarmManagerOverlay() {
   const [alarmData, setAlarmData] = useState<AlarmsResponse | null>(null);
   const [expandedDetails, setExpandedDetails] = useState<Record<string, boolean>>({});
@@ -111,7 +144,12 @@ export function AlarmManagerOverlay() {
           prev.summary?.buzzerAudible === data.summary?.buzzerAudible &&
           prev.summary?.isSilenced === data.summary?.isSilenced &&
           prev.summary?.activeCount === data.summary?.activeCount &&
-          prevAlarms.every((a, i) => a.id === nextAlarms[i]?.id && a.acknowledged === nextAlarms[i]?.acknowledged)
+          prevAlarms.every(
+            (a, i) =>
+              a.id === nextAlarms[i]?.id &&
+              a.acknowledged === nextAlarms[i]?.acknowledged &&
+              a.createdAtIso === nextAlarms[i]?.createdAtIso
+          )
         ) {
           return prev; // No change, preserve object reference to prevent re-render
         }
@@ -314,6 +352,13 @@ export function AlarmManagerOverlay() {
               <span className="tracking-wide text-sm font-extrabold">
                 ⚠ TAMPER LOOP OPEN — PERIKSA POMPA
               </span>
+              <span
+                title={formatAlarmDateTime(tamperAlarm?.createdAtIso, tamperAlarm?.createdAt)}
+                className="inline-flex items-center gap-1 text-[11px] font-mono bg-black/35 px-2 py-0.5 rounded text-yellow-200 border border-white/15 shrink-0"
+              >
+                <Clock className="w-3 h-3" />
+                {formatAlarmClock(tamperAlarm?.createdAtIso, tamperAlarm?.createdAt)}
+              </span>
               <span className="hidden md:inline text-xs font-normal text-slate-100 bg-black/30 px-2 py-0.5 rounded">
                 {tamperAlarm?.acknowledged
                   ? "Telah diakui. Lakukan verifikasi fisik pompa di lapangan sebelum menutup alarm."
@@ -395,6 +440,13 @@ export function AlarmManagerOverlay() {
             <div className="flex flex-col sm:flex-row sm:items-center sm:gap-2">
               <span className="tracking-wide text-sm font-extrabold">
                 ⚠ TAMPER LOOP OPEN — PERIKSA POMPA
+              </span>
+              <span
+                title={formatAlarmDateTime(tamperAlarm?.createdAtIso, tamperAlarm?.createdAt)}
+                className="inline-flex items-center gap-1 text-[11px] font-mono bg-black/35 px-2 py-0.5 rounded text-yellow-200 border border-white/15 w-fit shrink-0"
+              >
+                <Clock className="w-3 h-3" />
+                {formatAlarmClock(tamperAlarm?.createdAtIso, tamperAlarm?.createdAt)}
               </span>
               <span className="hidden md:inline text-xs font-normal text-slate-100 bg-black/30 px-2 py-0.5 rounded">
                 {tamperAlarm?.acknowledged
@@ -605,14 +657,23 @@ export function AlarmManagerOverlay() {
                       </button>
                     </div>
 
-                    <span className="text-[10px] font-mono text-slate-400">
-                      ID: {alarm.id} • Dibuat: {Math.round(alarm.createdAt / 1000)}s
+                    <span
+                      title={formatAlarmDateTime(alarm.createdAtIso, alarm.createdAt)}
+                      className="text-[10px] font-mono text-slate-300 flex items-center gap-1"
+                    >
+                      <Clock className="w-3 h-3 text-red-300" />
+                      <span>{formatAlarmClock(alarm.createdAtIso, alarm.createdAt)}</span>
+                      <span className="text-slate-500">• {alarm.id}</span>
                     </span>
                   </div>
 
                   {/* Technical Diagnostic Details */}
                   {isExpanded && (
                     <div className="mt-2.5 p-2.5 bg-slate-950 rounded text-[11px] font-mono text-slate-300 space-y-1 border border-slate-800">
+                      <div>Waktu: {formatAlarmDateTime(alarm.createdAtIso, alarm.createdAt)}</div>
+                      {alarm.acknowledgedAtIso && (
+                        <div>Diakui: {formatAlarmDateTime(alarm.acknowledgedAtIso, alarm.acknowledgedAt)}</div>
+                      )}
                       <div>Code: {alarm.code}</div>
                       <div>Message: {alarm.message}</div>
                       <div>Priority: {alarm.priority}</div>
@@ -705,14 +766,23 @@ export function AlarmManagerOverlay() {
                       </button>
                     </div>
 
-                    <span className="text-[10px] font-mono text-slate-400">
-                      Komponen: {alarm.componentId || "Umum"}
+                    <span
+                      title={formatAlarmDateTime(alarm.createdAtIso, alarm.createdAt)}
+                      className="text-[10px] font-mono text-slate-300 flex items-center gap-1"
+                    >
+                      <Clock className="w-3 h-3 text-amber-300" />
+                      <span>{formatAlarmClock(alarm.createdAtIso, alarm.createdAt)}</span>
+                      <span className="text-slate-500">• {alarm.componentId || "Umum"}</span>
                     </span>
                   </div>
 
                   {/* Technical Diagnostic Details */}
                   {isExpanded && (
                     <div className="mt-2.5 p-2.5 bg-slate-950 rounded text-[11px] font-mono text-slate-300 space-y-1 border border-slate-800">
+                      <div>Waktu: {formatAlarmDateTime(alarm.createdAtIso, alarm.createdAt)}</div>
+                      {alarm.acknowledgedAtIso && (
+                        <div>Diakui: {formatAlarmDateTime(alarm.acknowledgedAtIso, alarm.acknowledgedAt)}</div>
+                      )}
                       <div>Code: {alarm.code}</div>
                       <div>Message: {alarm.message}</div>
                       <div>Priority: {alarm.priority}</div>

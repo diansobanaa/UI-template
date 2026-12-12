@@ -1334,6 +1334,10 @@ export interface AlarmItem {
   acknowledgedAt?: number | null;
   silencedAt?: number | null;
   resolvedAt?: number | null;
+  createdAtIso?: string | null;
+  acknowledgedAtIso?: string | null;
+  silencedAtIso?: string | null;
+  resolvedAtIso?: string | null;
 }
 
 export interface AlarmSummary {

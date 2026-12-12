@@ -4087,6 +4087,10 @@ components:
         acknowledgedAt: { type: integer, nullable: true }
         silencedAt: { type: integer, nullable: true }
         resolvedAt: { type: integer, nullable: true }
+        createdAtIso: { type: string, format: date-time, nullable: true }
+        acknowledgedAtIso: { type: string, format: date-time, nullable: true }
+        silencedAtIso: { type: string, format: date-time, nullable: true }
+        resolvedAtIso: { type: string, format: date-time, nullable: true }
 
     WellPumpStatusResponse:
       allOf:

@@ -27,16 +27,15 @@ Memungkinkan teknisi/operator memperbarui firmware ESP32-S3 yang terpasang perma
 │                                                                             │
 │  [HTTP Server Listener: ota_mgr]                                            │
 │     ├── 1. Validasi Token Bearer Admin (Kunci NVS 'api_key')                │
-│     ├── 2. Cek Interlock Keselamatan (Mixing=IDLE, Fert=IDLE, Pump=OFF)     │
+│     ├── 2. Fail-Safe Pre-Flash: Paksa Semua Aktuator OFF (Tanpa Blokir OTA) │
 │     ├── 3. Alokasikan Slot Partisi Pasif (ota_0 atau ota_1)                 │
 │     ├── 4. Validasi Header Awal (Magic 0xE9, ChipID ESP32-S3, Project Name) │
 │     ├── 5. Tulis Chunk ke Flash via esp_ota_write()                         │
 │     ├── 6. esp_ota_end() -> Verifikasi Checksum Segmen & SHA-256           │
-│     ├── 7. Re-cek Interlock Keselamatan Sebelum Commit                      │
-│     ├── 8. Commit Pointer Boot -> esp_ota_set_boot_partition()              │
-│     ├── 9. Kirim Respons HTTP 200 OK ke PC                                  │
-│     ├── 10. actuator_hal_emergency_shutdown_all() (Relay & GPIO OFF)        │
-│     └── 11. esp_restart()                                                   │
+│     ├── 7. Commit Pointer Boot -> esp_ota_set_boot_partition()              │
+│     ├── 8. Kirim Respons HTTP 200 OK ke PC                                  │
+│     ├── 9. actuator_hal_emergency_shutdown_all() (Relay & GPIO OFF)         │
+│     └── 10. esp_restart()                                                   │
 └──────────────────────────────────────┬──────────────────────────────────────┘
                                        │ Hardware Reset
                                        ▼
@@ -140,16 +139,15 @@ powershell -ExecutionPolicy Bypass -File scripts\deploy_ota.ps1
 
 ---
 
-## 5. Keselamatan Operasional Greenhouse & Interlock
+## 5. Kebijakan OTA Tanpa Blokir & Fail-Safe Aktuator
 
-> [!CAUTION]
-> **Interlock Keselamatan Mutlak:**
-> ESP32 secara mandiri akan **MENOLAK (HTTP 409 Conflict)** setiap permintaan OTA jika salah satu kondisi berikut terdeteksi:
-> 1. **Mixing Pupuk Aktif (`FERTIGATION_ACTIVE`):** Tangki mixing sedang mengaduk nutrisi pekat A/B. Pemutusan di tengah jalan akan merusak rasio formula nutrisi.
-> 2. **Penyiraman Tanaman Aktif (`FERTIGATION_ACTIVE`):** Pompa distribusi sedang mengalirkan nutrisi ke bedengan tanaman.
-> 3. **Transfer Air Aktif (`WATER_TRANSFER_ACTIVE`):** Pompa transfer sedang mengisi tandon air baku.
-> 4. **Pompa Sumur Aktif (`WELL_PUMP_ACTIVE`):** Pompa submersible sedang mengisi tandon utama.
-> 5. **Safety Alarm / E-Stop Aktif (`SAFETY_FAULT_ACTIVE`):** Sistem sedang dalam status darurat.
+> [!IMPORTANT]
+> **Unconditional OTA Recovery Policy (SP-100):**
+> Tidak ada status operasional maupun safety latch (termasuk **Emergency Stop**, `WATER_TEMP_HIGH`, `TAMPER_LOOP_OPEN`, fertigasi/mixing aktif, transfer air, atau pompa sumur ON) yang diizinkan memblokir atau menunda flash OTA. Hal ini menjamin controller di greenhouse tetap selalu bisa diperbaiki/di-patch dari jarak jauh meskipun sedang mengalami fault sensor atau E-Stop.
+>
+> Keamanan tetap dijaga secara berlapis:
+> 1. **Otorisasi & Integritas Image Tetap Ketat:** Validasi Bearer token, ukuran partisi (`≤ 3 MB`), magic header `0xE9`, target chip `ESP32-S3`, nama proyek `agrotech_esp32`, checksum/SHA-256 (`esp_ota_end`), dan bootloader auto-rollback tetap aktif.
+> 2. **Fail-Safe Pre-Flash & Pre-Reboot:** Begitu permintaan OTA yang sah diterima (sebelum menulis flash) dan tepat sebelum `esp_restart()`, `ota_mgr` selalu mencatat log kondisi aktif dan memanggil `actuator_hal_emergency_shutdown_all()` agar tidak ada pompa/aktuator yang tertinggal dalam kondisi menyala.
 
 ### Perilaku Aktuator Saat Reboot Firmware
 Tepat sebelum `esp_restart()` dieksekusi:
@@ -195,9 +193,9 @@ stateDiagram-v2
 * **Penyebab:** Header token Bearer tidak sesuai dengan `api_key` yang tersimpan di NVS perangkat.
 * **Solusi:** Periksa parameter `-ApiKey` atau pastikan kunci `LOCAL_API_KEY` di `scripts/esp32_env.local.ps1` sesuai dengan API key yang ditentukan saat onboarding controller.
 
-### Masalah 2: "HTTP 409 Conflict (FERTIGATION_ACTIVE / WELL_PUMP_ACTIVE)"
-* **Penyebab:** Controller sedang menjalankan jadwal siram, mixing nutrisi, atau pengisian air.
-* **Solusi:** Jangan memaksakan update. Tunggu siklus penyiraman/mixing selesai (lihat status di Web UI). Update firmware hanya boleh dilakukan saat status controller `IDLE`.
+### Masalah 2: "HTTP 409 Conflict" dari Firmware Versi Lama (Sebelum SP-100)
+* **Penyebab:** Firmware yang terpasang sebelum SP-100 masih memiliki interlock pemblokir OTA saat E-Stop / safety fault / pompa aktif.
+* **Solusi:** Lepas kondisi fault sementara (mis. pastikan sensor suhu air ≤ 45 °C dan kirim `RESUME_SYSTEM`) atau flash sekali via USB. Setelah firmware SP-100 terpasang, seluruh update OTA berikutnya tidak akan pernah diblokir lagi oleh E-Stop maupun status operasional.
 
 ### Masalah 3: "HTTP 422 Unprocessable Entity (INVALID_CHIP_TARGET / PROJECT_MISMATCH)"
 * **Penyebab:** File binary yang dikirim salah (misalnya binary ESP32 non-S3 atau biner dari proyek lain).

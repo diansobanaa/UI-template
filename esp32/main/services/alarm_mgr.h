@@ -2,6 +2,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include <time.h>
 #include "esp_err.h"
 #include "cJSON.h"
 
@@ -39,6 +40,10 @@ typedef struct {
     int64_t acknowledged_at_ms;
     int64_t silenced_at_ms;
     int64_t resolved_at_ms;
+    time_t created_at_epoch;
+    time_t acknowledged_at_epoch;
+    time_t silenced_at_epoch;
+    time_t resolved_at_epoch;
 } alarm_record_t;
 
 /**

@@ -1,24 +1,25 @@
-# AI HANDOVER - SP-099-WEBSOCKET-ZOMBIE-WATCHDOG-AND-EQUIPMENT-REALTIME-SYNC (latest)
+# AI HANDOVER - SP-100-ALARM-CLOCK-TIMESTAMP-AND-UNCONDITIONAL-OTA (latest)
 
 ## Status
-COMPLETE & VERIFIED ON PHYSICAL HARDWARE (`COM3` + `192.168.0.160`) — Frontend Build PASS `1,859.55 kB`, `npm test` PASS, ESP32 Build & Flash `COM3` PASS `0x1bad00` bytes / 42% free [ESP-IDF `v5.5.5`], Live WebSocket ON/OFF Sync PASS.
-**Safe Point**: `SP-099`
+PARTIAL — Software Build & Contract Tests PASS (`dist/index.html` `1,861.38 kB`, `npm test` PASS, ESP32 Firmware `agrotech_esp32.bin` `0x1bad80` bytes / 42% free [ESP-IDF `v5.5.5`]). Live WiFi OTA to `192.168.0.169` (`esp32-esp32-gh-01.local`) is pending physical cooling/submersion of the water temperature sensor (`≤ 45.0 °C`) because the **old** firmware currently running on the ESP32 blocks OTA with `HTTP 409 SAFETY_FAULT_ACTIVE` while `WATER_TEMP_HIGH` holds `EMERGENCY_STOP`.
+**Safe Point**: `SP-100` (PARTIAL — build/code verified, live OTA deploy pending sensor `≤ 45.0 °C`)
 
-### 1. Summary of Changes (`SP-099`)
-- **`src/lib/api/telemetry-stream.ts`:**
-  - Added 5s watchdog detecting zombie/half-open WebSockets (`> 22s` without a frame after ESP32 reboot/flash) → calls `forceReconnect()` + `refreshCurrentSnapshot()`, keeps actuator state refreshed while reconnecting, and resyncs immediately on tab `visibilitychange` or `agrotech:esp32-endpoint-changed`.
-- **`src/lib/api/esp32-client.ts` & `src/lib/api/backend-client.ts`:**
-  - Aligned `createTelemetryWebSocket()` to fall back to `getActiveBootstrapIp()` identically to REST `this.path()`, and emit `agrotech:esp32-endpoint-changed` whenever `setActiveEsp32Endpoint()` updates the controller URL.
-- **`src/app/equipment/page.tsx`:**
-  - Subscribed to `telemetryStreamManager` so `/equipment` hardware badges (`ghLighting`, `wellPump`, `blowerFan`, etc.) update in real time instead of waiting 10s.
-- **`esp32/main/http/api_telemetry_handlers.c`:**
-  - Raised `client_fds[12]` (`max_clients = 12`) to match `http_server.c` `config.max_open_sockets = 12` and raised `MAX_WS_CLIENTS` from `4` to `6`.
+### 1. Summary of Changes (`SP-100`)
+- **Alarm Wall-Clock Timestamp (`esp32/main/services/alarm_mgr.h`, `alarm_mgr.c`, `contracts/UI_ESP32_OPENAPI.yaml`, `src/lib/api/contracts.ts`, `src/components/AlarmManagerOverlay.tsx`):**
+  - Added `time_t` wall-clock epoch recording (`created_at_epoch`, `acknowledged_at_epoch`, `silenced_at_epoch`, `resolved_at_epoch`) when RTC/SNTP time is valid (`>= 1700000000`) and serialized optional nullable ISO-8601 fields `createdAtIso`, `acknowledgedAtIso`, `silencedAtIso`, `resolvedAtIso` in `GET /api/v1/alarms` while preserving existing numeric monotonic fields (`createdAt`, etc.).
+  - Updated `AlarmManagerOverlay.tsx` to display `HH:MM:SS` alarm clock with `Clock` icon on Critical Alarm cards, Operational Safety Fault cards, and Tamper Loop banners (expanded & minimized), plus full date/time inside **Rincian**.
+- **Unconditional OTA Recovery (`esp32/main/services/ota_mgr.c`, `scripts/deploy_ota.ps1`, `docs/ESP32_FLASHING_GUIDE_BY_OTA.MD`):**
+  - Removed blocking `HTTP 409` interlock rejections and `STAGED_REBOOT_DEFERRED` in `ota_mgr.c` so Emergency Stop, safety faults (`WATER_TEMP_HIGH`, `TAMPER_LOOP_OPEN`), fertigation, water transfer, or active well pump can NEVER block OTA firmware updates.
+  - Added `ota_prepare_unconditional_flash()` to log active conditions and immediately force all physical actuators OFF fail-safe (`actuator_hal_emergency_shutdown_all()`) before writing flash (and again before reboot), preserving Bearer auth, header/chip/project/SHA-256 validation, and auto-rollback.
+  - Updated `scripts/deploy_ota.ps1` pre-flight check to warn without aborting (`exit 1` removed).
 
 ### 2. Verification Evidence
-- **Frontend Build (`npm run build`):** PASS (`dist/index.html` `1,859.55 kB`, 0 TypeScript errors).
+- **Frontend Build (`npm run build`):** PASS (`dist/index.html` `1,861.38 kB`, 0 TypeScript errors).
 - **E2E Contract Test (`npm test`):** PASS (28 OpenAPI endpoints, 26 ESP32 handlers).
-- **ESP32 Build & Flash (`scripts/flash_esp32.ps1 -Port COM3`, ESP-IDF `v5.5.5`):** PASS (`agrotech_esp32.bin` `0x1bad00` bytes, 42% free).
-- **Live Hardware WebSocket Test (`192.168.0.160`):** PASS (`WS INIT` → `WS ON True/True` → `WS OFF False/False`).
+- **ESP32 Firmware Build (`scripts/build_esp32.ps1`, ESP-IDF `v5.5.5`):** PASS (`agrotech_esp32.bin` `0x1bad80` bytes, 42% free, 0 errors).
+- **Live OTA Deploy (`192.168.0.169`):** BLOCKED by currently running pre-SP-100 firmware (`HTTP 409 SAFETY_FAULT_ACTIVE` — `WATER_TEMP_HIGH` sensor not yet submerged in water, reading > 45.0 °C).
 
 ### 3. Next Action
-- Hard-refresh the Web UI tab (`Ctrl+F5`) once to load the updated `telemetry-stream.ts` watchdog code, then test Button 3 (`GPIO 46`) on `/greenhouse/[ghId]` and `/equipment`. If still not updating on a specific page, note which URL/route is open in the browser so we can inspect that exact view.
+1. Once the user submerges/cools the water temperature sensor (`≤ 45.0 °C`) in the greenhouse, send enveloped `RESUME_SYSTEM` to `http://192.168.0.169/api/v1/commands` and run `powershell -ExecutionPolicy Bypass -File scripts\deploy_ota.ps1 -Esp32Ip 192.168.0.169` (or flash once via USB).
+2. Verify `GET /api/v1/alarms` returns `createdAtIso` and verify future OTA updates succeed even during `EMERGENCY_STOP`.
+3. Update `SP-100` status from `PARTIAL` to `COMPLETE & VERIFIED ON PHYSICAL HARDWARE` once live OTA passes.

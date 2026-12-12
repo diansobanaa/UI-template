@@ -77,11 +77,9 @@ if (-not $SkipPreflight) {
         Write-Host "  -> Firmware Saat Ini : v$($preflight.firmwareVersion)" -ForegroundColor Green
         Write-Host "  -> Uptime            : $($preflight.uptimeSec) detik" -ForegroundColor DarkGray
         
-        # Check active fertigation
-        if ($preflight.runtimeState -and $preflight.runtimeState -match "MIXING|DELIVERING") {
-            Write-Warning "ESP32 sedang menjalankan proses fertigasi/mixing aktif ($($preflight.runtimeState))!"
-            Write-Warning "Update firmware dibatalkan demi keselamatan tanaman."
-            exit 1
+        # Warn on active operational/safety state, but NEVER block OTA recovery
+        if ($preflight.runtimeState -and $preflight.runtimeState -match "MIXING|DELIVERING|EMERGENCY_STOP") {
+            Write-Warning "Status controller saat ini: $($preflight.runtimeState). Melanjutkan OTA (aktuator akan dipaksa OFF sebelum flash & reboot)."
         }
     } catch {
         Write-Warning "Gagal menghubungi status endpoint ESP32 di ${statusUrl}: $_"

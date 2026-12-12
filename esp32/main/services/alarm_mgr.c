@@ -38,6 +38,23 @@ static inline int64_t get_now_ms(void) {
     return esp_timer_get_time() / 1000LL;
 }
 
+static inline time_t get_valid_epoch(void) {
+    time_t now = time(NULL);
+    return (now >= 1700000000) ? now : 0;
+}
+
+static void add_iso_time_field(cJSON *item, const char *key, time_t epoch) {
+    if (epoch > 0) {
+        struct tm tm_utc;
+        gmtime_r(&epoch, &tm_utc);
+        char iso[24];
+        strftime(iso, sizeof(iso), "%Y-%m-%dT%H:%M:%SZ", &tm_utc);
+        cJSON_AddStringToObject(item, key, iso);
+    } else {
+        cJSON_AddNullToObject(item, key);
+    }
+}
+
 static void copy_field(char *dst, size_t dst_size, const char *src) {
     if (!dst || dst_size == 0) return;
     if (!src) {
@@ -285,6 +302,7 @@ esp_err_t alarm_mgr_raise(alarm_priority_t priority, const char *code, const cha
     rec->acknowledged = false;
     rec->silenced = false;
     rec->created_at_ms = now_ms;
+    rec->created_at_epoch = get_valid_epoch();
 
     // Reactivate sound if a new higher-priority critical alarm arrives during a lower-priority silence
     if (s_silenced && priority > s_silenced_max_prio) {
@@ -319,6 +337,7 @@ esp_err_t alarm_mgr_resolve(const char *code, const char *component_id) {
             if (!component_id || !component_id[0] || strcmp(s_alarms[i].component_id, component_id) == 0) {
                 s_alarms[i].active = false;
                 s_alarms[i].resolved_at_ms = now_ms;
+                s_alarms[i].resolved_at_epoch = get_valid_epoch();
                 found = true;
                 ESP_LOGI(TAG, "Resolved alarm %s (%s)", s_alarms[i].id, code);
             }
@@ -371,6 +390,7 @@ esp_err_t alarm_mgr_resolve_by_id(const char *alarm_id) {
             }
             s_alarms[i].active = false;
             s_alarms[i].resolved_at_ms = now_ms;
+            s_alarms[i].resolved_at_epoch = get_valid_epoch();
             copy_field(code_buf, sizeof(code_buf), s_alarms[i].code);
             found = true;
             ESP_LOGI(TAG, "Resolved alarm %s (%s) by ID", s_alarms[i].id, s_alarms[i].code);
@@ -434,10 +454,13 @@ esp_err_t alarm_mgr_acknowledge(const char *alarm_id) {
             if (!alarm_id || !alarm_id[0] ||
                 strcmp(s_alarms[i].id, alarm_id) == 0 ||
                 strcmp(s_alarms[i].code, alarm_id) == 0) {
+                const time_t now_epoch = get_valid_epoch();
                 s_alarms[i].acknowledged = true;
                 s_alarms[i].acknowledged_at_ms = now_ms;
+                s_alarms[i].acknowledged_at_epoch = now_epoch;
                 s_alarms[i].silenced = true;
                 s_alarms[i].silenced_at_ms = now_ms;
+                s_alarms[i].silenced_at_epoch = now_epoch;
                 found = true;
                 ESP_LOGI(TAG, "Acknowledged alarm %s (%s) and silenced buzzer", s_alarms[i].id, s_alarms[i].code);
             }
@@ -468,6 +491,7 @@ esp_err_t alarm_mgr_silence(bool silence) {
             s_alarms[i].silenced = silence;
             if (silence) {
                 s_alarms[i].silenced_at_ms = now_ms;
+                s_alarms[i].silenced_at_epoch = get_valid_epoch();
                 if (s_alarms[i].priority > s_silenced_max_prio) {
                     s_silenced_max_prio = s_alarms[i].priority;
                 }
@@ -660,6 +684,11 @@ cJSON *alarm_mgr_get_status_json(void) {
             if (s_alarms[i].resolved_at_ms > 0)
                 cJSON_AddNumberToObject(item, "resolvedAt", (double)s_alarms[i].resolved_at_ms);
             else cJSON_AddNullToObject(item, "resolvedAt");
+
+            add_iso_time_field(item, "createdAtIso", s_alarms[i].created_at_epoch);
+            add_iso_time_field(item, "acknowledgedAtIso", s_alarms[i].acknowledged_at_epoch);
+            add_iso_time_field(item, "silencedAtIso", s_alarms[i].silenced_at_epoch);
+            add_iso_time_field(item, "resolvedAtIso", s_alarms[i].resolved_at_epoch);
 
             if (s_alarms[i].active) {
                 cJSON_AddItemToArray(active_arr, item);

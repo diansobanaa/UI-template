@@ -1,3 +1,27 @@
+## SP-100-ALARM-CLOCK-TIMESTAMP-AND-UNCONDITIONAL-OTA — Penambahan Jam/Timestamp Wall-Clock pada Alarm & Kebijakan OTA Tanpa Blokir (Unconditional OTA)
+- **Date**: 2026-12-12
+- **Status**: PARTIAL — BUILD & CONTRACT TESTS PASS; LIVE OTA FLASH PENDING PHYSICAL WATER TEMP SENSOR (`≤ 45.0 °C`) ON RUNNING OLD FIRMWARE (`192.168.0.169`).
+- **Objective**:
+  1. **Jam / Timestamp Wall-Clock pada Alarm (`alarm_mgr`, OpenAPI, Web UI):**
+     - `esp32/main/services/alarm_mgr.h`, `esp32/main/services/alarm_mgr.c`: Menambahkan field `time_t` (`created_at_epoch`, `acknowledged_at_epoch`, `silenced_at_epoch`, `resolved_at_epoch`) yang merekam waktu RTC/SNTP valid (`epoch >= 1700000000`) dan memancarkan field ISO-8601 opsional `createdAtIso`, `acknowledgedAtIso`, `silencedAtIso`, `resolvedAtIso` pada JSON `/api/v1/alarms` sambil tetap mempertahankan field numerik lama (`createdAt`, dll.) demi backward compatibility.
+     - `contracts/UI_ESP32_OPENAPI.yaml`, `src/lib/api/contracts.ts`: Menambahkan field `createdAtIso`, `acknowledgedAtIso`, `silencedAtIso`, `resolvedAtIso` ke skema `AlarmItem`.
+     - `src/components/AlarmManagerOverlay.tsx`: Menampilkan jam kejadian alarm (`HH:MM:SS` format 24-jam lokal) dengan ikon `Clock` pada kartu Alarm Kritis, Peringatan Operasional, dan banner Tamper Loop (expanded & minimized), serta tanggal + jam lengkap di bagian **Rincian** (dengan fallback aman `Uptime Ns` bila jam RTC belum tersinkron).
+  2. **Kebijakan OTA Tanpa Blokir / Unconditional OTA (`ota_mgr.c`, `deploy_ota.ps1`, Docs):**
+     - `esp32/main/services/ota_mgr.c`: Menghapus penolakan HTTP `409` dan penundaan reboot (`STAGED_REBOOT_DEFERRED`) yang sebelumnya memblokir OTA saat E-Stop, safety fault (`WATER_TEMP_HIGH`, dll.), fertigasi, transfer air, atau pompa sumur aktif. Diganti dengan `ota_prepare_unconditional_flash()` yang mencatat log peringatan dan memaksa semua aktuator OFF fail-safe (`actuator_hal_emergency_shutdown_all()`) sebelum penulisan flash dan sebelum reboot, sambil mempertahankan validasi Bearer token, ukuran partisi, magic header `0xE9`, chip `ESP32-S3`, project name, SHA-256, dan bootloader auto-rollback.
+     - `scripts/deploy_ota.ps1`: Mengubah pre-flight `MIXING|DELIVERING|EMERGENCY_STOP` menjadi peringatan non-blocking agar skrip tidak membatalkan OTA.
+     - `docs/ESP32_FLASHING_GUIDE_BY_OTA.MD`: Memperbarui dokumentasi kanonik kebijakan OTA tanpa blokir & fail-safe aktuator.
+- **Verification Results**:
+  - Frontend Build (`npm run build`): **PASS** (`dist/index.html` `1,861.38 kB`, 0 TypeScript errors).
+  - E2E Contract Test (`npm test`): **PASS** (28 OpenAPI endpoints, 26 ESP32 handlers, Mock E2E REST PASS).
+  - ESP32 Firmware Build (`scripts/build_esp32.ps1`, ESP-IDF `v5.5.5`): **PASS** (`agrotech_esp32.bin` `0x1bad80` bytes, 42% free, 0 errors/warnings pada file yang diubah).
+  - Live WiFi OTA (`192.168.0.169`): **BLOCKED BY PREVIOUSLY INSTALLED FIRMWARE** — firmware lama yang sedang berjalan di GH menolak `RESUME_SYSTEM` dan OTA (`HTTP 409 SAFETY_FAULT_ACTIVE`) karena sensor suhu air DS18B20 belum dicelupkan ke air dan terbaca `> 45.0 °C` (`WATER_TEMP_HIGH`).
+- **Changed Files**:
+  - Firmware: `esp32/main/services/alarm_mgr.h`, `esp32/main/services/alarm_mgr.c`, `esp32/main/services/ota_mgr.c`.
+  - Contract & Frontend: `contracts/UI_ESP32_OPENAPI.yaml`, `src/lib/api/contracts.ts`, `src/components/AlarmManagerOverlay.tsx`.
+  - Scripts & Canonical Docs: `scripts/deploy_ota.ps1`, `docs/ESP32_FLASHING_GUIDE_BY_OTA.MD`, `AI_PROGRESS.md`, `AI_HANDOVER.md`.
+- **Next Action**:
+  - Setelah sensor suhu air di GH dicelupkan ke air / suhunya turun `≤ 45.0 °C`, jalankan `RESUME_SYSTEM` lalu `powershell -ExecutionPolicy Bypass -File scripts\deploy_ota.ps1 -Esp32Ip 192.168.0.169` (atau flash satu kali via USB) untuk menanamkan firmware SP-100; setelah itu cek `GET /api/v1/alarms` untuk memverifikasi `createdAtIso` live dan mulai update berikutnya OTA tidak akan pernah terblokir E-Stop lagi.
+
 ## SP-099-WEBSOCKET-ZOMBIE-WATCHDOG-AND-EQUIPMENT-REALTIME-SYNC — Perbaikan Zombie WebSocket Pasca-Reboot ESP32, URL Fallback, Sinkronisasi `/equipment` & Kapasitas 12 Socket WS
 - **Date**: 2026-12-12
 - **Status**: COMPLETE & VERIFIED ON PHYSICAL HARDWARE (Frontend Build PASS `1,859.55 kB`, `npm test` PASS, ESP32 Build & Flash `COM3` PASS `0x1bad00` bytes / 42% free [ESP-IDF `v5.5.5`], Live WebSocket ON/OFF Verification on `192.168.0.160` PASS).
